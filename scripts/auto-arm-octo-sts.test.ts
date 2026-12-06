@@ -123,7 +123,7 @@ test("a11ign/a11ign#4199: the minting jobs read no stored token and fall back to
   assert.match(whole, /github\.token/, "control: `relay` is where the token lives, so cutting it out below is not vacuous");
   const code = whole.replace(RELAY_JOB, "");
   assert.doesNotMatch(code, /^permissions:/m, "no workflow-level grant: the writes come from the minted token");
-  assert.doesNotMatch(code, /write-all|(?:pull-requests|issues|actions):\s*write/, "no write on GITHUB_TOKEN beyond contents");
+  assert.doesNotMatch(code, /write-all|(?:pull-requests|contents|issues|actions):\s*write/, "no write on GITHUB_TOKEN");
   assert.doesNotMatch(code, /secrets\.|github\.token|FALLBACK_TOKEN|A11IGN_BOT_TOKEN/, "no stored or fallback token");
   assert.doesNotMatch(code, /^ {2}token-reach:/m, "the probe of the stored token goes with the token");
 });
