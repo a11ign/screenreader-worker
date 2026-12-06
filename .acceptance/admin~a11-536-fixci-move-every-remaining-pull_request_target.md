@@ -6,12 +6,12 @@ Acceptance:
 
 ```bash
 pnpm install --frozen-lockfile
-# the policy, the workflow's `if:` expressions evaluated event by event, the sweep's filter and the guard that refuses the trigger
+pnpm run build
+# the policy, the workflow's `if:` expressions evaluated event by event, the sweep's filter, the built package and the guard that refuses the trigger
 pnpm exec rstest run scripts/auto-arm-octo-sts.test.ts scripts/auto-arm-filter.test.ts scripts/built-package.test.ts
 # the repository's own checks
-pnpm run build
 pnpm run typecheck
 pnpm run lint
 # no workflow declares the trigger except the generated dependabot-auto.yml (this prints only that file)
-for f in .github/workflows/*.y*ml; do grep -qE '^[[:space:]]*pull_request_target:' "$f" && echo "$f"; done; true
+bash -c 'for f in .github/workflows/*.y*ml; do grep -qE "^[[:space:]]*pull_request_target:" "$f" && echo "$f"; done; true'
 ```
