@@ -264,19 +264,51 @@ export function failIfScreenReaderIsMute(transcript: string[], diag: CaptureDiag
 //
 // The reference is the page's own title, read from the document over CDP: a browser window's title carries the
 // page's title (NVDA speaks "Example Domain - Profile 1 - Microsoft Edge"), so a spoken title that does not carry
-// it is a different window, whatever that window is called. Without a page title to compare with, only a shell
-// window's title is recognised. A transcript of at most two identical phrases is what a window with nothing to
-// read says; a real page does not read like that, so the transcript is the second signal, not the title alone.
+// it (`spokenTitleCarries`) is a different window, whatever that window is called. Without a page title to compare
+// with, only a shell window's title is recognised. A transcript of at most two identical phrases is what a window
+// with nothing to read says; a real page does not read like that, so the transcript is the second signal, not the
+// title alone.
 const WRONG_WINDOW_MAX_PHRASES = 2;
 const SHELL_WINDOW_TITLE = /^(taskbar|program manager|blank)$|\b(cmd(\.exe| dot exe)|powershell(\.exe| dot exe)?|windows powershell)\b/i;
 
-const normaliseTitle = (title: string) => title.toLowerCase().replace(/\s+/g, " ").trim();
+// How much of the page's title has to be found. A window title can be cut short, and a page can change the tail of
+// its own title between two reads; the start of it is what names the page.
+const TITLE_PREFIX_CHARS = 25;
+
+// A word starts at a letter or a digit and keeps its combining marks, which tell one Hindi word from another. A mark
+// on its own, such as the one trailing an emoji, is not a word.
+const TITLE_WORD = /[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}]*/gu;
+const titleWords = (title: string) => title.normalize("NFKC").toLowerCase().match(TITLE_WORD) ?? [];
+
+/**
+ * Does a window title, as NVDA SPOKE it, carry the page's `document.title`?
+ *
+ * NVDA says symbols aloud, so the spoken title has words the document does not: "GOV.UK" is heard as "GOV dot UK",
+ * "mygov.scot" as "mygov dot scot", "W3C" as "W 3C", and "|" is not heard at all (all read off fleet captures). So
+ * the page's words are looked for IN ORDER, with anything allowed between them and no regard to spacing.
+ *
+ * A page title with no words is carried by anything, so a caller asks for words first.
+ */
+export function spokenTitleCarries(spokenTitle: string, pageTitle: string): boolean {
+  const spoken = titleWords(spokenTitle).join("");
+  let from = 0;
+  let matched = 0;
+  for (const word of titleWords(pageTitle)) {
+    if (matched >= TITLE_PREFIX_CHARS) break;
+    const wanted = word.slice(0, TITLE_PREFIX_CHARS - matched);
+    const at = spoken.indexOf(wanted, from);
+    if (at < 0) return false;
+    from = at + wanted.length;
+    matched += wanted.length;
+  }
+  return true;
+}
 
 // `pageTitle` is null when the document could not be read, or when the read came from a target that may not be
-// this page -- then the shell signature is all there is to go on.
+// this page. Then, as for a title with no letters or digits, the shell signature is all there is to go on.
 function spokenWindowIsNotThePage(spokenTitle: string, pageTitle: string | null) {
-  if (!pageTitle) return SHELL_WINDOW_TITLE.test(spokenTitle);
-  return !normaliseTitle(spokenTitle).includes(normaliseTitle(pageTitle));
+  if (!pageTitle || !titleWords(pageTitle).length) return SHELL_WINDOW_TITLE.test(spokenTitle);
+  return !spokenTitleCarries(spokenTitle, pageTitle);
 }
 
 /**
@@ -308,6 +340,8 @@ const COMPARED_TITLE_CHARS = 200;
 type DocumentRead = { title: string | null; targetMatch?: string | null | undefined; candidates?: number | undefined };
 
 export type ForeignWindow = { title: string; owner: string; handle: string };
+
+const normaliseTitle = (title: string) => title.toLowerCase().replace(/\s+/g, " ").trim();
 
 // Chromium wraps a right-to-left window title in direction marks, which the document's own does not carry.
 const comparableTitle = (title: string) => normaliseTitle(title.replace(/\p{Cf}/gu, ""));
