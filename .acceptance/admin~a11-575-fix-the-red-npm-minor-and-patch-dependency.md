@@ -16,5 +16,5 @@ git diff --exit-code -- .github
 pnpm exec rstest run scripts/auto-arm-octo-sts.test.ts scripts/dependabot-config.test.ts
 pnpm run lint
 pnpm run typecheck
-pnpm test
+# the whole suite is the `gate` check's `checks` job
 ```
