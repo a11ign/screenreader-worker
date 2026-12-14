@@ -24,13 +24,13 @@ import {
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
-  readFocusAfterTab, routeChangeNavigated,
+  newlyExpanded, restoreOutcome, focusTargetIsSuspect, readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog,
+  installSubmitEventLog, collectSubmitEventLog, expandedControls, collapseControls, type ExpandedRead,
 } from "./browser-session.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -481,9 +481,9 @@ function interactionEvidence({
  * ordering inside each closure is load-bearing and commented where it bites.
  *
  * @param {any} ctx
- * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, results: any }}
+ * @returns {{ runSweep: () => Promise<void>, runFocus: (leftOpen: string[] | null) => Promise<void>, results: any }}
  */
-function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; } {
+function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (leftOpen: string[] | null) => Promise<void>; results: Untyped; } {
   const { structure, interaction, observed, onFormField, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site } = ctx;
   // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
@@ -518,7 +518,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   // `probeFocusOrder` is the only probe here that moves real focus, so it is the only one that can put the
   // caret inside a dialog for Escape to leave. Riding with it also means the pair stays together under
   // `focus-first`, where the sweep has not run at all.
-  const runFocus = async () => {
+  const runFocus = async (leftOpen: string[] | null) => {
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
     // FIRST, BEFORE `probeFocusOrder`, and this ordering is the whole correctness of the probe.
     //
@@ -549,7 +549,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       ? await probeFocusReveal({ interaction, deadline, diag })
       : null;
     const { focusOrder, focusEvents } = await probeFocusOrderWithEventLog({
-      deadline, diag, probeFocus, controlsOnPage: structure.formFields.length,
+      deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen,
     });
     results.focusOrder = focusOrder;
     results.focusEvents = focusEvents;
@@ -1366,8 +1366,9 @@ const BROWSE_MODE_REMEDIES = [
  *
  * @param {string} beforeProbe which probe is about to run
  * @param {Diag} diag
+ * @param {ExpandedRead | null} [expanded] the controls open at load, when this is the first probe's fingerprint
  */
-async function markPageState(beforeProbe: string, diag: Diag) {
+export async function markPageState(beforeProbe: string, diag: Diag, expanded?: ExpandedRead | null) {
   const startedAt = Date.now();
   const dom = await domCensus().catch(() => null);
   // Marked even when NULL. "The page was not counted" and "the page has none of these" must never be the
@@ -1377,7 +1378,11 @@ async function markPageState(beforeProbe: string, diag: Diag) {
   // cheap. A claim in a comment cannot be checked; a number on the mark can, from the next capture,
   // without a benchmark. `sweep` is already the largest phase of a real page (#397) and a fingerprint
   // that made it larger would be the next thing worth a row.
-  diag.mark("pageState", { beforeProbe, tookMs: Date.now() - startedAt, ...(dom ?? { error: "not counted" }) });
+  const open = expanded && expanded.controls.filter((c) => c.rendered).map(({ name, path }) => ({ name, path }));
+  diag.mark("pageState", {
+    beforeProbe, tookMs: Date.now() - startedAt, ...(dom ?? { error: "not counted" }),
+    ...(expanded === undefined ? {} : { expanded: open }),
+  });
   // RETURNED as well as marked, so the sweep can carry its own scope rather than being joined to this
   // mark by position -- #863's finding, where a walk's document lived on a separate mark and the two were
   // related only by ordering. `beforeProbe` keys this one by NAME, which is better, but a verdict and the
@@ -1405,33 +1410,98 @@ async function markPageState(beforeProbe: string, diag: Diag) {
  * vanished, because the focus walk left NVDA confined and in focus mode and the sweep could no longer
  * navigate. Three of three pages differed; the property this plan is built on was simply not true.
  *
+ * THE PAGE TOO, not only the screen reader (A11-590): the sweep's disclosure probe presses collapsed buttons, and
+ * some stay open, so what they opened is closed before the next step (`collapseWhatProbesOpened`).
+ *
  * @param {{ probeOrder: string | undefined, diag: Diag,
- *           runSweep: () => Promise<void>, runFocus: () => Promise<void>,
+ *           runSweep: () => Promise<void>, runFocus: (leftOpen: string[] | null) => Promise<void>,
  *           observed?: Record<string, any> }} ctx
  */
-async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
+export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
         probeOrder: string | undefined; diag: Diag;
-        runSweep: () => Promise<void>; runFocus: () => Promise<void>;
+        runSweep: () => Promise<void>; runFocus: (leftOpen: string[] | null) => Promise<void>;
         observed?: Record<string, Untyped>;
-    }) {
+    }, io: SequenceIo = LIVE_SEQUENCE_IO) {
   const sequence = probeSequence(probeOrder);
   diag.mark("probeOrder", { order: sequence.join(","), requested: probeOrder ?? "default" });
   let restoredFrom: string | null = null;
+  // Read before the first probe, so what is open at load is never mistaken for something a probe opened.
+  const read = await io.expandedControls();
+  const baseline = read && !focusTargetIsSuspect(read) ? read : null;
   for (const [i, step] of sequence.entries()) {
-    if (i > 0) await establishBrowseMode(diag);
+    // Nothing has run before the first step, so there is nothing to restore and nothing was left open.
+    let leftOpen: string[] | null = [];
+    if (i > 0) {
+      await io.establishBrowseMode(diag);
+      leftOpen = await collapseWhatProbesOpened({ baseline, beforeProbe: step, diag }, io);
+    }
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
-    // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix
-    // because a disclosure the sweep opened cannot be un-opened.
-    const state = await markPageState(step, diag);
+    // the screen reader carries between probes; this records what the PAGE carried.
+    const state = await io.markPageState(step, diag, i === 0 ? baseline : undefined);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
-    if (i === 0) restoredFrom = await restoreFocusBeforeSweeps(state, step, diag);
-    await (step === "sweep" ? runSweep() : runFocus());
+    if (i === 0) restoredFrom = await io.restoreFocus(state, step, diag);
+    await (step === "sweep" ? runSweep() : runFocus(leftOpen));
   }
   // On the FIRST sweep's own record (headings leads `sweepEveryStructuralType`), with `left` read from that
   // sweep's own census -- so whether the restore held costs no second read.
   if (restoredFrom !== null && observed?.headings) {
     observed.headings = { ...observed.headings, focusRestored: focusRestoredRecord(restoredFrom, observed.headings) };
   }
+}
+
+/** What `runProbeSequence` does to the live session, injectable so the restore can be driven without NVDA. */
+export type SequenceIo = {
+  establishBrowseMode: (diag: Diag) => Promise<unknown>;
+  markPageState: (beforeProbe: string, diag: Diag, expanded?: ExpandedRead | null) => Promise<Record<string, Untyped> | null>;
+  restoreFocus: (state: Record<string, Untyped> | null, firstStep: string, diag: Diag) => Promise<string | null>;
+  expandedControls: () => Promise<ExpandedRead | null>;
+  collapseControls: (paths: string[], documentUrl: string) => Promise<unknown>;
+  settle: () => Promise<unknown>;
+};
+
+const LIVE_SEQUENCE_IO: SequenceIo = {
+  establishBrowseMode: (diag) => establishBrowseMode(diag),
+  markPageState: (beforeProbe, diag, expanded) => markPageState(beforeProbe, diag, expanded),
+  restoreFocus: (state, firstStep, diag) => restoreFocusBeforeSweeps(state, firstStep, diag),
+  expandedControls,
+  collapseControls,
+  settle: () => waitForSpeechQuiet("probeRestoreSettle"),
+};
+
+/**
+ * Click closed what has been expanded since load, and say what stayed open -- A11-590.
+ *
+ * Marks `probeRestore` every time. `opened`, `collapsed` and `leftOpen` are all `null` when the page could not be
+ * compared with its state at load (a read failed, or the browser is on another document), because "not read" and
+ * "nothing left open" must never be the same silence.
+ *
+ * @returns the names of the controls still open, or `null` when that is not known
+ */
+async function collapseWhatProbesOpened({ baseline, beforeProbe, diag }: {
+        baseline: ExpandedRead | null; beforeProbe: string; diag: Diag;
+    }, io: SequenceIo): Promise<string[] | null> {
+  const startedAt = Date.now();
+  const mark = (detail: Record<string, unknown>) =>
+    diag.mark("probeRestore", { beforeProbe, ...detail, tookMs: Date.now() - startedAt });
+  const openedSinceLoad = async () => {
+    const now = baseline && await io.expandedControls();
+    if (!now || focusTargetIsSuspect(now) || now.documentUrl !== baseline.documentUrl) return null;
+    return newlyExpanded(baseline.controls, now.controls);
+  };
+  const opened = await openedSinceLoad();
+  let stillOpen = opened;
+  if (baseline && opened?.length) {
+    await io.collapseControls(opened.map((control) => control.path), baseline.documentUrl);
+    await io.settle();
+    stillOpen = await openedSinceLoad();
+  }
+  if (!opened || !stillOpen) {
+    mark({ opened: null, collapsed: null, leftOpen: null, why: "the page could not be compared with its state at load" });
+    return null;
+  }
+  const outcome = restoreOutcome(opened, stillOpen);
+  mark({ opened: opened.map((control) => control.name || control.path), ...outcome });
+  return outcome.leftOpen;
 }
 
 /**
@@ -2005,13 +2075,13 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  * A separate function rather than inlined in `runFocus`, which the extra try/finally pushed over this
  * repo's complexity gate — the same reason `probeFocusOrder` itself is not inlined there.
  *
- * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean }} ctx
+ * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean, leftOpen: string[] | null }} ctx
  */
-async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; }) {
+async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | null; }) {
   if (!probeFocus) return { focusOrder: [], focusEvents: null };
   const install = await installFocusEventLog();
   try {
-    const focusOrder = await probeFocusOrder({ deadline, diag, controlsOnPage });
+    const focusOrder = await probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen });
     return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }) };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
@@ -2110,9 +2180,32 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
   };
 }
 
-/** @param {{ deadline: number, diag: Diag, controlsOnPage: number }} ctx */
-async function probeFocusOrder({ deadline, diag, controlsOnPage }: { deadline: number; diag: Diag; controlsOnPage: number; }) {
-  await anchorToTop();
+/** What the focus walk does to the live session, injectable so its record can be checked without NVDA. */
+export type FocusWalkIo = {
+  anchorToTop: () => Promise<unknown>;
+  reportFocusedControl: () => Promise<string>;
+  resetFocusToDocumentStart: typeof resetFocusToDocumentStart;
+  currentPageUrl: () => Promise<string | null>;
+  /** One Tab, under `WalkIo`'s name for the same press. */
+  press: () => Promise<unknown>;
+};
+
+const LIVE_FOCUS_WALK_IO: FocusWalkIo = {
+  anchorToTop,
+  reportFocusedControl: () => reportFocusedControl(),
+  resetFocusToDocumentStart,
+  currentPageUrl,
+  press: () => withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined),
+};
+
+/**
+ * `leftOpen` names what the probes before this walk opened and could not close (`collapseWhatProbesOpened`): `[]`
+ * when the page is as loaded, `null` when that was not read, so a reader can tell the two apart.
+ *
+ * @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | null }} ctx
+ */
+export async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | null; }, io: FocusWalkIo = LIVE_FOCUS_WALK_IO) {
+  await io.anchorToTop();
   // WHERE DID THIS WALK START FROM? — architecture-audit.md §43, and `probe-side-effects.md`'s finding
   // that this probe has the identical exposure `probeFocusReveal` was fixed for.
   //
@@ -2125,8 +2218,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage }: { deadline: n
   // resulting `focusout` out of the focus-event log the same way `probeFocusReveal` already does, so
   // this probe's own bookkeeping cannot manufacture the F55 finding `probeFocusOrderWithEventLog` exists
   // to detect a page ACTUALLY doing.
-  const startedFrom = await reportFocusedControl();
-  const focusReset = focusResetOutcome(await resetFocusToDocumentStart());
+  const startedFrom = await io.reportFocusedControl();
+  const focusReset = focusResetOutcome(await io.resetFocusToDocumentStart());
   // WHICH DOCUMENT IS ABOUT TO BE WALKED -- #863, and it is the whole finding. Four of eight calendly
   // captures walked `accounts.google.com/v3/signin/identifier`, because the form probe activates
   // "Continue with Google" and this probe runs afterwards. Their walks read `cycled` at 14 stops; the four
@@ -2137,8 +2230,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage }: { deadline: n
   // calendly while this walk is on Google. Every mark is truthful about its own moment. `pageState(focus)`
   // (#758) already fingerprints this, but it is a SEPARATE mark joined to this one only by ordering --
   // and 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 all read `focusOrder` as evidence about the requested page.
-  const walkedUrl = await currentPageUrl().catch(() => null);
-  const stops = [];
+  const walkedUrl = await io.currentPageUrl().catch(() => null);
+  const stops: string[] = [];
   const budget = Math.min(deadline, Date.now() + FOCUS_PROBE_BUDGET_MS);
   let repeats = 0;
   let cycled = false;
@@ -2147,8 +2240,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage }: { deadline: n
   let stop: "cycled" | "stalled" | "silent" | "deadline" | "cap" = "cap";
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
     if (Date.now() > budget) { stop = "deadline"; break; }
-    await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
-    const phrase = await reportFocusedControl();
+    await io.press();
+    const phrase = await io.reportFocusedControl();
     // NOT "the page has no tab stops". The walk could not continue, which is a fact about the read.
     if (!phrase) { stop = "silent"; break; }
     // The same control twice running means Tab stopped moving: either the end of the document
@@ -2175,6 +2268,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage }: { deadline: n
     stop,
     walkedUrl,
     startedFrom, focusReset,
+    leftOpen,
   });
   markFocusConfinement({ stops, cycled, controlsOnPage, diag });
   return stops;

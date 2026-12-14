@@ -45,6 +45,16 @@ export const FAULT = {
    */
   WRONG_PAGE: "wrong-page",
   /**
+   * Another window holds the foreground, so NVDA is reading something that is not the page.
+   *
+   * On nidirect.gov.uk an Edge Copilot window held it on a11y-worker-8 and a11y-worker-9 (titles "Copilot" and
+   * "Microsoft 365 Copilot"), and the captures were recorded as evidence about the page. The requested page is loaded
+   * and reachable, so this is neither WRONG_PAGE nor PAGE_UNREACHABLE: the remedy is another window.
+   *
+   * NOT in `RECOVERABLE`, for WRONG_PAGE's reason: a fresh NVDA cures nothing about which window is in front.
+   */
+  FOREIGN_WINDOW: "foreign-window",
+  /**
    * The capture ran past `CAPTURE_HARD_TIMEOUT_MS` and was abandoned mid-flight — issue #336.
    *
    * The documented failure mode of the documented page shape: #311 measured a real marketing page

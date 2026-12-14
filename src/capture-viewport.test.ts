@@ -76,7 +76,7 @@ function positions(text: string, anchors: string[]): number[] {
 test("#1513: capture-core reads the viewport after the page settles and BEFORE any probe, and marks it", () => {
   const core = source("capture-core.ts");
   const [settled, read, marked, phases] = positions(core,
-    ["await waitForPageToSettle(diag);", "await viewportMeasure()", 'diag.mark("viewport"', "await runCapturePhases("]);
+    ["await waitForPageToSettle(diag);", "await viewportMeasure()", 'diag.mark("viewport"', "await runPhasesOnThePage("]);
   assert.ok(settled < read && read < marked && marked < phases, "settle -> read -> mark -> probes, in that order");
 });
 

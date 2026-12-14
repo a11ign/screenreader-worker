@@ -41,6 +41,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
+import type { ExpandedControl } from "./capture-pure.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -1478,6 +1479,106 @@ export async function documentTitle() {
   } catch (error) {
     void error; // a diagnostic-grade read must never fail a capture; null reads as "not checked"
     return { title: null, targetMatch: undefined, targetUrl: undefined, expectedUrl: null, candidates: undefined };
+  }
+}
+
+/**
+ * Every `aria-expanded="true"` element of the document, open shadow roots included, as `[element, record]` pairs.
+ * Page-side source shared by the read and the close, so both name an element the same way. An element is also tagged
+ * with an id of its own (`node`), which survives its path changing; the random part keeps a reloaded document's ids
+ * from matching the old one's.
+ */
+const EXPANDED_ELEMENTS = `(() => {
+  const state = window.__a11yExpanded ??= { ids: new WeakMap(), token: Math.random().toString(36).slice(2), next: 0 };
+  const nodeOf = (el) => state.ids.get(el) ?? (state.ids.set(el, state.token + ":" + (state.next += 1)), state.ids.get(el));
+  const step = (el) => {
+    const id = el.id ? "#" + CSS.escape(el.id) : "";
+    if (id && el.getRootNode().querySelectorAll(id).length === 1) return id;
+    let nth = 1;
+    for (let twin = el.previousElementSibling; twin; twin = twin.previousElementSibling) {
+      if (twin.tagName === el.tagName) nth += 1;
+    }
+    return el.tagName.toLowerCase() + ":nth-of-type(" + nth + ")";
+  };
+  const pathOf = (el) => {
+    const steps = [];
+    let node = el;
+    for (; node; node = node.parentElement) {
+      steps.unshift(step(node));
+      if (steps[0].startsWith("#")) break;
+    }
+    const root = el.getRootNode();
+    return (root.host ? pathOf(root.host) + " >>> " : "") + steps.join(" > ");
+  };
+  const found = [];
+  const visit = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.getAttribute("aria-expanded") === "true") {
+        const name = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+        const rendered = el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+        found.push([el, { path: pathOf(el), node: nodeOf(el), name, role: el.getAttribute("role") || el.tagName.toLowerCase(), rendered }]);
+      }
+      if (el.shadowRoot) visit(el.shadowRoot);
+    }
+  };
+  visit(document);
+  return found;
+})()`;
+
+/** The page-side read, exported so a test can run it in a real page (`DOM_CENSUS_EXPRESSION`'s reason). */
+export const EXPANDED_READ_EXPRESSION =
+  `({ documentUrl: location.href.split("#")[0], controls: ${EXPANDED_ELEMENTS}.map(([, record]) => record) })`;
+
+export type ExpandedRead = {
+    documentUrl: string; controls: (ExpandedControl & { role: string })[];
+    targetMatch: UsablePageTarget["targetMatch"]; candidates: number;
+};
+
+/**
+ * Which controls of the page are expanded right now, from the DOM -- so a probe's leftovers can be told from what the
+ * page had open at load. `null` means NOT READ, never "none open". Never fails a capture.
+ */
+export async function expandedControls(): Promise<ExpandedRead | null> {
+  try {
+    const { value, targetMatch, candidates } = await evaluateOnPageTarget(EXPANDED_READ_EXPRESSION);
+    return Array.isArray(value?.controls) ? { ...value, targetMatch, candidates } : null;
+  } catch (error) {
+    void error; // a failed read degrades the record to "not read"; it never fails a capture
+    return null;
+  }
+}
+
+/**
+ * Click each of these expanded controls once, innermost first, in the document they were read from and no other.
+ *
+ * A script click rather than a second `nvda.act()`: activation moves the caret (often into what it opened), so NVDA's
+ * next Enter lands on something else. The click's default action is cancelled for a link or a submit button, so
+ * closing can never navigate away from the page about to be walked; the page's own handlers still run. A control that
+ * is no longer expanded when its turn comes (closing another closed it) is not clicked, which would reopen it.
+ */
+export function collapseExpression(paths: string[], documentUrl: string) {
+  return `(() => {
+    if (location.href.split("#")[0] !== ${JSON.stringify(documentUrl)}) return;
+    const wanted = new Set(${JSON.stringify(paths)});
+    const cancel = (event) => event.preventDefault();
+    for (const [el, record] of ${EXPANDED_ELEMENTS}.reverse()) {
+      if (!wanted.has(record.path) || el.getAttribute("aria-expanded") !== "true") continue;
+      const leaves = el.closest("a[href], area[href]") || (el.form && (el.type === "submit" || el.type === "image"));
+      if (leaves) window.addEventListener("click", cancel, true);
+      try {
+        el.click();
+      } finally {
+        window.removeEventListener("click", cancel, true);
+      }
+    }
+  })()`;
+}
+
+export async function collapseControls(paths: string[], documentUrl: string): Promise<void> {
+  try {
+    await evaluateOnPageTarget(collapseExpression(paths, documentUrl));
+  } catch (error) {
+    void error; // the re-read that follows says what is still open
   }
 }
 

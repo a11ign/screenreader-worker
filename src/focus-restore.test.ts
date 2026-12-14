@@ -76,8 +76,10 @@ test("#972 THE PAGE SIDE: blur the focused frame and focus the window -- adding 
 test("#972 WIRED: once, before the FIRST probe, from the reading #953 measured; marked every time; recorded on the first sweep", () => {
   const probes = source("capture-probes.ts");
   const sequence = bodyOf(probes, "async function runProbeSequence(");
-  assert.match(sequence, /const state = await markPageState\(step, diag\);\n[\s\S]*if \(i === 0\) restoredFrom = await restoreFocusBeforeSweeps\(state, step, diag\);/,
+  assert.match(sequence, /const state = await io\.markPageState\(step, diag[^\n]*\n[\s\S]*if \(i === 0\) restoredFrom = await io\.restoreFocus\(state, step, diag\);/,
     "the restore is decided from the pre-probe reading, before the first step only");
+  assert.match(probes, /restoreFocus: \(state, firstStep, diag\) => restoreFocusBeforeSweeps\(state, firstStep, diag\),/,
+    "and the live seam is that function");
   assert.match(sequence, /observed\.headings = \{ \.\.\.observed\.headings, focusRestored: focusRestoredRecord\(restoredFrom, observed\.headings\) \}/);
   const restore = bodyOf(probes, "async function restoreFocusBeforeSweeps(");
   assert.match(restore, /await restoreTopDocumentFocus\(\);/, "a restore decision is acted on");

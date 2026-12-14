@@ -176,4 +176,11 @@
  * the cache would keep serving v23 captures so a page captured before reads blind while any captured later reads
  * them. The recapture is `orchestrator`'s window and rides any other pending bump.
  */
-export const CAPTURE_PROTOCOL_VERSION = 24;
+/**
+ * 24 -> 25 on 2026-12-14, A11-590: a disclosure the sweep's probe opened is now clicked closed before the next probe,
+ * so `focusOrder` is walked on the page as loaded. A v24 walk of caselaw.nationalarchives.gov.uk was of the page with
+ * its filter panel open ("Hide filters, button, expanded"), and one of sheffield.ac.uk with its "About" menu open.
+ *
+ * #170's shape: the cache would keep serving v24 walks, and they disagree with v25 ones of the same page.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 25;

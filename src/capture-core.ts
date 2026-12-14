@@ -58,7 +58,7 @@ import {
   focusBrowserWindow, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
-  shutdownScreenReader,
+  shutdownScreenReader, assertForegroundStillThePage,
 } from "./capture-setup.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
 import { beginAuthentication } from "./capture-auth.ts";
@@ -206,7 +206,7 @@ export async function captureWithNvda(url: string, opts: {
   }
   let succeeded = false;
   try {
-    const result = await runCapturePhases(url, opts, diag);
+    const result = await runPhasesOnThePage(url, opts, diag);
     // A request can complete without throwing while NVDA is silent or still attached to a
     // blank document. Never preserve that state for the next capture: reusing it turns one
     // transient readiness failure into a whole run of confident empty captures. The host-side
@@ -250,6 +250,19 @@ export async function captureWithNvda(url: string, opts: {
     })
       .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
   }
+}
+
+/**
+ * The capture's phases, then proof that the page was still what was in front when they ended (A11-590). A foreign
+ * window throws, so what the phases collected is never returned.
+ */
+export async function runPhasesOnThePage(url: string, opts: Record<string, Untyped>, diag: Diag,
+    { run = runCapturePhases, confirm = assertForegroundStillThePage }: {
+        run?: typeof runCapturePhases; confirm?: (diag: Diag) => Promise<void>;
+    } = {}) {
+  const result = await run(url, opts, diag);
+  await confirm(diag);
+  return result;
 }
 
 /**

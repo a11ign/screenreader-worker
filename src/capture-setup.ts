@@ -28,11 +28,14 @@ import {
   pageServedRefusal,
   LANDED_BUDGET_MS,
   speechQuietStep,
+  foregroundTitleVerdict,
+  isShellWindowTitle,
 } from "./capture-pure.ts";
 import {
   browserAlive, currentPageUrl, launchReusable, navigateExisting, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl,
+  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle,
 } from "./browser-session.ts";
+import { probeWindowOwner } from "./desktop-dialogs.ts";
 import { connect } from "node:net";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -825,14 +828,94 @@ function safeProtocol(url: string) {
   }
 }
 
+/** What the foreground check asks the live session. */
+export type ForegroundIo = {
+  reportedTitle: (diag: Diag) => Promise<string>;
+  documentTitle: () => Promise<{ title: string | null; targetMatch?: string | null; candidates?: number }>;
+  foregroundWindow: () => Promise<{ title: string; owner: string; ok: boolean }>;
+};
+
+/** What the document gate asks on top of that, injectable so a foreign window can be driven without NVDA. */
+export type DocumentIo = ForegroundIo & {
+  waitForBuffer: (diag: Diag, budgetMs: number) => Promise<{ sawLoading?: boolean }>;
+  reactivate: (deadline: number) => Promise<{ ok: boolean; via: string; error: string }>;
+  settle: () => Promise<unknown>;
+  anchorToTop: () => Promise<unknown>;
+};
+
+const LIVE_DOCUMENT_IO: DocumentIo = {
+  reportedTitle: (diag) => reportedTitle(diag),
+  documentTitle,
+  foregroundWindow: () => probeWindowOwner(),
+  waitForBuffer: (diag, budgetMs) => waitForBufferReady(diag, budgetMs),
+  reactivate: (deadline) => activateBrowserWithinDeadline(deadline),
+  settle: () => waitForSpeechQuiet("reactivateSettle"),
+  anchorToTop: () => anchorToTop(),
+};
+
+type Foreground = { title: string; owner: string } | null;
+
+/**
+ * Does another window hold the foreground? Asked of NVDA's report of the window title against the page's own
+ * `document.title`, and, only when those disagree, of Windows.
+ *
+ * NVDA's report is the LAST THING IT SAID, which can be a live region rather than the title. Windows' title of the
+ * foreground window cannot be, and it is not spoken, so it has no symbol names in it either. So a capture is refused
+ * on the title only when Windows does not show the page's title too (or could not be asked).
+ */
+async function compareForeground(spokenTitle: string, diag: Diag, io: ForegroundIo):
+    Promise<{ foreign: false } | { foreign: true; foreground: Foreground }> {
+  const dom = await io.documentTitle();
+  const verdict = (title: string) => foregroundTitleVerdict({
+    spokenTitle: title, domTitle: dom.title, targetMatch: dom.targetMatch, candidates: dom.candidates,
+  });
+  if (verdict(spokenTitle) !== "foreign") return { foreign: false };
+  const held = await io.foregroundWindow();
+  const foreground = held.ok ? { title: held.title, owner: held.owner } : null;
+  if (foreground && verdict(foreground.title) === "page") {
+    diag.mark("foregroundConfirmedByWindows", { spokenTitle, foreground });
+    return { foreign: false };
+  }
+  return { foreign: true, foreground };
+}
+
+function foreignWindowFault(spokenTitle: string, foreground: Foreground) {
+  const owner = foreground ? ` (owner ${JSON.stringify(foreground.owner)})` : " (owner not read)";
+  return captureFault(FAULT.FOREIGN_WINDOW,
+    `another window holds the foreground: NVDA reads ${JSON.stringify(spokenTitle)}${owner}, not the page`);
+}
+
+/**
+ * Every attempt found another window. A shell window is left to `failIfCaptureIsOnWrongWindow`, whose fault is
+ * retried on a cold NVDA with the browser in front (a11ign#5697); any other window refuses the capture here.
+ */
+function giveUpOnForeignWindow(spokenTitle: string, foreground: Foreground): string {
+  if (isShellWindowTitle(spokenTitle)) return spokenTitle;
+  throw foreignWindowFault(spokenTitle, foreground);
+}
+
+/**
+ * The same question once the capture's phases are over. A window that took over part-way means the probes after it
+ * read that window, so the capture is refused rather than kept.
+ *
+ * @param {Diag} diag
+ */
+export async function assertForegroundStillThePage(diag: Diag, io: ForegroundIo = LIVE_DOCUMENT_IO) {
+  const title = await io.reportedTitle(diag);
+  const seen = await compareForeground(title, diag, io);
+  if (!seen.foreign) return;
+  diag.mark("foregroundLost", { title, foreground: seen.foreground });
+  throw foreignWindowFault(title, seen.foreground);
+}
+
 /** @param {Diag} diag */
-export async function waitForDocument(diag: Diag) {
+export async function waitForDocument(diag: Diag, io: DocumentIo = LIVE_DOCUMENT_IO): Promise<string> {
   // ONE budget for all the buffer waiting this document gets, not one per attempt. Three attempts at 90 s is
   // 270 s inside a 280 s capture, so the retry loop could exhaust the whole capture before reading a word —
   // the same defect as a deadline that bounds a loop rather than the work, committed while fixing it.
   const bufferDeadline = Date.now() + BUFFER_READY_BUDGET_MS;
   for (let attempt = 1; attempt <= READY_ATTEMPTS; attempt++) {
-    const title = await reportedTitle(diag);
+    const title = await io.reportedTitle(diag);
     if (title && isBrowserErrorTitle(title)) {
       // THE BROWSER'S OWN ERROR PAGE IS NOT THE PAGE. It has a title, headings and text, so every check
       // below passes and the capture is recorded as evidence about the site — measured 2026-08-25, when
@@ -852,30 +935,38 @@ export async function waitForDocument(diag: Diag) {
         + " — the URL was not reachable from this worker");
     }
     if (title && title.toLowerCase() !== "blank") {
-      diag.mark("documentReady", { ok: true, title, attempt });
-      return title;
+      const seen = await compareForeground(title, diag, io);
+      if (!seen.foreign) {
+        diag.mark("documentReady", { ok: true, title, attempt });
+        return title;
+      }
+      // A title, but another window's: not a buffer still building, so straight to bringing the browser back.
+      diag.mark("documentReady", { ok: false, title, attempt, foreignWindow: true, foreground: seen.foreground });
+      if (attempt === READY_ATTEMPTS) return giveUpOnForeignWindow(title, seen.foreground);
+    } else {
+      diag.mark("documentReady", { ok: false, title, attempt });
+      // FIRST ask whether NVDA is simply still building its buffer. On a large DOM it is, for as long as it
+      // takes, and it says "Loading document..." while it works — so a blank title here means we asked too
+      // early, not that the browser lost focus. Reactivating Edge in that window is useless work that also
+      // steals the foreground from a screen reader mid-read.
+      const buffer = await io.waitForBuffer(diag, Math.max(0, bufferDeadline - Date.now()));
+      if (buffer.sawLoading && Date.now() < bufferDeadline) continue;
     }
-    diag.mark("documentReady", { ok: false, title, attempt });
-    // FIRST ask whether NVDA is simply still building its buffer. On a large DOM it is, for as long as it
-    // takes, and it says "Loading document..." while it works — so a blank title here means we asked too
-    // early, not that the browser lost focus. Reactivating Edge in that window is useless work that also
-    // steals the foreground from a screen reader mid-read.
-    const buffer = await waitForBufferReady(diag, Math.max(0, bufferDeadline - Date.now()));
-    if (buffer.sawLoading && Date.now() < bufferDeadline) continue;
 
     // Only now is the browser a plausible culprit. Bounded, via the shared helper: this call used to be a bare
     // `windowsActivate`, and it is the one that hung a real capture for 234 s, because guidepup spawns
     // `cscript` with no timeout and its WMI `Win32_Process LIKE '%msedge.exe%'` scan crawls once a heavy page
     // has Edge running dozens of renderers.
-    const reactivated = await activateBrowserWithinDeadline(Date.now() + REACTIVATE_BUDGET_MS);
+    const reactivated = await io.reactivate(Date.now() + REACTIVATE_BUDGET_MS);
     if (!reactivated.ok) {
       diag.mark("reactivate", { ok: false, error: reactivated.error, via: reactivated.via, attempt });
     }
     // Same condition as the other windowsActivate site: wait for NVDA to finish announcing the
     // foreground change rather than sleeping a guess before trying again.
-    await waitForSpeechQuiet("reactivateSettle");
-    await anchorToTop();
+    await io.settle();
+    await io.anchorToTop();
   }
+  return "";
 }
 
 // Polling here is not a shortcut, it is the only option: guidepup's NVDA client is purely

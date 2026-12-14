@@ -270,13 +270,57 @@ export function failIfScreenReaderIsMute(transcript: string[], diag: CaptureDiag
 const WRONG_WINDOW_MAX_PHRASES = 2;
 const SHELL_WINDOW_TITLE = /^(taskbar|program manager|blank)$|\b(cmd(\.exe| dot exe)|powershell(\.exe| dot exe)?|windows powershell)\b/i;
 
-const normaliseTitle = (title: string) => title.toLowerCase().replace(/\s+/g, " ").trim();
+export const isShellWindowTitle = (title: string) => SHELL_WINDOW_TITLE.test(title);
+
+// How much of the page's title has to be found. A window title can be cut short, and a page can change the tail of
+// its own title between two reads; the start of it is what names the page.
+const TITLE_PREFIX_CHARS = 25;
+
+const titleWords = (title: string) => title.normalize("NFKC").toLowerCase().match(/[\p{L}\p{Nd}]+/gu) ?? [];
+
+/**
+ * Does a window title, as NVDA SPOKE it or as Windows holds it, carry the page's `document.title`?
+ *
+ * NVDA says symbols aloud, so the spoken title has words the document does not: "GOV.UK" is heard as "GOV dot UK",
+ * "mygov.scot" as "mygov dot scot", "W3C" as "W 3C", and "|" is not heard at all (all read off fleet captures). So
+ * the page's words are looked for IN ORDER, with anything allowed between them and no regard to spacing.
+ */
+export function spokenTitleCarries(spokenTitle: string, pageTitle: string): boolean {
+  const spoken = titleWords(spokenTitle).join("");
+  let from = 0;
+  let matched = 0;
+  for (const word of titleWords(pageTitle)) {
+    if (matched >= TITLE_PREFIX_CHARS) break;
+    const wanted = word.slice(0, TITLE_PREFIX_CHARS - matched);
+    const at = spoken.indexOf(wanted, from);
+    if (at < 0) return false;
+    from = at + wanted.length;
+    matched += wanted.length;
+  }
+  return true;
+}
+
+/**
+ * Is the foreground window the page, another window, or can that not be said?
+ *
+ * `unknown` when there is nothing to compare: no report from NVDA, no page title, or a title read from a CDP target
+ * this capture did not confirm (`focusTargetIsSuspect`, the existing answer to "is this the right document"). It never
+ * refuses a capture, because an unreadable check must not fail a good one.
+ */
+export function foregroundTitleVerdict({ spokenTitle, domTitle, targetMatch, candidates }: {
+        spokenTitle: string; domTitle: string | null | undefined;
+        targetMatch?: string | null | undefined; candidates?: number | undefined;
+    }): "page" | "foreign" | "unknown" {
+  if (!spokenTitle || !domTitle || !titleWords(domTitle).length) return "unknown";
+  if (focusTargetIsSuspect({ targetMatch, candidates })) return "unknown";
+  return spokenTitleCarries(spokenTitle, domTitle) ? "page" : "foreign";
+}
 
 // `pageTitle` is null when the document could not be read, or when the read came from a target that may not be
 // this page -- then the shell signature is all there is to go on.
 function spokenWindowIsNotThePage(spokenTitle: string, pageTitle: string | null) {
-  if (!pageTitle) return SHELL_WINDOW_TITLE.test(spokenTitle);
-  return !normaliseTitle(spokenTitle).includes(normaliseTitle(pageTitle));
+  if (!pageTitle || !titleWords(pageTitle).length) return isShellWindowTitle(spokenTitle);
+  return !spokenTitleCarries(spokenTitle, pageTitle);
 }
 
 /**
@@ -2192,4 +2236,34 @@ const DOCUMENT_ANNOUNCEMENT_RE = /,\s*document(?:,\s*busy)?$/i;
  */
 export function routeChangeNavigated(announced: string | null | undefined): boolean {
   return DOCUMENT_ANNOUNCEMENT_RE.test(String(announced ?? ""));
+}
+
+/**
+ * One control the DOM reports as expanded (`expandedControls`, browser-session.ts). `path` is a CSS path and `node`
+ * names the element object itself, so either one recognising it means it is the same control as before.
+ */
+export type ExpandedControl = { path: string; node: string; name: string; rendered: boolean };
+
+/**
+ * The controls expanded and on screen now that were not expanded at load -- what the probes opened. A control that
+ * was expanded at load is never in the answer, whether its path moved (a banner removed above it) or the page
+ * re-rendered it in place.
+ */
+export function newlyExpanded<T extends ExpandedControl>(baseline: ExpandedControl[], now: T[]): T[] {
+  const paths = new Set(baseline.map((control) => control.path));
+  const nodes = new Set(baseline.map((control) => control.node));
+  return now.filter((control) => control.rendered && !paths.has(control.path) && !nodes.has(control.node));
+}
+
+/**
+ * What closing achieved. `stillOpen` is `newlyExpanded` read again afterwards, so a control that a click opened is
+ * reported as left open too.
+ */
+export function restoreOutcome(opened: ExpandedControl[], stillOpen: ExpandedControl[]): { collapsed: string[]; leftOpen: string[] } {
+  const open = new Set(stillOpen.map((control) => control.path));
+  const label = (control: ExpandedControl) => control.name || control.path;
+  return {
+    collapsed: opened.filter((control) => !open.has(control.path)).map(label),
+    leftOpen: stillOpen.map(label),
+  };
 }

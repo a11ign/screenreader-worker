@@ -169,7 +169,7 @@ test("#1363 WIRING: a sweep stops where the site was left, and the probe sequenc
   assert.match(bodyOf("sweepEveryStructuralType"), /onItem: onFormField, deadline, diag, trips, observed, ended \}/);
   const passes = bodyOf("probePasses");
   assert.match(passes, /if \(site\.ended\(\)\) \{ site\.skipped\.add\("postSubmit"\); return; \}/, "the post-submit re-read");
-  assert.match(passes, /const runFocus = async \(\) => \{\s*if \(site\.ended\(\)\) \{ site\.skipped\.add\("focus"\); return; \}/,
+  assert.match(passes, /const runFocus = async \(leftOpen: string\[\] \| null\) => \{\s*if \(site\.ended\(\)\) \{ site\.skipped\.add\("focus"\); return; \}/,
     "the focus pass, at its own start -- `runProbeSequence` is left exactly as it was");
   const navigate = bodyOf("navigateByStructure");
   assert.match(navigate, /const site = await watchTheSite\(interaction\);/);
