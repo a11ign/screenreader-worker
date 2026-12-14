@@ -272,8 +272,7 @@ test("a11ign/a11ign#4969: an approving review reaches arming only through `relay
  * parse and not a grep: a comment, a string or an `if:` expression that names the trigger is a mention, and `auto-arm.yml` explains the removal in exactly such
  * comments.
  *
- * NO FILE IS EXEMPT. The generated `dependabot-auto.yml` was, until this repository regenerated it (A11-575): `dependabot-config --check` pins it to the
- * generator, and the guard reads it like any other.
+ * NO FILE IS EXEMPT, the generated `dependabot-auto.yml` included: `dependabot-config --check` pins it to the generator, and the guard reads it like any other.
  */
 const TRIGGER = "pull_request_target";
 /** A floor, not a count: an `offenders` list of `[]` over an empty or wrong directory would pass for the wrong reason. */
