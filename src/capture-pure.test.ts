@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createDiagnostics, failIfCaptureIsOnWrongWindow } from "./capture-pure.ts";
+import { createDiagnostics, failIfCaptureIsOnWrongWindow, spokenTitleCarries } from "./capture-pure.ts";
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 const PAGE_TITLE = "Example Domain";
@@ -112,3 +112,61 @@ test("control: the last documentReady read decides, so a retry that reached the 
   const transcript = ["heading, level 1, Example Domain"];
   assert.equal(thrownFaultCode(() => failIfCaptureIsOnWrongWindow(transcript, diag, PAGE_TITLE)), null);
 });
+
+// NVDA says symbols aloud, so the title it speaks has words the document's own title does not (A11-594).
+const GOV_UK_TITLE = "Apply for a passport - GOV.UK";
+const GOV_UK_SPOKEN = "Apply for a passport - GOV dot UK";
+
+/** The gate's answer for a window NVDA names `spokenTitle` and reads as one phrase. */
+function nearEmptyFaultCode(spokenTitle: string, pageTitle: string) {
+  const diag = createDiagnostics();
+  diag.mark("documentReady", { ok: true, title: spokenTitle, attempt: 1 });
+  return thrownFaultCode(() => failIfCaptureIsOnWrongWindow(["Apply"], diag, pageTitle));
+}
+
+test("a near-empty page whose title is spoken with \"dot\" is not a wrong-window fault", () => {
+  assert.equal(nearEmptyFaultCode(GOV_UK_SPOKEN, GOV_UK_TITLE), null);
+});
+
+test("the same page is not a wrong-window fault when NVDA adds the browser's suffix", () => {
+  assert.equal(nearEmptyFaultCode(GOV_UK_SPOKEN + EDGE_SUFFIX, GOV_UK_TITLE), null);
+});
+
+test("a spoken title cut short past the 25th character of the page's words still names the page", () => {
+  assert.equal(nearEmptyFaultCode("Environmental Sustainabili", "Environmental Sustainability Reporting"), null);
+});
+
+test("vowel marks are part of a word, so a window named by another word with the same consonants is a fault", () => {
+  assert.equal(nearEmptyFaultCode("काम", "कम"), FAULT.SCREEN_READER_MUTE);
+});
+
+test("a page title with no letters or digits names nothing, so a non-shell window is not tripped", () => {
+  const { diag, transcript } = otherWindowCapture();
+  assert.equal(thrownFaultCode(() => failIfCaptureIsOnWrongWindow(transcript, diag, "—")), null);
+});
+
+test("a page title with no letters or digits falls back to the shell signature, which still catches the console", () => {
+  const { diag, transcript } = consoleCapture();
+  assert.equal(thrownFaultCode(() => failIfCaptureIsOnWrongWindow(transcript, diag, "—")), FAULT.SCREEN_READER_MUTE);
+});
+
+for (const [spoken, page] of [
+  ["Find river, sea, groundwater and rainfall levels - GOV dot UK", "Find river, sea, groundwater and rainfall levels - GOV.UK"],
+  ["Table – GOV dot UK Design System", "Table – GOV.UK Design System"],
+  ["Scottish Child Payment - mygov dot scot", "Scottish Child Payment - mygov.scot"],
+  ["Scrollable Listbox Example APG WAI W 3C", "Scrollable Listbox Example | APG | WAI | W3C"],
+  ["Postgraduate taught courses 2027-2028 The University of Sheffield",
+    "Postgraduate taught courses 2027-2028 | The University of Sheffield"],
+  ["office hours", "O\uFB03ce Hours"],
+  ["Service status", "\u26A0\uFE0F Service status"],
+] as const) {
+  test(`the spoken title "${spoken}" carries the page title "${page}"`, () => {
+    assert.equal(spokenTitleCarries(spoken, page), true);
+  });
+}
+
+for (const [spoken, page] of [["Microsoft 365 Copilot", "Home"], ["Settings", "Example Domain"]] as const) {
+  test(`the spoken title "${spoken}" does not carry the page title "${page}"`, () => {
+    assert.equal(spokenTitleCarries(spoken, page), false);
+  });
+}
