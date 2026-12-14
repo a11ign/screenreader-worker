@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { ACTIVATE_SCRIPT, activateVerified, chooseActivation, parseActivation, type ActivationDeps } from "./window-focus.ts";
+import { activateScript, activateVerified, chooseActivation, parseActivation, type ActivationDeps } from "./window-focus.ts";
 
 const TAB = "\t";
 
@@ -88,9 +88,9 @@ test("the activation names the method that won, and an old three-field line stil
 
 test("the script retries a refusal with Alt and then an attached input queue, verifying after each", () => {
   // Text pin only: no Windows here, so the retry ladder is read on a 26200 box by the host-run smoke capture.
-  assert.match(ACTIVATE_SCRIPT, /keybd_event\(18, 0, 0/);
-  assert.match(ACTIVATE_SCRIPT, /AttachThreadInput/);
-  assert.equal(ACTIVATE_SCRIPT.match(/GetForegroundWindow\(\) -ne \$best/g)?.length, 2);
+  assert.match(activateScript(), /keybd_event\(18, 0, 0/);
+  assert.match(activateScript(), /AttachThreadInput/);
+  assert.equal(activateScript().match(/GetForegroundWindow\(\) -ne \$best/g)?.length, 2);
 });
 
 /** Fakes for the sequence: `focus` is what the window check reads, in call order. */
@@ -143,3 +143,24 @@ test("no time left means nothing is attempted", async () => {
   assert.equal((await activateVerified(deps, 0)).ok, false);
   assert.deepEqual(calls, []);
 });
+
+test("a preferred title picks the page's own window over another titled one of the same class (A11-589)", () => {
+  const script = activateScript("nidirect");
+  assert.match(script, /\$t\.StartsWith\(\$prefer, \[System\.StringComparison\]::OrdinalIgnoreCase\)/);
+  assert.match(script, /\$isPage -and -not \$preferred/);
+  assert.equal(preferredIn(script), "nidirect");
+  assert.match(activateScript(), /\$prefer = ''\n/);
+});
+
+test("the page's title is never spliced into the script", () => {
+  const title = "x'; Remove-Item C:\\ -Recurse; '$(calc) " + "y".repeat(500);
+  const script = activateScript(title);
+  assert.doesNotMatch(script, /Remove-Item|calc/);
+  assert.equal(preferredIn(script), title.slice(0, 200), "decoded on the guest, and bounded");
+});
+
+/** What the script decodes into `$prefer`. */
+function preferredIn(script: string) {
+  const encoded = /\$prefer = .*FromBase64String\('([A-Za-z0-9+/=]*)'\)/.exec(script)?.[1] ?? "";
+  return Buffer.from(encoded, "base64").toString("utf8");
+}

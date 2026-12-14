@@ -176,4 +176,13 @@
  * the cache would keep serving v23 captures so a page captured before reads blind while any captured later reads
  * them. The recapture is `orchestrator`'s window and rides any other pending bump.
  */
-export const CAPTURE_PROTOCOL_VERSION = 24;
+/**
+ * 24 -> 25 on 2026-12-14, A11-589: the disclosure probe presses an opened button a second time, so the rest of the
+ * sweep and the Tab walk are of the page as loaded. `stateChanges[]` gains `restored`, and `observed.focusOrder`
+ * gains `leftOpen`.
+ *
+ * A bump and not a quiet addition: a v24 capture of a page with a disclosure carries a `focusOrder` walked with the
+ * disclosure open, which 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 read, and its sweep lists what was inside. Two
+ * captures of one page must not disagree about which page was walked.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 25;
