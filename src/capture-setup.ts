@@ -28,11 +28,13 @@ import {
   pageServedRefusal,
   LANDED_BUDGET_MS,
   speechQuietStep,
+  focusTargetIsSuspect, foreignForeground, spokenTitleDisagrees, isShellWindowTitle, type ForeignWindow,
 } from "./capture-pure.ts";
 import {
   browserAlive, currentPageUrl, launchReusable, navigateExisting, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl,
+  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle,
 } from "./browser-session.ts";
+import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
 import { connect } from "node:net";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -489,9 +491,10 @@ async function activateBrowserWithinDeadline(deadline: number): Promise<{ ok: bo
   await ensureGuidepup();
   // `activateVerified` holds the sequence and reads the foreground back after EVERY route that claims success:
   // `Page.bringToFront` resolved on build 26200 while the launcher's console kept the foreground (a11ign#5697).
+  const preferTitle = await requestedPageTitle();
   return activateVerified({
     bringToFront: bringPageToFront,
-    focusWindow: (timeoutMs) => focusExistingBrowserWindow({ timeoutMs: Math.min(FAST_FOCUS_MS, timeoutMs) }),
+    focusWindow: (timeoutMs) => focusExistingBrowserWindow({ timeoutMs: Math.min(FAST_FOCUS_MS, timeoutMs), preferTitle }),
     // guidepup matches `windowTitle` as a REGEX over MainWindowTitle, and an `--app` window is titled with
     // the page title — so this rarely matches for either browser. It is kept because it can LAUNCH a
     // browser that is missing, which the fast path deliberately cannot.
@@ -852,6 +855,8 @@ export async function waitForDocument(diag: Diag) {
         + " — the URL was not reachable from this worker");
     }
     if (title && title.toLowerCase() !== "blank") {
+      // A title is not yet THE PAGE'S title: another window's passes everything above (A11-589).
+      if (await retakeFromForeignWindow(title, attempt, diag)) continue;
       diag.mark("documentReady", { ok: true, title, attempt });
       return title;
     }
@@ -876,6 +881,90 @@ export async function waitForDocument(diag: Diag) {
     await waitForSpeechQuiet("reactivateSettle");
     await anchorToTop();
   }
+}
+
+/**
+ * The page's own title, from the document over CDP. `null` when the read cannot be trusted as this page
+ * (`focusTargetIsSuspect`, the same test the title verdict uses), so a caller never compares against a guess.
+ */
+export async function requestedPageTitle() {
+  const dom = await documentTitle();
+  if (typeof dom.title !== "string" || focusTargetIsSuspect(dom)) return null;
+  return dom.title;
+}
+
+/** What the foreign-window check reads and does, so its decisions can be driven without Windows or NVDA. */
+export type ForegroundIo = {
+  documentTitle: typeof documentTitle;
+  spokenTitle: (diag: Diag) => Promise<string>;
+  probeWindow: (diag: Diag) => ReturnType<typeof probeWindowOwner>;
+  /** Minimise, never close: it is not our window. */
+  minimise: (handle: string) => Promise<boolean>;
+  /** Give the page's window the foreground again and put NVDA back at the top of the document. */
+  returnToPage: (diag: Diag) => Promise<void>;
+};
+
+const LIVE_FOREGROUND_IO: ForegroundIo = {
+  documentTitle,
+  spokenTitle: (diag) => reportedTitle(diag),
+  probeWindow: (diag) => probeWindowOwner((reason) => diag.mark("foregroundProbe", { error: reason })),
+  minimise: (handle) => dismissForegroundBlocker(handle),
+  returnToPage: async (diag) => {
+    const reactivated = await activateBrowserWithinDeadline(Date.now() + REACTIVATE_BUDGET_MS);
+    if (!reactivated.ok) diag.mark("reactivate", { ok: false, error: reactivated.error, via: reactivated.via });
+    await waitForSpeechQuiet("reactivateSettle");
+    await anchorToTop();
+  },
+};
+
+async function foreignWindowNow(spokenTitle: string, diag: Diag, io: ForegroundIo) {
+  const document = await io.documentTitle();
+  if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null };
+  const foreign = foreignForeground({ spokenTitle, document, foreground: await io.probeWindow(diag) });
+  // A title that moved while we asked (a countdown, an unread count) cannot be compared with anything: the page's
+  // own window would look foreign for carrying a later one.
+  if (foreign && (await io.documentTitle()).title !== document.title) {
+    diag.mark("foreignWindowTitleMoved", { before: document.title });
+    return { document, foreign: null };
+  }
+  return { document, foreign };
+}
+
+function foreignWindowFault(foreign: ForeignWindow, documentName: string | null) {
+  return captureFault(FAULT.FOREIGN_WINDOW,
+    `another window holds the foreground: ${JSON.stringify(foreign.title)} (${foreign.owner}), not the page `
+    + `${JSON.stringify(documentName)} — what the screen reader read is not evidence about the page`);
+}
+
+/**
+ * On arrival: is the title NVDA reported another window's? If so, minimise it, take the foreground back and say
+ * "ask again". `false` means the title may be used.
+ *
+ * The last attempt refuses the capture, except for a shell window: `failIfCaptureIsOnWrongWindow` cold-starts the
+ * screen reader for those (#5699), which is a recovery a refusal here would take away.
+ */
+export async function retakeFromForeignWindow(spokenTitle: string, attempt: number, diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
+  const { document, foreign } = await foreignWindowNow(spokenTitle, diag, io);
+  if (!foreign) return false;
+  diag.mark("foreignWindow", { title: foreign.title, owner: foreign.owner, attempt });
+  if (attempt >= READY_ATTEMPTS) {
+    if (isShellWindowTitle(spokenTitle)) return false;
+    throw foreignWindowFault(foreign, document.title);
+  }
+  await io.minimise(foreign.handle);
+  await io.returnToPage(diag);
+  return true;
+}
+
+/**
+ * After the evidence: did another window take over part way through? Some unknown part of what was read then came
+ * from it, so the capture is refused. Marked either way.
+ */
+export async function refuseForeignWindow(diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
+  const spokenTitle = await io.spokenTitle(diag);
+  const { document, foreign } = await foreignWindowNow(spokenTitle, diag, io);
+  diag.mark("foreignWindowCheck", { spokenTitle, documentTitle: document.title, foreign });
+  if (foreign) throw foreignWindowFault(foreign, document.title);
 }
 
 // Polling here is not a shortcut, it is the only option: guidepup's NVDA client is purely

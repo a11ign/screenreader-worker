@@ -294,6 +294,60 @@ export function failIfCaptureIsOnWrongWindow(transcript: string[], diag: Capture
     "Failing now so the worker cold-starts a fresh screen reader and captures again with the browser in front.");
 }
 
+// ANOTHER WINDOW TOOK THE FOREGROUND, AND NVDA READ IT — A11-589. Both captures of nidirect.gov.uk read an Edge
+// "Copilot" / "Microsoft 365 Copilot" window: a non-blank title and plenty of text, so every gate above passed.
+//
+// Three titles have to disagree: what NVDA says, the document over CDP, and the foreground window. NVDA's title
+// alone is not enough (a live region on the page can replace it, see `titleSourceVerdict`), and the window's owner
+// is no help (a Copilot window can be `msedge`, like the page). Anything unreadable is `null`: an unreadable probe
+// never fails a capture, the rule `foregroundBlocker` follows.
+
+/** Long enough to tell two pages apart, short enough that `GetWindowText`'s 1024-character buffer never cuts it. */
+const COMPARED_TITLE_CHARS = 200;
+
+type DocumentRead = { title: string | null; targetMatch?: string | null | undefined; candidates?: number | undefined };
+
+export type ForeignWindow = { title: string; owner: string; handle: string };
+
+// Chromium wraps a right-to-left window title in direction marks, which the document's own does not carry.
+const comparableTitle = (title: string) => normaliseTitle(title.replace(/\p{Cf}/gu, ""));
+
+// The document title as the other two are compared with it, or "" when there is nothing trustworthy to compare.
+function comparedDocumentTitle(document: DocumentRead) {
+  if (typeof document.title !== "string" || focusTargetIsSuspect(document)) return "";
+  return comparableTitle(document.title).slice(0, COMPARED_TITLE_CHARS);
+}
+
+/**
+ * Does NVDA name something other than the document? The cheap half of `foreignForeground`, asked first so that the
+ * window probe (a PowerShell compile, seconds on a loaded guest) runs only when the answer could matter.
+ */
+export function spokenTitleDisagrees(spokenTitle: string, document: DocumentRead) {
+  const page = comparedDocumentTitle(document);
+  const spoken = comparableTitle(spokenTitle);
+  return page !== "" && spoken !== "" && !spoken.includes(page);
+}
+
+/**
+ * The window that holds the foreground instead of the page, or `null`.
+ *
+ * The page's own window is titled with the document title, sometimes followed by a browser suffix.
+ */
+export function foreignForeground({ spokenTitle, document, foreground }: {
+        spokenTitle: string; document: DocumentRead;
+        foreground: { title: string; owner: string; handle: string; ok: boolean };
+    }): ForeignWindow | null {
+  if (!spokenTitleDisagrees(spokenTitle, document)) return null;
+  const windowTitle = comparableTitle(foreground.title);
+  if (!foreground.ok || windowTitle === "" || windowTitle.startsWith(comparedDocumentTitle(document))) return null;
+  return { title: foreground.title, owner: foreground.owner, handle: foreground.handle };
+}
+
+/** A console, the taskbar or the desktop: the windows `failIfCaptureIsOnWrongWindow` recovers from by itself. */
+export function isShellWindowTitle(spokenTitle: string) {
+  return SHELL_WINDOW_TITLE.test(spokenTitle);
+}
+
 /** The most recent diagnostic for an event, or undefined. */
 /** @param {MarkLog} diag @param {string} event */
 export function lastMark(diag: MarkLog, event: string) {
@@ -860,11 +914,13 @@ const FOCUS_DEPENDENT_PROBES = Object.freeze({
  *           formState?: {state: string, submit: string, fields: unknown[]} | null,
  *           interaction: { formChanges: {control: string, after: string}[] } }} ctx
  */
-export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, ...flags }: {
+export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, leftOpen, ...flags }: {
         observed: Record<string, {
             asked: boolean; why?: string; activated?: number;
-            configured?: boolean;
+            configured?: boolean; leftOpen?: string[];
         }>;
+        /** `leftOpenBeforeWalk`, only when the sweep ran before the Tab walk; absent says nothing was run first. */
+        leftOpen?: string[] | undefined;
         probeForms?: boolean; probeFocus?: boolean;
         probeNavigation?: boolean; probeDialog?: boolean; probeArrows?: boolean;
         probeTyping?: boolean; probeFocusContext?: boolean; probeFocusReveal?: boolean;
@@ -901,7 +957,8 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
         : "probeForms ran and activated nothing, so there was no submit to re-read after")
       : "probeForms is off and no formState was configured");
   observed.focusOrder = probeFocus
-    ? { asked: true }
+    // On `observed` and not only the mark: a consumer may not read diagnostics, and this says which page was walked.
+    ? { asked: true, ...(leftOpen ? { leftOpen } : {}) }
     : notObserved("probeFocus is opt-in -- ~8s on a ~12s capture -- and this case did not ask");
   for (const [channel, { flag, ownReason, withoutFocus }] of Object.entries(FOCUS_DEPENDENT_PROBES)) {
     const asked = (flags as Record<string, boolean|undefined>)[flag];
@@ -914,6 +971,79 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
     // #1392 (ceo, 5655434240): navigation is ON by default in the CLI and the Action, so "opt-in" said the opposite.
     : notObserved("probeNavigation is ON by default and this capture turned it off (`--no-probe-navigation`, or "
       + "the Action's `probe-navigation: false`): it ACTIVATES A LINK and can leave the page under measurement");
+}
+
+// CLOSING WHAT THE DISCLOSURE PROBE OPENED — A11-589. The sweep pressed "Apply filters, button, collapsed" on
+// caselaw.nationalarchives.gov.uk, left the panel open, and the Tab walk that followed was of a page no visitor was
+// shown. So the control is pressed once more, and what could not be shown closed is named.
+
+// The LAST state word: NVDA says states after the name, and a name can carry one of its own.
+function announcedState(phrase: string) {
+  return String(phrase ?? "").match(/\b(?:expanded|collapsed)\b/gi)?.at(-1)?.toLowerCase() ?? null;
+}
+
+const announcedParts = (phrase: string) => String(phrase ?? "").split(",").map((part) => part.trim());
+
+// The ROLE, as its own comma-separated part of the announcement, never a word inside a name.
+const isButtonRole = (part: string) => /^(?:(?:menu|toggle|split) )?button$/i.test(part);
+
+function announcesButton(phrase: string) {
+  return announcedParts(phrase).some(isButtonRole);
+}
+
+/**
+ * Does the focus read name the control that was pressed? The read says the name just before the role; the sweep's
+ * phrase may carry a container before the name, or say the name last ("button, collapsed, Support").
+ */
+function namesControl(control: string, read: string) {
+  const parts = announcedParts(read);
+  const name = parts[parts.findIndex(isButtonRole) - 1];
+  return Boolean(name) && announcedParts(control).includes(name);
+}
+
+/**
+ * May the disclosure probe press again? Only a button, and only while focus reports an EXPANDED button.
+ *
+ * `after` is whatever holds focus (#812), and the second press is an Enter: on an expanded combo box focus had
+ * moved into, it would submit a form or take a suggestion on a page we do not own. A changed NAME is allowed,
+ * because "Apply filters" becomes "Hide filters" once open.
+ */
+export function mayPressToClose(control: string, after: string) {
+  return announcesButton(control) && announcesButton(after) && announcedState(after) === "expanded";
+}
+
+/**
+ * What the second press achieved, as `stateChanges[].restored`: `true` when focus then reports THE PRESSED CONTROL,
+ * collapsed; `false` when it does not or the press threw. (`null`, no press tried, is the caller's.)
+ *
+ * The name is required because opening can move focus onto an already-expanded button inside the panel: the second
+ * press closes that one, it reads "collapsed", and the panel is still open. "Apply filters" reads "Hide filters"
+ * while open and its own name again once closed.
+ */
+export function disclosureRestore({ control, reread = "", error }: { control: string; reread?: string; error?: string }) {
+  if (error !== undefined) return { restored: false, restoreError: error };
+  return { restored: announcedState(reread) === "collapsed" && namesControl(control, reread) };
+}
+
+// The list a sweep says it entered, which `dedupeKey` keeps: one button is "Platform, button, collapsed" from one
+// direction and "list, with 6 items, Platform, button, collapsed" from the other.
+const outsideItsList = (phrase: string) => dedupeKey(phrase).replace(/^.*?\blist, with \d+ items?, /i, "");
+
+/**
+ * Has this disclosure already been opened and closed? Left open, its second announcement read "expanded" and was not
+ * probed; closed again it reads "collapsed", and would be recorded and pressed twice over.
+ */
+export function alreadyClosedAgain(stateChanges: { control: string; restored?: boolean | null }[], phrase: string) {
+  return stateChanges.some(({ control, restored }) =>
+    restored === true && (outsideItsList(control) === dedupeKey(phrase) || outsideItsList(phrase) === dedupeKey(control)));
+}
+
+/**
+ * Every disclosure not SHOWN to be closed again when the Tab walk starts. A superset of what is open: a control
+ * whose state never changed, or whose read failed, is listed because nothing proved it closed.
+ */
+export function leftOpenBeforeWalk(stateChanges: { control: string; restored?: boolean | null }[]) {
+  return stateChanges.filter((change) => change.restored !== true).map((change) => change.control);
 }
 
 /**

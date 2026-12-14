@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const SOURCE = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
-const PROBE = SOURCE.slice(SOURCE.indexOf("async function probeDisclosure"));
+const PROBE = SOURCE.slice(SOURCE.indexOf("async function probeDisclosure("));
 const BODY = PROBE.slice(0, PROBE.indexOf("\n}\n"));
 
 test("every stateChanges entry records where `after` came from", () => {
@@ -49,5 +49,7 @@ test("the comment no longer claims a re-read of the control or the accessibility
 test("`after` still comes from the focus read, so the field is not describing something else", () => {
   // The field and the call must not drift apart: `afterSource: "focus"` beside a changed reader would be
   // a fact stated in a field and contradicted by the line above it.
-  assert.match(BODY, /const after = await reportFocusedControlWithRetry\(/);
+  assert.match(BODY, /const after = await io\.readFocus\(/);
+  assert.match(SOURCE, /readFocus: \(interaction\) => reportFocusedControlWithRetry\(interaction\),/,
+    "the live read behind `io.readFocus` is still the focused-control report");
 });

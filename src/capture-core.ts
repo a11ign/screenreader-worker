@@ -36,7 +36,6 @@ import {
   phraseAction,
   failIfScreenReaderIsMute,
   failIfCaptureIsOnWrongWindow,
-  focusTargetIsSuspect,
   dedupeKey,
   sweepStepFromSpeech,
   elementsListRowName,
@@ -50,11 +49,11 @@ import {
   screenReaderWasSilentAtStart,
   shouldInstallFocusEventListenerEarly,
 } from "./capture-pure.ts";
-import { documentTitle as readDocumentTitle, endCaptureUrls, installFocusEventLog, viewportMeasure } from "./browser-session.ts";
+import { endCaptureUrls, installFocusEventLog, viewportMeasure } from "./browser-session.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, waitForDocument, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -364,15 +363,6 @@ async function installFocusEventListenerBeforeFirstFocus(opts: Record<string, Un
   if (!shouldInstallFocusEventListenerEarly(opts)) return;
   const install = await installFocusEventLog();
   diag.mark("focusEventListenerEarlyInstall", install);
-}
-
-// The page's own title, from the document over CDP, for the wrong-window check to compare NVDA's window title
-// against. Null when the read cannot be trusted as this page (`focusTargetIsSuspect`, the same test the title
-// verdict uses), so the check falls back to the shell-window signature rather than to a guess.
-async function requestedPageTitle() {
-  const dom = await readDocumentTitle();
-  if (typeof dom.title !== "string" || focusTargetIsSuspect(dom)) return null;
-  return dom.title;
 }
 
 /** @param {string} url @param {Record<string, any>} opts @param {Diag} diag */

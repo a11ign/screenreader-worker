@@ -27,7 +27,8 @@
  * Chromium's top-level windows are class `Chrome_WidgetWin_1`, and the title is the DOCUMENT title, which is
  * whatever page happens to be loaded — including the empty string before first paint. Matching "Edge" in the
  * title is what guidepup does and it is unreliable for `--app` windows, which carry no browser chrome and
- * therefore no "Edge" suffix. The class is stable; the title is content.
+ * therefore no "Edge" suffix. The class is stable; the title is content. The page's own document title, when the
+ * caller has it, only PREFERS one window of the class over another (A11-589).
  *
  * ## What this deliberately does NOT do
  *
@@ -49,6 +50,9 @@ const KEYEVENTF_KEYUP = 2;
 /** SW_RESTORE: un-minimise without resizing, so a restored window keeps the geometry NVDA measured. */
 const SW_RESTORE = 9;
 
+/** As much of the page's title as is needed to tell its window apart, well inside `GetWindowText`'s buffer. */
+const PREFERRED_TITLE_CHARS = 200;
+
 /**
  * Focus the browser window, and report which one and whether Windows granted it.
  *
@@ -56,8 +60,10 @@ const SW_RESTORE = 9;
  * can return true having not actually changed the foreground, and this project has already been burned by a
  * verification that shared a failure mode with the action it verified.
  */
-export const ACTIVATE_SCRIPT = `
+export const activateScript = (preferTitle = "") => `
 ${USER32}
+$prefer = ${powershellText(preferTitle)}
+$preferred = $false
 $best = [IntPtr]::Zero
 $bestTitle = ''
 $cb = [A11yUser32+EnumProc]{
@@ -66,7 +72,11 @@ $cb = [A11yUser32+EnumProc]{
     $t = Get-A11yText $h
     # A titled window beats an untitled one: Chromium keeps hidden helper windows of the same class, and
     # focusing one of those would leave the real page unfocused while reporting success.
-    if ($best -eq [IntPtr]::Zero -or ($t -and -not $bestTitle)) { $script:best = $h; $script:bestTitle = $t }
+    # The page's own window beats every other: an Edge Copilot window has this class and a title too (A11-589).
+    $isPage = $prefer -ne '' -and $t.StartsWith($prefer, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($best -eq [IntPtr]::Zero -or ($isPage -and -not $preferred) -or (-not $preferred -and $t -and -not $bestTitle)) {
+      $script:best = $h; $script:bestTitle = $t; $script:preferred = $isPage
+    }
   }
   return $true
 }
@@ -103,6 +113,17 @@ if ($best -eq [IntPtr]::Zero) { 'NONE' } else {
 `;
 
 /**
+ * A string as a PowerShell expression. The title is the PAGE's, so it is never spliced into the script: it travels
+ * as base64, whose alphabet cannot close the quotes around it.
+ */
+function powershellText(text: string) {
+  const bounded = Array.from(text.trim()).slice(0, PREFERRED_TITLE_CHARS).join("");
+  if (!bounded) return "''";
+  const encoded = Buffer.from(bounded, "utf8").toString("base64");
+  return `[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encoded}'))`;
+}
+
+/**
  * Parse the activation result.
  *
  * Pure, so it can be tested without Windows — and it is the part that decides whether a capture proceeds, so
@@ -130,11 +151,11 @@ export function parseActivation(stdout: string): { found: boolean; foreground: b
 /**
  * Try to focus an existing Chromium window.
  *
- * @param {{ timeoutMs?: number }} [options]
+ * @param {{ timeoutMs?: number, preferTitle?: string | null }} [options] `preferTitle`: the page's document title
  * @returns {Promise<{ found: boolean, foreground: boolean, title: string, handle: string, method: string, reason?: string }>}
  */
-export async function focusExistingBrowserWindow(options: { timeoutMs?: number; } = {}): Promise<{ found: boolean; foreground: boolean; title: string; handle: string; method: string; reason?: string; }> {
-  const result = await powershell(ACTIVATE_SCRIPT, options);
+export async function focusExistingBrowserWindow(options: { timeoutMs?: number; preferTitle?: string | null; } = {}): Promise<{ found: boolean; foreground: boolean; title: string; handle: string; method: string; reason?: string; }> {
+  const result = await powershell(activateScript(options.preferTitle ?? ""), options);
   if (!result.ok) return { found: false, foreground: false, title: "", handle: "", method: "", reason: result.reason };
   return parseActivation(result.stdout);
 }

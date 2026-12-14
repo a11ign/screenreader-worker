@@ -45,6 +45,14 @@ export const FAULT = {
    */
   WRONG_PAGE: "wrong-page",
   /**
+   * Another window held the worker's foreground, so the screen reader read that window and not the page — A11-589:
+   * Edge's "Copilot" and "Microsoft 365 Copilot" windows on both captures of nidirect.gov.uk.
+   *
+   * Separate from WRONG_PAGE because the remedies differ: the site is fine and the worker's desktop is not. NOT in
+   * `RECOVERABLE`: a fresh NVDA does not move a window. The retake on arrival (`waitForDocument`) is the recovery.
+   */
+  FOREIGN_WINDOW: "foreign-window",
+  /**
    * The capture ran past `CAPTURE_HARD_TIMEOUT_MS` and was abandoned mid-flight — issue #336.
    *
    * The documented failure mode of the documented page shape: #311 measured a real marketing page

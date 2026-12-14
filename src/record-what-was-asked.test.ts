@@ -31,7 +31,7 @@ const FORM_STATE = {
 };
 
 function ask(overrides: Record<string, unknown> = {}) {
-  const observed: Record<string, { asked: boolean; why?: string; activated?: number; configured?: boolean }> = {};
+  const observed: Record<string, { asked: boolean; why?: string; activated?: number; configured?: boolean; leftOpen?: string[] }> = {};
   recordWhatWasAsked({
     observed,
     probeForms: false,
@@ -110,4 +110,12 @@ test("#1392: navigation not asked says it is ON by default and was turned off, n
 
 test("#1392: navigation asked is recorded as asked, which is the positive control for the reason above", () => {
   assert.equal(ask({ probeNavigation: true }).routeChange.asked, true);
+});
+
+// A11-589: `observed` and not only a diagnostic mark, because a consumer may not read diagnostics.
+test("focusOrder names what was left open, `[]` when nothing was, and is silent when nothing ran first", () => {
+  assert.deepEqual(ask({ leftOpen: ["Apply filters, button, collapsed"] }).focusOrder,
+    { asked: true, leftOpen: ["Apply filters, button, collapsed"] });
+  assert.deepEqual(ask({ leftOpen: [] }).focusOrder, { asked: true, leftOpen: [] });
+  assert.deepEqual(ask().focusOrder, { asked: true });
 });
