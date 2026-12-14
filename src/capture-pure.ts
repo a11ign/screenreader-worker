@@ -309,10 +309,13 @@ type DocumentRead = { title: string | null; targetMatch?: string | null | undefi
 
 export type ForeignWindow = { title: string; owner: string; handle: string };
 
+// Chromium wraps a right-to-left window title in direction marks, which the document's own does not carry.
+const comparableTitle = (title: string) => normaliseTitle(title.replace(/\p{Cf}/gu, ""));
+
 // The document title as the other two are compared with it, or "" when there is nothing trustworthy to compare.
 function comparedDocumentTitle(document: DocumentRead) {
   if (typeof document.title !== "string" || focusTargetIsSuspect(document)) return "";
-  return normaliseTitle(document.title).slice(0, COMPARED_TITLE_CHARS);
+  return comparableTitle(document.title).slice(0, COMPARED_TITLE_CHARS);
 }
 
 /**
@@ -321,7 +324,7 @@ function comparedDocumentTitle(document: DocumentRead) {
  */
 export function spokenTitleDisagrees(spokenTitle: string, document: DocumentRead) {
   const page = comparedDocumentTitle(document);
-  const spoken = normaliseTitle(spokenTitle);
+  const spoken = comparableTitle(spokenTitle);
   return page !== "" && spoken !== "" && !spoken.includes(page);
 }
 
@@ -335,7 +338,7 @@ export function foreignForeground({ spokenTitle, document, foreground }: {
         foreground: { title: string; owner: string; handle: string; ok: boolean };
     }): ForeignWindow | null {
   if (!spokenTitleDisagrees(spokenTitle, document)) return null;
-  const windowTitle = normaliseTitle(foreground.title);
+  const windowTitle = comparableTitle(foreground.title);
   if (!foreground.ok || windowTitle === "" || windowTitle.startsWith(comparedDocumentTitle(document))) return null;
   return { title: foreground.title, owner: foreground.owner, handle: foreground.handle };
 }
@@ -979,9 +982,23 @@ function announcedState(phrase: string) {
   return String(phrase ?? "").match(/\b(?:expanded|collapsed)\b/gi)?.at(-1)?.toLowerCase() ?? null;
 }
 
+const announcedParts = (phrase: string) => String(phrase ?? "").split(",").map((part) => part.trim());
+
 // The ROLE, as its own comma-separated part of the announcement, never a word inside a name.
+const isButtonRole = (part: string) => /^(?:(?:menu|toggle|split) )?button$/i.test(part);
+
 function announcesButton(phrase: string) {
-  return String(phrase ?? "").split(",").some((part) => /^(?:(?:menu|toggle|split) )?button$/i.test(part.trim()));
+  return announcedParts(phrase).some(isButtonRole);
+}
+
+/**
+ * Does the focus read name the control that was pressed? The read says the name just before the role; the sweep's
+ * phrase may carry a container before the name, or say the name last ("button, collapsed, Support").
+ */
+function namesControl(control: string, read: string) {
+  const parts = announcedParts(read);
+  const name = parts[parts.findIndex(isButtonRole) - 1];
+  return Boolean(name) && announcedParts(control).includes(name);
 }
 
 /**
@@ -996,12 +1013,29 @@ export function mayPressToClose(control: string, after: string) {
 }
 
 /**
- * What the second press achieved, as `stateChanges[].restored`: `true` when focus then reports a collapsed button,
- * `false` when it does not or the press threw. (`null`, no press tried, is the caller's.)
+ * What the second press achieved, as `stateChanges[].restored`: `true` when focus then reports THE PRESSED CONTROL,
+ * collapsed; `false` when it does not or the press threw. (`null`, no press tried, is the caller's.)
+ *
+ * The name is required because opening can move focus onto an already-expanded button inside the panel: the second
+ * press closes that one, it reads "collapsed", and the panel is still open. "Apply filters" reads "Hide filters"
+ * while open and its own name again once closed.
  */
-export function disclosureRestore({ reread, error }: { reread?: string; error?: string }) {
+export function disclosureRestore({ control, reread = "", error }: { control: string; reread?: string; error?: string }) {
   if (error !== undefined) return { restored: false, restoreError: error };
-  return { restored: announcesButton(reread ?? "") && announcedState(reread ?? "") === "collapsed" };
+  return { restored: announcedState(reread) === "collapsed" && namesControl(control, reread) };
+}
+
+// The list a sweep says it entered, which `dedupeKey` keeps: one button is "Platform, button, collapsed" from one
+// direction and "list, with 6 items, Platform, button, collapsed" from the other.
+const outsideItsList = (phrase: string) => dedupeKey(phrase).replace(/^.*?\blist, with \d+ items?, /i, "");
+
+/**
+ * Has this disclosure already been opened and closed? Left open, its second announcement read "expanded" and was not
+ * probed; closed again it reads "collapsed", and would be recorded and pressed twice over.
+ */
+export function alreadyClosedAgain(stateChanges: { control: string; restored?: boolean | null }[], phrase: string) {
+  return stateChanges.some(({ control, restored }) =>
+    restored === true && (outsideItsList(control) === dedupeKey(phrase) || outsideItsList(phrase) === dedupeKey(control)));
 }
 
 /**

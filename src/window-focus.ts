@@ -27,7 +27,8 @@
  * Chromium's top-level windows are class `Chrome_WidgetWin_1`, and the title is the DOCUMENT title, which is
  * whatever page happens to be loaded — including the empty string before first paint. Matching "Edge" in the
  * title is what guidepup does and it is unreliable for `--app` windows, which carry no browser chrome and
- * therefore no "Edge" suffix. The class is stable; the title is content.
+ * therefore no "Edge" suffix. The class is stable; the title is content. The page's own document title, when the
+ * caller has it, only PREFERS one window of the class over another (A11-589).
  *
  * ## What this deliberately does NOT do
  *

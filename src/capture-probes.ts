@@ -24,7 +24,7 @@ import {
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
-  mayPressToClose, disclosureRestore, leftOpenBeforeWalk,
+  mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -482,7 +482,8 @@ function interactionEvidence({
  * ordering inside each closure is load-bearing and commented where it bites.
  *
  * @param {any} ctx
- * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, results: any }}
+ * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, results: any,
+ *             walk: { leftOpen?: string[] } }}
  */
 function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined }; } {
   const { structure, interaction, observed, onFormField, probeForms, probeTables, probeFocus,
@@ -878,8 +879,9 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
   // named, and not what moved the census.
   if (probeElementsList && !site.ended()) await crossCheckAgainstElementsList({ structure, deadline, diag });
   // A11-589, and HERE rather than after the route change: this is the last moment the browser is still on the
-  // requested document, so the last at which its title can be trusted against the foreground window's -- and a link
-  // that opens a window of its own is the page's doing, not a takeover.
+  // requested document, so the last at which its title can be trusted against the foreground window's. It also
+  // keeps a link that opens a window of its own from refusing a capture whose other evidence is already read. A
+  // window a probe BEFORE this point opened is refused like any other: NVDA has been reading it.
   await refuseForeignWindow(diag);
   // LAST of the four [probes]: `probeRouteChange` is the only one that can leave the page under
   // measurement, activating a link to test 2.4.2. #1363: skipped once the site was left, and watched itself.
@@ -1368,7 +1370,9 @@ const BROWSE_MODE_REMEDIES = [
  *     default      focusOrder 10 stops   "close search, button, expanded"     <- the sweep opened it
  *     focus-first  focusOrder 150 stops  "skip to main content, link"         <- nothing had touched it
  *
- * The sweep changed the page for the next probe, and no amount of restoring NVDA's state undoes a click.
+ * The sweep changed the page for the next probe, and no amount of restoring NVDA's state undoes a click. The
+ * disclosure probe now presses a second time (A11-589), which is not proof: `restored` says which did not close,
+ * and the other activations are not undone at all.
  * CLAUDE.md already knew this as an anecdote — "sportengland's search panel was expanded for the sweep and
  * collapsed for the focus probe… A capture is not an instant" — and this is what makes it checkable.
  *
@@ -1432,8 +1436,8 @@ async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed
   for (const [i, step] of sequence.entries()) {
     if (i > 0) await establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
-    // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix
-    // because a disclosure the sweep opened cannot be un-opened.
+    // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
+    // control the sweep activated may not have been put back.
     const state = await markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
     if (i === 0) restoredFrom = await restoreFocusBeforeSweeps(state, step, diag);
@@ -2017,7 +2021,8 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  * A separate function rather than inlined in `runFocus`, which the extra try/finally pushed over this
  * repo's complexity gate — the same reason `probeFocusOrder` itself is not inlined there.
  *
- * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean }} ctx
+ * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean,
+ *           leftOpen: string[] | undefined }} ctx
  */
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; }) {
   if (!probeFocus) return { focusOrder: [], focusEvents: null };
@@ -2122,7 +2127,7 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
   };
 }
 
-/** @param {{ deadline: number, diag: Diag, controlsOnPage: number }} ctx */
+/** @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | undefined }} ctx */
 async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; }) {
   await anchorToTop();
   // WHERE DID THIS WALK START FROM? — architecture-audit.md §43, and `probe-side-effects.md`'s finding
@@ -2532,21 +2537,25 @@ const LIVE_DISCLOSURE_IO: DisclosureIo = {
   readFocus: (interaction) => reportFocusedControlWithRetry(interaction),
 };
 
-async function pressToClose(interaction: Record<string, Untyped>, io: DisclosureIo) {
+async function pressToClose(control: string, interaction: Record<string, Untyped>, io: DisclosureIo) {
   try {
     await io.press("disclosureRestore");
     const reread = await io.readFocus(interaction);
     interaction.sweepLog.push(`disclosure restore state=${JSON.stringify(reread)}`);
-    return disclosureRestore({ reread });
+    return disclosureRestore({ control, reread });
   } catch (e) {
     // Recorded on the entry, never thrown: the state the FIRST press exposed was measured and stands.
     interaction.sweepLog.push(`disclosure restore ERROR ${errMsg(e)}`);
-    return disclosureRestore({ error: errMsg(e) });
+    return disclosureRestore({ control, error: errMsg(e) });
   }
 }
 
 /** @param {string} phrase @param {Record<string, any>} ctx */
 export async function probeDisclosure(phrase: string, { interaction }: Record<string, Untyped>, io: DisclosureIo = LIVE_DISCLOSURE_IO) {
+  if (alreadyClosedAgain(interaction.stateChanges, phrase)) {
+    interaction.sweepLog.push(`disclosure ${JSON.stringify(phrase.slice(0, 40))} already probed and closed`);
+    return;
+  }
   try {
     const announced = await io.press("disclosure");
     const after = await io.readFocus(interaction);
@@ -2555,7 +2564,7 @@ export async function probeDisclosure(phrase: string, { interaction }: Record<st
     );
     // `afterSource` is ADDITIVE and older captures simply lack it -- which the judge reads as "unknown
     // provenance", the same conservative branch as a focus read, rather than as a re-read it can trust.
-    const restore = mayPressToClose(phrase, after) ? await pressToClose(interaction, io) : { restored: null };
+    const restore = mayPressToClose(phrase, after) ? await pressToClose(phrase, interaction, io) : { restored: null };
     interaction.stateChanges.push({ control: phrase, after, afterSource: "focus", ...restore });
   } catch (e) {
     // **A failed measurement is not silence, and must never be recorded as one.**

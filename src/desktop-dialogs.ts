@@ -310,7 +310,7 @@ export async function dismissBlockingDialogs(onError?: (reason: string) => void)
 const SW_MINIMIZE = 6;
 
 // THE CHECK IS THE FOREGROUND HANDLE AFTER THE CALL, NOT `ShowWindow`'S OWN RETURN VALUE -- the identical
-// trap `window-focus.ts`'s `ACTIVATE_SCRIPT` already documents for `SetForegroundWindow`. `ShowWindow`
+// trap `window-focus.ts`'s `activateScript` already documents for `SetForegroundWindow`. `ShowWindow`
 // returns whether the window was PREVIOUSLY VISIBLE, not whether this call changed anything: a window
 // already minimised, or one Windows refused to touch, reports exactly the same nonzero/zero either way.
 // Trusting it here would report `cleared: true` for a foreground holder that never moved -- the false

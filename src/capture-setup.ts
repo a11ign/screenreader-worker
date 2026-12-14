@@ -920,7 +920,14 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
 async function foreignWindowNow(spokenTitle: string, diag: Diag, io: ForegroundIo) {
   const document = await io.documentTitle();
   if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null };
-  return { document, foreign: foreignForeground({ spokenTitle, document, foreground: await io.probeWindow(diag) }) };
+  const foreign = foreignForeground({ spokenTitle, document, foreground: await io.probeWindow(diag) });
+  // A title that moved while we asked (a countdown, an unread count) cannot be compared with anything: the page's
+  // own window would look foreign for carrying a later one.
+  if (foreign && (await io.documentTitle()).title !== document.title) {
+    diag.mark("foreignWindowTitleMoved", { before: document.title });
+    return { document, foreign: null };
+  }
+  return { document, foreign };
 }
 
 function foreignWindowFault(foreign: ForeignWindow, documentName: string | null) {

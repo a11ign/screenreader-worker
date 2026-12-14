@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { disclosureRestore, leftOpenBeforeWalk, mayPressToClose } from "./capture-pure.ts";
+import { alreadyClosedAgain, disclosureRestore, leftOpenBeforeWalk, mayPressToClose } from "./capture-pure.ts";
 import { probeDisclosure, type DisclosureIo } from "./capture-probes.ts";
 
 const CLOSED = "Apply filters, button, collapsed";
@@ -52,6 +52,13 @@ test("an opened disclosure is pressed again, and the entry keeps what the FIRST 
   assert.equal(entry.after, OPEN, "`after` is the 4.1.2 evidence; closing the panel must not overwrite it");
   assert.equal(entry.restored, true);
   assert.deepEqual(leftOpenBeforeWalk([entry]), []);
+});
+
+test("a menu button that stays focused is closed too: sheffield.ac.uk's \"About\" (A11-590)", async () => {
+  const { presses, entry } = await probe("About, button, collapsed",
+    ["About, button, focused, expanded", "About, button, focused, collapsed"]);
+  assert.equal(presses, 2);
+  assert.equal(entry.restored, true);
 });
 
 test("a disclosure that will not close is `restored: false`, and is named as left open", async () => {
@@ -98,12 +105,44 @@ test("the gate reads the ROLE and the LAST state, not a word inside the name", (
   assert.equal(mayPressToClose(CLOSED, ""), false);
 });
 
-test("restored is true only for a collapsed button read back", () => {
-  assert.deepEqual(disclosureRestore({ reread: CLOSED_AGAIN }), { restored: true });
-  assert.deepEqual(disclosureRestore({ reread: OPEN }), { restored: false });
-  assert.deepEqual(disclosureRestore({ reread: "Search, combo box, focused, collapsed" }), { restored: false });
-  assert.deepEqual(disclosureRestore({ reread: "" }), { restored: false });
-  assert.deepEqual(disclosureRestore({ error: "boom" }), { restored: false, restoreError: "boom" });
+test("restored is true only for the PRESSED control read back collapsed", () => {
+  const restore = (reread: string, control = CLOSED) => disclosureRestore({ control, reread });
+  assert.deepEqual(restore(CLOSED_AGAIN), { restored: true });
+  assert.deepEqual(restore(OPEN), { restored: false });
+  assert.deepEqual(restore("Apply filters, combo box, focused, collapsed"), { restored: false });
+  assert.deepEqual(restore(""), { restored: false });
+  // The sweep can put a container before the name, or say the name after the state.
+  for (const control of ["list, with 6 items, Platform, button, collapsed", "button, collapsed, Platform"]) {
+    assert.deepEqual(restore("Platform, button, focused, collapsed", control), { restored: true }, control);
+  }
+  assert.deepEqual(disclosureRestore({ control: CLOSED, error: "boom" }), { restored: false, restoreError: "boom" });
+});
+
+test("closing an accordion INSIDE the panel is not closing the panel", async () => {
+  // Opening moved focus onto an already-open button within; the second press closed that one.
+  const { entry } = await probe(CLOSED, ["Court, button, focused, expanded", "Court, button, focused, collapsed"]);
+  assert.equal(entry.restored, false);
+  assert.deepEqual(leftOpenBeforeWalk([entry]), [CLOSED]);
+});
+
+test("one disclosure heard with and without its list is pressed once, not twice over", async () => {
+  const bare = "Platform, button, collapsed";
+  const listed = "list, with 6 items, Platform, button, collapsed";
+  for (const [first, second] of [[bare, listed], [listed, bare]]) {
+    const page = fakePage(["Platform, button, focused, expanded", "Platform, button, focused, collapsed"]);
+    const interaction = { stateChanges: [] as Entry[], sweepLog: [] as string[] };
+    await probeDisclosure(first, { interaction }, page.io);
+    await probeDisclosure(second, { interaction }, page.io);
+    assert.equal(page.presses(), 2, `${first} then ${second}`);
+    assert.equal(interaction.stateChanges.length, 1);
+  }
+});
+
+test("a control not closed, or in a differently sized list, is still probed", () => {
+  const listed = "list, with 3 items, Read more, button, collapsed";
+  assert.equal(alreadyClosedAgain([{ control: listed, restored: false }], "Read more, button, collapsed"), false);
+  assert.equal(alreadyClosedAgain([{ control: listed, restored: true }],
+    "list, with 4 items, Read more, button, collapsed"), false);
 });
 
 test("left open is every control not SHOWN closed, in order", () => {

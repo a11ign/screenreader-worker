@@ -37,6 +37,21 @@ test("NVDA naming the page is enough on its own", () => {
   assert.equal(foreignForeground({ spokenTitle: `${PAGE} - Microsoft Edge`, document, foreground: copilot }), null);
 });
 
+test("direction marks Chromium puts round a right-to-left title do not make it another window", () => {
+  const found = foreignForeground({
+    spokenTitle: "unknown", document, foreground: { ...pageWindow, title: `\u202b${PAGE}\u202c - Microsoft Edge` },
+  });
+  assert.equal(found, null);
+});
+
+test("nidirect.gov.uk's own title is just \"Home\", and both Copilot windows still differ from it", () => {
+  for (const title of ["Copilot", "Microsoft 365 Copilot"]) {
+    assert.ok(foreignForeground({
+      spokenTitle: title, document: { ...document, title: "Home" }, foreground: { ...copilot, title },
+    }), title);
+  }
+});
+
 test("a title longer than GetWindowText's buffer still matches its own window", () => {
   const long = "x".repeat(3000);
   assert.equal(foreignForeground({
@@ -97,6 +112,17 @@ test("the usual arrival costs no window probe", async () => {
   const { io, calls, diag } = fakeDesktop();
   assert.equal(await retakeFromForeignWindow(PAGE, 1, diag, io), false);
   assert.deepEqual(calls, []);
+});
+
+test("a title that moves while it is compared fails nothing: a countdown is not another window", async () => {
+  const { io, calls, diag } = fakeDesktop({ spoken: "9s left", window: { ...pageWindow, title: "7s left" } });
+  let left = 8;
+  io.documentTitle = async () => ({
+    title: `${left--}s left`, targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1,
+  });
+  assert.equal(await retakeFromForeignWindow("9s left", 1, diag, io), false);
+  await refuseForeignWindow(diag, io);
+  assert.deepEqual(calls, ["probe", "probe"], "asked, and neither minimised nor refused");
 });
 
 test("a takeover found after the evidence is refused, not retaken", async () => {
