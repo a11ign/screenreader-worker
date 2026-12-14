@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { checkDependabotConfig } from "@a11ign/toolchain/dependabot-config";
 
-// THIS REPOSITORY'S `.github/dependabot.yml` IS THE OUTPUT OF `dependabot-config --write` (A11-253, under A11-251), not a hand-written file. The check
-// generates the file in memory from the toolchain this repository installs and compares it with the committed one; it asserts nothing about versions.
-// To fix a failure, run `pnpm exec dependabot-config --write` and commit the result.
-test(".github/dependabot.yml is exactly what `dependabot-config --write` produces", () => {
+// THIS REPOSITORY'S `.github/dependabot.yml` AND `.github/workflows/dependabot-auto.yml` ARE THE OUTPUT OF `dependabot-config --write` (A11-253, under
+// A11-251), not hand-written files. The check generates them in memory from the toolchain this repository installs and compares them with the committed
+// ones, and reads the two hand-written Octo STS policies `.github/chainguard/dependabot-{approve,guard}.sts.yaml` field by field. It asserts nothing about
+// versions. To fix a drifted generated file, run `pnpm exec dependabot-config --write` and commit the result; a policy is edited by hand.
+test("`dependabot-config --check` passes: the generated files and the two trust policies are what the installed toolchain requires", () => {
   const result = checkDependabotConfig({ root: fileURLToPath(new URL("..", import.meta.url)) });
   assert.ok(result.ok, result.message);
 });
