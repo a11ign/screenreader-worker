@@ -352,6 +352,73 @@ function comparedDocumentTitle(document: DocumentRead) {
   return comparableTitle(document.title).slice(0, COMPARED_TITLE_CHARS);
 }
 
+// How many letters NVDA may put in where the page title has a symbol: its name for it ("dot", "and", "plus plus").
+// Too few only costs a window probe.
+const SPOKEN_SYMBOL_CHARS = 20;
+
+// The page title's words, each with the room allowed before it: none after the word before when only white space
+// parts them, and a symbol's spoken name when anything else does.
+function wordsWithRoom(pageTitle: string) {
+  const title = pageTitle.normalize("NFKC").toLowerCase();
+  let end = 0;
+  return [...title.matchAll(TITLE_WORD)].map((match) => {
+    const symbolBefore = end > 0 && /\S/.test(title.slice(end, match.index));
+    end = match.index + match[0].length;
+    return { word: match[0], room: symbolBefore ? SPOKEN_SYMBOL_CHARS : 0 };
+  });
+}
+
+// Where `word` can end, when it starts at one of `ends` or no more than `room` letters after it, and is made of
+// whole spoken words: `wordEdges` holds where each of those starts and ends.
+function endsAfter({ spoken, wordEdges }: { spoken: string; wordEdges: Set<number> }, ends: Set<number>,
+        { word, room }: { word: string; room: number }) {
+  const next = new Set<number>();
+  for (const end of ends) {
+    for (let at = end; at <= end + room; at++) {
+      const to = at + word.length;
+      if (wordEdges.has(at) && wordEdges.has(to) && spoken.startsWith(word, at)) next.add(to);
+    }
+  }
+  return next;
+}
+
+// The spoken title's words run together, so that "W 3C" still says "W3C", with the places where one starts or ends.
+function runTogether(spokenTitle: string) {
+  const wordEdges = new Set([0]);
+  let spoken = "";
+  for (const word of titleWords(spokenTitle)) {
+    spoken += word;
+    wordEdges.add(spoken.length);
+  }
+  return { spoken, wordEdges };
+}
+
+/**
+ * Does a window title, as NVDA SPOKE it, say the whole of the page's title? Extra words are allowed before it, after
+ * it (the browser's name) and where it has a symbol, and nowhere else.
+ *
+ * Stricter than `spokenTitleCarries`: a loose match here records another window's text as evidence, and nothing after
+ * it looks again. "Microsoft 365 Copilot" carries a page titled "Microsoft Copilot". No list of NVDA's symbol names
+ * is kept: they depend on its language and punctuation level.
+ *
+ * A page title with too little to match (`tooLittleToMatch`) is the caller's to compare as written.
+ */
+export function spokenTitleSaysPageTitle(spokenTitle: string, pageTitle: string): boolean {
+  const heard = runTogether(spokenTitle);
+  // Every place where the words so far can end. All are kept, because the earliest can be a dead end. A RegExp with
+  // a bounded gap per symbol would backtrack for half a minute on a title like "1.1.1.1.1.1.z".
+  let ends = heard.wordEdges;
+  for (const word of wordsWithRoom(pageTitle)) ends = endsAfter(heard, ends, word);
+  return ends.size > 0;
+}
+
+// Matching by words drops the symbols round them. With no word, or one word and a symbol beside it ("C#"), what is
+// left cannot tell the page from another window ("C: WINDOWS ...").
+function tooLittleToMatch(pageTitle: string) {
+  const words = titleWords(pageTitle);
+  return words.length === 0 || (words.length === 1 && words[0] !== pageTitle);
+}
+
 /**
  * Does NVDA name something other than the document? The cheap half of `foreignForeground`, asked first so that the
  * window probe (a PowerShell compile, seconds on a loaded guest) runs only when the answer could matter.
@@ -359,7 +426,8 @@ function comparedDocumentTitle(document: DocumentRead) {
 export function spokenTitleDisagrees(spokenTitle: string, document: DocumentRead) {
   const page = comparedDocumentTitle(document);
   const spoken = comparableTitle(spokenTitle);
-  return page !== "" && spoken !== "" && !spoken.includes(page);
+  if (page === "" || spoken === "" || spoken.includes(page)) return false;
+  return tooLittleToMatch(page) || !spokenTitleSaysPageTitle(spoken, page);
 }
 
 /**

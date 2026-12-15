@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { createDiagnostics, foreignForeground } from "./capture-pure.ts";
+import {
+  createDiagnostics, foreignForeground, spokenTitleDisagrees, spokenTitleSaysPageTitle,
+} from "./capture-pure.ts";
 import { retakeFromForeignWindow, refuseForeignWindow, type ForegroundIo } from "./capture-setup.ts";
 import { FAULT, faultCode } from "./capture-faults.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
@@ -73,10 +75,89 @@ test("anything unreadable is null: an unreadable probe never fails a capture", (
   for (const unreadable of cases) assert.equal(foreignForeground(unreadable), null, JSON.stringify(unreadable));
 });
 
-function fakeDesktop(over: { spoken?: string; window?: typeof copilot } = {}) {
+test("NVDA saying, or dropping, a symbol of the page's title still says the title", () => {
+  const said: [spoken: string, page: string][] = [
+    ["Apply for a passport - GOV dot UK - Profile 1 - Microsoft Edge", "Apply for a passport - GOV.UK"],
+    ["Table \u2013 GOV dot UK Design System", "Table \u2013 GOV.UK Design System"],
+    ["mygov dot scot", "mygov.scot"],
+    ["W 3C", "W3C"],
+    ["Home Example", "Home | Example"],
+    ["Tom and Jerry", "Tom & Jerry"],
+    ["M and S", "M&S"],
+    // The first "UK" after "GOV" leads nowhere; a later one does.
+    ["GOV dot UK and UK Design", "GOV.UK Design"],
+  ];
+  for (const [spoken, page] of said) assert.equal(spokenTitleSaysPageTitle(spoken, page), true, `${spoken} / ${page}`);
+});
+
+test("another window's title does not say it, nor Microsoft 365 Copilot a page titled Microsoft Copilot", () => {
+  const unsaid: [spoken: string, page: string][] = [
+    ["Microsoft 365 Copilot", "Microsoft Copilot"],
+    ["Copilot", "Home"],
+    ["Settings", "Example Domain"],
+  ];
+  for (const [spoken, page] of unsaid) {
+    assert.equal(spokenTitleSaysPageTitle(spoken, page), false, `${spoken} / ${page}`);
+  }
+});
+
+test("letters inside the words of another window do not say the page title", () => {
+  const others: [spoken: string, page: string][] = [
+    ["Microsoft 365 Copilot", "M&S"],
+    ["Program Manager", "P&G"],
+    ["Blank", "B.K."],
+    ["Open new sidebar", "News"],
+    ["New tab - Microsoft Edge", "Newt"],
+    ["Signing you out", "Sign in"],
+    ["Who me", "Home"],
+  ];
+  for (const [spoken, title] of others) {
+    const found = foreignForeground({
+      spokenTitle: spoken, document: { ...document, title }, foreground: { ...copilot, title: spoken },
+    });
+    assert.ok(found, `${spoken} / ${title}`);
+  }
+});
+
+test("a title NVDA says as written still agrees, inside a longer word too", () => {
+  for (const [spoken, title] of [["Homepage - Microsoft Edge", "Home"], ["C# - Microsoft Edge", "C#"]] as const) {
+    assert.equal(spokenTitleDisagrees(spoken, { ...document, title }), false, `${spoken} / ${title}`);
+  }
+});
+
+test("a symbol makes room for 20 letters and no more", () => {
+  assert.equal(spokenTitleSaysPageTitle(`Home ${"a".repeat(20)} Example`, "Home | Example"), true);
+  assert.equal(spokenTitleSaysPageTitle(`Home ${"a".repeat(21)} Example`, "Home | Example"), false);
+});
+
+test("a title full of symbols does not stall the worker", () => {
+  const started = performance.now();
+  assert.equal(spokenTitleSaysPageTitle("1".repeat(200), "1.1.1.1.1.1.z"), false);
+  assert.ok(performance.now() - started < 1000);
+});
+
+test("Microsoft 365 Copilot in front of a page titled Microsoft Copilot is foreign", () => {
+  const title = "Microsoft 365 Copilot";
+  const found = foreignForeground({
+    spokenTitle: title, document: { ...document, title: "Microsoft Copilot" }, foreground: { ...copilot, title },
+  });
+  assert.deepEqual(found, { title, owner: "msedge", handle: "4242" });
+});
+
+test("a title with no words, or one word beside a symbol, is looked for as written", () => {
+  const disagrees = (spoken: string, title: string) => spokenTitleDisagrees(spoken, { ...document, title });
+  assert.equal(disagrees("\u2014", "\u2014"), false);
+  assert.equal(disagrees("Copilot", "\u2014"), true);
+  // By words alone "C#" is "c", which a console's title has as a word of its own.
+  assert.equal(disagrees("C: WINDOWS SYSTEM 32 cmd dot exe", "C#"), true);
+  assert.equal(disagrees("C# - Microsoft Edge", "C#"), false);
+});
+
+function fakeDesktop(over: { spoken?: string; window?: typeof copilot; title?: string } = {}) {
   const calls: string[] = [];
   const io: ForegroundIo = {
-    documentTitle: async () => ({ title: PAGE, targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1 }),
+    documentTitle: async () =>
+      ({ title: over.title ?? PAGE, targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1 }),
     spokenTitle: async () => over.spoken ?? "Copilot",
     probeWindow: async () => { calls.push("probe"); return over.window ?? copilot; },
     minimise: async (handle) => { calls.push(`minimise ${handle}`); return true; },
@@ -111,6 +192,15 @@ test("a console at the last attempt is left to the wrong-window check, which col
 test("the usual arrival costs no window probe", async () => {
   const { io, calls, diag } = fakeDesktop();
   assert.equal(await retakeFromForeignWindow(PAGE, 1, diag, io), false);
+  assert.deepEqual(calls, []);
+});
+
+test("a page whose title NVDA spells out costs no window probe", async () => {
+  const title = "Apply for a passport - GOV.UK";
+  const spoken = "Apply for a passport - GOV dot UK - Microsoft Edge";
+  const { io, calls, diag } = fakeDesktop({ title, spoken, window: { ...pageWindow, title } });
+  assert.equal(await retakeFromForeignWindow(spoken, 1, diag, io), false);
+  await refuseForeignWindow(diag, io);
   assert.deepEqual(calls, []);
 });
 
