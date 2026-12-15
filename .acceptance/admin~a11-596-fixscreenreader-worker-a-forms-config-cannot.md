@@ -8,8 +8,7 @@ Acceptance:
 pnpm install --frozen-lockfile
 # the guard comes first, the sweep is handed it unwrapped, and no probe or fill has a second way in
 pnpm exec rstest run src/configured-form-presses-nothing-in-the-sweep.test.ts
-pnpm run build
-pnpm test
 pnpm run typecheck
 pnpm run lint
+# the whole suite is the `gate` check's `checks` job
 ```
