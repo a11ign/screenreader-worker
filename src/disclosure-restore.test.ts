@@ -12,7 +12,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { alreadyClosedAgain, disclosureRestore, leftOpenBeforeWalk, mayPressToClose } from "./capture-pure.ts";
+import {
+  alreadyClosedAgain, disclosureRestore, enterOnlyFocuses, leftOpenBeforeWalk, mayPressToClose,
+} from "./capture-pure.ts";
 import { probeDisclosure, type DisclosureIo } from "./capture-probes.ts";
 
 const CLOSED = "Apply filters, button, collapsed";
@@ -150,6 +152,88 @@ test("left open is every control not SHOWN closed, in order", () => {
     { control: "a", restored: true }, { control: "b", restored: false },
     { control: "c", restored: null }, { control: "d", restored: true },
   ]), ["b", "c"]);
+});
+
+// A11-601. In the cases marked "captured", the control and the read are NVDA's own, from captures of real pages.
+const ONLY_FOCUSED: [string, string, string][] = [
+  ["a combo box", "Sort, combo box, collapsed", "Sort, combo box, focused, collapsed"],
+  ["a combo box with a value (captured)", "Sort by, combo box, collapsed, Relevance",
+    "Sort by, combo box, Relevance, focused, collapsed"],
+  ["an unnamed combo box (captured)", "combo box, collapsed, opens dialog, Add currency",
+    "combo box, Add currency, focused, collapsed, opens dialog"],
+  ["a combo box heard after its container (captured)",
+    "Greenest City, grouping, cities of the world, combo box, collapsed, select a city from this list",
+    "cities of the world, combo box, select a city from this list, focused, collapsed"],
+  ["an edit with autocomplete", "Search, edit, has auto complete, collapsed",
+    "Search, edit, focused, has auto complete, collapsed"],
+  ["a tree view item", "Courts, tree view item, collapsed, 1 of 4, level 1",
+    "Courts, tree view item, focused, collapsed, 1 of 4, level 1"],
+  ["a tree view item the read calls selected", "Courts, tree view item, collapsed, level 1",
+    "Courts, tree view item, focused, selected, collapsed, level 1"],
+  ["an unnamed clickable combo box", "clickable, combo box, collapsed", "combo box, focused, collapsed, blank"],
+  ["a read-only edit, which NVDA still only focuses", "Date, edit, read only, collapsed",
+    "Date, edit, focused, read only, collapsed"],
+];
+
+for (const [what, control, read] of ONLY_FOCUSED) {
+  test(`Enter only focused ${what}: it is not left open`, async () => {
+    const { presses, entry } = await probe(control, [read]);
+    assert.equal(presses, 1);
+    assert.equal(entry.restored, null, "the record still says nothing pressed it again");
+    assert.equal(entry.after, read);
+    assert.deepEqual(leftOpenBeforeWalk([entry]), []);
+  });
+}
+
+const NOT_SHOWN_CLOSED: [string, string, string | Error][] = [
+  ["a combo box that opened on focus (captured)", "Search, combo box, collapsed, editable, opens list, Search",
+    "Search, combo box, focused, expanded, editable, opens list, Search, blank"],
+  ["an expanded read whose description says collapsed", "View, combo box, collapsed",
+    "View, combo box, focused, expanded, collapsed rows are hidden"],
+  ["a combo box whose focus landed elsewhere (captured)", "To, combo box, collapsed, opens list",
+    "Cookie banner, region, focused"],
+  ["a combo box while focus reads ANOTHER one", "To, combo box, collapsed", "From, combo box, focused, collapsed"],
+  ["a combo box while focus reads another whose name ends the same", "Departure, date, combo box, collapsed",
+    "Return, date, combo box, focused, collapsed"],
+  ["an unnamed combo box while focus reads another", "combo box, collapsed, opens dialog, EUR EUR",
+    "combo box, USD USD, focused, collapsed, opens dialog"],
+  ["a NAMED combo box while focus reads an unnamed one", "To, combo box, collapsed, opens list",
+    "combo box, focused, collapsed"],
+  ["a menu item with edit in its name", "View, edit, or cancel, menu item, collapsed, sub Menu",
+    "View, edit, or cancel, menu item, focused, collapsed, sub Menu"],
+  ["a link with edit in its name", "Add, edit, remove, link, collapsed", "Add, edit, remove, link, focused, collapsed"],
+  ["a tab with edit in its name", "Draw, edit, and share, tab, collapsed",
+    "Draw, edit, and share, tab, focused, collapsed"],
+  ["a read-only tree view item, which NVDA clicks", "Courts, tree view item, collapsed, read only",
+    "Courts, tree view item, focused, read only, collapsed"],
+  ["a combo box whose read says no state", "Sort, combo box, collapsed", "Sort, combo box, focused"],
+  ["a combo box whose read was empty", "Sort, combo box, collapsed", ""],
+  ["a combo box whose read failed", "Sort, combo box, collapsed", new Error("reportFocus timed out")],
+  ["a button that read back collapsed, as a silent disclosure does", CLOSED, CLOSED_AGAIN],
+  ["a button inside a list", "list, with 6 items, Platform, button, collapsed",
+    "Platform, button, focused, collapsed"],
+  ["a menu item NAMED Edit", "Edit, menu item, collapsed", "Edit, menu item, focused, collapsed"],
+  ["a menu button spoken with the edit it follows",
+    "clickable, Regular expression, edit, has auto complete, multi line, Change regex flavor, menu button, collapsed",
+    "Regular expression, edit, focused, collapsed"],
+];
+
+for (const [what, control, read] of NOT_SHOWN_CLOSED) {
+  test(`${what} is still left open`, async () => {
+    const { entry } = await probe(control, [read]);
+    assert.deepEqual(leftOpenBeforeWalk([entry]), [control]);
+  });
+}
+
+test("Enter only focuses a combo box, edit or tree view item, by its ROLE and not a word in a name", () => {
+  for (const control of ["list, with 3 items, Sort, combo box, collapsed", "Search, edit, collapsed",
+    "Courts, tree view item, collapsed"]) {
+    assert.equal(enterOnlyFocuses(control), true, control);
+  }
+  for (const control of ["menu button", "toggle button", "Edit profile, button, collapsed",
+    "Combo box settings, button, collapsed", "Edit, menu item, collapsed", ""]) {
+    assert.equal(enterOnlyFocuses(control), false, control);
+  }
 });
 
 // Source-reading: `probeFocusOrder` and `probePasses` press keys through NVDA, so the wiring is pinned as text.
