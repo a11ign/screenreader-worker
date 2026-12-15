@@ -1140,12 +1140,55 @@ export function alreadyClosedAgain(stateChanges: { control: string; restored?: b
     restored === true && (outsideItsList(control) === dedupeKey(phrase) || outsideItsList(phrase) === dedupeKey(control)));
 }
 
+// Case matters here: NVDA says a role in lower case, and a menu item NAMED "Edit" is not an edit.
+const isFocusOnlyRole = (part: string) => /^(?:combo box|edit|tree view item)$/.test(part);
+
+// Roles NVDA clicks. Beside one of these, "edit" is a word of the name: "View, edit, or cancel, menu item".
+const isClickedRole = (part: string) =>
+  isButtonRole(part) || /^(?:(?:radio |check )?menu item|(?:(?:visited|same page) )*link|tab|check box|radio button)$/.test(part);
+
+/**
+ * Is this a control that NVDA's Enter only focuses? `_activatePosition` (NVDA 2026.1.1, `source/browseMode.py`) calls
+ * `setFocus` and no `doAction` for an editable object and for a role in `ALWAYS_SWITCH_TO_PASS_THROUGH_ROLES`. Only three
+ * roles of that set are matched. `list` and `tree view` are in it too, but are also spoken as containers before a control:
+ * "list, with 6 items, Platform, button" is a button that was clicked. A read-only tree view item is clicked as well.
+ */
+export function enterOnlyFocuses(control: string) {
+  const parts = announcedParts(control);
+  const readOnlyTreeItem = parts.includes("tree view item") && parts.includes("read only");
+  return parts.some(isFocusOnlyRole) && !parts.some(isClickedRole) && !readOnlyTreeItem;
+}
+
+// What a focus read says of a control beyond what the sweep heard of it.
+const ADDED_BY_FOCUS = ["focused", "selected", "blank"];
+
+/**
+ * Does the focus read show that control, collapsed? It has to: NVDA CLICKS a combo box it cannot focus
+ * (`shouldPassThrough`), and focus then stays on something else, perhaps another combo box. So the read may say nothing
+ * the sweep did not hear, and a read with no name is only an unnamed control's.
+ */
+function readsUnopened(control: string, read: string) {
+  const heard = announcedParts(control);
+  const said = announcedParts(read);
+  const role = heard.find(isFocusOnlyRole) ?? "";
+  const unnamed = (parts: string[]) => parts.slice(0, parts.indexOf(role)).every((part) => part === "clickable");
+  return said.includes(role) && said.includes("collapsed")
+    && said.every((part) => heard.includes(part) || ADDED_BY_FOCUS.includes(part))
+    && (!unnamed(said) || unnamed(heard));
+}
+
+const pressOnlyFocused = (control: string, read: string) => enterOnlyFocuses(control) && readsUnopened(control, read);
+
 /**
  * Every disclosure not SHOWN to be closed again when the Tab walk starts. A superset of what is open: a control
- * whose state never changed, or whose read failed, is listed because nothing proved it closed.
+ * whose state never changed, or whose read failed, is listed because nothing proved it closed. Left out too, though
+ * never pressed again: a control that Enter only focuses and that focus then read collapsed (A11-601). Nothing was
+ * opened there, and one combo box in this list sets aside all of a page's Tab stops.
  */
-export function leftOpenBeforeWalk(stateChanges: { control: string; restored?: boolean | null }[]) {
-  return stateChanges.filter((change) => change.restored !== true).map((change) => change.control);
+export function leftOpenBeforeWalk(stateChanges: { control: string; after?: string | null; restored?: boolean | null }[]) {
+  return stateChanges
+    .filter(({ control, after, restored }) => restored !== true && !pressOnlyFocused(control, after ?? ""))
+    .map((change) => change.control);
 }
 
 /**
