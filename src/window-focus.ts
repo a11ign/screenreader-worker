@@ -47,8 +47,11 @@ const CHROMIUM_CLASS = "Chrome_WidgetWin_1";
 const VK_MENU = 0x12;
 const KEYEVENTF_KEYUP = 2;
 
-/** SW_RESTORE: un-minimise without resizing, so a restored window keeps the geometry NVDA measured. */
-const SW_RESTORE = 9;
+/**
+ * SW_MAXIMIZE: show the window maximised, which is how a capture window is launched (A11-643). It un-minimises
+ * too. NOT SW_RESTORE, which takes a maximised window back to its smaller restored size.
+ */
+const SW_MAXIMIZE = 3;
 
 /** As much of the page's title as is needed to tell its window apart, well inside `GetWindowText`'s buffer. */
 const PREFERRED_TITLE_CHARS = 200;
@@ -82,7 +85,7 @@ $cb = [A11yUser32+EnumProc]{
 }
 [A11yUser32]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
 if ($best -eq [IntPtr]::Zero) { 'NONE' } else {
-  [A11yUser32]::ShowWindow($best, ${SW_RESTORE}) | Out-Null
+  [A11yUser32]::ShowWindow($best, ${SW_MAXIMIZE}) | Out-Null
   $method = 'plain'
   [A11yUser32]::SetForegroundWindow($best) | Out-Null
   Start-Sleep -Milliseconds 120
