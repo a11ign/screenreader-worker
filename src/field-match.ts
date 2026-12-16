@@ -35,7 +35,7 @@ const segments = (announced: unknown) => String(announced ?? "").split(",").map(
  * announcement can carry a non-breaking space where the config has an ordinary one — the U+FFFC and
  * U+E604 lessons in a third alphabet, and both of those cost real time before anyone looked at the bytes.
  */
-const normalise = (value: unknown) =>
+export const normalise = (value: unknown) =>
   String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**

@@ -25,6 +25,7 @@ import {
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
+  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -769,18 +770,19 @@ function activationBudgetFor({ formState, probeForms, deadline, interaction, tas
  * on nothing more is pressed, the sweep stops and every later probe is skipped.
  *
  * @param {{ phrase: string, interaction: Record<string, any>, from: string | null,
- *           phase: "sweep" | "configuredForm" | "routeChange", heard?: number, kind?: string | null }} ctx
+ *           phase: "sweep" | "configuredForm" | "routeChange", heard?: number, kind?: string | null,
+ *           announced?: string }} ctx — `announced` is for a press that records no change of its own
  */
-async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -1, kind = null }: {
+async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -1, kind = null, announced = "" }: {
         phrase: string; interaction: Record<string, Untyped>; from: string | null;
-        phase: "sweep" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null;
+        phase: "sweep" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null; announced?: string;
     }) {
   if (interaction.leftSite) return;
   if (interaction.formChanges.length + interaction.stateChanges.length === heard) return;
   const last = interaction.formChanges.at(-1);
   const own = last?.control === phrase ? last : null;
   const left = activationLeftTheSite({
-    control: phrase, kind: own?.kind ?? kind, after: own?.after ?? "", from, now: await currentPageUrl(), phase,
+    control: phrase, kind: own?.kind ?? kind, after: own?.after ?? announced, from, now: await currentPageUrl(), phase,
   });
   if (left) interaction.leftSite = left;
 }
@@ -795,7 +797,7 @@ async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -
  *           probeNavigation?: boolean, probeElementsList?: boolean, probeOrder?: string,
  *           probeDialog?: boolean, probeArrows?: boolean, probeTyping?: boolean, probeFocusReveal?: boolean,
  *           probeFocusContext?: boolean,
- *           formState?: {state: string, submit: string,
+ *           formState?: {state: string, submit: string, open?: string,
  *             fields: {field: string, within?: string, nth?: number}[]},
  *           task?: string }} ctx
  */
@@ -807,7 +809,7 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
         probeDialog?: boolean; probeArrows?: boolean; probeTyping?: boolean; probeFocusReveal?: boolean;
         probeFocusContext?: boolean;
         formState?: {
-            state: string; submit: string;
+            state: string; submit: string; open?: string;
             fields: { field: string; within?: string; nth?: number; }[];
         };
         task?: string;
@@ -1010,12 +1012,22 @@ function assembleAndMark({ structure, interaction, postSubmitFields, focusOrder,
  * @param {{ formState: any, interaction: any, results: { postSubmitFields: string[] }, deadline: number,
  *           diag: Diag, trips: { count: number }, pageUrl?: string | null }} ctx
  */
-async function runConfiguredForm({ formState, interaction, results, deadline, diag, trips, pageUrl = null }: {
+export async function runConfiguredForm({ formState, interaction, results, deadline, diag, trips, pageUrl = null }: {
         formState: Untyped; interaction: Untyped; results: { postSubmitFields: string[]; }; deadline: number;
         diag: Diag; trips: Trips; pageUrl?: string | null;
     }) {
+  const opening = formState.open
+    ? await openBeforeFilling(formState.open, { interaction, deadline, diag })
+    : undefined;
+  const open = opening?.record;
+  if (opening) {
+    // #1363: the named control can leave the site too. No `heard`: opening adds no change to count.
+    const { record, announced } = opening;
+    await recordIfLeftTheSite({ phrase: record.control, interaction, from: pageUrl, phase: "configuredForm", announced });
+    if (interaction.leftSite) return declineAfterOpening({ formState, interaction, diag, open: record });
+  }
   const heard = interaction.formChanges.length + interaction.stateChanges.length;
-  await probeConfiguredForm({ formState, interaction, deadline, diag });
+  await probeConfiguredForm({ formState, interaction, deadline, diag, open });
   // #1363: the configured submit can leave the site too, and then there is no form here to re-read.
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
   if (interaction.leftSite) return;
@@ -2992,7 +3004,7 @@ async function restoreBrowseMode(label: string, diag: Diag) {
  *   diag: Diag}} args
  */
 async function fillFormState({ formState, interaction, deadline, diag }: {
-        formState: { state: string; submit: string; fields: { field: string; within?: string; nth?: number; }[]; };
+        formState: { state: string; submit: string; open?: string; fields: { field: string; within?: string; nth?: number; }[]; };
         interaction: Record<string, unknown>; deadline: number;
         diag: Diag;
     }) {
@@ -3013,7 +3025,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
     if (!announced || announced === previous) { diag.mark("formFill", { stopped: "exhausted", step }); break; }
     previous = announced;
 
-    const match = nextMatchFor(announced, wanted, seenPerName);
+    const match = isTheOpener(announced, formState.open) ? null : nextMatchFor(announced, wanted, seenPerName);
     if (!match) continue;
     const fill = fillActionFor(match);
     if (!fill) { diag.mark("formFill", { skipped: "no verb", field: match.field }); continue; }
@@ -3040,7 +3052,8 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
   // "this tool gave up", and those need opposite fixes.
   if (step >= MAX_FILL_STOPS) diag.mark("formFill", { stopped: "budget", steps: step, cap: MAX_FILL_STOPS });
   const unbound = wanted.filter((field) => !field.done).map((field) => field.field);
-  interaction.formFill = { state: formState.state, filled, unbound };
+  // SPREAD, because `openBeforeFilling` has already recorded `open` here.
+  interaction.formFill = { ...(interaction.formFill || {}), state: formState.state, filled, unbound };
   diag.mark("formFill", { state: formState.state, filled: filled.length, unbound });
   return { filled, unbound };
 }
@@ -3107,6 +3120,95 @@ function nextMatchFor(announced: string, wanted: ({ field: string; within?: stri
   return null;
 }
 
+/** Opening left the page's site, so there is no form here to fill or submit. */
+function declineAfterOpening({ formState, interaction, diag, open }: {
+        formState: { state: string; }; interaction: Untyped; diag: Diag; open: OpenRecord;
+    }) {
+  diag.mark("configuredForm", { submitted: false, why: "the control named to open left the page's site", open });
+  interaction.formFill = { ...(interaction.formFill || {}), state: formState.state, submitted: false };
+}
+
+/** What opening a named control does to the screen reader, so it can be driven against a fake page. */
+export type OpenIo = DisclosureIo & {
+  /** Put the cursor at the top, in browse mode. */
+  anchor: () => Promise<void>;
+  /** One step of the form-field walk: what was announced where it landed. */
+  advance: (label: string) => Promise<string>;
+  restore: (label: string, diag: Diag) => Promise<void>;
+};
+
+const LIVE_OPEN_IO: OpenIo = {
+  ...LIVE_DISCLOSURE_IO,
+  anchor: anchorToTop,
+  advance: advanceToNextField,
+  restore: restoreBrowseMode,
+};
+
+/**
+ * Walk the form fields from the top until the cursor is on the button of that name: quick navigation reaches
+ * buttons, which is how `submit:` is found too. An unchanged announcement is the end of the page, as it is for the
+ * fill. A field of the same name is walked past, and reported only when no button has the name.
+ */
+async function walkToNamedControl(name: string, deadline: number, io: OpenIo): Promise<{ announced: string } | { why: string }> {
+  await io.anchor();
+  let previous = "";
+  let notAButton: string | null = null;
+  for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
+    if (Date.now() > deadline) return { why: "deadline" };
+    const announced = await io.advance("configuredOpen");
+    if (!announced || announced === previous) break;
+    if (namesButton(announced, name)) return { announced };
+    if (matchesFieldName(announced, name)) notAButton = announced;
+    previous = announced;
+  }
+  return notAButton ? { announced: notAButton } : { why: "the named control to open was not found" };
+}
+
+/** The record of `open:`, and what the press announced: empty when nothing was pressed. */
+export type Opening = { record: OpenRecord; announced: string };
+
+async function pressNamedControl(control: string, interaction: Record<string, Untyped>, io: OpenIo): Promise<Opening> {
+  let pressed = false;
+  let announced = "";
+  try {
+    announced = await io.press("configuredOpen");
+    pressed = true;
+    return { record: openRecord({ control, after: await io.readFocus(interaction) }), announced };
+  } catch (e) {
+    // Recorded, never thrown: the fill still runs and says what it reached.
+    return { record: openRecord({ control, pressed, error: errMsg(e) }), announced };
+  }
+}
+
+async function findAndOpen(control: string, { interaction, deadline }: { interaction: Record<string, Untyped>; deadline: number; }, io: OpenIo): Promise<Opening> {
+  const landed = await walkToNamedControl(control, deadline, io);
+  const leave = (found: boolean, why: string) => ({ record: notPressed({ control, found, why }), announced: "" });
+  if ("why" in landed) return leave(false, landed.why);
+  const verdict = openVerdict(landed.announced);
+  if (verdict === "already-open") return leave(true, "already open");
+  if (verdict === "not-a-button") return leave(true, "not a button: pressing it could leave the page");
+  return pressNamedControl(control, interaction, io);
+}
+
+/**
+ * Press the control a forms config named in `open:`, once, before any field is looked for (A11-639). It is left
+ * open: the re-read after the submit needs the fields it showed.
+ */
+export async function openBeforeFilling(control: string, { interaction, deadline, diag }: {
+        interaction: Record<string, Untyped>; deadline: number; diag: Diag;
+    }, io: OpenIo = LIVE_OPEN_IO): Promise<Opening> {
+  try {
+    const opening = await findAndOpen(control, { interaction, deadline }, io);
+    diag.mark("configuredFormOpen", opening.record);
+    interaction.formFill = { ...(interaction.formFill || {}), open: opening.record };
+    return opening;
+  } finally {
+    // ALWAYS. Focus may have moved into a revealed text box, which turns focus mode on, and the browse buffer
+    // has to be rebuilt or the fields just shown are not in it.
+    await io.restore("configuredOpen", diag);
+  }
+}
+
 /**
  * Fill a form as the config declared, then activate the control it named — one declared state, end to end.
  *
@@ -3118,37 +3220,40 @@ function nextMatchFor(announced: string, wanted: ({ field: string; within?: stri
 /**
  * @param {{formState: {state: string, submit: string, fields: {field: string, within?: string, nth?: number}[]},
  *   interaction: Record<string, unknown>, deadline: number,
- *   diag: Diag}} args
+ *   diag: Diag, open?: OpenRecord}} args
  */
-async function probeConfiguredForm({ formState, interaction, deadline, diag }: {
-        formState: { state: string; submit: string; fields: { field: string; within?: string; nth?: number; }[]; };
+async function probeConfiguredForm({ formState, interaction, deadline, diag, open }: {
+        formState: { state: string; submit: string; open?: string; fields: { field: string; within?: string; nth?: number; }[]; };
         interaction: Record<string, unknown>; deadline: number;
-        diag: Diag;
+        diag: Diag; open?: OpenRecord;
     }) {
+  // Beside every mark: "no configured field was found" means something else when the control that shows the
+  // fields was never pressed (A11-639).
+  const opened = open ? { open } : {};
   const { filled, unbound } = await fillFormState({ formState, interaction, deadline, diag });
   if (filled.length === 0) {
     // Not an error, and not a submit either. It is REPORTED, because "no field the config named exists on
     // this page" is a real answer — a page that changed, a name that drifted, or a control with no
     // accessible name, which is the 4.1.2 finding the addressing scheme turns on.
-    diag.mark("configuredForm", { submitted: false, why: "no configured field was found on this page", unbound });
+    diag.mark("configuredForm", { submitted: false, why: "no configured field was found on this page", unbound, ...opened });
     interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
     return;
   }
   await anchorToTop();
   for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
-    if (Date.now() > deadline) { diag.mark("configuredForm", { submitted: false, why: "deadline" }); return; }
+    if (Date.now() > deadline) { diag.mark("configuredForm", { submitted: false, why: "deadline", ...opened }); return; }
     const announced = await advanceToNextField("configuredSubmit");
     if (!announced) break;
-    if (!matchesFieldName(announced, formState.submit)) continue;
+    if (isTheOpener(announced, formState.open) || !matchesFieldName(announced, formState.submit)) continue;
     // The SAME delta machinery the opportunistic probe uses, so a configured submission and an
     // opportunistic one produce evidence of identical shape. Two spellings of "what happened after
     // submit" is the fact-stated-twice defect, and a rule reading one would silently ignore the other.
     await activateAndCaptureDelta(announced, interaction, "submit");
-    diag.mark("configuredForm", { submitted: true, via: formState.submit, filled: filled.length, unbound });
+    diag.mark("configuredForm", { submitted: true, via: formState.submit, filled: filled.length, unbound, ...opened });
     interaction.formFill = { ...(interaction.formFill || {}), submitted: true };
     return;
   }
-  diag.mark("configuredForm", { submitted: false, why: "the named submit control was not found", submit: formState.submit });
+  diag.mark("configuredForm", { submitted: false, why: "the named submit control was not found", submit: formState.submit, ...opened });
   interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
 }
 

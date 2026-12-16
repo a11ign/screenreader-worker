@@ -26,6 +26,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { captureFault, FAULT } from "./capture-faults.ts";
+import { matchesFieldName, normalise } from "./field-match.ts";
 
 // The identity providers a login's own buttons name: `Continue with Google`, `Sign in with Apple`. ONE definition, read by the
 // screen loop, which never presses one as a form's submit (a11ign#5494), and by the probe path, which never presses one under
@@ -1125,6 +1126,67 @@ export function mayPressToClose(control: string, after: string) {
 export function disclosureRestore({ control, reread = "", error }: { control: string; reread?: string; error?: string }) {
   if (error !== undefined) return { restored: false, restoreError: error };
   return { restored: announcedState(reread) === "collapsed" && namesControl(control, reread) };
+}
+
+// OPENING WHAT A FORMS CONFIG NAMED, before its fields are filled — A11-639. A configured capture presses nothing
+// in the sweep (A11-596), so a field behind a closed disclosure is reached only when the page's owner names the
+// control that shows it (`open:`), as they name `submit:`.
+
+/**
+ * May the named control be pressed? Only a button, because a link navigates, and not one that reads expanded (or,
+ * as a toggle button, pressed), because a second press closes it. A button that announces no state is still the
+ * one the owner asked for.
+ */
+export function openVerdict(announced: string): "press" | "already-open" | "not-a-button" {
+  if (!announcesButton(announced)) return "not-a-button";
+  const isOn = announcedState(announced) === "expanded" || announcedParts(announced).some((part) => /^pressed$/i.test(part));
+  return isOn ? "already-open" : "press";
+}
+
+export function namesButton(announced: string, name: string) {
+  return announcesButton(announced) && matchesFieldName(announced, name);
+}
+
+/**
+ * Is this the button `open:` named, met again by the walks that look for the fields and the submit? It can share
+ * its name with either ("Search" shows a "Search" box), and binding it would type into it, or press it shut. Told
+ * apart by the state it announces: a field is not a button, and a submit button carries no such state.
+ */
+export function isTheOpener(announced: string, open: string | undefined) {
+  if (!open || !namesButton(announced, open)) return false;
+  return announcedState(announced) !== null || announcedParts(announced).some((part) => /^(?:not )?pressed$/i.test(part));
+}
+
+/**
+ * What became of the config's `open:`, as `interaction.formFill.open` and on the capture's marks. The host reads
+ * it, so it is wire shape. `state` is read after the press, and `null` when focus moved off the control or
+ * nothing was pressed. `pressed` is false when the press itself threw, and `why` then says what threw.
+ */
+export type OpenRecord = {
+  control: string;
+  found: boolean;
+  pressed: boolean;
+  state: "expanded" | "collapsed" | null;
+  why: string | null;
+};
+
+/** The record of a control that was not pressed. */
+export function notPressed({ control, found, why }: { control: string; found: boolean; why: string }): OpenRecord {
+  return { control, found, pressed: false, state: null, why };
+}
+
+/**
+ * The record of a press. `after` is the focus read, and opening often moves focus into the panel, so its state is
+ * the control's only when it names the control. The config's casing need not be NVDA's, as `submit:` need not.
+ */
+export function openRecord({ control, pressed = true, after = "", error }: {
+  control: string; pressed?: boolean; after?: string; error?: string;
+}): OpenRecord {
+  if (error !== undefined) return { control, found: true, pressed, state: null, why: `press failed: ${error}` };
+  const named = namesControl(normalise(control), normalise(after));
+  const state = named ? announcedState(after) as OpenRecord["state"] : null;
+  const why = state === "collapsed" ? "pressed, and it still reads collapsed" : null;
+  return { control, found: true, pressed, state, why };
 }
 
 // The list a sweep says it entered, which `dedupeKey` keeps: one button is "Platform, button, collapsed" from one
