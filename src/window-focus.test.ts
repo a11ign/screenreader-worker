@@ -93,6 +93,13 @@ test("the script retries a refusal with Alt and then an attached input queue, ve
   assert.equal(activateScript().match(/GetForegroundWindow\(\) -ne \$best/g)?.length, 2);
 });
 
+test("A11-643: focusing maximises the window, and never restores it to a smaller one", () => {
+  // Text pin only, like the one above. SW_RESTORE (9) takes a maximised window back to its restored size, so
+  // the focus step would undo `--start-maximized` before every capture. SW_MAXIMIZE is 3, and it also
+  // repairs a window that guidepup's launcher restored, because this script runs again after that launch.
+  assert.deepEqual([...activateScript().matchAll(/::ShowWindow\(\$best, (\d+)\)/g)].map((m) => m[1]), ["3"]);
+});
+
 /** Fakes for the sequence: `focus` is what the window check reads, in call order. */
 function fakeDeps(over: { cdp?: { ok: boolean; reason?: string }; focus: string[]; launch?: () => Promise<void> }) {
   const calls: string[] = [];
