@@ -125,3 +125,22 @@ export async function clearPageStateWithRetry(
   }
   return { ...result, attempts };
 }
+
+/** What `startCleanCapture` needs from the capture path, so a test can watch its order and its refusal. */
+export type CleanStartSteps = {
+  closeReusable: () => Promise<void>;
+  clear: () => Promise<Cleared & { attempts: number }>;
+  mark: (event: string, detail: Record<string, unknown>) => void;
+  refuse: (failed: string[]) => Error;
+};
+
+/**
+ * Get ready to launch a clean browser: close any reused window, delete the page-state stores, mark the result.
+ * Throws (through `refuse`) when a store could not be deleted, so the capture never launches with history.
+ */
+export async function startCleanCapture({ closeReusable, clear, mark, refuse }: CleanStartSteps) {
+  await closeReusable();
+  const result = await clear();
+  mark("browserStateCleared", result);
+  if (result.failed.length > 0) throw refuse(result.failed);
+}

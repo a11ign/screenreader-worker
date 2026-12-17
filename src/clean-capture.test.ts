@@ -9,7 +9,7 @@ import vm from "node:vm";
 import { clearPageState } from "./browser-profile.ts";
 import {
   CALM_PAGE_EXPRESSION, CALM_STYLE_ID, PAGE_STATE_STORES, SCROLL_SETTLE_EXPRESSION,
-  clearPageStateWithRetry, newScrollSettleTally, recordScrollSettle,
+  clearPageStateWithRetry, startCleanCapture, newScrollSettleTally, recordScrollSettle,
 } from "./clean-capture.ts";
 import { reuseBrowserFor } from "./capture-setup.ts";
 import { authOptionsFor } from "./auth-flow.ts";
@@ -239,4 +239,41 @@ test("a store Edge still holds is retried until it can go, and a store that neve
   const stuck = await clearPageStateWithRetry(() => ({ cleared: [], missing: [], failed: ["Default/History"] }), wait);
   assert.deepEqual(stuck.failed, ["Default/History"]);
   assert.equal(stuck.attempts, 7, "one try plus six retries, then it goes on");
+});
+
+/** Run `startCleanCapture` with recording steps; `failed` is what the clear reports. */
+async function runCleanStart(failed: string[]) {
+  const order: string[] = [];
+  const marks: { event: string; detail: Record<string, unknown> }[] = [];
+  const attempt = startCleanCapture({
+    closeReusable: async () => { order.push("close"); },
+    clear: async () => { order.push("clear"); return { cleared: [], missing: [], failed, attempts: 1 }; },
+    mark: (event, detail) => { order.push("mark"); marks.push({ event, detail }); },
+    refuse: (list) => new Error(`refused ${list.join(",")}`),
+  });
+  return { order, marks, outcome: await attempt.then(() => "launch", (e: Error) => e.message) };
+}
+
+test("a clean start closes the old browser, then clears, then marks, and lets the launch go ahead", async () => {
+  const run = await runCleanStart([]);
+  assert.deepEqual(run.order, ["close", "clear", "mark"]);
+  assert.equal(run.marks[0]!.event, "browserStateCleared");
+  assert.equal(run.outcome, "launch");
+});
+
+test("a clean start REFUSES to launch when a store could not be deleted, and still marks which one", async () => {
+  const run = await runCleanStart(["Default/History"]);
+  assert.equal(run.outcome, "refused Default/History");
+  assert.deepEqual((run.marks[0]!.detail as { failed: string[] }).failed, ["Default/History"]);
+});
+
+test("openPage's fresh path launches only after the clean start, so a refusal stops the launch", () => {
+  const setup = source("capture-setup.ts");
+  const open = setup.slice(setup.indexOf("export async function openPage("));
+  const body = open.slice(0, open.indexOf("\n}\n"));
+  const clean = body.indexOf("await startClean(diag, app);");
+  assert.ok(clean >= 0 && clean < body.indexOf("return launchBrowser(url, diag, app);"), "startClean is awaited before the launch");
+  assert.match(setup, /clear: \(\) => clearPageStateWithRetry\(\(\) => clearPageState\(browserProfileDir\(app\)\), sleep\)/,
+    "the real clear is what startClean runs");
+  assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
 });

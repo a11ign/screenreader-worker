@@ -17,7 +17,7 @@ import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { clearPageState } from "./browser-profile.ts";
-import { clearPageStateWithRetry } from "./clean-capture.ts";
+import { clearPageStateWithRetry, startCleanCapture } from "./clean-capture.ts";
 import { installSpeechChannelShim } from "./speech-channel.ts";
 import {
   censusShape,
@@ -371,8 +371,13 @@ export async function endReusableBrowser(mark: (event: string, info?: Record<str
  * and the launch that follows reads a profile with no history, cookies, storage or cache.
  */
 async function startClean(diag: Diag, app: BrowserPreset) {
-  if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" });
-  diag.mark("browserStateCleared", await clearPageStateWithRetry(() => clearPageState(browserProfileDir(app)), sleep));
+  await startCleanCapture({
+    closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
+    clear: () => clearPageStateWithRetry(() => clearPageState(browserProfileDir(app)), sleep),
+    mark: (event, detail) => diag.mark(event, detail),
+    refuse: (failed) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
+      `could not delete ${failed.join(", ")} from the browser profile, so this capture would carry earlier visits`),
+  });
 }
 
 // `app` defaults rather than being required: every caller passes one, and a future caller that forgets
