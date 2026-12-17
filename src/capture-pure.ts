@@ -1941,8 +1941,8 @@ export function focusOrderCycled(stops: string[]) {
  * @param {number} stopCount
  */
 export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page", stopCount: number) {
-  // DERIVED, so `truncated` cannot drift from the reason it is derived from. This reproduces the
-  // expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
+  // DERIVED, so `truncated` cannot drift from the reason it is derived from. Apart from `left-page` (A11-666,
+  // always complete), this reproduces the expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
   // test drives both formulas over every combination to pin that. `truncated` deliberately keeps its old
   // meaning: `sweepOutcomes` turns it into the `cantTell` that stops 2.1.2 claiming a pass it did not
   // earn, and narrowing it here would quietly convert those into assertions.

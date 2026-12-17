@@ -124,8 +124,8 @@ test("a stop with no exact identity (cross-origin frame) falls back to the phras
 test("the same control announced twice running more stalls the walk", () => {
   const state = newWalkState();
   const ends = [0, 1, 2].map(() => nextWalkStep(state, { phrase: "Menu, button", inPage: true, identity: "|1" }).end);
-  // identity "|1" equals the first identity from the second Tab on, so identity says cycled before the stall counts
-  assert.deepEqual(ends, [null, "cycled", "cycled"]);
+  // the first element again and again is Tab not moving, not a lap: it stays `stalled`, as before identity
+  assert.deepEqual(ends, [null, null, "stalled"]);
   const noIdentity = newWalkState();
   const ends2 = [0, 1, 2].map(() => nextWalkStep(noIdentity, { phrase: "Menu, button", inPage: true, identity: null }).end);
   assert.deepEqual(ends2, [null, null, "stalled"]);

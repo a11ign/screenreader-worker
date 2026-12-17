@@ -70,6 +70,12 @@ export interface WalkStep {
   leftPageBy?: "cdp" | "phrase";
 }
 
+/** Is `identity` the first recorded stop's element? Unknown identities (null) never are. */
+function returnedToFirst(state: WalkState, identity: string | null): boolean {
+  const first = state.identities[0];
+  return identity !== null && typeof first === "string" && identity === first;
+}
+
 export function newWalkState(): WalkState {
   return { stops: [], identities: [], repeats: 0 };
 }
@@ -85,13 +91,14 @@ export function nextWalkStep(state: WalkState, { phrase, inPage, identity }: Wal
   if (browserUiControl(phrase)) return { record: false, end: "left-page", leftPageBy: "phrase" };
   if (!phrase) return { record: false, end: "silent" };
 
-  const first = state.identities[0];
-  if (identity !== null && first !== null && first !== undefined && identity === first && state.stops.length > 0) {
+  const sameElementAgain = identity !== null && identity === state.identities[state.identities.length - 1];
+  if (!sameElementAgain && returnedToFirst(state, identity)) {
     // Back at the first element: the walk has seen every stop once. The returning stop is the first again.
     return { record: false, end: "cycled" };
   }
 
-  state.repeats = state.stops.length && phrase === state.stops[state.stops.length - 1] ? state.repeats + 1 : 0;
+  const repeated = state.stops.length > 0 && (sameElementAgain || phrase === state.stops[state.stops.length - 1]);
+  state.repeats = repeated ? state.repeats + 1 : 0;
   state.stops.push(phrase);
   state.identities.push(identity);
   if (state.repeats >= TRAP_REPEATS) return { record: true, end: "stalled" };

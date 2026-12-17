@@ -2147,6 +2147,14 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
   };
 }
 
+/** One Tab, then what NVDA said and where focus sits, folded into the walk by `nextWalkStep`. */
+async function pressTabAndObserve(state: ReturnType<typeof newWalkState>) {
+  await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
+  const phrase = await reportFocusedControl();
+  const { inPage, identity } = await focusedElementIdentity();
+  return nextWalkStep(state, { phrase, inPage, identity });
+}
+
 /**
  * One walk of the tab order from the document start: Tab, read where focus is, and ask `nextWalkStep` what it
  * means. The walk ends the moment focus leaves the page's document, and records no browser-UI stop.
@@ -2161,17 +2169,16 @@ async function walkTabOrder(budget: number) {
   const startCheck = { inPage: null as boolean | null, retried: false };
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
     if (Date.now() > budget) { stop = "deadline"; break; }
-    await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
-    const phrase = await reportFocusedControl();
-    const { inPage, identity } = await focusedElementIdentity();
-    const step = nextWalkStep(state, { phrase, inPage, identity });
-    if (i === 0 || startCheck.retried && i === 1) startCheck.inPage = step.end !== "left-page";
-    if (i === 0 && step.end === "left-page" && !startCheck.retried) {
-      startCheck.retried = true;
-      await bringPageToFront();
-      await resetFocusToDocumentStart();
-      i -= 1;
-      continue;
+    let step = await pressTabAndObserve(state);
+    if (i === 0) {
+      startCheck.inPage = step.end !== "left-page";
+      if (!startCheck.inPage) {
+        startCheck.retried = true;
+        await bringPageToFront();
+        await resetFocusToDocumentStart();
+        step = await pressTabAndObserve(state);
+        startCheck.inPage = step.end !== "left-page";
+      }
     }
     if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
   }

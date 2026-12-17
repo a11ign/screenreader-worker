@@ -1822,6 +1822,8 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
   let startMoved = false;
   try {
     if (hadFocus) el.blur();
+    // A frameset, SVG or XML document has no body to put the anchor in: the blur above is all it gets.
+    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved };
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
     document.body.insertBefore(anchor, document.body.firstChild);
@@ -1875,9 +1877,9 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
  * §42 fixed, because it is caused by us and indistinguishable from a real one. So the listener is detached
  * immediately before the blur and reattached immediately after, INSIDE the same page-side expression --
  * an omission rather than a marker, so no future reorder of the probes or of §42's own fix can silently
- * reopen this. `focusin` is deliberately not bracketed: `blur()` alone never gives DOM focus to anything
- * (the implicit new focus target, `document.body`, does not fire `focusin`), so only `focusout` is ever at
- * risk here.
+ * reopen this. Since A11-666 the script also focuses and removes a temporary element to move the
+ * sequential-focus starting point (`FOCUS_RESET_EXPRESSION`), which DOES fire `focusin`, so both listeners are
+ * bracketed now.
  *
  * @returns {Promise<{ blurred: boolean | null, logSuppressed: boolean, targetMatch: UsablePageTarget["targetMatch"] | null,
  *                      targetUrl: string | undefined, expectedUrl: string | null, candidates: number | undefined,
