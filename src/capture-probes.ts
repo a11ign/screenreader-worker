@@ -34,7 +34,7 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
 } from "./browser-session.ts";
-import { sweepPageExtentMark } from "./sweep-page-extent.ts";
+import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -513,18 +513,11 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     swept = true;
     // A11-661: the page's extent either side of the sweep, because NVDA's caret scrolls the page and one that loads more
     // as it is scrolled grows under the sweep. READINGS on one mark; the measure decides what growth means.
-    const beforeAt = diag.sinceStart();
-    const extentBefore = await pageExtent();
-    const beforeRead = { startedAtMs: beforeAt, tookMs: diag.sinceStart() - beforeAt };
-    await sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, diag, trips, observed, ended: site.ended });
-    // Once the site was left a reading would describe another site (#1363): none is made.
-    const leftSite = site.ended();
-    const afterAt = diag.sinceStart();
-    const extentAfter = leftSite ? null : await pageExtent();
-    const afterRead = { startedAtMs: afterAt, tookMs: diag.sinceStart() - afterAt };
-    diag.mark("sweepPageExtent", sweepPageExtentMark({
-      before: extentBefore, after: extentAfter, beforeAt: beforeRead, afterAt: afterRead, leftSite,
-    }));
+    await sweepWithPageExtent({
+      read: pageExtent, now: () => diag.sinceStart(), ended: site.ended,
+      mark: (event, detail) => diag.mark(event, detail),
+      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, diag, trips, observed, ended: site.ended }),
+    });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
     results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips });

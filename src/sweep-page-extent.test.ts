@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DOM_CENSUS_EXPRESSION, PAGE_EXTENT_EXPRESSION } from "./browser-session.ts";
-import { sweepPageExtentMark } from "./sweep-page-extent.ts";
+import { sweepPageExtentMark, sweepWithPageExtent, type SweepPageExtentDetail } from "./sweep-page-extent.ts";
 
 const reading = (documentHeight: number, scrollY: number, link: number) =>
   ({ documentHeight, scrollY, link, targetMatch: true, targetUrl: "https://example.test/" });
@@ -85,6 +85,62 @@ test("the link count is ONE definition: the DOM census and the extent read agree
   assert.equal(run(PAGE_EXTENT_EXPRESSION, page).link, census.link);
 });
 
+/** Collaborators that log the order they were called in, so the orchestration runs for real. */
+function harness({ reads, endedAfterSweep = false }: { reads: Array<ReturnType<typeof reading> | null>; endedAfterSweep?: boolean }) {
+  const log: string[] = [];
+  const marks: Array<{ event: string; detail: SweepPageExtentDetail }> = [];
+  let clock = 0;
+  let sweepDone = false;
+  const next = [...reads];
+  return {
+    log, marks,
+    args: {
+      read: async () => { log.push("read"); clock += 5; return next.shift() ?? null; },
+      now: () => clock,
+      ended: () => sweepDone && endedAfterSweep,
+      mark: (event: "sweepPageExtent", detail: SweepPageExtentDetail) => { log.push("mark"); marks.push({ event, detail }); },
+      sweep: async () => { log.push("sweep"); clock += 100; sweepDone = true; },
+    },
+  };
+}
+
+test("sweepWithPageExtent reads, sweeps, reads, then writes ONE mark with the two readings", async () => {
+  const h = harness({ reads: [reading(2000, 0, 70), reading(9000, 7000, 167)] });
+  await sweepWithPageExtent(h.args);
+  assert.deepEqual(h.log, ["read", "sweep", "read", "mark"]);
+  assert.equal(h.marks.length, 1);
+  assert.equal(h.marks[0].event, "sweepPageExtent");
+  assert.deepEqual(h.marks[0].detail, {
+    before: { ...reading(2000, 0, 70), readAt: { startedAtMs: 0, tookMs: 5 } },
+    after: { ...reading(9000, 7000, 167), readAt: { startedAtMs: 105, tookMs: 5 } },
+  });
+});
+
+test("sweepWithPageExtent makes NO after-read once the site was left", async () => {
+  const h = harness({ reads: [reading(1, 0, 2), reading(5, 5, 5)], endedAfterSweep: true });
+  await sweepWithPageExtent(h.args);
+  assert.deepEqual(h.log, ["read", "sweep", "mark"]);
+  assert.deepEqual(h.marks[0].detail.after, { error: "left the site" });
+});
+
+test("sweepWithPageExtent: a failed read is 'not measured' and the sweep still runs", async () => {
+  const h = harness({ reads: [null, null] });
+  await sweepWithPageExtent(h.args);
+  assert.deepEqual(h.log, ["read", "sweep", "read", "mark"]);
+  assert.deepEqual(h.marks[0].detail, {
+    before: { error: "not measured", readAt: { startedAtMs: 0, tookMs: 5 } },
+    after: { error: "not measured", readAt: { startedAtMs: 105, tookMs: 5 } },
+  });
+});
+
+test("sweepWithPageExtent: a throwing sweep propagates and writes no mark", async () => {
+  const h = harness({ reads: [reading(1, 0, 2)] });
+  await assert.rejects(sweepWithPageExtent({ ...h.args, sweep: async () => { throw new Error("boom"); } }), /boom/);
+  assert.equal(h.marks.length, 0);
+});
+
+// capture-probes.ts imports guidepup, so the CALL SITE is read from source (the sweep-scope.test.ts exemption); the
+// behaviour behind it is exercised above.
 const PROBES = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
 const runSweepBody = (() => {
   const from = PROBES.indexOf("const runSweep = async () => {");
@@ -92,17 +148,12 @@ const runSweepBody = (() => {
   return PROBES.slice(from, PROBES.indexOf("\n  };\n", from));
 })();
 
-test("runSweep reads before the sweep, after it, and before the post-submit rescan; one mark", () => {
-  const before = runSweepBody.indexOf("await pageExtent()");
+test("runSweep wraps the sweep in sweepWithPageExtent, before the post-submit rescan, and writes no mark itself", () => {
+  const wrap = runSweepBody.indexOf("sweepWithPageExtent(");
   const sweep = runSweepBody.indexOf("sweepEveryStructuralType(");
-  const after = runSweepBody.lastIndexOf("await pageExtent()");
   const rescan = runSweepBody.indexOf("rescanFormFieldsAfterSubmit(");
-  assert.ok(before >= 0 && before < sweep, "the before-read comes first");
-  assert.ok(after > sweep && after < rescan, "the after-read follows the sweep and precedes the rescan");
-  assert.equal(runSweepBody.split('diag.mark("sweepPageExtent"').length - 1, 1);
-  assert.equal(PROBES.split('diag.mark("sweepPageExtent"').length - 1, 1);
-});
-
-test("no after-read is made once the site was left", () => {
-  assert.match(runSweepBody, /leftSite \? null : await pageExtent\(\)/);
+  assert.ok(wrap >= 0 && wrap < sweep && sweep < rescan);
+  assert.match(runSweepBody, /read: pageExtent/);
+  assert.match(runSweepBody, /ended: site\.ended/);
+  assert.equal(PROBES.split('diag.mark("sweepPageExtent"').length - 1, 0);
 });

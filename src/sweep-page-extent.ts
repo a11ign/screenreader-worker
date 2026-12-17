@@ -39,3 +39,26 @@ export function sweepPageExtentMark({ before, after, beforeAt, afterAt, leftSite
     after: leftSite ? { error: "left the site" } : side(after, afterAt.startedAtMs, afterAt.tookMs),
   };
 }
+
+/**
+ * Run `sweep` between two page-extent reads and record them on ONE mark. The collaborators are passed in so this runs
+ * without guidepup or a browser: `read` takes a reading (or `null`), `now` is the capture's clock, `ended` says the site
+ * was left, `mark` writes the diagnostics mark.
+ *
+ * Order: before-read, sweep, then -- unless the site was left (#1363: a reading would describe another site) -- the
+ * after-read, then the single mark. A throwing sweep propagates and writes no mark, as before.
+ */
+export async function sweepWithPageExtent({ read, now, ended, mark, sweep }: {
+  read: () => Promise<PageExtentReading | null>; now: () => number; ended: () => boolean;
+  mark: (event: "sweepPageExtent", detail: SweepPageExtentDetail) => void; sweep: () => Promise<void>;
+}): Promise<void> {
+  const beforeStart = now();
+  const before = await read();
+  const beforeAt = { startedAtMs: beforeStart, tookMs: now() - beforeStart };
+  await sweep();
+  const leftSite = ended();
+  const afterStart = now();
+  const after = leftSite ? null : await read();
+  const afterAt = { startedAtMs: afterStart, tookMs: now() - afterStart };
+  mark("sweepPageExtent", sweepPageExtentMark({ before, after, beforeAt, afterAt, leftSite }));
+}
