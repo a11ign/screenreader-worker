@@ -1170,6 +1170,14 @@ const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
  * only check it can have. And splitting it kept `domCensus` under the line budget: the page-side program
  * and the CDP round-trip that carries it are two things, which is what the budget was telling me.
  */
+/**
+ * HOW THE PAGE COUNTS ITS LINKS, STATED ONCE (A11-661). `DOM_CENSUS_EXPRESSION`'s `link` and `PAGE_EXTENT_EXPRESSION`'s
+ * `link` embed this one source, so the count before and after the structure sweep can be compared with `domCensus.link`
+ * and `pageState.link`. Self-contained page-side JS: no closure, no backtick.
+ */
+export const LINK_COUNT_SOURCE =
+  `[...document.querySelectorAll("a[href], [role='link']")].filter((el) => !el.closest("[aria-hidden='true']")).length`;
+
 // EXPORTED (#969) so a test runs the very string the page receives: the template literal AS EVALUATED, with every
 // escape applied. The harness that read this from source and undid two escapes by hand would pass a slash-escaped
 // regex that throws on the page -- a second copy of template-literal semantics, one escape short.
@@ -1220,7 +1228,7 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       // cannot see". The ones the page does not render are left out and COUNTED beside, so a capture says how many.
       heading: headings.filter(rendered).length,
       headingHidden: headings.filter((el) => !rendered(el)).length,
-      link: all("a[href], [role='link']").length,
+      link: ${LINK_COUNT_SOURCE},
       // WHICH LANGUAGES THE PAGE DECLARES, for 3.1.2 Language of Parts.
       //
       // The screen reader alone cannot decide 3.1.2 and the reason is an asymmetry: with
@@ -1478,6 +1486,35 @@ export async function documentTitle() {
   } catch (error) {
     void error; // a diagnostic-grade read must never fail a capture; null reads as "not checked"
     return { title: null, targetMatch: undefined, targetUrl: undefined, expectedUrl: null, candidates: undefined };
+  }
+}
+
+/**
+ * How big the page is right now (A11-661): the document's scroll height, how far it is scrolled, and its link count.
+ * Read before and after the structure sweep, so a page that grew under NVDA's own scrolling (infinite scroll) says so.
+ * Exported so a test runs the very string the page receives.
+ */
+export const PAGE_EXTENT_EXPRESSION = `(() => ({
+    documentHeight: (document.scrollingElement || document.documentElement).scrollHeight,
+    scrollY: window.scrollY,
+    link: ${LINK_COUNT_SOURCE},
+  }))()`;
+
+/**
+ * One reading of `PAGE_EXTENT_EXPRESSION`. `targetMatch`/`targetUrl` travel out as `documentTitle`'s do, so a reading
+ * taken from the wrong target can be told apart. Never throws: `null` reads as "not measured".
+ */
+export async function pageExtent() {
+  try {
+    const { value, targetMatch, targetUrl } = await evaluateOnPageTarget(PAGE_EXTENT_EXPRESSION);
+    const read = value && typeof value === "object" ? value : null;
+    if (!read) return null;
+    const { documentHeight, scrollY, link } = read;
+    if (![documentHeight, scrollY, link].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+    return { documentHeight, scrollY, link, targetMatch, targetUrl };
+  } catch (error) {
+    void error; // a diagnostic-grade read must never fail a capture
+    return null;
   }
 }
 
