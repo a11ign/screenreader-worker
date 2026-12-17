@@ -15,7 +15,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
-import { browserArgs, browserFor } from "./browsers.ts";
+import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
+import { clearPageState } from "./browser-profile.ts";
+import { clearPageStateWithRetry, startCleanCapture } from "./clean-capture.ts";
 import { installSpeechChannelShim } from "./speech-channel.ts";
 import {
   censusShape,
@@ -219,7 +221,9 @@ function resolveExe(app: BrowserPreset) {
 /**
  * Keep the browser alive between captures and re-point it, rather than cold-starting Chromium every time.
  *
- * **On by default**, disable with `A11Y_REUSE_BROWSER=0`. It was gated behind an opt-in until
+ * **OFF by default since A11-667**, enable with `A11Y_REUSE_BROWSER=1` or `reuseBrowser: true` on a request.
+ * A reused window carries every visit of up to 25 captures, so a second pass read links as `visited`. It was
+ * ON by default, and gated behind an opt-in until
  * `evidence:check` had answered, and the answer came back better than expected.
  *
  * Throughput, three workers, same page, 7 interleaved rounds each:
@@ -239,7 +243,7 @@ function resolveExe(app: BrowserPreset) {
  * without, which is consistent with a warm renderer painting before the read rather than after it.
  * Small samples, so that is a direction rather than a proof -- watch it.
  */
-const REUSE_BROWSER = process.env.A11Y_REUSE_BROWSER !== "0";
+const REUSE_BROWSER = process.env.A11Y_REUSE_BROWSER === "1";
 
 /**
  * Is the browser reused for THIS capture?
@@ -362,6 +366,20 @@ export async function endReusableBrowser(mark: (event: string, info?: Record<str
   await discardReusable({ mark } as unknown as Diag, "browserDiscarded", { why: "memory guard" });
 }
 
+/**
+ * A11-667: a capture starts clean. Any reused window is closed first, so Edge is not running when the stores go,
+ * and the launch that follows reads a profile with no history, cookies, storage or cache.
+ */
+async function startClean(diag: Diag, app: BrowserPreset) {
+  await startCleanCapture({
+    closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
+    clear: () => clearPageStateWithRetry(() => clearPageState(browserProfileDir(app)), sleep),
+    mark: (event, detail) => diag.mark(event, detail),
+    refuse: (failed) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
+      `could not delete ${failed.join(", ")} from the browser profile, so this capture would carry earlier visits`),
+  });
+}
+
 // `app` defaults rather than being required: every caller passes one, and a future caller that forgets
 // should get the guest's configured browser rather than a TypeError inside the capture path.
 /**
@@ -374,7 +392,11 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   // `setExpectedPageUrl`'s own comment for why this cannot be inferred inside browser-session.ts on the
   // fresh-launch path (the URL is a command-line flag there, never a `Page.navigate` this module observes).
   setExpectedPageUrl(url);
-  if (!reuse) return launchBrowser(url, diag, app);
+  if (!reuse) {
+    await startClean(diag, app);
+    return launchBrowser(url, diag, app);
+  }
+  diag.mark("browserStateCleared", { skipped: "reuse requested" });
   // A request may name a different browser than the one still running. Reusing that window would capture
   // Edge and label the evidence Chrome — the cache key would be a lie told by the tool about itself, which
   // is worse than a slow capture. Switching costs one cold start and happens only when a run deliberately

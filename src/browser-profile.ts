@@ -25,10 +25,17 @@
  * **Both jobs run at BOOT and nowhere else.** A capture owns Edge for its whole duration, so pruning or
  * killing at any other moment would race it. At boot no capture can be in flight, which makes "kill
  * every msedge" safe here and nowhere else.
+ *
+ * **One further delete, `clearPageState`, runs at the start of each capture (A11-667), and does not break that
+ * rule.** The rule exists because a capture owns Edge for its whole duration. `clearPageState` runs BEFORE the
+ * capture launches Edge, in the capture that is about to own it, with the previous browser already closed, so
+ * nothing is running to race. It deletes history, cookies, storage and cache only, never `Local State` or
+ * `Preferences`, so the first-run surface stays suppressed.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { PAGE_STATE_STORES } from "./clean-capture.ts";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { errorText } from "./error-text.ts";
@@ -503,4 +510,29 @@ export function readOrStampProfileIdentity(root: string, deps: {
   }
   log(`browser-profile: ${decision.why}`);
   return { identity: decision.identity, adopted: decision.adopted, why: decision.why };
+}
+
+/**
+ * Delete the page-state stores (`PAGE_STATE_STORES`) so a capture's Edge starts with no history, cookies,
+ * storage or cache from an earlier capture. Call it only with Edge closed. Never throws: a path that could
+ * not be removed is named in `failed` and the capture goes on, with the mark saying so.
+ *
+ * Synchronous on purpose: it runs once, before the browser launches, and nothing else is waiting on the loop.
+ *
+ * @returns {{ cleared: string[], missing: string[], failed: string[] }} relative paths, by outcome
+ */
+export function clearPageState(profileDir: string): { cleared: string[]; missing: string[]; failed: string[] } {
+  const result = { cleared: [] as string[], missing: [] as string[], failed: [] as string[] };
+  for (const relative of PAGE_STATE_STORES) {
+    const path = join(profileDir, ...relative.split("/"));
+    if (!existsSync(path)) { result.missing.push(relative); continue; }
+    try {
+      rmSync(path, { recursive: true, force: true });
+      (existsSync(path) ? result.failed : result.cleared).push(relative);
+    } catch (error) {
+      void error;
+      result.failed.push(relative);
+    }
+  }
+  return result;
 }

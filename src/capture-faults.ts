@@ -80,6 +80,17 @@ export const FAULT = {
    * "sick" are different facts, and a caller that re-queues a 429 elsewhere must treat this box as faulty.
    */
   LOW_MEMORY: "low-memory",
+  /**
+   * A page-state store (history, cookies, storage, cache) could not be deleted before the capture's browser
+   * launched (A11-667), so the capture would have carried an earlier capture's visits and read links as `visited`.
+   * Refused rather than recorded: evidence that depends on what was captured before it is not evidence.
+   */
+  BROWSER_STATE_NOT_CLEARED: "browser-state-not-cleared",
+  /**
+   * The page could not be calmed (A11-667): its calming style would not apply, or its animations could not be listed or
+   * paused. Reading it anyway would record a page that moves between two reads, which is what calming exists to stop.
+   */
+  PAGE_NOT_CALMED: "page-not-calmed",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

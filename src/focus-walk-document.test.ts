@@ -159,7 +159,7 @@ test("the document is read BEFORE the walk, not after it", () => {
   // argument as `censusBeforeNavigating`, one probe along.
   const body = probeFocusOrderBody();
   const read = body.indexOf("currentPageUrl()");
-  const firstTab = body.indexOf("walkTabOrder(budget)");
+  const firstTab = body.indexOf("walkTabOrder(budget, scrollSettle)");
   assert.ok(read >= 0, "probeFocusOrder must record which document it is about to walk");
   assert.ok(read < firstTab, "the document must be read before the first Tab, or it names the wrong page");
 });

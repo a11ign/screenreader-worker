@@ -194,4 +194,12 @@
  * disclosure open, which 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 read, and its sweep lists what was inside. Two
  * captures of one page must not disagree about which page was walked.
  */
-export const CAPTURE_PROTOCOL_VERSION = 26;
+/**
+ * 26 -> 27 on 2026-12-17, A11-667: each capture starts with no history, cookies, storage or cache (the browser is
+ * launched fresh and its page-state stores are cleared first), the page is read with reduced motion, animations
+ * paused and smooth scrolling off, and the Tab walk waits for scrolling to settle before NVDA is asked.
+ *
+ * A bump: a v26 capture may say `visited` because an earlier capture opened the link, and may read a control
+ * `off screen` mid-scroll. Two captures of one page must not disagree about what they heard.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 27;
