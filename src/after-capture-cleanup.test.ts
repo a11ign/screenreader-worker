@@ -65,7 +65,8 @@ test("closeSurplusTabs closes every page target but the first, and never a servi
   const fetchImpl = (async (url: string) => {
     if (url.endsWith("/json/list")) {
       return new Response(JSON.stringify([
-        { id: "keep", type: "page" }, { id: "popup", type: "page" }, { id: "sw", type: "service_worker" }, { id: "second", type: "page" },
+        { id: "keep", type: "page", webSocketDebuggerUrl: "ws://x/keep" }, { id: "popup", type: "page", webSocketDebuggerUrl: "ws://x/popup" },
+        { id: "sw", type: "service_worker" }, { id: "second", type: "page", webSocketDebuggerUrl: "ws://x/second" },
       ]));
     }
     closed.push(url.split("/json/close/")[1]);
@@ -94,19 +95,23 @@ test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA runn
   assert.match(server, /abandoned\?\.aborted \|\| !isLocallyRecoverable\(error\)/, "the orphan is not retried");
 });
 
-test("closeSurplusTabs never keeps a devtools page as the window", async () => {
+test("closeSurplusTabs keeps the first USABLE page: not devtools, and one with a websocket URL", async () => {
   const closed: string[] = [];
+  const ws = "ws://127.0.0.1:9222/devtools/page/";
   const fetchImpl = (async (url: string) => {
     if (url.endsWith("/json/list")) {
       return new Response(JSON.stringify([
-        { id: "dt", type: "page", url: "devtools://devtools/x" }, { id: "real", type: "page", url: "http://a/" }, { id: "popup", type: "page", url: "http://b/" },
+        { id: "dt", type: "page", url: "devtools://devtools/x", webSocketDebuggerUrl: ws + "dt" },
+        { id: "nosocket", type: "page", url: "http://z/" }, // another client holds it: nothing can attach
+        { id: "real", type: "page", url: "http://a/", webSocketDebuggerUrl: ws + "real" },
+        { id: "popup", type: "page", url: "http://b/", webSocketDebuggerUrl: ws + "popup" },
       ]));
     }
     closed.push(url.split("/json/close/")[1]);
     return new Response("");
   }) as unknown as typeof fetch;
   await closeSurplusTabs({ fetchImpl });
-  assert.deepEqual(closed, ["popup"], "the first ELIGIBLE page is kept");
+  assert.deepEqual(closed, ["popup"], "`real` is kept; the unusable ones are not counted as the window");
 });
 
 test("the leaked page is recorded as a fixture, with what could not be read said so and `reproduced` null", () => {

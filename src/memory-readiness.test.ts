@@ -71,7 +71,24 @@ test("wiring: a request below the floor recovers first, then answers 503 low-mem
   assert.ok(recover > 0 && refusal > recover && capture > refusal, "recover, then refuse, then (and only then) capture");
   assert.match(accept.slice(recover, refusal), /busy = false/, "the 503 must release the slot it claimed");
   assert.match(accept.slice(refusal, refusal + 200), /fault: FAULT\.LOW_MEMORY/);
-  // The idle timer frees a sick box without a request, and holds busy while it does.
-  const idle = /async function idleMemoryTick\(\)[\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
-  assert.match(idle, /if \(busy \|\|[^\n]*\) return;[\s\S]*busy = true;[\s\S]*recoverLowMemory[\s\S]*finally \{ busy = false; \}/);
+  // The idle timer frees a sick box without a request, and does NOT hold busy while it does: a request arriving
+  // meanwhile would be answered 429 ("busy", re-queued elsewhere) instead of waiting and getting 503 low-memory.
+  const idle = /function idleMemoryTick\(\)[\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
+  assert.ok(idle, "idleMemoryTick not found; this scan is broken, not passing");
+  assert.doesNotMatch(idle, /busy = true/, "holding busy turns an overlapping request into a 429");
+  assert.match(idle, /if \(busy \|\| cleaning \|\|/, "it never starts over a capture or another cleanup");
+  assert.match(idle, /cleaning = browserGuard\.recoverLowMemory\(\)/, "it is the `cleaning` a request awaits");
+  assert.match(accept.slice(accept.indexOf("await cleaning")), /recoverLowMemory/, "the request waits, then recovers or refuses with 503");
+});
+
+test("an overlapping request waits for an idle recovery, then gets the 503 itself rather than a 429", async () => {
+  // The ordering the wiring above pins, run: recovery in flight as `cleaning`, a request claims busy (no 429),
+  // awaits it, then runs its own recovery, which finds the box still short and answers low-memory.
+  const { guard } = rig([480]);
+  const idle = guard.recoverLowMemory(); // the idle tick's recovery, held as `cleaning` and not as `busy`
+  const requestSawBusy = false; // the request claims a free slot: nothing set `busy`, so there is no 429 to send
+  await idle;
+  const outcome = await guard.recoverLowMemory();
+  assert.equal(requestSawBusy, false, "an idle recovery in flight does not make the request see busy");
+  assert.equal(outcome.ok, false, "and the request's own recovery is what answers 503");
 });

@@ -1933,7 +1933,7 @@ export async function closeSurplusTabs(
   const targets: { id?: string; type?: string; url?: string; webSocketDebuggerUrl?: string }[] = await listed.json();
   // The same eligibility `choosePageTarget` applies: a devtools page or one nothing can attach to is never the window kept.
   const pages = targets.filter((t) => t.type === "page" && typeof t.id === "string"
-    && !t.url?.startsWith("devtools://") && t.webSocketDebuggerUrl !== "");
+    && !t.url?.startsWith("devtools://") && typeof t.webSocketDebuggerUrl === "string");
   const surplus = pages.slice(1);
   await Promise.all(surplus.map((t) =>
     fetchImpl(endpoint(`/json/close/${t.id}`), { signal: AbortSignal.timeout(timeoutMs) })));

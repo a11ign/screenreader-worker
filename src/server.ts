@@ -1110,22 +1110,22 @@ const foregroundWatchTimer = IS_MAIN ? startForegroundWatch({ log }) : null;
 
 // A box below its memory floor frees itself without waiting for a request (A11-650). A syscall per tick and
 // nothing else: the process list is NOT sampled here, so an idle guest short of memory is not asked to run
-// PowerShell on a schedule. It claims `busy` for the recovery so a request cannot meet a half-ended browser,
-// and a request arriving meanwhile gets 429, which is true: the box is working on itself.
+// PowerShell on a schedule. A request arriving meanwhile waits for it (`cleaning`), so it never meets a
+// half-ended browser.
 // After a recovery that did not help, the cause is not our browser: wait before ending it and killing strays again.
 const IDLE_RECOVERY_BACKOFF_MS = 5 * 60_000;
 let idleRecoveryResumesAt = 0;
-async function idleMemoryTick() {
-  if (busy || Date.now() < idleRecoveryResumesAt || freemem() / MB >= FREE_MEMORY_FLOOR_MB) return;
-  busy = true;
-  try {
-    const outcome = await browserGuard.recoverLowMemory();
-    if (!outcome.ok) idleRecoveryResumesAt = Date.now() + IDLE_RECOVERY_BACKOFF_MS;
-  }
-  catch (e) { log("  idle memory recovery failed: " + (e as Untyped)?.message); }
-  finally { busy = false; }
+function idleMemoryTick() {
+  if (busy || cleaning || Date.now() < idleRecoveryResumesAt || freemem() / MB >= FREE_MEMORY_FLOOR_MB) return;
+  // Held as `cleaning`, NOT as `busy`: a request that arrives meanwhile claims `busy`, waits for this, and then
+  // recovers or answers 503 `low-memory` itself. Holding `busy` here answered it 429, "busy", which a caller
+  // re-queues elsewhere, when this box is sick.
+  cleaning = browserGuard.recoverLowMemory()
+    .then((outcome) => { if (!outcome.ok) idleRecoveryResumesAt = Date.now() + IDLE_RECOVERY_BACKOFF_MS; })
+    .catch((e) => log("  idle memory recovery failed: " + (e as Untyped)?.message))
+    .finally(() => { cleaning = null; });
 }
-const idleMemoryTimer = IS_MAIN ? setInterval(() => void idleMemoryTick(), IDLE_MEMORY_WATCH_MS) : null;
+const idleMemoryTimer = IS_MAIN ? setInterval(idleMemoryTick, IDLE_MEMORY_WATCH_MS) : null;
 idleMemoryTimer?.unref();
 
 /** The free-memory readiness check: the numbers, not a bare boolean, so `/health` can say how far below. */
