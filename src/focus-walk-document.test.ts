@@ -118,11 +118,12 @@ test("a walk that read NOTHING is distinguishable from a page with no tab stops"
 test("`truncated` keeps its exact meaning, derived from the stop reason", () => {
   // `sweepOutcomes` turns `truncated` into the `cantTell` that stops 2.1.2 claiming an unearned pass, so
   // this refactor must not move it by even one combination. Both formulas, over every input.
-  for (const stop of ["cycled", "stalled", "silent", "deadline", "cap"] as const) {
+  for (const stop of ["cycled", "stalled", "silent", "deadline", "cap", "left-page"] as const) {
     for (const n of [0, 1, 14, 90]) {
       const cycled = stop === "cycled";
-      const repeatsHitTrap = stop === "stalled";
-      const before = !cycled && !repeatsHitTrap && n > 0;   // the expression #863 replaced, verbatim
+      // A11-666: a walk that reached the page's edge has seen every page stop, so it is complete too.
+      const repeatsHitTrap = stop === "stalled" || stop === "left-page";
+      const before = !cycled && !repeatsHitTrap && n > 0;   // the expression #863 replaced, plus left-page
       assert.equal(focusWalkTruncated(stop, n), before,
         `truncated disagrees for stop=${stop} stops=${n} — the derivation changed behaviour`);
     }
@@ -158,21 +159,19 @@ test("the document is read BEFORE the walk, not after it", () => {
   // argument as `censusBeforeNavigating`, one probe along.
   const body = probeFocusOrderBody();
   const read = body.indexOf("currentPageUrl()");
-  const firstTab = body.indexOf('nvda.press("Tab")');
+  const firstTab = body.indexOf("walkTabOrder(budget)");
   assert.ok(read >= 0, "probeFocusOrder must record which document it is about to walk");
   assert.ok(read < firstTab, "the document must be read before the first Tab, or it names the wrong page");
 });
 
 test("every loop exit names itself, so no two endings share a record", () => {
-  const body = probeFocusOrderBody();
-  for (const [exit, marker] of [
-    ["deadline", 'stop = "deadline"'], ["silent", 'stop = "silent"'],
-    ["stalled", 'stop = "stalled"'], ["cycled", 'stop = "cycled"'],
-  ] as const) {
-    assert.ok(body.includes(marker), `the ${exit} exit does not record its reason`);
-  }
+  // A11-666: the walk is `walkTabOrder`, and its endings other than the budget come from `nextWalkStep`.
+  const probes = PROBES.slice(PROBES.indexOf("async function walkTabOrder("));
+  const walker = probes.slice(0, probes.indexOf("\n}\n"));
+  assert.ok(walker.includes('stop = "deadline"'), "the deadline exit does not record its reason");
+  assert.ok(walker.includes("stop = step.end"), "the step's ending (silent, stalled, cycled, left-page) must reach `stop`");
   // `cap` is the fall-out-of-the-loop ending, so it is the initial value rather than a break.
-  assert.match(body, /let stop[^\n]* = "cap";/,
+  assert.match(walker, /let stop[^\n]* = "cap";/,
     "`cap` must be the initial value — an ending reached by NOT breaking cannot assign itself");
-  assert.match(body, /stop,\n\s*walkedUrl,/, "both must reach the mark");
+  assert.match(probeFocusOrderBody(), /stop,\n(\s*\.\.\.\(leftPageBy[^\n]*\n|\s*startCheck,\n)*\s*(\.\.\.[^\n]*\n\s*)?walkedUrl,/, "both must reach the mark");
 });

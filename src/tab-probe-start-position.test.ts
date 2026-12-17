@@ -79,7 +79,7 @@ function functionBody(name: string): string {
 test("probeFocusOrder resets DOM focus before its Tab walk, not just its own caret", () => {
   const body = functionBody("probeFocusOrder");
   const resetAt = body.indexOf("resetFocusToDocumentStart()");
-  const loopAt = body.indexOf("for (let i = 0; i < MAX_TAB_STOPS");
+  const loopAt = body.indexOf("walkTabOrder(budget)");
   assert.ok(resetAt >= 0,
     "probeFocusOrder must call resetFocusToDocumentStart -- the §43 fix, applied to the channel " +
     "2.1.1/2.1.2/2.4.1/2.4.3 all read");
@@ -162,6 +162,9 @@ const MAY_START_ANYWHERE: Record<string, string> = {
     "one-shot, and RELATIVE BY DESIGN: its single caller asks `routeChangeFocusAfter` -- where did focus "
     + "go after the route change -- so 'the next stop from here' IS the measurement. A reset would "
     + "destroy the question rather than protect it.",
+  pressTabAndObserve:
+    "ONE Tab of `walkTabOrder`, which only `probeFocusOrder` calls, after its own reset (the first test above "
+    + "pins that order) -- the helper is a step of the walk, and the start position is the walk's, not its.",
   probeElementsListCounts:
     "its Tab moves focus INSIDE NVDA's elements-list dialog (from the radio group to the tree, so Home "
     + "reaches the first row), not along the page's tab order. The page's starting position is not an "

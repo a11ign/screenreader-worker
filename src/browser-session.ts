@@ -1802,6 +1802,46 @@ export async function collectSubmitEventLog(): Promise<{
 }
 
 /**
+ * The page-side script that puts the walk at the document start (A11-666). Exported so a test can run the
+ * string the page receives.
+ *
+ * blur() alone leaves Chromium's sequential focus navigation starting point where focus last was, so the next
+ * Tab starts after the element an earlier probe left focused. Focusing a temporary tabindex="-1" element that
+ * is body's first child, and removing it, moves the starting point to the top of the document.
+ *
+ * Both focus listeners of the event log are detached around the blur and the temporary focus, inside this one
+ * script, and reattached in a finally: this is capture bookkeeping and must not read as the page's F55.
+ */
+export const FOCUS_RESET_EXPRESSION = `(() => {
+  const el = document.activeElement;
+  const hadFocus = !!el && el !== document.body;
+  const onIn = window.__a11yFocusIn;
+  const onOut = window.__a11yFocusOut;
+  if (onIn) document.removeEventListener("focusin", onIn, true);
+  if (onOut) document.removeEventListener("focusout", onOut, true);
+  let startMoved = false;
+  try {
+    if (hadFocus) el.blur();
+    // A frameset, SVG or XML document has no body to put the anchor in: the blur above is all it gets.
+    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved };
+    const anchor = document.createElement("span");
+    anchor.setAttribute("tabindex", "-1");
+    document.body.insertBefore(anchor, document.body.firstChild);
+    try {
+      anchor.focus({ preventScroll: true });
+      startMoved = document.activeElement === anchor;
+      anchor.blur();
+    } finally {
+      anchor.remove();
+    }
+  } finally {
+    if (onIn) document.addEventListener("focusin", onIn, true);
+    if (onOut) document.addEventListener("focusout", onOut, true);
+  }
+  return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved };
+})()`;
+
+/**
  * Take DOM FOCUS off whatever a PREVIOUS probe left it on, so the next Tab press starts from the FIRST
  * tabbable element rather than from wherever focus happens to be — architecture-audit.md §43.
  *
@@ -1837,38 +1877,23 @@ export async function collectSubmitEventLog(): Promise<{
  * §42 fixed, because it is caused by us and indistinguishable from a real one. So the listener is detached
  * immediately before the blur and reattached immediately after, INSIDE the same page-side expression --
  * an omission rather than a marker, so no future reorder of the probes or of §42's own fix can silently
- * reopen this. `focusin` is deliberately not bracketed: `blur()` alone never gives DOM focus to anything
- * (the implicit new focus target, `document.body`, does not fire `focusin`), so only `focusout` is ever at
- * risk here.
+ * reopen this. Since A11-666 the script also focuses and removes a temporary element to move the
+ * sequential-focus starting point (`FOCUS_RESET_EXPRESSION`), which DOES fire `focusin`, so both listeners are
+ * bracketed now.
  *
  * @returns {Promise<{ blurred: boolean | null, logSuppressed: boolean, targetMatch: UsablePageTarget["targetMatch"] | null,
  *                      targetUrl: string | undefined, expectedUrl: string | null, candidates: number | undefined,
  *                      error?: string }>}
  */
 export async function resetFocusToDocumentStart(): Promise<{
-    blurred: boolean | null; logSuppressed: boolean; targetMatch: UsablePageTarget["targetMatch"] | null;
+    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; targetMatch: UsablePageTarget["targetMatch"] | null;
     targetUrl: string | undefined; expectedUrl: string | null; candidates: number | undefined;
     error?: string;
 }> {
   try {
-    const { value, targetMatch, targetUrl, expectedUrl, candidates } = await evaluateOnPageTarget(`(() => {
-      const el = document.activeElement;
-      if (!el || el === document.body) return { blurred: false, logSuppressed: false };
-      // Detach-blur-reattach, inside ONE page-side script so nothing between the three steps can be
-      // interrupted by a separate CDP round trip. \`finally\` guarantees the reattach runs even if
-      // \`blur()\` itself throws, so a probe that suppresses its own event can never leave the log
-      // permanently unable to see anyone else's.
-      const listener = window.__a11yFocusOut;
-      if (listener) document.removeEventListener("focusout", listener, true);
-      try {
-        el.blur();
-      } finally {
-        if (listener) document.addEventListener("focusout", listener, true);
-      }
-      return { blurred: true, logSuppressed: !!listener };
-    })()`);
+    const { value, targetMatch, targetUrl, expectedUrl, candidates } = await evaluateOnPageTarget(FOCUS_RESET_EXPRESSION);
     return {
-      blurred: value?.blurred ?? null, logSuppressed: !!value?.logSuppressed,
+      blurred: value?.blurred ?? null, logSuppressed: !!value?.logSuppressed, startMoved: value?.startMoved ?? null,
       targetMatch, targetUrl, expectedUrl, candidates,
     };
   } catch (error) {
@@ -1879,6 +1904,76 @@ export async function resetFocusToDocumentStart(): Promise<{
       blurred: null, logSuppressed: false, targetMatch: null, targetUrl: undefined, expectedUrl: null,
       candidates: undefined, error: (error as Error).message,
     };
+  }
+}
+
+/** How many elements the page can Tab to (A11-666): says an empty walk's page has none. Null when unreadable. */
+export async function tabbableCount(): Promise<number | null> {
+  try {
+    const { value } = await evaluateOnPageTarget(`document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)}).length`);
+    return typeof value === "number" ? value : null;
+  } catch {
+    return null;
+  }
+}
+const TABBABLE_SELECTOR = "a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),summary,iframe,[contenteditable=true],[tabindex]:not([tabindex^='-'])";
+
+/**
+ * Where does focus sit RIGHT NOW (A11-666)? Read over CDP after each Tab of the walk.
+ *
+ * inPage is document.hasFocus(): false exactly when focus has left the page's document and its frames for the
+ * browser's own UI. identity is the deep active element's backendNodeId (through open shadow roots and
+ * same-origin frames) plus the frame path; null inside a cross-origin frame, where it reaches only as far as
+ * the frame element and so identifies nothing exactly. Never throws: a failed read is
+ * { inPage: null, identity: null }, which the walk treats as unknown.
+ */
+export const FOCUS_IDENTITY_EXPRESSION = `(() => {
+  const path = [];
+  let el = document.activeElement;
+  let crossOrigin = false;
+  for (let guard = 0; el && guard < 50; guard += 1) {
+    if (el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+    if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+      const inner = el.contentDocument;
+      if (!inner) { crossOrigin = true; break; }
+      path.push(Array.prototype.indexOf.call(el.ownerDocument.querySelectorAll("iframe,frame"), el));
+      if (!inner.activeElement || inner.activeElement === inner.body) break;
+      el = inner.activeElement; continue;
+    }
+    break;
+  }
+  return { el, path: path.join("/"), crossOrigin, hasFocus: document.hasFocus() };
+})()`;
+
+export async function focusedElementIdentity(): Promise<{ inPage: boolean | null; identity: string | null }> {
+  try {
+    const target = await pageTarget();
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    try {
+      await once(socket, "open", CDP_READY_TIMEOUT_MS);
+      const send = (id: number, method: string, params: object) => {
+        const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
+        socket.send(JSON.stringify({ id, method, params }));
+        return reply;
+      };
+      const flags = await send(1, "Runtime.evaluate", {
+        expression: `(() => { const r = ${FOCUS_IDENTITY_EXPRESSION}; return { hasFocus: r.hasFocus, path: r.path, crossOrigin: r.crossOrigin }; })()`,
+        returnByValue: true,
+      });
+      const { hasFocus, path, crossOrigin } = flags?.result?.value ?? {};
+      if (typeof hasFocus !== "boolean") return { inPage: null, identity: null };
+      if (!hasFocus || crossOrigin) return { inPage: hasFocus, identity: null };
+      const element = await send(2, "Runtime.evaluate", { expression: `${FOCUS_IDENTITY_EXPRESSION}.el`, returnByValue: false });
+      const objectId = element?.result?.objectId;
+      if (!objectId) return { inPage: true, identity: null };
+      const node = await send(3, "DOM.describeNode", { objectId });
+      const id = node?.node?.backendNodeId;
+      return { inPage: true, identity: typeof id === "number" ? `${path}|${id}` : null };
+    } finally {
+      try { socket.close(); } catch (error) { void error; }
+    }
+  } catch {
+    return { inPage: null, identity: null };
   }
 }
 

@@ -177,6 +177,15 @@
  * them. The recapture is `orchestrator`'s window and rides any other pending bump.
  */
 /**
+ * 25 -> 26 on 2026-12-17, A11-666: the Tab walk ends where focus leaves the page, so `interaction.focusOrder` holds
+ * no browser-UI stop (Search tabs, New Tab, Address bar ...) and ends at the page boundary; it ends on the first
+ * element's identity rather than the spoken words; it starts from the document start; and an empty walk is retried
+ * once and says why. A new stop reason `left-page`, and `leftPageBy`, `startCheck`, `emptyReason` on the mark.
+ *
+ * A bump: a v25 capture's walk may run into the toolbar or round to the 150-stop cap. Two captures of one page must
+ * not disagree about what a walk is.
+ */
+/**
  * 24 -> 25 on 2026-12-14, A11-589: the disclosure probe presses an opened button a second time, so the rest of the
  * sweep and the Tab walk are of the page as loaded. `stateChanges[]` gains `restored`, and `observed.focusOrder`
  * gains `leftOpen`.
@@ -185,4 +194,4 @@
  * disclosure open, which 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 read, and its sweep lists what was inside. Two
  * captures of one page must not disagree about which page was walked.
  */
-export const CAPTURE_PROTOCOL_VERSION = 25;
+export const CAPTURE_PROTOCOL_VERSION = 26;

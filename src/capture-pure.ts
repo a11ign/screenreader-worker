@@ -1034,13 +1034,15 @@ const FOCUS_DEPENDENT_PROBES = Object.freeze({
  *           formState?: {state: string, submit: string, fields: unknown[]} | null,
  *           interaction: { formChanges: {control: string, after: string}[] } }} ctx
  */
-export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, leftOpen, ...flags }: {
+export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, leftOpen, emptyReason, ...flags }: {
         observed: Record<string, {
             asked: boolean; why?: string; activated?: number;
             configured?: boolean; leftOpen?: string[];
         }>;
         /** `leftOpenBeforeWalk`, only when the sweep ran before the Tab walk; absent says nothing was run first. */
         leftOpen?: string[] | undefined;
+        /** Why an empty Tab walk is empty (A11-666); absent when the walk had stops. */
+        emptyReason?: string | undefined;
         probeForms?: boolean; probeFocus?: boolean;
         probeNavigation?: boolean; probeDialog?: boolean; probeArrows?: boolean;
         probeTyping?: boolean; probeFocusContext?: boolean; probeFocusReveal?: boolean;
@@ -1078,7 +1080,7 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
       : "probeForms is off and no formState was configured");
   observed.focusOrder = probeFocus
     // On `observed` and not only the mark: a consumer may not read diagnostics, and this says which page was walked.
-    ? { asked: true, ...(leftOpen ? { leftOpen } : {}) }
+    ? { asked: true, ...(leftOpen ? { leftOpen } : {}), ...(emptyReason ? { emptyReason } : {}) }
     : notObserved("probeFocus is opt-in -- ~8s on a ~12s capture -- and this case did not ask");
   for (const [channel, { flag, ownReason, withoutFocus }] of Object.entries(FOCUS_DEPENDENT_PROBES)) {
     const asked = (flags as Record<string, boolean|undefined>)[flag];
@@ -1934,16 +1936,17 @@ export function focusOrderCycled(stops: string[]) {
  * stops at all — the absence of a measurement arriving as the measurement zero, which is #677's rule one
  * probe over.
  *
- * @param {"cycled"|"stalled"|"silent"|"deadline"|"cap"} stop
+ * `left-page` (A11-666): focus moved into the browser's own UI, so every page stop was seen -- a complete walk.
+ * @param {"cycled"|"stalled"|"silent"|"deadline"|"cap"|"left-page"} stop
  * @param {number} stopCount
  */
-export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "deadline" | "cap", stopCount: number) {
-  // DERIVED, so `truncated` cannot drift from the reason it is derived from. This reproduces the
-  // expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
+export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page", stopCount: number) {
+  // DERIVED, so `truncated` cannot drift from the reason it is derived from. Apart from `left-page` (A11-666,
+  // always complete), this reproduces the expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
   // test drives both formulas over every combination to pin that. `truncated` deliberately keeps its old
   // meaning: `sweepOutcomes` turns it into the `cantTell` that stops 2.1.2 claiming a pass it did not
   // earn, and narrowing it here would quietly convert those into assertions.
-  return stopCount > 0 && stop !== "cycled" && stop !== "stalled";
+  return stopCount > 0 && stop !== "cycled" && stop !== "stalled" && stop !== "left-page";
 }
 
 /**

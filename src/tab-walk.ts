@@ -1,0 +1,121 @@
+/**
+ * The Tab walk's decisions, pure (A11-666): when a walk has left the page, when it has come round, and why
+ * an empty walk is empty. `probeFocusOrder` (capture-probes.ts) keeps the loop and the presses and asks
+ * these.
+ *
+ * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
+ */
+import { focusOrderCycled } from "./capture-pure.ts";
+
+/** Presses Tab at most this many times. A safety cap only; a walk normally ends by leaving or cycling. */
+export const MAX_TAB_STOPS = 150;
+/** The same control announced this many times running means Tab stopped moving. */
+export const TRAP_REPEATS = 2;
+
+/**
+ * Edge's own controls, as NVDA announces them after the page's last tab stop. Read from the fleet's committed
+ * records (`records-1920x1080`, Edge 156): 24 captures walked into this toolbar. A SECOND COPY of a fact that
+ * announcement-emulator's `measure.py` `BROWSER_UI` also states; `tab-walk.test.ts` pins each pattern against
+ * a stop taken from those records.
+ *
+ * Each pattern takes Edge's full wording (the control's name AND its role AND its state), so a page's own
+ * "Back" or "Close" button does not match. This is the BACKSTOP: CDP's `document.hasFocus()` decides, and
+ * this list ends the walk only where that read failed.
+ */
+export const BROWSER_UI_PATTERNS: readonly { name: string; pattern: RegExp }[] = Object.freeze([
+  { name: "search-tabs", pattern: /^Search tabs, button, focused/ },
+  { name: "tab", pattern: /Memory usage - [\d.,]+ [KMG]B, tab, focused/ },
+  { name: "new-tab", pattern: /^New Tab, button, focused, New tab \(Ctrl plus T\)/ },
+  { name: "back", pattern: /^Back, button, focused, Press to go back \(Alt plus Left arrow\)/ },
+  { name: "refresh", pattern: /^Refresh, button, focused,(?: collapsed,)? Refresh(?: this page, hold to see more options| \(Ctrl plus R\))/ },
+  { name: "not-secure", pattern: /^Not secure, button, focused, collapsed/ },
+  { name: "address-bar", pattern: /^Address and search bar, search landmark, focused/ },
+  { name: "reading-mode", pattern: /^Enter Reading mode \(F 9\), button, focused/ },
+  { name: "favourites", pattern: /^Add this page to favou?rites \(Ctrl plus D\), button, focused/ },
+  { name: "profile", pattern: /^Profile \d+ Profile, button, focused, collapsed/ },
+  { name: "settings", pattern: /^Settings and more \(Alt plus F\), button, focused/ },
+  { name: "copilot", pattern: /^Chat, button, focused, Copilot \(Ctrl plus Shift plus \.\)/ },
+  { name: "copilot-menu", pattern: /^Copilot menu, button, focused/ },
+]);
+
+/** The name of the Edge control a phrase announces, or null for a page stop. */
+export function browserUiControl(phrase: string): string | null {
+  return BROWSER_UI_PATTERNS.find(({ pattern }) => pattern.test(phrase))?.name ?? null;
+}
+
+export type WalkStop = "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page";
+
+/** What one Tab showed: the phrase, whether the page's document still holds focus, and the element's identity. */
+export interface WalkObservation {
+  phrase: string;
+  /** `document.hasFocus()` on the page target; null when the CDP read failed. */
+  inPage: boolean | null;
+  /** `<frame path>|<backendNodeId>`; null when focus is inside a cross-origin frame or the read failed. */
+  identity: string | null;
+}
+
+export interface WalkState {
+  stops: string[];
+  /** One entry per recorded stop, null where no exact identity could be read. */
+  identities: (string | null)[];
+  repeats: number;
+}
+
+export interface WalkStep {
+  /** Whether this Tab's phrase is a stop of the page. */
+  record: boolean;
+  /** Set when the walk ends here. */
+  end: WalkStop | null;
+  /** Which signal ended a "left-page" walk. */
+  leftPageBy?: "cdp" | "phrase";
+}
+
+/** Is `identity` the first recorded stop's element? Unknown identities (null) never are. */
+function returnedToFirst(state: WalkState, identity: string | null): boolean {
+  const first = state.identities[0];
+  return identity !== null && typeof first === "string" && identity === first;
+}
+
+export function newWalkState(): WalkState {
+  return { stops: [], identities: [], repeats: 0 };
+}
+
+/**
+ * Decide what one Tab means, and fold a recorded stop into `state`.
+ *
+ * Order matters: the page boundary first (a browser-UI stop is never recorded, whatever else it looks like),
+ * then silence, then a stall, then the cycle.
+ */
+export function nextWalkStep(state: WalkState, { phrase, inPage, identity }: WalkObservation): WalkStep {
+  if (inPage === false) return { record: false, end: "left-page", leftPageBy: "cdp" };
+  if (browserUiControl(phrase)) return { record: false, end: "left-page", leftPageBy: "phrase" };
+  if (!phrase) return { record: false, end: "silent" };
+
+  const sameElementAgain = identity !== null && identity === state.identities[state.identities.length - 1];
+  if (!sameElementAgain && returnedToFirst(state, identity)) {
+    // Back at the first element: the walk has seen every stop once. The returning stop is the first again.
+    return { record: false, end: "cycled" };
+  }
+
+  const repeated = state.stops.length > 0 && (sameElementAgain || phrase === state.stops[state.stops.length - 1]);
+  state.repeats = repeated ? state.repeats + 1 : 0;
+  state.stops.push(phrase);
+  state.identities.push(identity);
+  if (state.repeats >= TRAP_REPEATS) return { record: true, end: "stalled" };
+  // Inside a cross-origin frame (or after a failed read) there is no identity to compare: fall back to words.
+  if (identity === null && focusOrderCycled(state.stops)) return { record: true, end: "cycled" };
+  return { record: true, end: null };
+}
+
+export type EmptyReason = "no-tabbable" | "left-page-at-once" | "silent" | "deadline";
+
+/** Why a walk of 0 stops is empty. Null when the walk was not empty. */
+export function emptyWalkReason(
+  { stopCount, end, tabbableCount }: { stopCount: number; end: WalkStop; tabbableCount: number | null },
+): EmptyReason | null {
+  if (stopCount > 0) return null;
+  if (tabbableCount === 0) return "no-tabbable";
+  if (end === "left-page") return "left-page-at-once";
+  if (end === "deadline") return "deadline";
+  return "silent";
+}
