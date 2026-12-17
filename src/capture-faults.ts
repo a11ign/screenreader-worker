@@ -66,6 +66,20 @@ export const FAULT = {
    * the hard timeout from local recovery.
    */
   HARD_TIMEOUT: "hard-timeout",
+  /**
+   * A browser process of the capture profile passed the memory limit mid-capture, and the worker ended the
+   * browser rather than let one page take the box (A11-650: one renderer reached 5.3 GB on an 8 GB guest).
+   *
+   * NOT in `RECOVERABLE`: the page is what grew, so retrying the same page on a fresh browser would grow it
+   * again. The message names the process type, PID and MB.
+   */
+  RENDERER_OVER_LIMIT: "renderer-over-limit",
+  /**
+   * The guest is below its free-memory floor and recovery did not bring it back, so the worker refused the
+   * capture instead of starting one that would fail (A11-650). Answered as a 503, never a 429: "busy" and
+   * "sick" are different facts, and a caller that re-queues a 429 elsewhere must treat this box as faulty.
+   */
+  LOW_MEMORY: "low-memory",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

@@ -57,7 +57,7 @@ import {
   focusBrowserWindow, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
-  shutdownScreenReader,
+  shutdownScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-setup.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
 import { beginAuthentication } from "./capture-auth.ts";
@@ -120,6 +120,8 @@ export {
   screenReaderSettings,
   forgetScreenReader,
   shutdownScreenReader,
+  endReusableBrowser,
+  runningBrowserApp,
 };
 
 const DEFAULT_STEPS = 150; // read-through line count cap

@@ -297,6 +297,9 @@ function runningApp() {
   return activeApp ?? browserFor();
 }
 
+/** The browser the worker is driving now (image, profile name), for the memory guard to look for. */
+export const runningBrowserApp = runningApp;
+
 /**
  * Get a window showing `url`, by the cheapest route available.
  *
@@ -335,9 +338,28 @@ export function markWindowNavigatedByLogin() {
 /** @param {Diag} diag @param {string} mark @param {Record<string, unknown>} [detail] */
 async function discardReusable(diag: Diag, mark: string, detail?: Record<string, unknown>) {
   diag.mark(mark, detail);
-  await closeBrowser(diag, reusableBrowser);
+  const ending = reusableBrowser;
+  if (ending) endedBrowsers.add(ending);
+  await closeBrowser(diag, ending);
   reusableBrowser = null;
   browserCaptures = 0;
+}
+
+/**
+ * Browsers the worker has ended on purpose. An ABANDONED capture cannot be killed, so when it finally unwinds it
+ * reaches `stopAndCleanup` holding the handle of a browser that is already gone, and `closeBrowser` would
+ * `taskkill` the image: the NEXT capture's browser (A11-650, which now ends the browser of an abandoned capture).
+ */
+const endedBrowsers = new WeakSet<object>();
+
+/**
+ * End the reused browser outright, for the memory guard: the process is closed, `taskkill`ed if it will not
+ * exit, and forgotten, so the next capture launches a clean one. Safe when none is running.
+ *
+ * @param {(event: string, info?: Record<string, unknown>) => void} mark where the closing is recorded
+ */
+export async function endReusableBrowser(mark: (event: string, info?: Record<string, unknown>) => void) {
+  await discardReusable({ mark } as unknown as Diag, "browserDiscarded", { why: "memory guard" });
 }
 
 // `app` defaults rather than being required: every caller passes one, and a future caller that forgets
@@ -1667,6 +1689,12 @@ export async function anchorToTop() {
  */
 export async function stopAndCleanup(diag: Diag, browser: Untyped, { keepScreenReader, reuseBrowser = REUSE_BROWSER }: { keepScreenReader?: boolean; reuseBrowser?: boolean; }) {
   if (!keepScreenReader) await stopScreenReader(diag);
+  // Ended on purpose already (the memory guard, after an abandonment): closing it again would `taskkill` the
+  // image, which by now may be the next capture's browser.
+  if (browser && endedBrowsers.has(browser)) {
+    diag.mark("browserAlreadyEnded", {});
+    return;
+  }
   // Leaving Edge up is the entire point of reuse: closing it here would put the cold start back on
   // every capture. It is still closed on a failed capture (see captureWithNvda's finally) and when the
   // worker shuts down, so a wedged browser is never inherited indefinitely.

@@ -1916,6 +1916,31 @@ function waitForMethod(socket: WebSocket, method: string, timeoutMs: number): Pr
 }
 
 /**
+ * Close every page target of the reused browser except one, over the DevTools port (A11-650).
+ *
+ * A capture leaves the browser up for the next one, and whatever tabs a page opened (a popup, a window.open)
+ * stay with it, each holding a renderer. The first listed page is the window the next capture navigates, so
+ * it is the one kept. Best effort and bounded: a browser that will not answer is the over-limit check's
+ * business, which ends it outright.
+ *
+ * @returns how many tabs it asked to close
+ */
+export async function closeSurplusTabs(
+  { fetchImpl = fetch, timeoutMs = 3_000 }: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<number> {
+  const listed = await fetchImpl(endpoint("/json/list"), { signal: AbortSignal.timeout(timeoutMs) });
+  if (!listed.ok) throw new Error(`CDP /json/list returned HTTP ${listed.status}`);
+  const targets: { id?: string; type?: string; url?: string; webSocketDebuggerUrl?: string }[] = await listed.json();
+  // The same eligibility `choosePageTarget` applies: a devtools page or one nothing can attach to is never the window kept.
+  const pages = targets.filter((t) => t.type === "page" && typeof t.id === "string"
+    && !t.url?.startsWith("devtools://") && typeof t.webSocketDebuggerUrl === "string");
+  const surplus = pages.slice(1);
+  await Promise.all(surplus.map((t) =>
+    fetchImpl(endpoint(`/json/close/${t.id}`), { signal: AbortSignal.timeout(timeoutMs) })));
+  return surplus.length;
+}
+
+/**
  * Launch a reusable Edge and wait until its DevTools port answers.
  *
  * @param {{ exe: string, args: string[], onEvent?: (e: object) => void }} options

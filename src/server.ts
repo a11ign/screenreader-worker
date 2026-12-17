@@ -17,14 +17,15 @@ import { createVersionSampler, fileProductVersion, powershellValue } from "./fil
 export { fileProductVersion, powershellValue } from "./file-version.ts";
 import { readEdgeUpdaterGuard, unreadEdgeUpdaterGuard } from "./edge-updater-guard.ts";
 import { existsSync, openSync, readFileSync, readdirSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { freemem, totalmem, uptime as osUptime } from "node:os";
 import { extname, join, resolve } from "node:path";
 import {
   browserAvailable, CAPTURE_PROTOCOL_VERSION, captureWithNvda, forgetScreenReader,
   screenReaderSettings,
-  screenReaderReady, shutdownScreenReader, warmUpScreenReader,
+  screenReaderReady, shutdownScreenReader, warmUpScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
 import { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, PROBE_FLAGS, viewportFromMarks } from "./capture-pure.ts";
@@ -35,6 +36,10 @@ import { dialogCache, foregroundCache, sampleDesktopDialogs, prepareDesktop,
   startForegroundWatch } from "./desktop-prepare.ts";
 import { powershell } from "./powershell.ts";
 import { createDisplaySampler } from "./display-sample.ts";
+import { closeSurplusTabs } from "./browser-session.ts";
+import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_RENDERER_LIMIT_MB,
+  DEFAULT_FREE_MEMORY_FLOOR_MB } from "./browser-memory.ts";
+import { createBrowserGuard } from "./browser-guard.ts";
 import { faultCode, captureFault, FAULT } from "./capture-faults.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
@@ -67,6 +72,7 @@ type Untyped = any;
  * `capture-core.ts`. The worker's own entry point was the one file that check could not be run against.
  */
 const IS_MAIN = isEntryPoint(import.meta.url, process.argv[1]);
+const execFileAsync = promisify(execFile);
 
 
 const PORT = Number(process.env.A11Y_PORT || 8765);
@@ -203,6 +209,8 @@ async function tidyBrowserAtBoot() {
  * | `busy` | per-capture | Claimed and released around exactly one capture; the ordering itself is `busy-claim.test.ts`'s whole subject. Correct. |
  * | `inFlight` | per-capture | **WAS THE BUG.** Set at the start of a capture, never reset — so it silently answered `/progress` as "still capturing the last one" forever after every worker's first capture, on an idle box reporting `busy: false`. Measured in production (see `fleet-status.mjs`'s own defensive comment). Fixed 2026-09-06: cleared in the same `finally` as `busy`. This is the `dialogCache` shape exactly — per-capture data surviving in module scope past the capture's own lifetime — found by asking the same question of every variable rather than of this one by accident. |
  * | `results` | per-process, by design | A bounded (8-entry) history across MANY captures — that persistence is the feature (`GET /capture/<id>` surviving a lost socket), not a hazard, and `capture-results.ts`'s own header argues the bound and the eviction policy. |
+ * | `browserMemory` (`browser-memory.ts`) | per-process sample | The capture browser's process list, read on a timer and after each capture, never on `/health`'s path; it reports its own age. Its over-limit verdict is acted on, not remembered: the browser is ended and the next sample sees a clean one (A11-650). |
+ * | `capture` (the watchdog's armed promise, `browser-guard.ts`) | per-capture | Armed by `beginCapture`, disarmed in `runCapture`'s `finally` and once it has fired, so a late tick cannot end the NEXT capture's browser. |
  * | `worked` (`captures`/`failures`/`recoveries`) | per-process, by design | Cumulative counters across the worker's whole life — `/health.vitals` and the pool's degradation detection need exactly this, not a per-capture reset. |
  * | `consecutiveRecoveries` | per-process, by design | A rolling window ACROSS captures on purpose — it is the circuit breaker's memory, and resetting it per-capture would delete the thing it exists to count (a STREAK). |
  * | `environmentCache` / `environmentMeasuredAt` | per-process | A 5 s TTL cache of facts that do not change per capture (guidepup version, digest, profile, protocol) — never per-capture data. Neither the display nor the three PowerShell-read versions are in it: `displaySampler` (`display-sample.ts`) and `versionSampler` (below) hold them, and `currentEnvironment` merges each one's last sample in with its age on every call (#2673, #2684). |
@@ -224,6 +232,9 @@ async function tidyBrowserAtBoot() {
  * audit asks about; this table is the answer to whether the other 700 are one policy or several.
  */
 let busy = false;
+// The browser cleanup after the last capture, while it runs. A request that has claimed `busy` waits for it, so it
+// never meets a half-ended browser, and is never refused for it (A11-650).
+let cleaning: Promise<void> | null = null;
 
 /**
  * Recent capture outcomes, so a lost response does not destroy a finished capture.
@@ -834,6 +845,47 @@ function foregroundLockTimeout() {
   return fltCache;
 }
 
+// --- The capture browser's memory (A11-650) -----------------------------------------------------------------
+//
+// One renderer of the capture profile reached 5.3 GB on an 8 GB guest, outlived its capture, and the box
+// reported `ready: true` at 480 MB free. Three limits, each overridable and each reported on `/health`:
+const RENDERER_LIMIT_MB = limitFromEnv("A11Y_RENDERER_LIMIT_MB", DEFAULT_RENDERER_LIMIT_MB);
+const FREE_MEMORY_FLOOR_MB = limitFromEnv("A11Y_FREE_MEMORY_FLOOR_MB", DEFAULT_FREE_MEMORY_FLOOR_MB);
+const LOW_MEMORY_RECOVERY_MS = limitFromEnv("A11Y_LOW_MEMORY_RECOVERY_MS", 30_000);
+const RENDERER_WATCH_MS = limitFromEnv("A11Y_RENDERER_WATCH_MS", 10_000);
+const IDLE_MEMORY_WATCH_MS = 30_000;
+
+// The process list is a PowerShell call, so it is sampled here and never on `/health`'s path: `/health` reads
+// the last sample and its age, and only `freemem()` (a syscall) is read live.
+const browserMemory = createBrowserMemoryWatch({
+  limitMb: RENDERER_LIMIT_MB,
+  read: () => {
+    const app = runningBrowserApp();
+    return readBrowserProcesses({ image: app.image, profileDir: browserProfileDir(app) });
+  },
+});
+
+/** The marks of the capture in flight, else the log: `browserEnded` is the proof a guard acted, never a green result. */
+function markGuardAction(event: string, info?: Record<string, unknown>) {
+  if (inFlight) inFlight.marks.push({ event, atMs: Date.now() - Date.parse(inFlight.startedAt), ...info });
+  log(`  ${event} ${JSON.stringify(info ?? {})}`);
+}
+
+const browserGuard = createBrowserGuard({
+  watch: browserMemory,
+  closeTabs: () => closeSurplusTabs(),
+  endBrowser: () => endReusableBrowser(markGuardAction),
+  // Asynchronous, unlike boot's `killStrayBrowsers`: this runs while the worker answers `/health`, and a
+  // blocking `taskkill` is how a worker comes to look dead. taskkill exits non-zero when nothing matched.
+  killStrays: () => execFileAsync("taskkill", ["/im", runningBrowserApp().image, "/f"], { timeout: 30_000, windowsHide: true })
+    .catch(() => undefined),
+  freeMemoryMb: () => Math.round(freemem() / MB),
+  floorMb: FREE_MEMORY_FLOOR_MB,
+  recoveryMs: LOW_MEMORY_RECOVERY_MS,
+  log,
+  mark: markGuardAction,
+});
+
 // Put the worker back in a usable state after a failed capture.
 //
 // An ABANDONED capture keeps running -- there is no way to kill it -- and it goes on driving NVDA and
@@ -843,11 +895,14 @@ function foregroundLockTimeout() {
 //
 // Extracted from the request handler because the handler was at the complexity ceiling, and because
 // "what we do after a failure" deserves a name.
+/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
+const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
+
 async function recoverFromFailure(error: Untyped) {
   forgetScreenReader();
   // A CODE, not a regex over the message -- issue #336 gave the hard timeout one specifically so this
   // check could not be broken by a reworded message the way `capture-faults.ts`'s own header describes.
-  if (faultCode(error) !== FAULT.HARD_TIMEOUT) return;
+  if (!isAbandonment(error)) return;
   log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
   await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
 }
@@ -883,13 +938,14 @@ const CAPTURE_HARD_TIMEOUT_MS =
 // what made the next capture succeed when this was diagnosed by hand on two guests.
 //
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
-async function captureWithLocalRecovery(url: Untyped, opts: Untyped) {
+async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal) {
   try {
     const clean = await withHardTimeout(captureWithNvda(url, opts));
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
-    if (!isLocallyRecoverable(error)) throw error;
+    // An abandoned capture's orphan is not retried: its browser was ended, and a retry would launch another one.
+    if (abandoned?.aborted || !isLocallyRecoverable(error)) throw error;
     // CIRCUIT BREAKER. Recovering is bounded at one attempt PER CAPTURE, which worker-recovery.ts
     // argued was enough not to become the restart loop that once wedged a guest. It is not: per-capture
     // is unbounded ACROSS captures, so a guest with a high fault rate restarts NVDA again and again.
@@ -1052,6 +1108,32 @@ if (IS_MAIN) void sampleDesktopDialogs({ log });
 // then. Gated with the listener for the identical reason the boot sample above is.
 const foregroundWatchTimer = IS_MAIN ? startForegroundWatch({ log }) : null;
 
+// A box below its memory floor frees itself without waiting for a request (A11-650). A syscall per tick and
+// nothing else: the process list is NOT sampled here, so an idle guest short of memory is not asked to run
+// PowerShell on a schedule. A request arriving meanwhile waits for it (`cleaning`), so it never meets a
+// half-ended browser.
+// After a recovery that did not help, the cause is not our browser: wait before ending it and killing strays again.
+const IDLE_RECOVERY_BACKOFF_MS = 5 * 60_000;
+let idleRecoveryResumesAt = 0;
+function idleMemoryTick() {
+  if (busy || cleaning || Date.now() < idleRecoveryResumesAt || freemem() / MB >= FREE_MEMORY_FLOOR_MB) return;
+  // Held as `cleaning`, NOT as `busy`: a request that arrives meanwhile claims `busy`, waits for this, and then
+  // recovers or answers 503 `low-memory` itself. Holding `busy` here answered it 429, "busy", which a caller
+  // re-queues elsewhere, when this box is sick.
+  cleaning = browserGuard.recoverLowMemory()
+    .then((outcome) => { if (!outcome.ok) idleRecoveryResumesAt = Date.now() + IDLE_RECOVERY_BACKOFF_MS; })
+    .catch((e) => log("  idle memory recovery failed: " + (e as Untyped)?.message))
+    .finally(() => { cleaning = null; });
+}
+const idleMemoryTimer = IS_MAIN ? setInterval(idleMemoryTick, IDLE_MEMORY_WATCH_MS) : null;
+idleMemoryTimer?.unref();
+
+/** The free-memory readiness check: the numbers, not a bare boolean, so `/health` can say how far below. */
+function freeMemoryCheck() {
+  const freeMb = Math.round(freemem() / MB);
+  return { ok: freeMb >= FREE_MEMORY_FLOOR_MB, freeMb, floorMb: FREE_MEMORY_FLOOR_MB };
+}
+
 async function readiness() {
   warmUpOnceIfNeeded();
   const dialogs = dialogCache.dialogs;
@@ -1079,6 +1161,9 @@ async function readiness() {
       ? null
       : foregroundBlocker(foregroundCache.foreground) === null,
     warmedUp: warm.ok,
+    // A guest at 480 MB free reported `ready: true` and failed 9 of 13 captures (A11-650). A syscall, so it is
+    // read live; the process list behind it is a timer sample (`browserMemory`) and is only REPORTED here.
+    freeMemory: freeMemoryCheck(),
   };
   // What actually PREVENTS a capture.
   //
@@ -1099,6 +1184,7 @@ async function readiness() {
       if (name === "noBlockingDialog") return value === false;
       // Same contract: not sampled is not a fault, and an unreadable probe must not sideline a worker.
       if (name === "noForegroundBlocker") return value === false;
+      if (name === "freeMemory") return value.ok === false;
       return !value;
     })
     .map(([name]) => name);
@@ -1123,7 +1209,11 @@ async function readiness() {
     // The message, not just the failed check name: "not ready: browserConfigured" says nothing about
     // WHICH value was wrong, and the whole point of catching it was to make it diagnosable.
     browserConfigError: BROWSER_CONFIG_ERROR,
+    // The capture browser's own sample, with its age: "largest process 300 MB, 4 s ago" is a different claim
+    // from "now", and the list behind it is read on a timer, never here.
+    browserMemory: { limitMb: RENDERER_LIMIT_MB, ...browserMemory.current() },
     reason: failed.length ? `not ready: ${failed.join(", ")}`
+      + (checks.freeMemory.ok ? "" : ` — ${checks.freeMemory.freeMb} MB free, below the ${checks.freeMemory.floorMb} MB floor`)
       + (BROWSER_CONFIG_ERROR ? ` — ${BROWSER_CONFIG_ERROR}` : "")
       + (dialogs?.length ? ` — desktop blocked by: ${dialogs.map((d: Untyped) => d.message || d.title).join(" / ")}` : "")
       : busy ? "busy with a capture"
@@ -1329,6 +1419,24 @@ function acceptCaptureRequest(req: Untyped, res: Untyped) {
       busy = false;
       return send(res, 400, { error: "captureId must be 1-64 characters of [A-Za-z0-9_-]" });
     }
+    // BELOW THE FREE-MEMORY FLOOR the worker recovers BEFORE taking work (A11-650), and refuses if recovery did
+    // not help rather than start a capture that would fail. 503, never 429: 429 means "busy" and a caller
+    // re-queues it elsewhere, whereas this box is sick, which control's runner counts as a box fault.
+    let memory;
+    try {
+      await cleaning;
+      memory = await browserGuard.recoverLowMemory();
+    } catch (error) {
+      busy = false;
+      return send(res, 500, { error: `memory recovery failed: ${(error as Untyped)?.message}` });
+    }
+    if (!memory.ok) {
+      busy = false;
+      return send(res, 503, {
+        error: `not enough free memory to capture: ${memory.freeMb} MB free, below the ${FREE_MEMORY_FLOOR_MB} MB floor`,
+        fault: FAULT.LOW_MEMORY, freeMemoryMb: memory.freeMb, floorMb: FREE_MEMORY_FLOOR_MB,
+      });
+    }
     if (captureId) results.begin(captureId);
     // ASYNC IS THE POINT OF THIS ROUTE, and the synchronous path is what it replaces.
     //
@@ -1489,9 +1597,17 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   // this capture is about to send, so the capture would run its full budget and be abandoned with no
   // explanation — which is precisely what happened repeatedly before this existed. Recorded as a mark rather
   // than done silently, because a remedy that leaves no trace is how a recurring fault stays invisible.
+  // The watchdog runs for exactly this capture: it samples the browser's processes while the capture drives them.
+  const watchdog = browserGuard.beginCapture();
+  const watchTimer = setInterval(() => { void browserGuard.watchTick().catch((e) => log("  memory watchdog: " + e?.message)); }, RENDERER_WATCH_MS);
+  watchTimer.unref?.();
+  let abandoned = false;
+  const orphan = new AbortController();
   try {
     await prepareDesktopBounded(marks);
-    const result = await captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks });
+    // Raced with the watchdog so a browser it ended fails the capture NOW, as `renderer-over-limit`, instead of
+    // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
+    const result = await Promise.race([captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks }, orphan.signal), watchdog.failure]);
     const environment = currentEnvironment();
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
@@ -1511,6 +1627,9 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     });
   } catch (e) {
     worked.failures += 1;
+    // The orphan of either fault below is still driving the reused browser, so it is ended, not just emptied.
+    abandoned = isAbandonment(e);
+    if (abandoned) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
     log("  capture failed: " + ((e && (e as Untyped).stack) || e));
     // `fault` is additive on the wire: an older host ignores it and keeps matching on `error`,
     // a newer one can classify without parsing prose. See capture-faults.ts for why that matters.
@@ -1535,6 +1654,15 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     // would restart NVDA while the guest may still have a modal dialog up from the failure.
     await recoverFromFailure(e);
   } finally {
+    clearInterval(watchTimer);
+    watchdog.end();
+    // Whatever the outcome (success, failure, a recovered retry, an abandonment) the capture's tabs are closed
+    // and an over-limit browser is ended, BEFORE `busy` is released: the next request must find a clean box.
+    // Started here, awaited by the NEXT request, and `busy` is released at once: the answer is already sent, and
+    // holding `busy` for a PowerShell sample would 429 a pool that posts its next case the moment it reads this one.
+    cleaning = browserGuard.afterCapture({ abandoned })
+      .catch((e) => log("  browser cleanup failed: " + e?.message))
+      .finally(() => { cleaning = null; });
     busy = false;
     // `inFlight` is PER-CAPTURE data and was never cleared here, so it silently outlived every capture:
     // once the first one ran, `/progress` reported the LAST capture's url/marks and a growing `elapsedMs`
@@ -1624,6 +1752,7 @@ for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM"] : []) {
   process.on(signal, async () => {
     log(`${signal}: stopping NVDA before exit`);
     if (foregroundWatchTimer) clearInterval(foregroundWatchTimer);
+    if (idleMemoryTimer) clearInterval(idleMemoryTimer);
     displaySampler.stop();
     versionSampler.stop();
     await shutdownScreenReader();
