@@ -99,3 +99,50 @@ test("a tick that began in one capture cannot end the next capture's browser", a
   await tick;
   assert.deepEqual(calls, []);
 });
+
+function unreadableRig() {
+  const calls: string[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: false, reason: "timed out after 8000ms" }) }),
+    closeTabs: async () => { calls.push("closeTabs"); }, endBrowser: async () => { calls.push("endBrowser"); },
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+  });
+  return { guard, calls };
+}
+
+test("an unreadable process list is not read as under the limit: after a capture the browser is ended", async () => {
+  const { guard, calls } = unreadableRig();
+  await guard.afterCapture({ abandoned: false });
+  assert.deepEqual(calls, ["closeTabs", "endBrowser"]);
+});
+
+test("mid-capture, one unreadable tick is tolerated and three in a row end the browser as renderer-over-limit", async () => {
+  const { guard, calls } = unreadableRig();
+  const capture = guard.beginCapture();
+  let outcome: unknown = "pending";
+  capture.failure.catch((e) => { outcome = e; });
+  await guard.watchTick();
+  await guard.watchTick();
+  assert.deepEqual(calls, [], "a slow PowerShell call must not fail a healthy capture");
+  await guard.watchTick();
+  assert.deepEqual(calls, ["endBrowser"]);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(faultCode(outcome), FAULT.RENDERER_OVER_LIMIT);
+  assert.match((outcome as Error).message, /could not be read for 3 checks in a row \(timed out/);
+});
+
+test("a readable tick resets the unreadable count", async () => {
+  let readable = false;
+  const calls: string[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => readable
+      ? { ok: true, processes: [] } : { ok: false, reason: "timed out" } }),
+    closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+  });
+  guard.beginCapture().failure.catch(() => undefined);
+  await guard.watchTick(); await guard.watchTick();
+  readable = true; await guard.watchTick();
+  readable = false; await guard.watchTick(); await guard.watchTick();
+  assert.deepEqual(calls, [], "2 + reset + 2 never reaches 3 in a row");
+});

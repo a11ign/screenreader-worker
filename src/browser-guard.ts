@@ -37,12 +37,26 @@ export type BrowserGuardDeps = {
   mark: Mark;
 };
 
+/** Consecutive unreadable samples (3 x the 10 s watch) before the watchdog stops trusting a browser it cannot see. */
+const MAX_UNREADABLE_TICKS = 3;
+
+/** Poll free memory until it reaches the floor or `recoveryMs` passes; returns the last reading. */
+async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const now = deps.now ?? Date.now;
+  const deadline = now() + deps.recoveryMs;
+  let freeMb = deps.freeMemoryMb();
+  while (freeMb < deps.floorMb && now() < deadline) {
+    await sleep(deps.pollMs ?? 2_000);
+    freeMb = deps.freeMemoryMb();
+  }
+  return freeMb;
+}
+
 export function createBrowserGuard(deps: BrowserGuardDeps) {
   const { watch, floorMb, log } = deps;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = deps.pollMs ?? 2_000;
-  const now = deps.now ?? Date.now;
   let capture: { reject: (error: Error) => void } | null = null;
+  let unreadableTicks = 0;
 
   async function endBecause(why: string, info: Record<string, unknown>) {
     log(`  ending the capture browser: ${why}`);
@@ -57,6 +71,13 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       { processType: worst.type, pid: worst.pid, mb: worst.mb, limitMb: watch.limitMb });
   }
 
+  async function endBecauseUnreadable(target: { reject: (error: Error) => void }, error: string | null, ticks: number) {
+    await endBecause("the browser's memory could not be read", { error, ticks });
+    target.reject(captureFault(FAULT.RENDERER_OVER_LIMIT,
+      `the capture's browser was ended because its memory could not be read for ${ticks} checks in a row `
+      + `(${error}); an unreadable browser is not assumed to be under the ${watch.limitMb} MB limit`));
+  }
+
   return {
     /**
      * Arm the watchdog for one capture. The returned promise never resolves; it REJECTS with
@@ -64,6 +85,7 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
      * the capture fails at once rather than waiting out a hard timeout on a browser that is already gone.
      */
     beginCapture(): { failure: Promise<never>; end: () => void } {
+      unreadableTicks = 0;
       const failure = new Promise<never>((_resolve, reject) => { capture = { reject }; });
       failure.catch(() => undefined); // an unraced rejection must not become an unhandled one
       return { failure, end: () => { capture = null; } };
@@ -73,9 +95,15 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
     async watchTick(): Promise<void> {
       const armed = capture; // THIS capture's: a tick that outlives it must not end the next one's browser
       const sample = await watch.sample();
-      if (!armed || capture !== armed || sample.over.length === 0) return;
+      if (!armed || capture !== armed) return;
+      // FAIL CLOSED, but not on the first miss: one slow PowerShell call must not fail a healthy capture. An
+      // unreadable list for MAX_UNREADABLE_TICKS in a row is "unknown", and unknown must not authorize reuse.
+      unreadableTicks = sample.error === null ? 0 : unreadableTicks + 1;
+      const unreadable = unreadableTicks >= MAX_UNREADABLE_TICKS;
+      if (sample.over.length === 0 && !unreadable) return;
       const target = armed;
       capture = null; // once: the browser is being ended, a second tick must not end the next one
+      if (unreadable) return endBecauseUnreadable(target, sample.error, unreadableTicks);
       const named = describeOver(sample.over, watch.limitMb);
       await endBecauseOver(sample.over);
       target.reject(captureFault(FAULT.RENDERER_OVER_LIMIT,
@@ -98,6 +126,10 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       const sample = await watch.sample();
       if (sample.over.length) {
         await endBecauseOver(sample.over);
+      } else if (sample.error !== null) {
+        // Unknown is not "under the limit": the next capture cold-starts a clean browser rather than reusing one
+        // that may be holding 5 GB. A starved guest, where the read times out, is exactly where this matters.
+        await endBecause("the browser's memory could not be read after the capture", { error: sample.error });
       }
     },
 
@@ -111,12 +143,7 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       log(`  ${freeMb} MB free is below the ${floorMb} MB floor: restarting the capture browser before taking work`);
       await endBecause(`free memory ${freeMb} MB is below the ${floorMb} MB floor`, { freeMb, floorMb });
       await deps.killStrays().catch((e) => log(`  could not kill stray browsers: ${e instanceof Error ? e.message : e}`));
-      const deadline = now() + deps.recoveryMs;
-      freeMb = deps.freeMemoryMb();
-      while (freeMb < floorMb && now() < deadline) {
-        await sleep(pollMs);
-        freeMb = deps.freeMemoryMb();
-      }
+      freeMb = await waitForFreeMemory(deps);
       return { ok: freeMb >= floorMb, recovered: true, freeMb };
     },
   };
