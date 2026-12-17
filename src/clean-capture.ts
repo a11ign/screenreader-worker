@@ -34,7 +34,8 @@ export const CALM_STYLE_ID = "a11y-calm-page";
 /**
  * Pause the page's animations and stop its transitions, the same way on every pass.
  *
- * Idempotent: a second run adds no second style element. Returns what it did, so the capture can mark it.
+ * Idempotent: a second run adds no second style element. Returns what it did, including what FAILED, so the capture
+ * can mark it and `calmingIncomplete` can refuse an incomplete calming.
  * Timers are deliberately left alone: pausing them would also stop the handlers the probes press.
  */
 export const CALM_PAGE_EXPRESSION = `(() => {
@@ -46,10 +47,14 @@ export const CALM_PAGE_EXPRESSION = `(() => {
     (document.head || document.documentElement).appendChild(style);
   }
   let animationsPaused = 0;
+  let animationsFailed = 0;
+  let error = null;
   try {
-    for (const animation of document.getAnimations()) { animation.pause(); animationsPaused += 1; }
-  } catch (error) { void error; }
-  return { animationsPaused, styleApplied: document.getElementById(id) !== null };
+    for (const animation of document.getAnimations()) {
+      try { animation.pause(); animationsPaused += 1; } catch (failure) { animationsFailed += 1; }
+    }
+  } catch (failure) { error = String(failure && failure.message || failure); }
+  return { animationsPaused, animationsFailed, error, styleApplied: document.getElementById(id) !== null };
 })()`;
 
 /** How long the scroll position and the focused element's box must hold still, and the longest wait. */
@@ -143,4 +148,16 @@ export async function startCleanCapture({ closeReusable, clear, mark, refuse }: 
   const result = await clear();
   mark("browserStateCleared", result);
   if (result.failed.length > 0) throw refuse(result.failed);
+}
+
+/** What `calmPage` read back; `null` fields mean the page could not be asked. */
+export type CalmRead = { animationsPaused: number | null; animationsFailed?: number | null; error?: string | null; styleApplied: boolean | null };
+
+/** The reason calming did not complete, or `null` when the style is in and every animation was paused. */
+export function calmingIncomplete(read: CalmRead): string | null {
+  if (read.styleApplied !== true) return "the calming style could not be applied to the page";
+  if (read.error) return `the page's animations could not be listed: ${read.error}`;
+  if ((read.animationsFailed ?? 0) > 0) return `${read.animationsFailed} animation(s) would not pause`;
+  if (read.animationsPaused === null) return "the page did not answer the calming step";
+  return null;
 }

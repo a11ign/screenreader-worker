@@ -35,7 +35,7 @@ import {
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
 } from "./browser-session.ts";
-import { newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
+import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, type WalkStop } from "./tab-walk.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
@@ -2221,7 +2221,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // An empty walk is retried ONCE from a fresh reset (A11-666). A second empty walk is a fact about the page
   // or the read, and the record says which (`emptyReason`).
   // The page is calmed again right before the walk: a probe before it may have opened something that animates.
-  diag.mark("pageCalmed", { phase: "before-tab-walk", ...await calmPage() });
+  const calmed = await calmPage();
+  diag.mark("pageCalmed", { phase: "before-tab-walk", ...calmed, incomplete: calmingIncomplete(calmed) });
   const scrollSettle = newScrollSettleTally();
   let walk = await walkTabOrder(budget, scrollSettle);
   let emptyRetried = false;

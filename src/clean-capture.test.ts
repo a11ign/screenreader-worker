@@ -8,10 +8,11 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { clearPageState } from "./browser-profile.ts";
 import {
-  CALM_PAGE_EXPRESSION, CALM_STYLE_ID, PAGE_STATE_STORES, SCROLL_SETTLE_EXPRESSION,
+  CALM_PAGE_EXPRESSION, CALM_STYLE_ID, calmingIncomplete, PAGE_STATE_STORES, SCROLL_SETTLE_EXPRESSION,
   clearPageStateWithRetry, startCleanCapture, newScrollSettleTally, recordScrollSettle,
 } from "./clean-capture.ts";
-import { reuseBrowserFor } from "./capture-setup.ts";
+import { openPage, reuseBrowserFor } from "./capture-setup.ts";
+import { BROWSERS } from "./browsers.ts";
 import { authOptionsFor } from "./auth-flow.ts";
 
 const here = import.meta.dirname;
@@ -129,12 +130,36 @@ test("CALM_PAGE_EXPRESSION parses, adds one style element however often it runs,
   for (const rule of ["animation-play-state: paused", "transition: none", "scroll-behavior: auto"]) assert.match(css, new RegExp(rule));
 });
 
-test("CALM_PAGE_EXPRESSION survives a page whose getAnimations throws", () => {
+test("CALM_PAGE_EXPRESSION REPORTS a page whose getAnimations throws, and calmingIncomplete refuses it", () => {
   const { document } = fakeDocument();
   document.getAnimations = () => { throw new Error("no animations API"); };
   const read = vm.runInNewContext(CALM_PAGE_EXPRESSION, { document });
   assert.equal(read.animationsPaused, 0);
-  assert.equal(read.styleApplied, true);
+  assert.equal(read.error, "no animations API");
+  assert.match(calmingIncomplete(read)!, /could not be listed: no animations API/);
+});
+
+test("CALM_PAGE_EXPRESSION counts an animation that would not pause, and calmingIncomplete refuses it", () => {
+  const stubborn = { pause: () => { throw new Error("locked"); } };
+  const { document } = fakeDocument({ animations: [{ pause: () => undefined }, stubborn] });
+  const read = vm.runInNewContext(CALM_PAGE_EXPRESSION, { document });
+  assert.equal(read.animationsPaused, 1);
+  assert.equal(read.animationsFailed, 1);
+  assert.match(calmingIncomplete(read)!, /1 animation\(s\) would not pause/);
+});
+
+test("calmingIncomplete: complete only when the style is in and every animation paused; a failed CDP read is incomplete", () => {
+  assert.equal(calmingIncomplete({ animationsPaused: 3, animationsFailed: 0, error: null, styleApplied: true }), null);
+  assert.match(calmingIncomplete({ animationsPaused: null, error: "socket closed", styleApplied: null })!, /style could not be applied/);
+  assert.match(calmingIncomplete({ animationsPaused: null, styleApplied: true })!, /did not answer/);
+});
+
+test("an incomplete calming refuses the capture before anything is read", () => {
+  const core = source("capture-core.ts");
+  const calm = core.indexOf("calmingIncomplete(calmed)");
+  assert.ok(calm > core.indexOf("calmPage()"), "the read is judged");
+  assert.match(core.slice(calm, calm + 200), /throw captureFault\(FAULT\.PAGE_NOT_CALMED/);
+  assert.ok(calm < core.indexOf("viewportMeasure()"), "refused before the viewport or any probe reads the page");
 });
 
 /** Run SCROLL_SETTLE_EXPRESSION against a fake clock and frame loop; `scrollAt(ms)` is the scroll position then. */
@@ -276,4 +301,24 @@ test("openPage's fresh path launches only after the clean start, so a refusal st
   assert.match(setup, /clear: \(\) => clearPageStateWithRetry\(\(\) => clearPageState\(browserProfileDir\(app\)\), sleep\)/,
     "the real clear is what startClean runs");
   assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
+});
+
+test("openPage itself refuses a capture whose store cannot be deleted, and launches nothing", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 20_000 }, async () => {
+  const { root } = profileWithStores();
+  const locked = join(root, "Default", "Local Storage");
+  chmodSync(locked, 0o500);
+  const saved = process.env.A11Y_EDGE_PROFILE;
+  process.env.A11Y_EDGE_PROFILE = root;
+  const marks: string[] = [];
+  try {
+    await assert.rejects(
+      () => openPage("http://pages/case/good", { mark: (event: string) => { marks.push(event); } } as never, { reuse: false, app: BROWSERS.edge }),
+      (error: Error & { code?: string }) => error.code === "browser-state-not-cleared");
+    assert.ok(marks.includes("browserStateCleared"), "the refusal still says which store");
+    assert.ok(!marks.includes("browserLaunched"), "nothing was launched");
+  } finally {
+    if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
+    chmodSync(locked, 0o700);
+    rmSync(root, { recursive: true, force: true });
+  }
 });

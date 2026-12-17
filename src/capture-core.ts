@@ -49,6 +49,8 @@ import {
   screenReaderWasSilentAtStart,
   shouldInstallFocusEventListenerEarly,
 } from "./capture-pure.ts";
+import { calmingIncomplete } from "./clean-capture.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { calmPage, endCaptureUrls, installFocusEventLog, viewportMeasure } from "./browser-session.ts";
 import { parkPointer } from "./pointer.ts";
 import {
@@ -196,7 +198,10 @@ export async function captureWithNvda(url: string, opts: {
     await assertPageWasServed(url, diag);
     await waitForPageToSettle(diag);
     // A11-667: the same calming on every pass, once the page has settled and before anything reads it.
-    diag.mark("pageCalmed", { phase: "settled", ...await calmPage() });
+    const calmed = await calmPage();
+    diag.mark("pageCalmed", { phase: "settled", ...calmed });
+    const notCalmed = calmingIncomplete(calmed);
+    if (notCalmed) throw captureFault(FAULT.PAGE_NOT_CALMED, `${notCalmed}, so this capture would read a moving page`);
     // #1513: the CSS viewport this capture is read at, once the page has settled and before any probe can move or
     // resize anything. `server.ts` merges it into this capture's environment (`viewportFromMarks`).
     viewport = await viewportMeasure();

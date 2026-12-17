@@ -1527,10 +1527,13 @@ export async function calmPage() {
   try {
     const { value, targetMatch } = await evaluateOnPageTarget(CALM_PAGE_EXPRESSION);
     const read = value && typeof value === "object" ? value : {};
-    return { animationsPaused: read.animationsPaused ?? null, styleApplied: read.styleApplied ?? null, targetMatch };
+    return {
+      animationsPaused: read.animationsPaused ?? null, animationsFailed: read.animationsFailed ?? null,
+      error: read.error ?? null, styleApplied: read.styleApplied ?? null, targetMatch,
+    };
   } catch (error) {
-    void error; // a calming step must never fail a capture
-    return { animationsPaused: null, styleApplied: null, targetMatch: undefined };
+    // Reported, not thrown: the caller decides whether an incomplete calming refuses the capture.
+    return { animationsPaused: null, animationsFailed: null, error: error instanceof Error ? error.message : String(error), styleApplied: null, targetMatch: undefined };
   }
 }
 
