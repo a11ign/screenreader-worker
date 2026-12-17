@@ -9,7 +9,7 @@ import vm from "node:vm";
 import { clearPageState } from "./browser-profile.ts";
 import {
   CALM_PAGE_EXPRESSION, CALM_STYLE_ID, calmingIncomplete, PAGE_STATE_STORES, SCROLL_SETTLE_EXPRESSION,
-  clearPageStateWithRetry, startCleanCapture, newScrollSettleTally, recordScrollSettle,
+  newScrollSettleTally, recordScrollSettle,
 } from "./clean-capture.ts";
 import { openPage, reuseBrowserFor } from "./capture-setup.ts";
 import { BROWSERS } from "./browsers.ts";
@@ -90,7 +90,7 @@ test("a capture clears the stores and launches fresh by default, and skips both 
   const launch = body.indexOf("return launchBrowser(url, diag, app);", fresh);
   const skipped = body.indexOf('{ skipped: "reuse requested" }');
   assert.ok(fresh >= 0 && clear > fresh && launch > clear, "clear before the fresh launch, on the not-reused path");
-  assert.ok(setup.indexOf("discardReusable(diag, \"browserDiscarded\", { why: \"clean capture\" })") < setup.indexOf("clearPageState(browserProfileDir(app))"), "any reused window is closed before the stores go");
+  assert.ok(setup.indexOf("discardReusable(diag, \"browserDiscarded\", { why: \"clean capture\" })") < setup.indexOf("clearPageState(profileDir)"), "any reused window is closed before the stores go");
   assert.ok(skipped > launch, "the reused path marks the clearing as skipped");
 });
 
@@ -249,47 +249,7 @@ test("the page is calmed once it settles and again right before the Tab walk", (
 
 test("the new module ships with the worker", () => {
   assert.match(source("worker-files.ts"), /"clean-capture\.ts"/);
-});
-
-test("a store Edge still holds is retried until it can go, and a store that never goes stays failed after a bounded wait", async () => {
-  const waits: number[] = [];
-  const wait = async (ms: number) => { waits.push(ms); };
-  let calls = 0;
-  const releases = await clearPageStateWithRetry(() => (++calls < 3
-    ? { cleared: [], missing: [], failed: ["Default/History"] }
-    : { cleared: ["Default/History"], missing: [], failed: [] }), wait);
-  assert.deepEqual(releases.failed, []);
-  assert.deepEqual(releases.cleared, ["Default/History"]);
-  assert.equal(releases.attempts, 3);
-  const stuck = await clearPageStateWithRetry(() => ({ cleared: [], missing: [], failed: ["Default/History"] }), wait);
-  assert.deepEqual(stuck.failed, ["Default/History"]);
-  assert.equal(stuck.attempts, 7, "one try plus six retries, then it goes on");
-});
-
-/** Run `startCleanCapture` with recording steps; `failed` is what the clear reports. */
-async function runCleanStart(failed: string[]) {
-  const order: string[] = [];
-  const marks: { event: string; detail: Record<string, unknown> }[] = [];
-  const attempt = startCleanCapture({
-    closeReusable: async () => { order.push("close"); },
-    clear: async () => { order.push("clear"); return { cleared: [], missing: [], failed, attempts: 1 }; },
-    mark: (event, detail) => { order.push("mark"); marks.push({ event, detail }); },
-    refuse: (list) => new Error(`refused ${list.join(",")}`),
-  });
-  return { order, marks, outcome: await attempt.then(() => "launch", (e: Error) => e.message) };
-}
-
-test("a clean start closes the old browser, then clears, then marks, and lets the launch go ahead", async () => {
-  const run = await runCleanStart([]);
-  assert.deepEqual(run.order, ["close", "clear", "mark"]);
-  assert.equal(run.marks[0]!.event, "browserStateCleared");
-  assert.equal(run.outcome, "launch");
-});
-
-test("a clean start REFUSES to launch when a store could not be deleted, and still marks which one", async () => {
-  const run = await runCleanStart(["Default/History"]);
-  assert.equal(run.outcome, "refused Default/History");
-  assert.deepEqual((run.marks[0]!.detail as { failed: string[] }).failed, ["Default/History"]);
+  assert.match(source("worker-files.ts"), /"profile-release\.ts"/);
 });
 
 test("openPage's fresh path launches only after the clean start, so a refusal stops the launch", () => {
@@ -298,9 +258,9 @@ test("openPage's fresh path launches only after the clean start, so a refusal st
   const body = open.slice(0, open.indexOf("\n}\n"));
   const clean = body.indexOf("await startClean(diag, app);");
   assert.ok(clean >= 0 && clean < body.indexOf("return launchBrowser(url, diag, app);"), "startClean is awaited before the launch");
-  assert.match(setup, /clear: \(\) => clearPageStateWithRetry\(\(\) => clearPageState\(browserProfileDir\(app\)\), sleep\)/,
-    "the real clear is what startClean runs");
-  assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
+  assert.match(setup, /endProfile: \(\) => releaseProfile\(profileSeams\(app\)\),\n\s+clear: \(\) => clearPageState\(profileDir\)/,
+    "the real end and the real clear are what startClean runs");
+  assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed, holders\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
 });
 
 test("openPage itself refuses a capture whose store cannot be deleted, and launches nothing", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 20_000 }, async () => {

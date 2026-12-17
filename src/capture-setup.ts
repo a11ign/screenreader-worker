@@ -12,12 +12,16 @@
  */
 import { activateVerified, focusExistingBrowserWindow } from "./window-focus.ts";
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { clearPageState } from "./browser-profile.ts";
-import { clearPageStateWithRetry, startCleanCapture } from "./clean-capture.ts";
+import { startCleanCapture } from "./clean-capture.ts";
+import { readBrowserProcesses } from "./browser-memory.ts";
+import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
+import { powershell } from "./powershell.ts";
 import { installSpeechChannelShim } from "./speech-channel.ts";
 import {
   censusShape,
@@ -366,17 +370,50 @@ export async function endReusableBrowser(mark: (event: string, info?: Record<str
   await discardReusable({ mark } as unknown as Diag, "browserDiscarded", { why: "memory guard" });
 }
 
+/** Run `taskkill` and wait for it. Exit 128 (nothing matched) rejects, and is not an error here. */
+async function taskkill(args: string[]) {
+  await new Promise<void>((resolve) => {
+    const child = spawn("taskkill", args, { stdio: "ignore", windowsHide: true });
+    const timer = setTimeout(() => { child.kill(); resolve(); }, 15_000);
+    child.on("exit", () => { clearTimeout(timer); resolve(); });
+    child.on("error", () => { clearTimeout(timer); resolve(); });
+  });
+}
+
+/** The real Windows seams of `releaseProfile`, for the profile of `app`. */
+function profileSeams(app: BrowserPreset): ProfileSeams {
+  return {
+    list: () => readBrowserProcesses({ image: app.image, profileDir: browserProfileDir(app) }),
+    end: (pids) => taskkill(["/f", "/t", ...pids.flatMap((pid) => ["/pid", String(pid)])]),
+    endImage: () => taskkill(["/im", app.image, "/f", "/t"]),
+    sleep, now: Date.now,
+  };
+}
+
 /**
- * A11-667: a capture starts clean. Any reused window is closed first, so Edge is not running when the stores go,
- * and the launch that follows reads a profile with no history, cookies, storage or cache.
+ * A11-679: end every process of the capture profile and wait (at most 10 s) for it to go. The one code path both a
+ * clean start and a capture that landed on the wrong page use, so they end the browser the same way. Marks it.
+ */
+export async function endCaptureProfile(diag: Diag, why: string, app: BrowserPreset = runningApp()) {
+  if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why });
+  diag.mark("profileProcessesEnded", { why, ...await releaseProfile(profileSeams(app)) });
+}
+
+/**
+ * A11-667: a capture starts clean. Any reused window is closed first, then the profile's browser is ended, so
+ * Edge is not running when the stores go, and the launch that follows reads a profile with no history, cookies,
+ * storage or cache.
  */
 async function startClean(diag: Diag, app: BrowserPreset) {
+  const profileDir = browserProfileDir(app);
   await startCleanCapture({
     closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
-    clear: () => clearPageStateWithRetry(() => clearPageState(browserProfileDir(app)), sleep),
+    endProfile: () => releaseProfile(profileSeams(app)),
+    clear: () => clearPageState(profileDir),
+    holders: (failed) => readHolders(failed.map((name) => join(profileDir, ...name.split("/"))), powershell),
     mark: (event, detail) => diag.mark(event, detail),
-    refuse: (failed) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
-      `could not delete ${failed.join(", ")} from the browser profile, so this capture would carry earlier visits`),
+    refuse: (failed, holders) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
+      `could not delete ${failed.join(", ")} from the browser profile, so this capture would carry earlier visits: ${holders}`),
   });
 }
 

@@ -30,6 +30,9 @@ export const WORKER_FILES = [
   "tab-walk.ts",
   // Clean, calmed captures (A11-667); `browser-profile.ts`, `browsers.ts` and `browser-session.ts` import it.
   "clean-capture.ts",
+  // End the profile's browser before the clean-state step deletes its files (A11-679); `clean-capture.ts` and
+  // `capture-setup.ts` import it, so the guest runs it.
+  "profile-release.ts",
   // Split out of `server.ts` so a Linux test can import it without reaching guidepup; the guest runs
   // it, so it is hashed like every other worker file. `code-version.test.ts` refused the split until it
   // was listed here, which is that guard working.

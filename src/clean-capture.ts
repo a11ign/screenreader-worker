@@ -7,6 +7,8 @@
  *
  * Everything here is data or a string the page receives, so a test can run the very text Edge runs.
  */
+import { FAULT } from "./capture-faults.ts";
+import { describeHolders, type HolderReading, type ProfileEnded } from "./profile-release.ts";
 
 /**
  * The profile's page-state stores, relative to the profile root, deleted before each capture's Edge starts.
@@ -107,47 +109,65 @@ export function recordScrollSettle(tally: ScrollSettleTally, read: { settledMs: 
   tally.maxMs = Math.max(tally.maxMs, read.settledMs);
 }
 
-/** A store Edge still holds open while it exits cannot be deleted yet: try again this often, this many times. */
-export const CLEAR_RETRY_MS = 500;
-export const CLEAR_RETRIES = 6;
-
 type Cleared = { cleared: string[]; missing: string[]; failed: string[] };
-
-/**
- * Clear the page-state stores, retrying the ones that could not be removed (Edge may still be exiting, since an
- * unowned browser's `taskkill` is not awaited). Bounded; the last result is returned, with `attempts`.
- */
-export async function clearPageStateWithRetry(
-  clear: () => Cleared, wait: (ms: number) => Promise<unknown>,
-): Promise<Cleared & { attempts: number }> {
-  let result = clear();
-  let attempts = 1;
-  while (result.failed.length > 0 && attempts <= CLEAR_RETRIES) {
-    await wait(CLEAR_RETRY_MS);
-    const again = clear();
-    result = { cleared: [...result.cleared, ...again.cleared], missing: again.missing, failed: again.failed };
-    attempts += 1;
-  }
-  return { ...result, attempts };
-}
 
 /** What `startCleanCapture` needs from the capture path, so a test can watch its order and its refusal. */
 export type CleanStartSteps = {
   closeReusable: () => Promise<void>;
-  clear: () => Promise<Cleared & { attempts: number }>;
+  /** End every process of the capture profile and wait for them to go (A11-679). */
+  endProfile: () => Promise<ProfileEnded>;
+  clear: () => Cleared;
+  /** Only asked when a store is still locked after the second end. */
+  holders: (failed: string[]) => Promise<HolderReading>;
   mark: (event: string, detail: Record<string, unknown>) => void;
-  refuse: (failed: string[]) => Error;
+  refuse: (failed: string[], holders: string) => Error;
 };
 
 /**
- * Get ready to launch a clean browser: close any reused window, delete the page-state stores, mark the result.
- * Throws (through `refuse`) when a store could not be deleted, so the capture never launches with history.
+ * Get ready to launch a clean browser: close any reused window, END the profile's browser, delete the page-state
+ * stores, mark the result.
+ *
+ * A store still locked gets exactly one more chance, after the processes are ended again. Then it throws (through
+ * `refuse`, naming the holder), so the capture never launches with history.
  */
-export async function startCleanCapture({ closeReusable, clear, mark, refuse }: CleanStartSteps) {
+export async function startCleanCapture({ closeReusable, endProfile, clear, holders, mark, refuse }: CleanStartSteps) {
   await closeReusable();
-  const result = await clear();
-  mark("browserStateCleared", result);
-  if (result.failed.length > 0) throw refuse(result.failed);
+  mark("profileProcessesEnded", { ...await endProfile() });
+  let result = clear();
+  let attempts = 1;
+  if (result.failed.length > 0) {
+    mark("profileProcessesEnded", { ...await endProfile(), retry: true });
+    const again = clear();
+    attempts = 2;
+    result = {
+      cleared: [...result.cleared, ...again.cleared],
+      missing: again.missing.filter((name) => !result.cleared.includes(name)),
+      failed: again.failed,
+    };
+  }
+  const reading = result.failed.length > 0 ? await holders(result.failed) : null;
+  mark("browserStateCleared", { ...result, attempts, holders: reading });
+  if (reading) throw refuse(result.failed, describeHolders(reading));
+}
+
+/** What the pre-read checks (landed, served, settled, calmed, viewport) hand to `endAfterPreReadFailure`. */
+export type PreReadFailureSteps = {
+  authenticated: boolean;
+  abandonAuthenticated: () => Promise<void>;
+  /** The whole profile's browser, ended and waited for. */
+  endProfile: (why: string) => Promise<void>;
+  stopBrowser: () => Promise<void>;
+};
+
+/**
+ * A capture failed before it read anything. Its browser must not outlive it, so one stuck browser does not fail the
+ * captures after it (A11-679). On a wrong page the browser on screen may not be the one this capture launched (a
+ * launch onto a running profile hands the URL to the old instance), so the whole profile is ended.
+ */
+export async function endAfterPreReadFailure(error: unknown, steps: PreReadFailureSteps) {
+  const wrongPage = (error as { code?: unknown } | null)?.code === FAULT.WRONG_PAGE;
+  if (steps.authenticated) await steps.abandonAuthenticated(); else await steps.stopBrowser();
+  if (wrongPage) await steps.endProfile("wrong page");
 }
 
 /** What `calmPage` read back; `null` fields mean the page could not be asked. */

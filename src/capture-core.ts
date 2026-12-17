@@ -49,13 +49,13 @@ import {
   screenReaderWasSilentAtStart,
   shouldInstallFocusEventListenerEarly,
 } from "./capture-pure.ts";
-import { calmingIncomplete } from "./clean-capture.ts";
+import { calmingIncomplete, endAfterPreReadFailure } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { calmPage, endCaptureUrls, installFocusEventLog, viewportMeasure } from "./browser-session.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, endCaptureProfile, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -208,8 +208,16 @@ export async function captureWithNvda(url: string, opts: {
     diag.mark("viewport", viewport);
   } catch (error) {
     // A signed-in session must not outlive a capture that failed before it began, and the browser holding it
-    // must close. An unauthenticated capture rethrows exactly as before.
-    if (authentication) await abandonAuthenticated({ authentication, diag, browser, reuseBrowser });
+    // must close. So must the browser of an ordinary capture (A11-679): left running, it holds the profile and
+    // fails the next capture's clean start. A wrong page ends the whole profile, since the window on screen may
+    // belong to an earlier browser.
+    await endAfterPreReadFailure(error, {
+      authenticated: !!authentication,
+      abandonAuthenticated: () => abandonAuthenticated({ authentication: authentication!, diag, browser, reuseBrowser }),
+      endProfile: (why) => endCaptureProfile(diag, why, app).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) })),
+      stopBrowser: () => stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser })
+        .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) })),
+    });
     throw error;
   }
   let succeeded = false;
