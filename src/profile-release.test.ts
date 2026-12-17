@@ -3,7 +3,7 @@
 // locked with chmod, so a delete genuinely fails until the fake process is ended.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearPageState } from "./browser-profile.ts";
@@ -15,7 +15,6 @@ import {
 import { captureFault, FAULT } from "./capture-faults.ts";
 
 const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
-const here = import.meta.dirname;
 
 function profileWithStores() {
   const root = mkdtempSync(join(tmpdir(), "a11-679-profile-"));
@@ -223,14 +222,30 @@ test("a wrong-page failure also ends the whole profile; every pre-read failure s
   assert.deepEqual(await run(wrong, true), ["abandon", "endProfile:wrong page"]);
 });
 
-test("captureWithNvda hands every pre-read failure to endAfterPreReadFailure, before it rethrows", () => {
-  const core = readFileSync(join(here, "capture-core.ts"), "utf8");
-  const start = core.indexOf("await assertLandedOnRequestedPage(url, diag);");
-  const block = core.slice(start, core.indexOf("let succeeded = false;"));
-  const call = block.indexOf("await endAfterPreReadFailure(error");
-  assert.ok(call > block.indexOf("} catch (error) {") && call < block.indexOf("throw error;"));
-  assert.match(block, /endProfile: \(why\) => endCaptureProfile\(diag, why, app\)/);
-  assert.match(block, /stopBrowser: \(\) => stopAndCleanup\(diag, browser, \{ keepScreenReader: false, reuseBrowser \}\)/);
+test("captureWithNvda's pre-read steps call the real collaborators with this capture's browser, and a failing cleanup is marked, not thrown", async () => {
+  const { preReadFailureSteps } = await import("./capture-core.ts");
+  const calls: unknown[][] = [];
+  const marks: string[] = [];
+  const diag = { mark: (event: string) => { marks.push(event); } };
+  const browser = { id: "launched" };
+  const authentication = { end: async () => undefined };
+  const steps = preReadFailureSteps(
+    { authentication, diag: diag as never, browser, reuseBrowser: false, app: { id: "edge" } as never },
+    {
+      endCaptureProfile: async (...args: unknown[]) => { calls.push(["endCaptureProfile", ...args.slice(1)]); throw new Error("taskkill failed"); },
+      stopAndCleanup: async (_d: unknown, b: unknown, o: unknown) => { calls.push(["stopAndCleanup", b, o]); },
+      abandonAuthenticated: async (c: unknown) => { calls.push(["abandon", c]); },
+    } as never,
+  );
+  assert.equal(steps.authenticated, true);
+  await steps.endProfile("wrong page");
+  await steps.stopBrowser();
+  await steps.abandonAuthenticated();
+  assert.deepEqual(calls[0], ["endCaptureProfile", "wrong page", { id: "edge" }]);
+  assert.deepEqual(calls[1], ["stopAndCleanup", browser, { keepScreenReader: false, reuseBrowser: false }]);
+  assert.deepEqual(calls[2], ["abandon", { authentication, diag, browser, reuseBrowser: false }]);
+  assert.deepEqual(marks, ["cleanupFailed"], "the failed profile end is marked and does not replace the capture's own error");
+  assert.equal(preReadFailureSteps({ authentication: null, diag: diag as never, browser, reuseBrowser: false, app: {} as never }).authenticated, false);
 });
 
 test("Restart Manager: the script names the API, and one object, an array and nothing are all read", async () => {

@@ -282,3 +282,31 @@ test("openPage itself refuses a capture whose store cannot be deleted, and launc
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("openPage's real clean start ends the profile first, then refuses naming why the holder is unknown, and launches nothing", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 60_000 }, async () => {
+  const { root } = profileWithStores();
+  const locked = join(root, "Default", "Local Storage");
+  chmodSync(locked, 0o500);
+  const saved = process.env.A11Y_EDGE_PROFILE;
+  process.env.A11Y_EDGE_PROFILE = root;
+  const marks: { event: string; detail?: Record<string, unknown> }[] = [];
+  try {
+    await assert.rejects(
+      () => openPage("http://pages/case/good", { mark: (event: string, detail?: Record<string, unknown>) => { marks.push({ event, detail }); } } as never, { reuse: false, app: BROWSERS.edge }),
+      (error: Error & { code?: string }) => error.code === "browser-state-not-cleared"
+        && /Default\/Local Storage/.test(error.message) && /the holder could not be read/.test(error.message));
+    const events = marks.map((m) => m.event);
+    assert.deepEqual(events.filter((e) => e === "profileProcessesEnded").length, 2, "ended once, and again before the one retry");
+    assert.ok(events.indexOf("profileProcessesEnded") < events.indexOf("browserStateCleared"), "ended before the stores are judged");
+    const ended = marks[events.indexOf("profileProcessesEnded")]!.detail as { listError?: string };
+    assert.ok(ended.listError, "no PowerShell here, so the awaited image-wide fallback ran and said why");
+    const cleared = marks.find((m) => m.event === "browserStateCleared")!.detail as { attempts: number; holders: { ok: boolean } };
+    assert.equal(cleared.attempts, 2);
+    assert.equal(cleared.holders.ok, false);
+    assert.ok(!events.includes("browserLaunched"), "nothing was launched");
+  } finally {
+    if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
+    chmodSync(locked, 0o700);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
