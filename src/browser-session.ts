@@ -32,7 +32,7 @@
  * A reused browser is a different evidence-production environment from a fresh one: a persistent
  * renderer keeps session state, and a page loaded by navigation may announce differently from one loaded
  * into a new window. That is exactly what `npm run evidence:check` exists to answer, and it has — so the
- * gate is passed and this is the normal path, disabled with `A11Y_REUSE_BROWSER=0`.
+ * gate is passed and this is the normal path, off by default since A11-667 (`A11Y_REUSE_BROWSER=1` turns it on).
  *
  * Worth knowing before reading `edgeArgs`: the DevTools port is added by `reusableArgs`, not by the
  * one-shot launch, so CDP is available exactly because reuse is the default. The census and
@@ -41,6 +41,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
+import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -414,7 +415,7 @@ export async function navigateExisting(url: string) {
   // THE FAILURE LOOKS LIKE SUCCESS, which is why nothing caught it. A stale `captureUrls.resolved` is a real
   // URL from the previous capture, so it does not throw and does not read as absent -- it makes
   // `choosePageTarget` accept the document the reused window is still showing as a legitimate match for
-  // the page we are about to request. `A11Y_REUSE_BROWSER` is ON by default, so that is the normal path.
+  // the page we are about to request. `A11Y_REUSE_BROWSER` is OFF by default since A11-667, so this is the opt-in path.
   //
   // Reset before anything can read it: the value is then only ever "where THIS navigation landed", or
   // null. A statement's POSITION is the property here, and moving it back is a one-line edit that changes
@@ -1519,6 +1520,35 @@ export async function pageExtent() {
 }
 
 /**
+ * Calm the page (A11-667): run `CALM_PAGE_EXPRESSION` on the page target. Idempotent, so it is run after the page
+ * settles and again before the Tab walk. Never fails a capture; `null` fields read as "not calmed".
+ */
+export async function calmPage() {
+  try {
+    const { value, targetMatch } = await evaluateOnPageTarget(CALM_PAGE_EXPRESSION);
+    const read = value && typeof value === "object" ? value : {};
+    return { animationsPaused: read.animationsPaused ?? null, styleApplied: read.styleApplied ?? null, targetMatch };
+  } catch (error) {
+    void error; // a calming step must never fail a capture
+    return { animationsPaused: null, styleApplied: null, targetMatch: undefined };
+  }
+}
+
+/**
+ * Wait until scrolling has settled (A11-667): `SCROLL_SETTLE_EXPRESSION`, awaited in the page. `null` when the page
+ * could not answer, which the caller counts as a wait that did not settle. Never throws.
+ */
+export async function waitForScrollToSettle(): Promise<{ settledMs: number; timedOut: boolean } | null> {
+  try {
+    const { value } = await evaluateOnPageTarget(SCROLL_SETTLE_EXPRESSION, { awaitPromise: true });
+    return value && typeof value.settledMs === "number" ? { settledMs: value.settledMs, timedOut: value.timedOut === true } : null;
+  } catch (error) {
+    void error; // a settle that cannot run must not fail the walk
+    return null;
+  }
+}
+
+/**
  * The CSS viewport the page is being read at -- #1513. One `Runtime.evaluate` on the page target, the same shape as
  * `documentTitle`: `innerWidth`/`innerHeight` in CSS pixels and `devicePixelRatio`, read FROM THE PAGE rather than
  * assumed from launch flags, because Windows clamps a window to the display and a flag says only what was asked for.
@@ -1568,7 +1598,7 @@ export async function viewportMeasure() {
  * @returns {Promise<{ value: any, targetMatch: UsablePageTarget["targetMatch"], targetUrl: string | undefined,
  *                      expectedUrl: string | null, candidates: number }>}
  */
-async function evaluateOnPageTarget(expression: string): Promise<{
+async function evaluateOnPageTarget(expression: string, { awaitPromise = false }: { awaitPromise?: boolean } = {}): Promise<{
     value: Untyped; targetMatch: UsablePageTarget["targetMatch"]; targetUrl: string | undefined;
     expectedUrl: string | null; candidates: number;
 }> {
@@ -1577,7 +1607,7 @@ async function evaluateOnPageTarget(expression: string): Promise<{
   try {
     await once(socket, "open", CDP_READY_TIMEOUT_MS);
     const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
-    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true, ...(awaitPromise ? { awaitPromise: true } : {}) } }));
     return {
       value: (await result)?.result?.value, targetMatch: target.targetMatch, targetUrl: target.url,
       expectedUrl: captureUrls.expected, candidates: target.candidates,

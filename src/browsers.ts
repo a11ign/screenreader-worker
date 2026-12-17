@@ -1,4 +1,5 @@
 import { errorText } from "./error-text.ts";
+import { CALM_LAUNCH_ARGS } from "./clean-capture.ts";
 
 /**
  * Which browser a capture drives — as DATA, in one place.
@@ -187,6 +188,8 @@ function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string) {
     // Belt and braces alongside the feature flags: these are long-standing switches rather than feature
     // names, so they do not depend on a feature surviving a Chromium rename.
     "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble",
+    // A11-667: the page is calmed from its first paint, the same on every pass.
+    ...CALM_LAUNCH_ARGS,
     ...browser.extraArgs,
     `--user-data-dir=${profileDir}`, `--app=${url}`,
   ];

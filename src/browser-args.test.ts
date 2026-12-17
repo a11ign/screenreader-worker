@@ -46,6 +46,8 @@ test("Edge's command line is EXACTLY what the corpus was captured with", () => {
       "--disable-features=msEdgeWelcomePage,AutofillServerCommunication,"
       + "AutofillAddressProfileSavePrompt,AutofillEnableAccountWalletStorage,msEdgeImageMagnifyUI",
       "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble",
+      // A11-667: the page is calmed from its first paint.
+      "--force-prefers-reduced-motion", "--disable-smooth-scrolling",
       "--user-data-dir=C:\\Users\\w\\AppData\\Local\\a11y-witness\\edge-profile",
       "--app=http://pages/case/good",
     ]);
@@ -255,4 +257,12 @@ test("ALL_BROWSER_IMAGES covers every preset", () => {
   // diagnostics counts strays by this list. A preset missing from it is a browser that can leak processes
   // onto a guest and never appear in /diagnostics — invisible exactly when somebody is looking for it.
   assert.deepEqual([...ALL_BROWSER_IMAGES].sort(), Object.values(BROWSERS).map((b) => b.image).sort());
+});
+
+test("A11-667: every browser is launched calmed, with reduced motion and no smooth scrolling", () => {
+  for (const id of Object.keys(BROWSERS) as (keyof typeof BROWSERS)[]) {
+    for (const flag of ["--force-prefers-reduced-motion", "--disable-smooth-scrolling"]) {
+      assert.equal(argsFor(id).filter((a) => a === flag).length, 1, `${id} must carry ${flag} exactly once`);
+    }
+  }
 });

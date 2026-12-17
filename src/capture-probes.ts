@@ -33,8 +33,9 @@ import {
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
-  focusedElementIdentity, tabbableCount, bringPageToFront,
+  focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
 } from "./browser-session.ts";
+import { newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, type WalkStop } from "./tab-walk.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
@@ -2148,8 +2149,11 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
 }
 
 /** One Tab, then what NVDA said and where focus sits, folded into the walk by `nextWalkStep`. */
-async function pressTabAndObserve(state: ReturnType<typeof newWalkState>) {
+async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll: ScrollSettleTally) {
   await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
+  // A11-667: NVDA is asked only once the page has stopped scrolling the focused control into view, so
+  // `off screen` is not a race.
+  recordScrollSettle(scroll, await waitForScrollToSettle());
   const phrase = await reportFocusedControl();
   const { inPage, identity } = await focusedElementIdentity();
   return nextWalkStep(state, { phrase, inPage, identity });
@@ -2162,21 +2166,21 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>) {
  * The FIRST Tab is asserted to land inside the page. When it does not, the window may simply not be in front:
  * bring it forward, reset once more and Tab again before calling the page's start unreachable.
  */
-async function walkTabOrder(budget: number) {
+async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
   const state = newWalkState();
   let stop: WalkStop = "cap";
   let leftPageBy: "cdp" | "phrase" | undefined;
   const startCheck = { inPage: null as boolean | null, retried: false };
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
     if (Date.now() > budget) { stop = "deadline"; break; }
-    let step = await pressTabAndObserve(state);
+    let step = await pressTabAndObserve(state, scroll);
     if (i === 0) {
       startCheck.inPage = step.end !== "left-page";
       if (!startCheck.inPage) {
         startCheck.retried = true;
         await bringPageToFront();
         await resetFocusToDocumentStart();
-        step = await pressTabAndObserve(state);
+        step = await pressTabAndObserve(state, scroll);
         startCheck.inPage = step.end !== "left-page";
       }
     }
@@ -2216,12 +2220,15 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   const budget = Math.min(deadline, Date.now() + FOCUS_PROBE_BUDGET_MS);
   // An empty walk is retried ONCE from a fresh reset (A11-666). A second empty walk is a fact about the page
   // or the read, and the record says which (`emptyReason`).
-  let walk = await walkTabOrder(budget);
+  // The page is calmed again right before the walk: a probe before it may have opened something that animates.
+  diag.mark("pageCalmed", { phase: "before-tab-walk", ...await calmPage() });
+  const scrollSettle = newScrollSettleTally();
+  let walk = await walkTabOrder(budget, scrollSettle);
   let emptyRetried = false;
   if (walk.stops.length === 0) {
     emptyRetried = true;
     await resetFocusToDocumentStart();
-    walk = await walkTabOrder(budget);
+    walk = await walkTabOrder(budget, scrollSettle);
   }
   const { stops, state, stop, leftPageBy, startCheck } = walk;
   const cycled = stop === "cycled";
@@ -2244,6 +2251,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     startCheck,
     ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
+    scrollSettle,
     startedFrom, focusReset,
     ...(leftOpen ? { leftOpen } : {}),
   });
