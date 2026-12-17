@@ -76,3 +76,26 @@ test("wiring: runCapture races the capture against the watchdog and samples on a
   assert.match(run, /setInterval\([^\n]*browserGuard\.watchTick/);
   assert.match(run, /finally \{\s*clearInterval\(watchTimer\)/, "the timer must not outlive the capture");
 });
+
+test("a tick that began in one capture cannot end the next capture's browser", async () => {
+  let release: () => void = () => undefined;
+  let hold = false;
+  const calls: string[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => {
+      if (hold) await new Promise<void>((r) => { release = r; });
+      return { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }] };
+    } }),
+    closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+  });
+  const first = guard.beginCapture();
+  hold = true;
+  const tick = guard.watchTick(); // sampling while capture 1 runs
+  await new Promise((r) => setImmediate(r));
+  first.end();
+  guard.beginCapture().failure.catch(() => undefined); // capture 2 arms before the old tick resolves
+  release();
+  await tick;
+  assert.deepEqual(calls, []);
+});

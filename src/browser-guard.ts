@@ -12,7 +12,7 @@
  * `server.ts` wires the real seams and the timers. No guidepup here.
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { describeOver, type createBrowserMemoryWatch } from "./browser-memory.ts";
+import { describeOver, type BrowserProcess, type createBrowserMemoryWatch } from "./browser-memory.ts";
 
 type Watch = ReturnType<typeof createBrowserMemoryWatch>;
 type Mark = (event: string, info?: Record<string, unknown>) => void;
@@ -50,6 +50,13 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
     await deps.endBrowser().catch((e) => log(`  could not end the browser: ${e instanceof Error ? e.message : e}`));
   }
 
+  /** Name the largest offender on the mark: the type, PID and MB are what a reader needs to find the page. */
+  function endBecauseOver(over: BrowserProcess[]) {
+    const [worst] = over;
+    return endBecause("a browser process is over the memory limit",
+      { processType: worst.type, pid: worst.pid, mb: worst.mb, limitMb: watch.limitMb });
+  }
+
   return {
     /**
      * Arm the watchdog for one capture. The returned promise never resolves; it REJECTS with
@@ -64,13 +71,13 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
 
     /** One watchdog tick while a capture runs. */
     async watchTick(): Promise<void> {
+      const armed = capture; // THIS capture's: a tick that outlives it must not end the next one's browser
       const sample = await watch.sample();
-      if (!capture || sample.over.length === 0) return;
-      const target = capture;
+      if (!armed || capture !== armed || sample.over.length === 0) return;
+      const target = armed;
       capture = null; // once: the browser is being ended, a second tick must not end the next one
       const named = describeOver(sample.over, watch.limitMb);
-      await endBecause("a browser process passed the memory limit during the capture",
-        { processType: sample.over[0].type, pid: sample.over[0].pid, mb: sample.over[0].mb, limitMb: watch.limitMb });
+      await endBecauseOver(sample.over);
       target.reject(captureFault(FAULT.RENDERER_OVER_LIMIT,
         `the capture's browser was ended because ${named}; one page must not take the guest`));
     },
@@ -90,8 +97,7 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       await deps.closeTabs().catch((e) => log(`  could not close the capture's tabs: ${e instanceof Error ? e.message : e}`));
       const sample = await watch.sample();
       if (sample.over.length) {
-        await endBecause("a browser process is over the memory limit",
-          { processType: sample.over[0].type, pid: sample.over[0].pid, mb: sample.over[0].mb, limitMb: watch.limitMb });
+        await endBecauseOver(sample.over);
       }
     },
 

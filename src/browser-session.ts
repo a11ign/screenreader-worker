@@ -1930,8 +1930,10 @@ export async function closeSurplusTabs(
 ): Promise<number> {
   const listed = await fetchImpl(endpoint("/json/list"), { signal: AbortSignal.timeout(timeoutMs) });
   if (!listed.ok) throw new Error(`CDP /json/list returned HTTP ${listed.status}`);
-  const targets: { id?: string; type?: string }[] = await listed.json();
-  const pages = targets.filter((t) => t.type === "page" && typeof t.id === "string");
+  const targets: { id?: string; type?: string; url?: string; webSocketDebuggerUrl?: string }[] = await listed.json();
+  // The same eligibility `choosePageTarget` applies: a devtools page or one nothing can attach to is never the window kept.
+  const pages = targets.filter((t) => t.type === "page" && typeof t.id === "string"
+    && !t.url?.startsWith("devtools://") && t.webSocketDebuggerUrl !== "");
   const surplus = pages.slice(1);
   await Promise.all(surplus.map((t) =>
     fetchImpl(endpoint(`/json/close/${t.id}`), { signal: AbortSignal.timeout(timeoutMs) })));

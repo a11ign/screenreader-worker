@@ -75,14 +75,38 @@ test("closeSurplusTabs closes every page target but the first, and never a servi
   assert.deepEqual(closed.sort(), ["popup", "second"]);
 });
 
-test("wiring: runCapture's finally runs afterCapture BEFORE it releases busy, and an abandonment is read off the fault code", () => {
+test("wiring: runCapture starts the cleanup without holding busy, and the next request waits for it instead of being refused", () => {
   const run = /async function runCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
   assert.ok(run, "runCapture not found; this scan is broken, not passing");
   const finallyBlock = run.slice(run.lastIndexOf("} finally {"));
-  const cleanup = finallyBlock.indexOf("browserGuard.afterCapture");
+  const cleanup = finallyBlock.indexOf("cleaning = browserGuard.afterCapture");
   const release = finallyBlock.indexOf("busy = false");
-  assert.ok(cleanup >= 0 && release > cleanup, "the next request must find a clean box, so cleanup comes first");
-  assert.match(run, /FAULT\.HARD_TIMEOUT[\s\S]*FAULT\.RENDERER_OVER_LIMIT/, "abandonment is keyed on fault codes, never on message text");
+  assert.ok(cleanup >= 0 && release > cleanup, "cleanup starts first, so nothing can claim busy ahead of it");
+  assert.doesNotMatch(finallyBlock, /await browserGuard\.afterCapture/, "awaiting it here would 429 the next case for seconds");
+  const accept = /function acceptCaptureRequest\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
+  assert.match(accept, /await cleaning;[\s\S]*recoverLowMemory/, "the next request waits for the cleanup before recovering or capturing");
+  assert.match(run, /FAULT\.HARD_TIMEOUT[\s\S]*FAULT\.RENDERER_OVER_LIMIT|isAbandonment\(e\)/, "abandonment is keyed on fault codes");
+});
+
+test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA running", () => {
+  assert.match(server, /const isAbandonment = [^\n]*HARD_TIMEOUT[^\n]*RENDERER_OVER_LIMIT/);
+  assert.match(server, /if \(!isAbandonment\(error\)\) return;/, "recoverFromFailure stops NVDA for both faults");
+  assert.match(server, /abandoned\?\.aborted \|\| !isLocallyRecoverable\(error\)/, "the orphan is not retried");
+});
+
+test("closeSurplusTabs never keeps a devtools page as the window", async () => {
+  const closed: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    if (url.endsWith("/json/list")) {
+      return new Response(JSON.stringify([
+        { id: "dt", type: "page", url: "devtools://devtools/x" }, { id: "real", type: "page", url: "http://a/" }, { id: "popup", type: "page", url: "http://b/" },
+      ]));
+    }
+    closed.push(url.split("/json/close/")[1]);
+    return new Response("");
+  }) as unknown as typeof fetch;
+  await closeSurplusTabs({ fetchImpl });
+  assert.deepEqual(closed, ["popup"], "the first ELIGIBLE page is kept");
 });
 
 test("the leaked page is recorded as a fixture, with what could not be read said so and `reproduced` null", () => {

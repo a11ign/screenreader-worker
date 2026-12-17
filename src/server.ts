@@ -232,6 +232,9 @@ async function tidyBrowserAtBoot() {
  * audit asks about; this table is the answer to whether the other 700 are one policy or several.
  */
 let busy = false;
+// The browser cleanup after the last capture, while it runs. A request that has claimed `busy` waits for it, so it
+// never meets a half-ended browser, and is never refused for it (A11-650).
+let cleaning: Promise<void> | null = null;
 
 /**
  * Recent capture outcomes, so a lost response does not destroy a finished capture.
@@ -892,11 +895,14 @@ const browserGuard = createBrowserGuard({
 //
 // Extracted from the request handler because the handler was at the complexity ceiling, and because
 // "what we do after a failure" deserves a name.
+/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
+const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
+
 async function recoverFromFailure(error: Untyped) {
   forgetScreenReader();
   // A CODE, not a regex over the message -- issue #336 gave the hard timeout one specifically so this
   // check could not be broken by a reworded message the way `capture-faults.ts`'s own header describes.
-  if (faultCode(error) !== FAULT.HARD_TIMEOUT) return;
+  if (!isAbandonment(error)) return;
   log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
   await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
 }
@@ -932,13 +938,14 @@ const CAPTURE_HARD_TIMEOUT_MS =
 // what made the next capture succeed when this was diagnosed by hand on two guests.
 //
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
-async function captureWithLocalRecovery(url: Untyped, opts: Untyped) {
+async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal) {
   try {
     const clean = await withHardTimeout(captureWithNvda(url, opts));
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
-    if (!isLocallyRecoverable(error)) throw error;
+    // An abandoned capture's orphan is not retried: its browser was ended, and a retry would launch another one.
+    if (abandoned?.aborted || !isLocallyRecoverable(error)) throw error;
     // CIRCUIT BREAKER. Recovering is bounded at one attempt PER CAPTURE, which worker-recovery.ts
     // argued was enough not to become the restart loop that once wedged a guest. It is not: per-capture
     // is unbounded ACROSS captures, so a guest with a high fault rate restarts NVDA again and again.
@@ -1105,10 +1112,16 @@ const foregroundWatchTimer = IS_MAIN ? startForegroundWatch({ log }) : null;
 // nothing else: the process list is NOT sampled here, so an idle guest short of memory is not asked to run
 // PowerShell on a schedule. It claims `busy` for the recovery so a request cannot meet a half-ended browser,
 // and a request arriving meanwhile gets 429, which is true: the box is working on itself.
+// After a recovery that did not help, the cause is not our browser: wait before ending it and killing strays again.
+const IDLE_RECOVERY_BACKOFF_MS = 5 * 60_000;
+let idleRecoveryResumesAt = 0;
 async function idleMemoryTick() {
-  if (busy || freemem() / MB >= FREE_MEMORY_FLOOR_MB) return;
+  if (busy || Date.now() < idleRecoveryResumesAt || freemem() / MB >= FREE_MEMORY_FLOOR_MB) return;
   busy = true;
-  try { await browserGuard.recoverLowMemory(); }
+  try {
+    const outcome = await browserGuard.recoverLowMemory();
+    if (!outcome.ok) idleRecoveryResumesAt = Date.now() + IDLE_RECOVERY_BACKOFF_MS;
+  }
   catch (e) { log("  idle memory recovery failed: " + (e as Untyped)?.message); }
   finally { busy = false; }
 }
@@ -1409,7 +1422,14 @@ function acceptCaptureRequest(req: Untyped, res: Untyped) {
     // BELOW THE FREE-MEMORY FLOOR the worker recovers BEFORE taking work (A11-650), and refuses if recovery did
     // not help rather than start a capture that would fail. 503, never 429: 429 means "busy" and a caller
     // re-queues it elsewhere, whereas this box is sick, which control's runner counts as a box fault.
-    const memory = await browserGuard.recoverLowMemory();
+    let memory;
+    try {
+      await cleaning;
+      memory = await browserGuard.recoverLowMemory();
+    } catch (error) {
+      busy = false;
+      return send(res, 500, { error: `memory recovery failed: ${(error as Untyped)?.message}` });
+    }
     if (!memory.ok) {
       busy = false;
       return send(res, 503, {
@@ -1582,11 +1602,12 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   const watchTimer = setInterval(() => { void browserGuard.watchTick().catch((e) => log("  memory watchdog: " + e?.message)); }, RENDERER_WATCH_MS);
   watchTimer.unref?.();
   let abandoned = false;
+  const orphan = new AbortController();
   try {
     await prepareDesktopBounded(marks);
     // Raced with the watchdog so a browser it ended fails the capture NOW, as `renderer-over-limit`, instead of
     // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
-    const result = await Promise.race([captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks }), watchdog.failure]);
+    const result = await Promise.race([captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks }, orphan.signal), watchdog.failure]);
     const environment = currentEnvironment();
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
@@ -1607,7 +1628,8 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   } catch (e) {
     worked.failures += 1;
     // The orphan of either fault below is still driving the reused browser, so it is ended, not just emptied.
-    abandoned = [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(e) ?? "");
+    abandoned = isAbandonment(e);
+    if (abandoned) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
     log("  capture failed: " + ((e && (e as Untyped).stack) || e));
     // `fault` is additive on the wire: an older host ignores it and keeps matching on `error`,
     // a newer one can classify without parsing prose. See capture-faults.ts for why that matters.
@@ -1636,7 +1658,11 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     watchdog.end();
     // Whatever the outcome (success, failure, a recovered retry, an abandonment) the capture's tabs are closed
     // and an over-limit browser is ended, BEFORE `busy` is released: the next request must find a clean box.
-    await browserGuard.afterCapture({ abandoned }).catch((e) => log("  browser cleanup failed: " + e?.message));
+    // Started here, awaited by the NEXT request, and `busy` is released at once: the answer is already sent, and
+    // holding `busy` for a PowerShell sample would 429 a pool that posts its next case the moment it reads this one.
+    cleaning = browserGuard.afterCapture({ abandoned })
+      .catch((e) => log("  browser cleanup failed: " + e?.message))
+      .finally(() => { cleaning = null; });
     busy = false;
     // `inFlight` is PER-CAPTURE data and was never cleared here, so it silently outlived every capture:
     // once the first one ran, `/progress` reported the LAST capture's url/marks and a growing `elapsedMs`
