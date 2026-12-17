@@ -26,6 +26,8 @@ export const WORKER_FILES = [
   "capture-probes.ts",
   "capture-pure.ts",
   "sweep-page-extent.ts",
+  // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
+  "tab-walk.ts",
   // Split out of `server.ts` so a Linux test can import it without reaching guidepup; the guest runs
   // it, so it is hashed like every other worker file. `code-version.test.ts` refused the split until it
   // was listed here, which is that guard working.

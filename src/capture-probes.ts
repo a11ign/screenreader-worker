@@ -19,7 +19,7 @@
  */
 import {
   crossCheckStructure, dedupeKey, elementsListRowName, MIN_CONTROL_NAME_LEN, probeKindFor,
-  sweepStepFromSpeech, focusOrderCycled, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
+  sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
@@ -33,7 +33,9 @@ import {
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
+  focusedElementIdentity, tabbableCount, bringPageToFront,
 } from "./browser-session.ts";
+import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, type WalkStop } from "./tab-walk.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -487,7 +489,7 @@ function interactionEvidence({
  * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, results: any,
  *             walk: { leftOpen?: string[] } }}
  */
-function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined }; } {
+function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined }; } {
   const { structure, interaction, observed, onFormField, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site } = ctx;
   // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
@@ -507,7 +509,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   };
   // What the Tab walk was told about the page it walked (A11-589). Beside `results` and not in it: it describes the
   // walk and reaches `observed`, never `interaction`. Under `focus-first` nothing ran before the walk.
-  const walk: { leftOpen?: string[] | undefined } = {};
+  const walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined } = {};
   let swept = false;
   const runSweep = async () => {
     swept = true;
@@ -564,10 +566,11 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       ? await probeFocusReveal({ interaction, deadline, diag })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
-    const { focusOrder, focusEvents } = await probeFocusOrderWithEventLog({
+    const { focusOrder, focusEvents, emptyReason } = await probeFocusOrderWithEventLog({
       deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
     });
     results.focusOrder = focusOrder;
+    walk.emptyReason = emptyReason;
     results.focusEvents = focusEvents;
     // Gated on `probeFocus` as well as its own flag: Escape from wherever the browse caret happens to
     // rest measures the document, which is what the first version of this did.
@@ -906,7 +909,7 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
     probeFocusContext: probeFocusContext_, interaction,
     // NOT a probe flag, and passed for exactly that reason — see `recordWhatWasAsked`.
     formState,
-    leftOpen: walk.leftOpen,
+    leftOpen: walk.leftOpen, emptyReason: walk.emptyReason,
   });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
 
@@ -1982,9 +1985,7 @@ async function enterFirstTable(K: Record<string, Untyped>) {
 // correct -- content past the cap was never examined -- and those four are precisely the criteria this
 // project exists to reach. No corpus page has more than 22 focusable elements and 98% have 12 or fewer,
 // so every corpus gate was blind to it by construction. ADR 0019's thesis again.
-const MAX_TAB_STOPS = 150;
-
-const TRAP_REPEATS = 2;
+// MAX_TAB_STOPS and TRAP_REPEATS live in tab-walk.ts, with the rest of the walk's decisions.
 
 // The tab order is a CYCLE: past the last control, Tab returns to the first. So a complete pass is
 // DETECTABLE, and detecting it is what makes the cap a fallback rather than the usual answer.
@@ -2044,11 +2045,11 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  *           leftOpen: string[] | undefined }} ctx
  */
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; }) {
-  if (!probeFocus) return { focusOrder: [], focusEvents: null };
+  if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined };
   const install = await installFocusEventLog();
   try {
-    const focusOrder = await probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen });
-    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }) };
+    const { stops: focusOrder, emptyReason } = await probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen });
+    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
     // listener down and report what it saw before rethrowing, for the identical reason `captureWithNvda`'s
@@ -2146,6 +2147,37 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
   };
 }
 
+/**
+ * One walk of the tab order from the document start: Tab, read where focus is, and ask `nextWalkStep` what it
+ * means. The walk ends the moment focus leaves the page's document, and records no browser-UI stop.
+ *
+ * The FIRST Tab is asserted to land inside the page. When it does not, the window may simply not be in front:
+ * bring it forward, reset once more and Tab again before calling the page's start unreachable.
+ */
+async function walkTabOrder(budget: number) {
+  const state = newWalkState();
+  let stop: WalkStop = "cap";
+  let leftPageBy: "cdp" | "phrase" | undefined;
+  const startCheck = { inPage: null as boolean | null, retried: false };
+  for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
+    if (Date.now() > budget) { stop = "deadline"; break; }
+    await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
+    const phrase = await reportFocusedControl();
+    const { inPage, identity } = await focusedElementIdentity();
+    const step = nextWalkStep(state, { phrase, inPage, identity });
+    if (i === 0 || startCheck.retried && i === 1) startCheck.inPage = step.end !== "left-page";
+    if (i === 0 && step.end === "left-page" && !startCheck.retried) {
+      startCheck.retried = true;
+      await bringPageToFront();
+      await resetFocusToDocumentStart();
+      i -= 1;
+      continue;
+    }
+    if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
+  }
+  return { stops: state.stops, state, stop, leftPageBy, startCheck };
+}
+
 /** @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | undefined }} ctx */
 async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; }) {
   await anchorToTop();
@@ -2174,47 +2206,42 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // (#758) already fingerprints this, but it is a SEPARATE mark joined to this one only by ordering --
   // and 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 all read `focusOrder` as evidence about the requested page.
   const walkedUrl = await currentPageUrl().catch(() => null);
-  const stops = [];
   const budget = Math.min(deadline, Date.now() + FOCUS_PROBE_BUDGET_MS);
-  let repeats = 0;
-  let cycled = false;
-  // WHY THE WALK ENDED. Assigned at each exit rather than inferred afterwards: `cap` is the only ending
-  // the loop reaches by falling out, so it is the initial value and every `break` overwrites it.
-  let stop: "cycled" | "stalled" | "silent" | "deadline" | "cap" = "cap";
-  for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
-    if (Date.now() > budget) { stop = "deadline"; break; }
-    await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
-    const phrase = await reportFocusedControl();
-    // NOT "the page has no tab stops". The walk could not continue, which is a fact about the read.
-    if (!phrase) { stop = "silent"; break; }
-    // The same control twice running means Tab stopped moving: either the end of the document
-    // or a focus trap. Which one it is, is the judge's call -- record it, do not decide it.
-    if (stops.length && phrase === stops[stops.length - 1]) repeats += 1;
-    else repeats = 0;
-    stops.push(phrase);
-    if (repeats >= TRAP_REPEATS) { stop = "stalled"; break; }
-    if (focusOrderCycled(stops)) { cycled = true; stop = "cycled"; break; }
+  // An empty walk is retried ONCE from a fresh reset (A11-666). A second empty walk is a fact about the page
+  // or the read, and the record says which (`emptyReason`).
+  let walk = await walkTabOrder(budget);
+  let emptyRetried = false;
+  if (walk.stops.length === 0) {
+    emptyRetried = true;
+    await resetFocusToDocumentStart();
+    walk = await walkTabOrder(budget);
   }
+  const { stops, state, stop, leftPageBy, startCheck } = walk;
+  const cycled = stop === "cycled";
+  const repeats = state.repeats;
+  const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabbableCount() });
   // Never a silent cap: a truncated focus order looks identical to a short one.
   //
-  // `truncated` now means GENUINELY INCOMPLETE -- neither wrapped nor stalled -- rather than "hit the
-  // cap", which on real pages was always true and therefore said nothing. It is the value
-  // `sweepOutcomes` turns into a `cantTell`, so widening it to mean "we stopped early for any reason"
+  // `truncated` now means GENUINELY INCOMPLETE -- neither wrapped nor stalled nor ended at the page's edge --
+  // rather than "hit the cap", which on real pages was always true and therefore said nothing. It is the
+  // value `sweepOutcomes` turns into a `cantTell`, so widening it to mean "we stopped early for any reason"
   // would keep asserting ignorance about pages we walked all the way round.
   diag.mark("focusOrder", {
     stops: stops.length,
     cycled,
     stalled: repeats >= TRAP_REPEATS,
-    // DERIVED from `stop` rather than recomputed, so the two cannot disagree. `focusWalkTruncated`
-    // reproduces the expression this replaces exactly, and a test drives both over every combination.
+    // DERIVED from `stop` rather than recomputed, so the two cannot disagree.
     truncated: focusWalkTruncated(stop, stops.length),
     stop,
+    ...(leftPageBy ? { leftPageBy } : {}),
+    startCheck,
+    ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
     startedFrom, focusReset,
     ...(leftOpen ? { leftOpen } : {}),
   });
   markFocusConfinement({ stops, cycled, controlsOnPage, diag });
-  return stops;
+  return { stops, emptyReason: emptyReason ?? undefined };
 }
 
 /**
