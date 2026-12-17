@@ -50,6 +50,10 @@ export const WORKER_FILES = [
   // The display mode and adapter, sampled on a timer so `/health` never shells out (#2673). `server.ts` imports
   // it, so a guest without it cannot start; guidepup-free for the same reason as the two files above.
   "display-sample.ts",
+  // The capture browser's memory guard (A11-650). `server.ts` imports both, so a guest without them cannot start;
+  // guidepup-free for the same reason as the files above.
+  "browser-memory.ts",
+  "browser-guard.ts",
   // The Edge-updater guard's record, read for `/health` (#5021). `server.ts` imports it, so a guest without it
   // cannot start; guidepup-free for the same reason as the files above.
   "edge-updater-guard.ts",

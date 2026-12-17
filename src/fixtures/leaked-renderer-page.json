@@ -1,0 +1,12 @@
+{
+  "ticket": "A11-650",
+  "job": "fj-20261217T081434Z-331513",
+  "box": "a11y-worker-12",
+  "page": "http://192.168.1.108:18125/",
+  "pass": 2,
+  "startedAt": null,
+  "status": null,
+  "error": null,
+  "reproduced": null,
+  "why": "Candidate only. `fleet job fetch` at 2026-12-17 returned a manifest whose state was `running`: every one of worker-12's 13 captures read `pending` with null startedAt/finishedAt/error, so which capture owned the 08:12 renderer cannot be read from it. The only page of the job served on port 18125 is this one, and it is on worker-12 (pass 2); the ticket's other candidate, the first page worker-12 took at 08:12, is not recorded. `reproduced` stays null until this change is on a box and a one-page fleet job of this page is read against /health.checks (a follow-up, see the plan)."
+}

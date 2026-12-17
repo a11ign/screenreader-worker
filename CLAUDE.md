@@ -56,6 +56,16 @@ and deliberately not gated on** — gating on them is what produced the NVDA res
 modal dialogs on guest desktops. (This paragraph used to claim `ready` meant "NVDA is up and
 answering". It never did, and believing it is why the cold-start failure below went unnoticed.)
 
+**Memory is part of the environment** (A11-650): `ready` also gates on `checks.freeMemory`, free memory at or above
+`A11Y_FREE_MEMORY_FLOOR_MB` (default 1536). One Edge renderer reached 5.3 GB on an 8 GB guest, outlived its capture,
+and the box said `ready: true` at 480 MB free while 9 of 13 captures failed. Below the floor the reason names the
+numbers, and a request recovers first (ends the capture browser, kills strays, waits up to `A11Y_LOW_MEMORY_RECOVERY_MS`),
+then answers **503 `fault: "low-memory"`**, never 429: 429 is "busy" and a caller re-queues it, this box is sick. After
+every capture the tabs are closed, and the browser is ended when a capture-profile process is over
+`A11Y_RENDERER_LIMIT_MB` (default 2048) or the capture was abandoned. Mid-capture a watchdog samples every
+`A11Y_RENDERER_WATCH_MS` (10 s) and fails the capture `renderer-over-limit`. The process list is a timer sample
+(`/health.browserMemory`, with its age), never read on `/health`'s path; only `freemem()` is live.
+
 `ready:false` right after a boot is **normal and self-correcting** — it means "not yet", not
 "broken". `worker-ctl.sh up` waits for it, and each pool worker waits for its own before taking work.
 Warm-up retries are capped (3 attempts, 30 s apart) because retrying on every poll cycles NVDA, and

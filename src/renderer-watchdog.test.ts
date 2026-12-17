@@ -1,0 +1,78 @@
+/**
+ * While a capture runs, a browser process over the limit ends the browser and fails the capture with
+ * `renderer-over-limit` (A11-650, Fix 3). A watchdog, not a JS heap flag: the flag bounds only V8's heap, and
+ * would change every capture's browser command line, which this repo treats as evidence.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createBrowserGuard } from "./browser-guard.ts";
+import { createBrowserMemoryWatch, type BrowserProcess } from "./browser-memory.ts";
+import { faultCode, FAULT } from "./capture-faults.ts";
+
+const server = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
+
+function rig(read: () => BrowserProcess[]) {
+  const calls: string[] = [];
+  const marks: string[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: read() }) }),
+    closeTabs: async () => { calls.push("closeTabs"); },
+    endBrowser: async () => { calls.push("endBrowser"); },
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0,
+    log: () => undefined, mark: (event) => marks.push(event),
+  });
+  return { guard, calls, marks };
+}
+
+test("a process over the limit mid-capture ends the browser and fails the capture, naming it", async () => {
+  let processes: BrowserProcess[] = [{ pid: 3, type: "renderer", mb: 900 }];
+  const { guard, calls, marks } = rig(() => processes);
+  const capture = guard.beginCapture();
+  let outcome: unknown = "pending";
+  void Promise.race([new Promise((r) => setTimeout(r, 1_000, "capture still running")), capture.failure])
+    .then((v) => { outcome = v; }, (e) => { outcome = e; });
+
+  await guard.watchTick();
+  assert.deepEqual(calls, [], "under the limit nothing happens");
+
+  processes = [{ pid: 3, type: "renderer", mb: 5300 }];
+  await guard.watchTick();
+  assert.deepEqual(calls, ["endBrowser"]);
+  assert.deepEqual(marks, ["browserEnded"]);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(faultCode(outcome), FAULT.RENDERER_OVER_LIMIT);
+  assert.match((outcome as Error).message, /renderer process 3 at 5300 MB \(limit 2048 MB\)/);
+});
+
+test("the browser is ended once, not on every tick until the capture notices", async () => {
+  const { guard, calls } = rig(() => [{ pid: 3, type: "renderer", mb: 5300 }]);
+  const capture = guard.beginCapture();
+  capture.failure.catch(() => undefined);
+  await guard.watchTick();
+  await guard.watchTick();
+  assert.deepEqual(calls, ["endBrowser"]);
+});
+
+test("a tick after the capture has ended, or before one began, ends nothing", async () => {
+  const { guard, calls } = rig(() => [{ pid: 3, type: "renderer", mb: 5300 }]);
+  await guard.watchTick();
+  const capture = guard.beginCapture();
+  capture.end();
+  await guard.watchTick();
+  assert.deepEqual(calls, [], "a leftover timer must never end the NEXT capture's browser");
+});
+
+test("renderer-over-limit is a declared fault and is not retried locally", async () => {
+  assert.equal(FAULT.RENDERER_OVER_LIMIT, "renderer-over-limit");
+  const { isLocallyRecoverable } = await import("./worker-recovery.ts");
+  assert.equal(isLocallyRecoverable(Object.assign(new Error(), { code: FAULT.RENDERER_OVER_LIMIT })), false,
+    "the page is what grew, so the same page on a fresh browser would grow again");
+});
+
+test("wiring: runCapture races the capture against the watchdog and samples on a timer for its own lifetime", () => {
+  const run = /async function runCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
+  assert.match(run, /Promise\.race\(\[captureWithLocalRecovery\([^\n]*watchdog\.failure\]\)/);
+  assert.match(run, /setInterval\([^\n]*browserGuard\.watchTick/);
+  assert.match(run, /finally \{\s*clearInterval\(watchTimer\)/, "the timer must not outlive the capture");
+});
