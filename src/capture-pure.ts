@@ -286,23 +286,40 @@ const titleWords = (title: string) => title.normalize("NFKC").toLowerCase().matc
  *
  * NVDA says symbols aloud, so the spoken title has words the document does not: "GOV.UK" is heard as "GOV dot UK",
  * "mygov.scot" as "mygov dot scot", "W3C" as "W 3C", and "|" is not heard at all (all read off fleet captures). So
- * the page's words are looked for IN ORDER, with anything allowed between them and no regard to spacing.
+ * the page's words are looked for IN ORDER, with whole spoken words allowed between them and no regard to spacing.
+ *
+ * Page words are matched as whole spoken words (or runs of them): one starts at a spoken word's start, or where the
+ * page word before it ended, and ends at a spoken word's end, or where the next one starts. Only the last one, when
+ * the 25-character prefix cut it short, may end inside a spoken word. "Ask" is not carried by "taskbar".
  *
  * A page title with no words is carried by anything, so a caller asks for words first.
  */
 export function spokenTitleCarries(spokenTitle: string, pageTitle: string): boolean {
-  const spoken = titleWords(spokenTitle).join("");
-  let from = 0;
+  const { spoken, wordEdges } = runTogether(spokenTitle);
+  // Every place where the words so far can end. All are kept: the earliest can be a dead end.
+  let ends = new Set([0]);
   let matched = 0;
+  let cutByPrefix = false;
   for (const word of titleWords(pageTitle)) {
     if (matched >= TITLE_PREFIX_CHARS) break;
     const wanted = word.slice(0, TITLE_PREFIX_CHARS - matched);
-    const at = spoken.indexOf(wanted, from);
-    if (at < 0) return false;
-    from = at + wanted.length;
+    cutByPrefix = wanted.length < word.length;
+    ends = endsOfWholeWords({ spoken, wordEdges }, ends, wanted);
+    if (ends.size === 0) return false;
     matched += wanted.length;
   }
-  return true;
+  return cutByPrefix || [...ends].some((end) => wordEdges.has(end));
+}
+
+// Where `wanted` can end: starting at a spoken word's start no earlier than one of `ends`, or exactly at one of
+// `ends` (a mid-word end survives only that way).
+function endsOfWholeWords({ spoken, wordEdges }: { spoken: string; wordEdges: Set<number> }, ends: Set<number>, wanted: string) {
+  const next = new Set<number>();
+  for (const end of ends) {
+    const starts = wordEdges.has(end) ? [...wordEdges].filter((edge) => edge >= end) : [end];
+    for (const at of starts) if (spoken.startsWith(wanted, at)) next.add(at + wanted.length);
+  }
+  return next;
 }
 
 // `pageTitle` is null when the document could not be read, or when the read came from a target that may not be

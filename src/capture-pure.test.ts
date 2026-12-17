@@ -136,6 +136,10 @@ test("a spoken title cut short past the 25th character of the page's words still
   assert.equal(nearEmptyFaultCode("Environmental Sustainabili", "Environmental Sustainability Reporting"), null);
 });
 
+test("a taskbar read as a page titled \"Ask\" is a wrong-window fault, not a capture of the page", () => {
+  assert.equal(nearEmptyFaultCode("Taskbar", "Ask"), FAULT.SCREEN_READER_MUTE);
+});
+
 test("vowel marks are part of a word, so a window named by another word with the same consonants is a fault", () => {
   assert.equal(nearEmptyFaultCode("काम", "कम"), FAULT.SCREEN_READER_MUTE);
 });
@@ -159,13 +163,22 @@ for (const [spoken, page] of [
     "Postgraduate taught courses 2027-2028 | The University of Sheffield"],
   ["office hours", "O\uFB03ce Hours"],
   ["Service status", "\u26A0\uFE0F Service status"],
+  ["Environmental Sustainability Reporting - Profile 1 - Microsoft Edge", "Environmental Sustainability Reporting"],
+  ["email sign up", "E-mail sign up"],
 ] as const) {
   test(`the spoken title "${spoken}" carries the page title "${page}"`, () => {
     assert.equal(spokenTitleCarries(spoken, page), true);
   });
 }
 
-for (const [spoken, page] of [["Microsoft 365 Copilot", "Home"], ["Settings", "Example Domain"]] as const) {
+for (const [spoken, page] of [
+  ["Microsoft 365 Copilot", "Home"],
+  ["Settings", "Example Domain"],
+  ["taskbar", "Ask"],
+  ["blank", "Lan"],
+  ["Program Manager", "Gram"],
+  ["Asking for help", "Ask"],
+] as const) {
   test(`the spoken title "${spoken}" does not carry the page title "${page}"`, () => {
     assert.equal(spokenTitleCarries(spoken, page), false);
   });
