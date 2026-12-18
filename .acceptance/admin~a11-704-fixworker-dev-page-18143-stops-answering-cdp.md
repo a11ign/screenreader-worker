@@ -1,12 +1,8 @@
-# A11-704 step 1: a JavaScript dialog never holds a frozen capture; an unresponsive page fails with a named cause
+# A11-704 step 2: a frame the page never renders is not a hung page
 
-Frozen-page mode answers every JavaScript dialog (alert/confirm/prompt accepted, beforeunload dismissed) and marks it `pageJavaScriptDialog`. A guard call the page does not answer fails the capture `page-unresponsive` with its cause, instead of `CDP: no reply to <method>`.
+The fleet trial of 0.22.3 on page 18143 (job fj-20261218T183357Z-01d215) answered the page's `confirm` and then failed both passes on `Page.captureScreenshot`: the one-pixel render nudge got no reply while the page answered every evaluate. The nudge is now bounded, given up on after one miss, and never fails the capture.
 
 Acceptance:
 ```bash
-pnpm exec rstest run src/frozen-page.test.ts src/frozen-page-unresponsive-cdp.test.ts
+npx rstest run src/frozen-page.test.ts
 ```
-
-Result: pass. On the base `frozen-page.ts` the confirm test fails with `CDP: no reply to Runtime.evaluate`.
-
-Partial: step 1 of 2: the trial on 18143 needs this release.

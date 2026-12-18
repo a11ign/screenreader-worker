@@ -132,8 +132,8 @@ test("a script that never returns fails prepare as page-unresponsive, naming the
     assert.equal(mark.cause, "script");
     assert.equal(mark.phase, "scroll");
     assert.ok(Number(mark.step) >= 1, "a step of the scroll pass");
-    // The frame render after a scroll step swallows its own timeout; the first call the page left unanswered is still the one named.
-    assert.equal(mark.method, "Page.captureScreenshot", "the first guard call the busy page left unanswered");
+    // The frame render after a scroll step is an optional nudge and is never the call named (A11-704); the first call that must be answered is.
+    assert.equal(mark.method, "Emulation.setVirtualTimePolicy", "the first guard call the busy page left unanswered, not the optional frame render");
     assert.match(String(run.thrown?.message), /busy in spinForever at http:\/\/127\.0\.0\.1:\d+\/busy-on-scroll\.html:\d+:\d+/);
     assert.ok(String(run.thrown?.message).includes(`during the frozen scroll (step ${mark.step})`), String(run.thrown?.message));
   } finally { await site.close(); }

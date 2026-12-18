@@ -9,7 +9,7 @@ import { BROWSERS, browserArgs } from "./browsers.ts";
 import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
   blockedRequestOf, dialogAnswerFor, fetchDecision, PREPARE_PHASES, runPreparation, framesOfPause, unresponsiveMessage, frozenHostOf, frozenPageOptionsFor, preludeSource, RANDOM_SEEDED_EXPRESSION, resolverRuleSwitch,
-  scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
+  scrollPass, summarizeBlocked, pageTools, watchResponsiveness, NoReplyError, FRAME_METHOD, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
 } from "./frozen-page.ts";
 
 // ---- the request field ----
@@ -256,4 +256,33 @@ test("A11-704: a failing phase stops the preparation there", async () => {
     settleLoad: ok, settle: ok, idle: async () => { throw new Error("stuck"); }, scroll: ok, idleAfter: ok, pauseTime: ok,
   }), /stuck/);
   assert.deepEqual(seen, ["settleLoad", "settle", "idle"]);
+});
+
+// ---- A11-704: a frame the page never renders is not a hung page ----
+
+const toolsOver = (send: (method: string, params?: object, session?: string, timeoutMs?: number) => Promise<unknown>, onFrameMissed: (ms: number) => void = () => {}) =>
+  pageTools(send as never, { inFlight: () => 0 } as never, { grant: async () => true } as never, { frameTimeoutMs: 7, onFrameMissed });
+
+test("A11-704: a one-pixel screenshot nobody answers is given up on once, with its short bound, and the grant still counts", async () => {
+  const asked: Array<{ method: string; timeoutMs?: number }> = [];
+  const missed: number[] = [];
+  const tools = toolsOver(async (method, _params, _session, timeoutMs) => { asked.push({ method, timeoutMs }); throw new NoReplyError(method); }, (ms) => missed.push(ms));
+  assert.equal(await tools.grant(10), true, "the page's clock moved, and that is what the grant reports");
+  assert.equal(await tools.grant(10), true);
+  assert.deepEqual(asked, [{ method: FRAME_METHOD, timeoutMs: 7 }], "one screenshot, asked with the short bound, and no second one");
+  assert.deepEqual(missed, [7], "one record of the miss");
+});
+
+test("A11-704: a screenshot that errors for another reason is asked for again", async () => {
+  let asked = 0;
+  const tools = toolsOver(async () => { asked += 1; throw new Error("CDP error: not attached"); });
+  await tools.grant(1); await tools.grant(1);
+  assert.equal(asked, 2);
+});
+
+test("A11-704: the preparation does not fail for an unanswered frame, and still fails for any other unanswered call", async () => {
+  const guard = watchResponsiveness({ dialogs: { stillOpen: () => undefined } as never, diag: { mark: () => {} } as never, callTimeoutMs: 5 });
+  guard.bindSend((async () => ({})) as never);
+  assert.equal(await guard.named(async () => { guard.session.onNoReply(FRAME_METHOD); return "prepared"; }), "prepared");
+  await assert.rejects(guard.named(async () => { guard.session.onNoReply("Runtime.evaluate"); return "prepared"; }), /did not answer Runtime\.evaluate/);
 });

@@ -348,6 +348,13 @@ export const RANDOM_SEEDED_EXPRESSION = `(() => {
 })()`;
 
 const CALL_TIMEOUT_MS = 15_000;
+/**
+ * The one-pixel screenshot that makes the browser render a frame is a nudge, not a read (A11-704): on page 18143, under Edge
+ * on the fleet, it got no reply while `Runtime.evaluate` was answered, so the page was not hung, only its frames. It is
+ * given a short bound, it is never a reason to fail the capture, and after one miss no more are asked for.
+ */
+export const FRAME_METHOD = "Page.captureScreenshot";
+export const FRAME_TIMEOUT_MS = 3_000;
 const READY_TIMEOUT_MS = 60_000;
 
 const STEP_EXPRESSION = `(() => {
@@ -608,7 +615,7 @@ async function attachGuard({ port, host, clock, events, session: sessionOptions 
 }
 
 /** The preparation's seams over the page: time it counts is time it granted (or waited for a request), never wall time. */
-function pageTools(send: Send, network: Network, time: VirtualTime) {
+export function pageTools(send: Send, network: Network, time: VirtualTime, { frameTimeoutMs = FRAME_TIMEOUT_MS, onFrameMissed = () => {} }: { frameTimeoutMs?: number; onFrameMissed?: (waitedMs: number) => void } = {}) {
   const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
   // A step with nothing in flight is GRANTED to the page (virtual time moves by exactly that much); a step with a
   // request pending is waited out in wall time, during which the page's clock stands still. So the page's clock after
@@ -616,7 +623,15 @@ function pageTools(send: Send, network: Network, time: VirtualTime) {
   let waited = 0;
   // A paused page makes no frames of its own, and an IntersectionObserver (what lazy content waits on) is only told at
   // a frame: a one-pixel screenshot makes the browser render one.
-  const renderFrame = () => send("Page.captureScreenshot", { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
+  let framesGivenUp = false;
+  const renderFrame = async () => {
+    if (framesGivenUp) return;
+    await send(FRAME_METHOD, { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }, undefined, frameTimeoutMs).catch((error: Error) => {
+      if (!(error instanceof NoReplyError)) return;
+      framesGivenUp = true;
+      onFrameMissed(frameTimeoutMs);
+    });
+  };
   /** A grant, then a frame, so what the granted time (or a scroll) set going on the rendering step runs too. */
   const grant: Grant = async (ms) => {
     const granted = await time.grant(ms);
@@ -709,7 +724,7 @@ const DIAGNOSIS_MAX_MS = 5_000;
 const MAX_SCRIPTS_KEPT = 5_000;
 
 /** Where the capture is, and what to do when a guard call gets no reply: diagnose, mark, throw the named fault. */
-function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: ReturnType<typeof watchDialogs>; diag: Marker; callTimeoutMs?: number }) {
+export function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: ReturnType<typeof watchDialogs>; diag: Marker; callTimeoutMs?: number }) {
   const where: { phase: string; step: number | null } = { phase: "capture", step: null };
   let send: Send | null = null;
   let crashed = false;
@@ -738,7 +753,7 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
   return {
     where,
     bindSend: (bound: Send) => { send = bound; },
-    session: { callTimeoutMs, onNoReply: (method: string, sessionId?: string) => { if (watching && !sessionId) watched ??= method; } },
+    session: { callTimeoutMs, onNoReply: (method: string, sessionId?: string) => { if (watching && !sessionId && method !== FRAME_METHOD) watched ??= method; } },
     /** The page session's events: a crash, a script's url, a pause (resumed unless a diagnosis asked for it). */
     events: (message: Untyped) => {
       dialogs.handle(message);
@@ -782,6 +797,14 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
   };
 }
 
+/** How the frame nudge is bounded, and where a miss is recorded. */
+function frameOptions(diag: Marker, where: { phase: string; step: number | null }, callTimeoutMs?: number) {
+  return {
+    frameTimeoutMs: Math.min(FRAME_TIMEOUT_MS, callTimeoutMs ?? FRAME_TIMEOUT_MS),
+    onFrameMissed: (waitedMs: number) => diag.mark("frozenPageFrameMissed", { phase: where.phase, step: where.step, method: FRAME_METHOD, waitedMs }),
+  };
+}
+
 /**
  * Opens the guard on the page target, BEFORE any navigation: the prelude is registered for new documents, every
  * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
@@ -819,7 +842,7 @@ export async function openFrozenGuard({ port, host, clock, diag, callTimeoutMs }
     if (navigations === 1) earlyPause = started;
   };
   diag.mark("frozenPageGuard", { host, clock });
-  const tools = pageTools(send, network, time);
+  const tools = pageTools(send, network, time, frameOptions(diag, where, callTimeoutMs));
   const { pauseTime, settle } = tools;
   let scrollSteps = 0;
   const seams: PreparationSeams = { ...tools.seams, scrollStep: async () => { scrollSteps += 1; where.step = scrollSteps; return tools.seams.scrollStep(); } };
