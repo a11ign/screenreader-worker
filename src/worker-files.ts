@@ -40,6 +40,9 @@ export const WORKER_FILES = [
   // Split out of `server.ts` so a Linux test can import the entry-point test without importing the server, which
   // starts its samplers and warm-up on load. `server.ts` imports it, so the guest runs it and it is hashed.
   "is-entry-point.ts",
+  // An abandoned capture holds the worker busy until its orphan has ended (A11-691). `server.ts` imports it, so a
+  // guest without it cannot start; guidepup-free so a Linux test runs it.
+  "abandoned-capture.ts",
   "server.ts",
   "server-log.ts",
   "worker-recovery.ts",

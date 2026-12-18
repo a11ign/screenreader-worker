@@ -42,9 +42,11 @@ test("inFlight is cleared in the SAME finally block that releases busy", () => {
   const body = runCaptureBody();
   const finallyBlock = /finally\s*\{([\s\S]*?)\}\s*$/.exec(body)?.[1];
   assert.ok(finallyBlock, "runCapture has no finally block; busy/inFlight cannot be released on every path");
-  assert.match(finallyBlock as string, /busy\s*=\s*false/,
+  // A11-691: `busy` is released by `freeWorkerAfterCapture`, which holds it while an abandoned capture's orphan runs.
+  assert.match(finallyBlock as string, /await freeWorkerAfterCapture\(/,
     "the finally block no longer releases busy — this scan has drifted from busy-claim.test.ts's own assertion");
-  assert.match(finallyBlock as string, /inFlight\s*=\s*null/,
+
+  assert.match(server, /release: \(\) => \{ busy = false; inFlight = null; \}/,
     "inFlight is not reset to null in the SAME finally as busy, so it outlives every capture — see this "
     + "file's header for the measured production symptom (a worker reporting a growing elapsedMs forever)");
 });

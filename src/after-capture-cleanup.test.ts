@@ -79,7 +79,10 @@ test("closeSurplusTabs closes every page target but the first, and never a servi
 test("wiring: runCapture starts the cleanup without holding busy, and the next request waits for it instead of being refused", () => {
   const run = /async function runCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
   assert.ok(run, "runCapture not found; this scan is broken, not passing");
-  const finallyBlock = run.slice(run.lastIndexOf("} finally {"));
+  assert.match(run.slice(run.lastIndexOf("} finally {")), /await freeWorkerAfterCapture\(/, "the finally releases busy through freeWorkerAfterCapture");
+  // A11-691: the cleanup and the release moved into one function, which holds busy for an abandoned capture only.
+  const finallyBlock = /function freeWorkerAfterCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
+  assert.ok(finallyBlock, "freeWorkerAfterCapture not found; this scan is broken, not passing");
   const cleanup = finallyBlock.indexOf("cleaning = browserGuard.afterCapture");
   const release = finallyBlock.indexOf("busy = false");
   assert.ok(cleanup >= 0 && release > cleanup, "cleanup starts first, so nothing can claim busy ahead of it");

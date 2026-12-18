@@ -1,0 +1,90 @@
+/**
+ * Hold the worker until an abandoned capture has ended (A11-691).
+ *
+ * A capture the worker abandons (`renderer-over-limit`, `hard-timeout`) cannot be killed: its
+ * `captureWithNvda` goes on with its phases. Until it ends it sends NVDA keys, and its `finally` stops the
+ * screen reader of WHATEVER capture runs then and leaves a browser-less desktop to the worker's own console
+ * (`cmd.exe`, read as `terminal`). The worker used to release `busy` at once, so the next capture on the box
+ * read nonsense. On A11-673's gate job both captures that ran right after an abandonment broke that way.
+ *
+ * Guidepup-free on purpose, so a Linux test runs it. `server.ts` imports it, so it is in `worker-files.ts`.
+ */
+
+export type SettleResult = { waitedMs: number; settled: boolean };
+
+export type AttemptTracker = {
+  /** Record one capture attempt while it runs. Returns the same promise, so a call site stays one expression. */
+  track<T>(attempt: Promise<T>): Promise<T>;
+  /** How many tracked attempts are still running. */
+  running(): number;
+  /** Resolves once no tracked attempt is running, including one tracked while it waited. Never rejects. */
+  idle(): Promise<void>;
+  /** `idle`, but reports `settled: false` once `capMs` has passed with an attempt still running. */
+  untilAbandonedSettled(options: { capMs: number; now: () => number; sleep: (ms: number) => Promise<void> }): Promise<SettleResult>;
+};
+
+export function createAttemptTracker(): AttemptTracker {
+  const live = new Set<Promise<unknown>>();
+  const idle = async (): Promise<void> => {
+    while (live.size > 0) await Promise.allSettled([...live]);
+  };
+  return {
+    track(attempt) {
+      // Its own branch, so a rejection is observed here and the caller's `await` still sees it.
+      const watched = attempt.then(() => undefined, () => undefined).finally(() => live.delete(watched));
+      live.add(watched);
+      return attempt;
+    },
+    running: () => live.size,
+    idle,
+    async untilAbandonedSettled({ capMs, now, sleep }) {
+      const startedAt = now();
+      const outcome = await Promise.race([idle().then(() => true), sleep(capMs).then(() => false)]);
+      return { waitedMs: now() - startedAt, settled: outcome };
+    },
+  };
+}
+
+export type ReleaseAfterCapture = {
+  /** The capture was abandoned: an orphan may still be running. */
+  abandoned: boolean;
+  /** End the capture's browser and clean up. Awaited for an abandoned capture, started and left for others. */
+  cleanup: () => Promise<void>;
+  /** Waits for the orphan, up to the cap. */
+  untilSettled: () => Promise<SettleResult>;
+  /** Waits for the orphan with no cap, after the cap passed with it still running. */
+  untilIdle: () => Promise<void>;
+  /** Said once, when the cap passes with the orphan still running. */
+  onStillRunning: (result: SettleResult) => void;
+  /** Said once, when the wait is over. */
+  onSettled: (result: SettleResult) => void;
+  /** Frees the worker for the next capture. */
+  release: () => void;
+};
+
+/**
+ * "May the next capture start?" A capture that was not abandoned frees the worker at once, as before. An
+ * abandoned one frees it only after its cleanup and after the orphan has ended. When the cap passes with the
+ * orphan still running, the worker stays busy and says so: releasing then is the defect itself.
+ */
+export async function releaseAfterCapture(step: ReleaseAfterCapture): Promise<void> {
+  if (!step.abandoned) {
+    void step.cleanup().catch(() => undefined);
+    step.release();
+    return;
+  }
+  try {
+    await step.cleanup().catch(() => undefined);
+    const result = await step.untilSettled();
+    if (!result.settled) {
+      step.onStillRunning(result);
+      const startedAt = Date.now();
+      await step.untilIdle();
+      step.onSettled({ waitedMs: result.waitedMs + (Date.now() - startedAt), settled: true });
+    } else {
+      step.onSettled(result);
+    }
+  } finally {
+    step.release();
+  }
+}
