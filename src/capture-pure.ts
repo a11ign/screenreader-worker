@@ -337,7 +337,11 @@ function spokenWindowIsNotThePage(spokenTitle: string, pageTitle: string | null)
 export function failIfCaptureIsOnWrongWindow(transcript: string[], diag: CaptureDiagnostics, pageTitle: string | null) {
   const title = String(lastMark(diag, "documentReady")?.title ?? "").trim();
   if (!spokenWindowIsNotThePage(title, pageTitle)) return;
-  if (transcript.length > WRONG_WINDOW_MAX_PHRASES || new Set(transcript).size > 1) return;
+  // A shell window's name is not a live region's: the short-transcript gate guards against a page that retitles itself,
+  // and a console or taskbar is never that. A11-692: a console read as the page's sweeps (the console plus a footer)
+  // passed the gate and was recorded.
+  const shellWindow = SHELL_WINDOW_TITLE.test(title);
+  if (!shellWindow && (transcript.length > WRONG_WINDOW_MAX_PHRASES || new Set(transcript).size > 1)) return;
   diag.mark("screenReaderWrongWindow", { title, pageTitle, transcript: transcript.length });
   throw captureFault(FAULT.SCREEN_READER_MUTE,
     "NVDA read " + JSON.stringify(title) + " rather than the page (" + transcript.length + " phrase(s)). " +

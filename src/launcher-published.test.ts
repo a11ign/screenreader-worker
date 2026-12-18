@@ -81,3 +81,14 @@ test("mutation: pointing the launcher back at server.ts fails the launcher check
   assert.notEqual(mutant, launcherText(), "the mutation must change the text it claims to change");
   assert.deepEqual(forbiddenIn(mutant), ["server.ts"]);
 });
+
+test("the launcher minimises its own console before serving, with a script the pack carries (A11-692)", () => {
+  const text = launcherText();
+  assert.match(text, /minimise-own-console\.ps1/);
+  assert.ok(text.indexOf("minimise-own-console.ps1") < text.indexOf('"%NODE_EXE%" "%SERVER%"'),
+    "the console is minimised before the worker starts");
+  assert.ok(packedFiles().includes("launcher/minimise-own-console.ps1"));
+  const script = readFileSync(join(PACKAGE_ROOT, "launcher/minimise-own-console.ps1"), "utf8");
+  assert.match(script, /GetConsoleWindow/);
+  assert.match(script, /ShowWindow\(\$handle, 6\)/, "SW_MINIMIZE, not SW_HIDE");
+});

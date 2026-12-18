@@ -1788,7 +1788,7 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
     diag.mark("browserQuit", { ok: false, error: errMsg(e) });
   }
   if (!exited) {
-    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore" });
+    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore", windowsHide: true });
     diag.mark("browserClosed", { owned: false });
     return;
   }
