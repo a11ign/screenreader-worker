@@ -28,7 +28,7 @@ import {
   screenReaderReady, shutdownScreenReader, warmUpScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
-import { createAttemptTracker, releaseAfterCapture } from "./abandoned-capture.ts";
+import { createAttemptTracker, createWorkerRelease, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
 import { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, PROBE_FLAGS, viewportFromMarks } from "./capture-pure.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 import { codeVersion } from "./code-version.ts";
@@ -896,8 +896,6 @@ const browserGuard = createBrowserGuard({
 //
 // Extracted from the request handler because the handler was at the complexity ceiling, and because
 // "what we do after a failure" deserves a name.
-/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
-const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
 
 async function recoverFromFailure(error: Untyped) {
   forgetScreenReader();
@@ -937,7 +935,7 @@ const attempts = createAttemptTracker();
 // How long the handler waits before it SAYS an orphan is still running. It never lets the next capture start beside it.
 const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
 /** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
-let lastAbandoned: { url: string; fault: string | null; waitedMs: number; settled: boolean } | null = null;
+let lastAbandoned: LastAbandoned | null = null;
 
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
@@ -1581,33 +1579,23 @@ async function prepareDesktopBounded(marks: Record<string, unknown>[]) {
 }
 
 /** Free the worker for the next capture, or hold it until an abandoned capture's orphan has ended (A11-691). */
-function freeWorkerAfterCapture({ url, abandoned, failure }: { url: string; abandoned: boolean; failure: unknown }) {
-  const fault = faultCode(failure) ?? null;
-  return releaseAfterCapture({
-    abandoned,
-    cleanup: () => {
-      cleaning = browserGuard.afterCapture({ abandoned })
-        .catch((e) => log("  browser cleanup failed: " + e?.message))
-        .finally(() => { cleaning = null; });
-      return cleaning;
-    },
-    untilSettled: () => attempts.untilAbandonedSettled({
-      capMs: ABANDONED_SETTLE_CAP_MS, now: Date.now, sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
-    }),
-    untilIdle: () => attempts.idle(),
-    onStillRunning: ({ waitedMs }) => {
-      lastAbandoned = { url, fault, waitedMs, settled: false };
-      log(`  abandoned capture still running after ${waitedMs} ms; refusing captures until it ends`);
-    },
-    onSettled: ({ waitedMs }) => {
-      lastAbandoned = { url, fault, waitedMs, settled: true };
-      log(`  abandoned capture ended after ${waitedMs} ms; the worker is free`);
-    },
-    // `inFlight` is per-capture data: cleared in the same synchronous step as `busy`, never after an await, or it
-    // could erase the NEXT capture's record.
-    release: () => { busy = false; inFlight = null; },
-  });
-}
+const freeWorkerAfterCapture = createWorkerRelease({
+  attempts,
+  capMs: ABANDONED_SETTLE_CAP_MS,
+  now: Date.now,
+  sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+  endBrowser: (abandoned) => {
+    cleaning = browserGuard.afterCapture({ abandoned })
+      .catch((e) => log("  browser cleanup failed: " + e?.message))
+      .finally(() => { cleaning = null; });
+    return cleaning;
+  },
+  log,
+  setLastAbandoned: (last) => { lastAbandoned = last; },
+  // `inFlight` is per-capture data: cleared in the same synchronous step as `busy`, never after an await, or it
+  // could erase the NEXT capture's record.
+  release: () => { busy = false; inFlight = null; },
+});
 
 /**
  * Drive one capture and answer with it. `busy` was claimed by the caller and is released here.
@@ -1642,7 +1630,6 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   const watchdog = browserGuard.beginCapture();
   const watchTimer = setInterval(() => { void browserGuard.watchTick().catch((e) => log("  memory watchdog: " + e?.message)); }, RENDERER_WATCH_MS);
   watchTimer.unref?.();
-  let abandoned = false;
   let failure: unknown = null;
   const orphan = new AbortController();
   try {
@@ -1670,9 +1657,8 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   } catch (e) {
     worked.failures += 1;
     // The orphan of either fault below is still driving the reused browser, so it is ended, not just emptied.
-    abandoned = isAbandonment(e);
     failure = e;
-    if (abandoned) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
+    if (isAbandonment(e)) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
     log("  capture failed: " + ((e && (e as Untyped).stack) || e));
     // `fault` is additive on the wire: an older host ignores it and keeps matching on `error`,
     // a newer one can classify without parsing prose. See capture-faults.ts for why that matters.
@@ -1706,7 +1692,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     // posts its next case the moment it reads this one.
     // An ABANDONED capture is different (A11-691): its orphan is still running and will stop NVDA and drive keys
     // into whatever capture runs next. `busy` is held, and `inFlight` with it, until the orphan has ended.
-    await freeWorkerAfterCapture({ url, abandoned, failure });
+    await freeWorkerAfterCapture({ url, failure });
   }
 }
 

@@ -10,6 +10,8 @@
  * Guidepup-free on purpose, so a Linux test runs it. `server.ts` imports it, so it is in `worker-files.ts`.
  */
 
+import { FAULT, faultCode } from "./capture-faults.ts";
+
 export type SettleResult = { waitedMs: number; settled: boolean };
 
 export type AttemptTracker = {
@@ -87,4 +89,49 @@ export async function releaseAfterCapture(step: ReleaseAfterCapture): Promise<vo
   } finally {
     step.release();
   }
+}
+
+/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
+export const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
+
+export type LastAbandoned = { url: string; fault: string | null; waitedMs: number; settled: boolean };
+
+export type WorkerReleaseDeps = {
+  attempts: Pick<AttemptTracker, "idle" | "untilAbandonedSettled">;
+  capMs: number;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  /** Ends the capture's browser; `abandoned` says the capture was abandoned. */
+  endBrowser: (abandoned: boolean) => Promise<void>;
+  log: (line: string) => void;
+  setLastAbandoned: (last: LastAbandoned) => void;
+  /** Frees the worker: `busy` and `inFlight`, in one synchronous step. */
+  release: () => void;
+};
+
+/**
+ * What `server.ts`'s capture handler runs last, with its collaborators injected so a Linux test runs the real decision:
+ * the abandonment is read from the capture's own error here, not passed in by the caller.
+ */
+export function createWorkerRelease(deps: WorkerReleaseDeps) {
+  return ({ url, failure }: { url: string; failure: unknown }): Promise<void> => {
+    const abandoned = isAbandonment(failure);
+    const fault = faultCode(failure) ?? null;
+    const note = (waitedMs: number, settled: boolean) => deps.setLastAbandoned({ url, fault, waitedMs, settled });
+    return releaseAfterCapture({
+      abandoned,
+      cleanup: () => deps.endBrowser(abandoned),
+      untilSettled: () => deps.attempts.untilAbandonedSettled({ capMs: deps.capMs, now: deps.now, sleep: deps.sleep }),
+      untilIdle: () => deps.attempts.idle(),
+      onStillRunning: ({ waitedMs }) => {
+        note(waitedMs, false);
+        deps.log(`  abandoned capture still running after ${waitedMs} ms; refusing captures until it ends`);
+      },
+      onSettled: ({ waitedMs }) => {
+        note(waitedMs, true);
+        deps.log(`  abandoned capture ended after ${waitedMs} ms; the worker is free`);
+      },
+      release: deps.release,
+    });
+  };
 }

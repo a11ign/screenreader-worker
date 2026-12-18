@@ -2,7 +2,8 @@
 // a fake clock: `server.ts` needs guidepup, so the handler's decision lives in `abandoned-capture.ts`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAttemptTracker, releaseAfterCapture, type SettleResult } from "./abandoned-capture.ts";
+import { createAttemptTracker, createWorkerRelease, isAbandonment, releaseAfterCapture, type LastAbandoned, type SettleResult } from "./abandoned-capture.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
 
 const deferred = () => {
   let settle!: () => void;
@@ -161,4 +162,64 @@ test("an abandoned capture whose cleanup throws is still released after the orph
   h.orphan.settle();
   await done;
   assert.equal(h.events.at(-1), "release");
+});
+
+// The server's own decision, run for real: the abandonment is read from the capture's error, and `busy` is withheld.
+function workerRelease() {
+  const events: string[] = [];
+  const tracker = createAttemptTracker();
+  const orphan = deferred();
+  tracker.track(orphan.promise);
+  const clock = fakeClock();
+  const last: LastAbandoned[] = [];
+  const release = createWorkerRelease({
+    attempts: tracker, capMs: 520_000, now: clock.now, sleep: clock.sleep,
+    endBrowser: async (abandoned) => { events.push(`endBrowser:${abandoned}`); },
+    log: (line) => events.push(`log:${line.trim()}`),
+    setLastAbandoned: (l) => last.push(l),
+    release: () => events.push("release"),
+  });
+  return { events, orphan, clock, last, release };
+}
+
+test("isAbandonment is true for the hard timeout and the renderer limit only", () => {
+  assert.equal(isAbandonment(captureFault(FAULT.HARD_TIMEOUT, "x")), true);
+  assert.equal(isAbandonment(captureFault(FAULT.RENDERER_OVER_LIMIT, "x")), true);
+  assert.equal(isAbandonment(new Error("plain")), false);
+  assert.equal(isAbandonment(null), false);
+});
+
+test("the worker release holds busy for a hard timeout until the orphan ends, and records it", async () => {
+  const h = workerRelease();
+  const done = h.release({ url: "http://x/a", failure: captureFault(FAULT.HARD_TIMEOUT, "late") });
+  await tick();
+  assert.ok(!h.events.includes("release"), "busy is withheld while the orphan runs");
+  assert.ok(h.events.includes("endBrowser:true"));
+  h.clock.advance(3_000);
+  h.orphan.settle();
+  await done;
+  assert.equal(h.events.at(-1), "release");
+  assert.deepEqual(h.last, [{ url: "http://x/a", fault: FAULT.HARD_TIMEOUT, waitedMs: 3_000, settled: true }]);
+});
+
+test("the worker release past the cap reports the orphan as still running and keeps busy withheld", async () => {
+  const h = workerRelease();
+  const done = h.release({ url: "http://x/b", failure: captureFault(FAULT.RENDERER_OVER_LIMIT, "big") });
+  await tick();
+  h.clock.advance(520_000);
+  await tick();
+  assert.deepEqual(h.last, [{ url: "http://x/b", fault: FAULT.RENDERER_OVER_LIMIT, waitedMs: 520_000, settled: false }]);
+  assert.ok(!h.events.includes("release"));
+  h.orphan.settle();
+  await done;
+  assert.equal(h.events.at(-1), "release");
+});
+
+test("the worker release frees busy at once for an ordinary failure or a success", async () => {
+  for (const failure of [new Error("ordinary"), null]) {
+    const h = workerRelease(); // its orphan never settles: a wait would hang this test
+    await h.release({ url: "http://x/c", failure });
+    assert.deepEqual(h.events, ["endBrowser:false", "release"]);
+    assert.deepEqual(h.last, []);
+  }
 });
