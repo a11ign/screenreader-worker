@@ -31,7 +31,7 @@ import {
 import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
-  installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
+  installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts,
@@ -2318,6 +2318,7 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
   let leftPageBy: "cdp" | "phrase" | undefined;
   let lastPhrase: string | null = null;
   const startCheck = { inPage: null as boolean | null, retried: false };
+  let walkBeganInside: boolean | null = null;
   const startedOutside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
     if (Date.now() > budget) { stop = "deadline"; break; }
@@ -2332,10 +2333,20 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
         startCheck.inPage = !startedOutside(step.end);
       }
     }
+    // A11-698: after the FIRST stop only, where did the walk begin: inside the open modal dialog, or not?
+    if (i === 0 && !step.end) walkBeganInside = await focusIsInsideOpenDialog();
     lastPhrase = step.phrase;
     if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
   }
-  return { stops: state.stops, state, stop, leftPageBy, startCheck, lastPhrase };
+  return { stops: state.stops, state, stop, leftPageBy, startCheck, lastPhrase, walkBeganInside };
+}
+
+/** A11-698: the `focusOrder` record of the dialog open at the walk's start; one shape whether or not the read worked. */
+function dialogAtStartRecord(openAtStart: { open: boolean; name: string | null } | null, walkBeganInside: boolean | null) {
+  return {
+    open: openAtStart?.open ?? null, name: openAtStart?.name ?? null,
+    walkBeganInside: openAtStart?.open ? walkBeganInside : null,
+  };
 }
 
 /** Throws what `walkRefusal` decided, as a coded fault the worker retries once; nothing when the walk stands. */
@@ -2359,7 +2370,9 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // this probe's own bookkeeping cannot manufacture the F55 finding `probeFocusOrderWithEventLog` exists
   // to detect a page ACTUALLY doing.
   const startedFrom = await reportFocusedControl();
-  const focusReset = focusResetOutcome(await resetFocusToDocumentStart());
+  const reset = await resetFocusToDocumentStart();
+  // A11-698: `scope` says where the walk's starting point was put: inside an open modal dialog, or the document.
+  const focusReset = { ...focusResetOutcome(reset), scope: reset.scope ?? null };
   // WHICH DOCUMENT IS ABOUT TO BE WALKED -- #863, and it is the whole finding. Four of eight calendly
   // captures walked `accounts.google.com/v3/signin/identifier`, because the form probe activates
   // "Continue with Google" and this probe runs afterwards. Their walks read `cycled` at 14 stops; the four
@@ -2379,6 +2392,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   diag.mark("pageCalmed", { phase: "before-tab-walk", ...calmed, incomplete: calmingIncomplete(calmed) });
   // A11-692: a page target that cannot be reached means NVDA would read another window. Refuse before walking.
   throwWalkRefusal(walkRefusal({ end: null, calmingError: calmed.error, stops: 0, lastPhrase: null }));
+  // A11-698: read before the first Tab, so a dialog that opens or closes mid-walk cannot rewrite where it began.
+  const openAtStart = await readOpenDialog();
   const scrollSettle = newScrollSettleTally();
   let walk = await walkTabOrder(budget, scrollSettle);
   let emptyRetried = false;
@@ -2387,12 +2402,14 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     await resetFocusToDocumentStart();
     walk = await walkTabOrder(budget, scrollSettle);
   }
-  const { stops, state, stop, leftPageBy, startCheck } = walk;
+  const { stops, state, stop, leftPageBy, startCheck, walkBeganInside } = walk;
+  // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
+  const dialogAtStart = dialogAtStartRecord(openAtStart, walkBeganInside);
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
     // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
-    diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset });
+    diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset, dialogAtStart });
     throw captureFault(lost!.code, lost!.message);
   }
   const cycled = stop === "cycled";
@@ -2416,7 +2433,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
     scrollSettle,
-    startedFrom, focusReset,
+    startedFrom, focusReset, dialogAtStart,
     ...(leftOpen ? { leftOpen } : {}),
   });
   markFocusConfinement({ stops, cycled, controlsOnPage, diag });

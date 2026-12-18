@@ -232,4 +232,13 @@
  *
  * A bump: leaf rows change order and a capped page records other rows than a v29 capture did.
  */
-export const CAPTURE_PROTOCOL_VERSION = 30;
+/**
+ * 30 -> 31 on 2026-12-18, A11-698: a page with an open modal
+ * dialog at walk start (shopbop's email sign-up, which holds Tab) is now walked from inside it, where it used to be
+ * walked from `document.body`'s first child, outside the dialog, so the first Tab landed on the skip link and every
+ * stop after it was one place off. `dialogAtStart` is a new mark on every capture, and `focusOrder` carries
+ * `dialogAtStart: { open, name, walkBeganInside }` and `focusReset.scope`.
+ *
+ * A bump: a v30 `focusOrder` of such a page starts in the wrong place. Pages with no open modal are walked as before.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 31;

@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title></head><body>
+<a href="#main" id="skip">Skip to content</a>
+<nav><a href="/a" id="nav1">Women</a> <a href="/b" id="nav2">Men</a></nav>
+<main id="main"><h1>Shop</h1><button id="buy">Buy</button><div style="height:3000px"></div></main>
+<script>
+  // Opens an aria-modal email sign-up dialog with a script focus trap, after a timer or on scroll, for a first visit only.
+  const seen = document.cookie.includes("signup=seen");
+  const open = () => {
+    if (seen || document.getElementById("signup")) return;
+    const d = document.createElement("div");
+    d.id = "signup"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "Sign up");
+    d.innerHTML = '<input id="email" aria-label="Email"><button id="close">Close</button>';
+    document.body.appendChild(d);
+    d.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const f = [...d.querySelectorAll("input,button")];
+      const last = f.length - 1, i = f.indexOf(document.activeElement);
+      if (!e.shiftKey && i === last) { e.preventDefault(); f[0].focus(); }
+      else if (e.shiftKey && i <= 0) { e.preventDefault(); f[last].focus(); }
+    });
+    document.getElementById("close").addEventListener("click", () => { document.cookie = "signup=seen"; d.remove(); });
+  };
+  setTimeout(open, 300);
+  addEventListener("scroll", open, { once: true });
+</script></body></html>

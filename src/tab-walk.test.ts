@@ -188,7 +188,7 @@ test("an empty walk says why", () => {
 type Listener = () => void;
 function fakePage(opts: { focusThrows?: boolean; active?: boolean } = {}) {
   const log: string[] = [];
-  const doc: Record<string, unknown> = {};
+  const doc: Record<string, unknown> = { querySelectorAll: () => [] }; // a page with no dialog: the modal read succeeds and finds none
   const body = { firstChild: { id: "first" } as unknown, inserted: null as unknown };
   const anchor = {
     attrs: {} as Record<string, string>,
@@ -217,12 +217,12 @@ test("the reset inserts, focuses and removes its element, and the walk starts fr
   assert.deepEqual(page.log.filter((e) => /anchor|held/.test(e)),
     ["blur-held", "insert-anchor", "focus-anchor", "blur-anchor", "remove-anchor"]);
   assert.equal(page.anchor.attrs.tabindex, "-1");
-  assert.deepEqual(result, { blurred: true, logSuppressed: true, startMoved: true });
+  assert.deepEqual(result, { blurred: true, logSuppressed: true, startMoved: true, scope: "document" });
 });
 
 test("the reset moves the starting point even when nothing held focus", () => {
   const page = fakePage({ active: false });
-  assert.deepEqual(runReset(page), { blurred: false, logSuppressed: true, startMoved: true });
+  assert.deepEqual(runReset(page), { blurred: false, logSuppressed: true, startMoved: true, scope: "document" });
 });
 
 test("the reset brackets both focus listeners and reattaches them when it throws", () => {

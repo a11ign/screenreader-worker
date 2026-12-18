@@ -41,6 +41,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
+import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -1183,6 +1184,7 @@ export const LINK_COUNT_SOURCE =
 // escape applied. The harness that read this from source and undid two escapes by hand would pass a slash-escaped
 // regex that throws on the page -- a second copy of template-literal semantics, one escape short.
 export const DOM_CENSUS_EXPRESSION = `(() => {
+    ${FIND_OPEN_MODAL_SOURCE}
     const visible = (el) => !el.closest("[aria-hidden='true']");
     const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
     // RENDERED, as the browser answers it: \`checkVisibility\` (a closed mega-menu, a heading styled \`display: none\` below a
@@ -1310,16 +1312,8 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       // \`<dialog open>\` without \`modal\` is deliberately excluded for the same reason: only
       // \`showModal()\` sets \`:modal\`, and only that form is inert-backed.
       openDialog: (() => {
-        const modal = all("[role='dialog'][aria-modal='true'], [role='alertdialog'][aria-modal='true']")
-          .find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
-          || [...document.querySelectorAll("dialog")]
-            .find((el) => typeof el.matches === "function" && el.matches(":modal")
-              // RENDERED on this branch too, and the symmetry is the point rather than the case.
-              // \`:modal\` means the dialog is in the top layer, which normally implies it renders — but a
-              // \`showModal()\` dialog given \`display: none\` afterwards stays \`:modal\` and shows nothing,
-              // and a check that is explicit on one branch and implied on the other is a difference the
-              // next reader has to reason about. It costs nothing to not make them.
-              && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
+        // ONE RULE (A11-698): the same findOpenModal the focus reset and dialogAtStart use, from dialog-at-start.ts.
+        const modal = findOpenModal();
         if (!modal) return null;
         // The dialog's own accessible name where it has one, else a shape a human can find it by.
         return ((modal.getAttribute("aria-label") || "").trim()
@@ -1893,7 +1887,7 @@ export async function collectSubmitEventLog(): Promise<{
  * Both focus listeners of the event log are detached around the blur and the temporary focus, inside this one
  * script, and reattached in a finally: this is capture bookkeeping and must not read as the page's F55.
  */
-export const FOCUS_RESET_EXPRESSION = `(() => {
+export const FOCUS_RESET_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
   const el = document.activeElement;
   const hadFocus = !!el && el !== document.body;
   const onIn = window.__a11yFocusIn;
@@ -1901,13 +1895,22 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
   if (onIn) document.removeEventListener("focusin", onIn, true);
   if (onOut) document.removeEventListener("focusout", onOut, true);
   let startMoved = false;
+  let scope = "document";
   try {
     if (hadFocus) el.blur();
     // A frameset, SVG or XML document has no body to put the anchor in: the blur above is all it gets.
-    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved };
+    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
+    // A11-698: an open MODAL dialog holds Tab, so the walk starts at the top of IT, as a keyboard user's does.
+    // Anchored at body's first child, the first Tab would land outside the dialog.
+    // A read that throws is NOT "no modal": falling back to the document would start the walk outside a dialog
+    // that may be open. The reset refuses (no anchor moved) and says so.
+    let modal = null;
+    try { modal = findOpenModal(); } catch (error) { return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope: "unreadable" }; }
+    const host = modal || document.body;
+    if (modal) scope = "dialog";
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
-    document.body.insertBefore(anchor, document.body.firstChild);
+    host.insertBefore(anchor, host.firstChild);
     try {
       anchor.focus({ preventScroll: true });
       startMoved = document.activeElement === anchor;
@@ -1919,7 +1922,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
     if (onIn) document.addEventListener("focusin", onIn, true);
     if (onOut) document.addEventListener("focusout", onOut, true);
   }
-  return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved };
+  return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
 })()`;
 
 /**
@@ -1967,7 +1970,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
  *                      error?: string }>}
  */
 export async function resetFocusToDocumentStart(): Promise<{
-    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; targetMatch: UsablePageTarget["targetMatch"] | null;
+    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; scope?: "dialog" | "document" | "unreadable" | null; targetMatch: UsablePageTarget["targetMatch"] | null;
     targetUrl: string | undefined; expectedUrl: string | null; candidates: number | undefined;
     error?: string;
 }> {
@@ -1975,6 +1978,7 @@ export async function resetFocusToDocumentStart(): Promise<{
     const { value, targetMatch, targetUrl, expectedUrl, candidates } = await evaluateOnPageTarget(FOCUS_RESET_EXPRESSION);
     return {
       blurred: value?.blurred ?? null, logSuppressed: !!value?.logSuppressed, startMoved: value?.startMoved ?? null,
+      scope: value?.scope === "dialog" ? "dialog" : value?.scope === "document" ? "document" : value?.scope === "unreadable" ? "unreadable" : null,
       targetMatch, targetUrl, expectedUrl, candidates,
     };
   } catch (error) {
@@ -1985,6 +1989,26 @@ export async function resetFocusToDocumentStart(): Promise<{
       blurred: null, logSuppressed: false, targetMatch: null, targetUrl: undefined, expectedUrl: null,
       candidates: undefined, error: (error as Error).message,
     };
+  }
+}
+
+/** Is a modal dialog open right now (A11-698)? `null` when the page cannot be read: never "no dialog". */
+export async function readOpenDialog(): Promise<DialogAtStart | null> {
+  try {
+    const { value } = await evaluateOnPageTarget(DIALOG_AT_START_EXPRESSION);
+    return readDialogAtStart(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Is focus inside the open modal dialog (A11-698)? `null` when none is open or the read failed. */
+export async function focusIsInsideOpenDialog(): Promise<boolean | null> {
+  try {
+    const { value } = await evaluateOnPageTarget(WALK_BEGAN_INSIDE_EXPRESSION);
+    return typeof value === "boolean" ? value : null;
+  } catch {
+    return null;
   }
 }
 

@@ -9,6 +9,7 @@
  * READ FROM SOURCE — the `activation-gates.test.ts` exemption: this package imports guidepup and throws
  * at module load where no screen reader exists, so nothing here can call `collectByType`.
  */
+import { FIND_OPEN_MODAL_SOURCE } from "./dialog-at-start.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -63,10 +64,13 @@ test("the census reports the dialog's NAME, and only a MODAL one", () => {
   const session = readFileSync(resolve(import.meta.dirname, "browser-session.ts"), "utf8");
   const expression = /const DOM_CENSUS_EXPRESSION = `([\s\S]*?)`;/.exec(session);
   assert.ok(expression, "the census expression must be findable by name");
-  assert.match(expression[1], /aria-modal='true'/,
+  // A11-698: the modal rule moved to `dialog-at-start.ts`, which the census embeds, so the rule is read there.
+  assert.match(expression[1], /\$\{FIND_OPEN_MODAL_SOURCE\}/, "the census embeds the one shared modal rule");
+  assert.match(expression[1], /openDialog: \(\(\) => \{[^}]*findOpenModal\(\)/, "and its openDialog asks that rule");
+  assert.match(FIND_OPEN_MODAL_SOURCE, /aria-modal='true'/,
     "a non-modal dialog does not seal quick navigation, and reporting one would mark sweeps that were "
     + "never confined");
-  assert.match(expression[1], /matches\(":modal"\)/,
+  assert.match(FIND_OPEN_MODAL_SOURCE, /matches\(":modal"\)/,
     "a native `<dialog open>` is not `showModal()`; only the second is inert-backed");
   // A STRING, never a count: `censusElementCounts` builds the element counts from every numeric field on
   // a census mark except two, so a numeric count field would arrive downstream as an element type.

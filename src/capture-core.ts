@@ -51,7 +51,7 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { calmPage, endCaptureUrls, installFocusEventLog, viewportMeasure } from "./browser-session.ts";
+import { calmPage, endCaptureUrls, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
@@ -148,6 +148,11 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
  */
 type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, diagnostics: object[] };
 
+/** A11-698: is a modal dialog open as the capture begins? A mark on every capture; `open: null` when unreadable. */
+export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof readOpenDialog = readOpenDialog) {
+  diag.mark("dialogAtStart", (await read()) ?? { open: null, name: null });
+}
+
 /**
  * @returns {Promise<Capture>}
  *
@@ -217,6 +222,8 @@ export async function captureWithNvda(url: string, opts: {
     // resize anything. `server.ts` merges it into this capture's environment (`viewportFromMarks`).
     viewport = await viewportMeasure();
     diag.mark("viewport", viewport);
+    // A11-698: is a modal dialog open as the capture begins? Recorded on every capture; `null` when unreadable.
+    await markDialogAtStart(diag);
   } catch (error) {
     // A signed-in session must not outlive a capture that failed before it began, and the browser holding it
     // must close. So must the browser of an ordinary capture (A11-679): left running, it holds the profile and
