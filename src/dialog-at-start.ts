@@ -1,8 +1,8 @@
 /**
  * `dialogAtStart` (A11-698): is a MODAL dialog open when the walk starts, and did the walk begin inside it?
  *
- * Self-contained page-side JS, no imports, so `browser-session.ts` can embed the same text in the focus reset and a
- * test can run it in `node:vm`. The modal rule is the DOM census's `openDialog`, word for word: a rendered
+ * Self-contained page-side JS, no imports. `browser-session.ts` embeds the same text in the focus reset AND in the DOM
+ * census's `openDialog`, so there is one copy of the rule; a test can run it in `node:vm`. The modal rule is the DOM census's `openDialog`, word for word: a rendered
  * `role=dialog|alertdialog` with `aria-modal="true"`, or a rendered `:modal` `<dialog>`. A non-modal dialog does not
  * hold Tab, so it does not count.
  *
@@ -12,12 +12,13 @@
 /** Declares `findOpenModal()`: the open modal dialog element, or null. Embedded by every expression below. */
 export const FIND_OPEN_MODAL_SOURCE = `
   const findOpenModal = () => {
-    const shown = (el) => !el.closest("[aria-hidden='true']")
-      && (typeof el.checkVisibility !== "function" || el.checkVisibility());
+    const visible = (el) => !el.closest("[aria-hidden='true']");
     return [...document.querySelectorAll("[role='dialog'][aria-modal='true'], [role='alertdialog'][aria-modal='true']")]
-        .find(shown)
+        .filter(visible)
+        .find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
       || [...document.querySelectorAll("dialog")]
-        .find((el) => typeof el.matches === "function" && el.matches(":modal") && shown(el))
+        .find((el) => typeof el.matches === "function" && el.matches(":modal")
+          && (typeof el.checkVisibility !== "function" || el.checkVisibility()))
       || null;
   };`;
 

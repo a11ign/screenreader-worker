@@ -149,8 +149,8 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
 type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, diagnostics: object[] };
 
 /** A11-698: is a modal dialog open as the capture begins? A mark on every capture; `open: null` when unreadable. */
-async function markDialogAtStart(diag: Diag) {
-  diag.mark("dialogAtStart", (await readOpenDialog()) ?? { open: null, name: null });
+export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof readOpenDialog = readOpenDialog) {
+  diag.mark("dialogAtStart", (await read()) ?? { open: null, name: null });
 }
 
 /**

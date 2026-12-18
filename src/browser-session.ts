@@ -1184,6 +1184,7 @@ export const LINK_COUNT_SOURCE =
 // escape applied. The harness that read this from source and undid two escapes by hand would pass a slash-escaped
 // regex that throws on the page -- a second copy of template-literal semantics, one escape short.
 export const DOM_CENSUS_EXPRESSION = `(() => {
+    ${FIND_OPEN_MODAL_SOURCE}
     const visible = (el) => !el.closest("[aria-hidden='true']");
     const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
     // RENDERED, as the browser answers it: \`checkVisibility\` (a closed mega-menu, a heading styled \`display: none\` below a
@@ -1311,16 +1312,8 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       // \`<dialog open>\` without \`modal\` is deliberately excluded for the same reason: only
       // \`showModal()\` sets \`:modal\`, and only that form is inert-backed.
       openDialog: (() => {
-        const modal = all("[role='dialog'][aria-modal='true'], [role='alertdialog'][aria-modal='true']")
-          .find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
-          || [...document.querySelectorAll("dialog")]
-            .find((el) => typeof el.matches === "function" && el.matches(":modal")
-              // RENDERED on this branch too, and the symmetry is the point rather than the case.
-              // \`:modal\` means the dialog is in the top layer, which normally implies it renders — but a
-              // \`showModal()\` dialog given \`display: none\` afterwards stays \`:modal\` and shows nothing,
-              // and a check that is explicit on one branch and implied on the other is a difference the
-              // next reader has to reason about. It costs nothing to not make them.
-              && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
+        // ONE RULE (A11-698): the same findOpenModal the focus reset and dialogAtStart use, from dialog-at-start.ts.
+        const modal = findOpenModal();
         if (!modal) return null;
         // The dialog's own accessible name where it has one, else a shape a human can find it by.
         return ((modal.getAttribute("aria-label") || "").trim()
