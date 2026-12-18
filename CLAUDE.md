@@ -202,3 +202,11 @@ pnpm test        # what the `gate` check runs on every pull request and merge-qu
 `a11ign/a11ign`: a change that should reach npm carries a changeset (`pnpm exec changeset`); **its merge is the release**, with no version
 pull request (`.github/workflows/release.yml`, `.changeset/README.md`). The publish uses npm trusted publishing over OIDC with provenance
 and no stored token.
+
+**A worker change that touches capture timing, focus, frozen mode or NVDA handling is smoked on one real box by its own run before it opens the PR (A11-707).** 0.22.0 held the page's clock and every capture then failed (`reportFocus timed out`, `NVDA read ""`); unit tests and a real Chromium could not see it, because only a real NVDA reads the browser-side accessibility tree. There is no CI gate (hosted runners cannot reach the fleet): the author runs it, the reviewer checks it. About 5 minutes, one box:
+
+1. Pick one free box (`fleet lease list`). In `a11ign`, on a throwaway branch that descends from the core commit the box is on (a deploy only moves a guest forward), set `@a11ign/screenreader-worker` in `package.json` (range and override) to the release under test and run `pnpm install`; push it. Its head is `--trial-core`. A release has to be published for a trial: for an unreleased change, smoke it right after its release and before any trial on more than one box, and say so in the PR.
+2. In control: `pnpm run fleet:deploy -- --limit=<box> --trial=nvda-worker@<version> --trial-core=<sha> --allow-protocol-change`, then `pnpm run fleet -- capture submit --pages <one frozen dev page> --body-json <body with "frozenPage": {}> --boxes <box> --passes 1 --trial nvda-worker@<version> --label <ticket>`.
+3. Pass: the capture is `done`, no record carries `reportFocus timed out` or `NVDA read ""`, the transcript is not empty, and a focus report is present. Fail: stop.
+4. Put the box back (the same deploy with the trial it was on) and read back `fleet:status`.
+5. The PR body carries the job id, the version, and the result.

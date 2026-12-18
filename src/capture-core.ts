@@ -51,7 +51,7 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { calmPage, endCaptureUrls, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
+import { calmPage, endCaptureUrls, installFocusEventLog, openPageSession, readOpenDialog, viewportMeasure } from "./browser-session.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
@@ -65,6 +65,7 @@ import { navigateByStructureThenAudit } from "./capture-probes.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import type { FrozenGuard, FrozenPage } from "./frozen-page.ts";
 import { holdTimeBetweenActions } from "./frozen-time.ts";
+import { startFramePump } from "./frozen-frames.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -155,10 +156,17 @@ export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof r
 }
 
 /** A11-701: frozen-page mode's grants after each NVDA input; the release puts the input methods back. */
-async function holdFrozenTime(guard: FrozenGuard | null): Promise<() => void> {
-  if (!guard) return () => undefined;
+async function holdFrozenTime(guard: FrozenGuard | null, diag: Pick<Diag, "mark">): Promise<() => Promise<void>> {
+  if (!guard) return async () => undefined;
   await ensureGuidepup();
-  return holdTimeBetweenActions(nvda, guard.grant, guard.timeStats());
+  const releaseInputs = holdTimeBetweenActions(nvda, guard.grant, guard.timeStats());
+  // A11-707: a held page makes no frames, and the screen reader hears of a focus change or the document's name at a frame.
+  const session = openPageSession();
+  const pump = startFramePump({ send: session.send });
+  return async () => {
+    releaseInputs();
+    try { diag.mark("frozenPageFrames", await pump.stop()); } finally { session.close(); }
+  };
 }
 
 /**
@@ -207,7 +215,7 @@ export async function captureWithNvda(url: string, opts: {
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
   let guard: FrozenGuard | null = null;
-  let releaseTime: () => void = () => undefined;
+  let releaseTime: () => Promise<void> = async () => undefined;
   let browser;
   if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage }));
   else browser = await openPage(url, diag, { reuse: reuseBrowser, app });
@@ -223,7 +231,7 @@ export async function captureWithNvda(url: string, opts: {
     // A11-697: network idle and a scroll pass, so lazy content is in the same state on every capture.
     await guard?.prepare();
     // A11-701: the page's clock is stopped now; it moves only by a grant after each input NVDA sends.
-    releaseTime = await holdFrozenTime(guard);
+    releaseTime = await holdFrozenTime(guard, diag);
     // A11-667: the same calming on every pass, once the page has settled and before anything reads it.
     const calmed = await calmPage();
     diag.mark("pageCalmed", { phase: "settled", ...calmed });
@@ -240,7 +248,7 @@ export async function captureWithNvda(url: string, opts: {
     // must close. So must the browser of an ordinary capture (A11-679): left running, it holds the profile and
     // fails the next capture's clean start. A wrong page ends the whole profile, since the window on screen may
     // belong to an earlier browser.
-    releaseTime();
+    await releaseTime();
     await guard?.close();
     await endAfterPreReadFailure(error, preReadFailureSteps({ authentication, diag, browser, reuseBrowser, app }));
     throw error;
@@ -272,7 +280,7 @@ export async function captureWithNvda(url: string, opts: {
     // true of the value beside it, with nothing clearing it at this boundary.
     endCaptureUrls();
     // A11-697: the guard goes before the browser does, on success and on failure, and records what it blocked.
-    releaseTime();
+    await releaseTime();
     await guard?.close();
     // The session is destroyed BEFORE the browser is closed (ADR 0038): the purge needs the protocol connection,
     // and a profile that persists on disk would otherwise carry the login into the next capture.
