@@ -98,7 +98,7 @@ function mutated(edit: (workflow: Workflow) => void): string[] {
 const MUTATIONS: { breaks: string; edit: (workflow: Workflow) => void }[] = [
   {
     breaks: "calls the reusable per-merge workflow, pinned by full sha",
-    edit: (w) => void (callers(w)[0].uses = "a11ign/toolchain/.github/workflows/release-per-merge.yml@main"),
+    edit: (w) => void (callers(w)[0].uses = "hey-proxie/toolchain/.github/workflows/release-per-merge.yml@main"),
   },
   {
     breaks: "has no changesets/action step",
