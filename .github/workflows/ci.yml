@@ -63,7 +63,7 @@ jobs:
       - run: pnpm test
 
   # A PULL REQUEST THAT CHANGES HOW THIS TREE INSTALLS DRY-RUNS THE RELEASE'S VERSION STEP (a11ign/agent-org#885 class 3, a11ign/agent-org#888; chairman direction a11ign/a11ign#4988).
-  # `release.yml` calls `a11ign/toolchain`'s `release-per-merge.yml`, and nothing on a pull request ran the path that workflow's `version` job takes, so a change to the install
+  # `release.yml` calls `hey-proxie/toolchain`'s `release-per-merge.yml`, and nothing on a pull request ran the path that workflow's `version` job takes, so a change to the install
   # passed `checks` and was first seen as a failed release on `main`. This job runs those commands (with a lockfile: `pnpm install --frozen-lockfile`, the repository's OWN
   # `changeset version`, then `pnpm install --lockfile-only`; without one: `pnpm dlx @changesets/cli@<changesets-version> version`) in a scratch clone of the candidate tree and writes
   # nothing: `contents: read`, no credential kept by the checkout, no push, no token. Copied from a11ign/agent-org#967's `release-dry-run` and adapted to THIS repository's call.
