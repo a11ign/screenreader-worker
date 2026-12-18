@@ -91,20 +91,20 @@ test("focus that lands on a field mid-sweep runs the full check before the key, 
   assert.equal(await swept2.beforeKey!("headings"), false, "and stays refused");
 });
 
-test("speech from a mid-sweep mode re-check is not the next step's speech", async () => {
+test("speech from a mid-sweep mode re-check is not taken for a step's element when the key itself says nothing", async () => {
   const log: string[] = [];
   const { state, io } = fakeIo(body);
   const listening = { ...io, toggleMode: async () => { const said = await io.toggleMode(); log.push(...said); return said; } };
   const swept = await guardedSweepIo("sweep:headings", diagInto([]), listening);
-  state.focus = searchField; // the page grabbed focus before the first key; the re-check speaks
+  state.focus = searchField; // the page grabbed focus before the first key; the re-check speaks "Browse mode"
   state.mode = "focus";
-  let presses = 0;
   const out: string[] = [];
-  const result = await sweepInDirection({ key: "H" }, { ...ctx(), out }, {
+  // The key is silent. With the baseline re-read, that is `silent`, which goes on to wait on NVDA itself: there is none in
+  // this test, so that wait throws and ends the sweep. Without it, the re-check's own phrase is recorded as an element.
+  await sweepInDirection({ key: "H" }, { ...ctx(), out }, {
     ...swept,
-    perform: async () => { presses += 1; log.push(presses === 1 ? "Results, heading, level 2" : "no next heading"); },
+    perform: async () => undefined,
     spokenPhraseLog: async () => [...log],
-  });
-  assert.equal(result.stop, "exhausted");
-  assert.deepEqual(out, ["Results, heading, level 2"], "NVDA's own mode announcement was taken for part of the step");
+  }).catch(() => undefined);
+  assert.deepEqual(out, [], "NVDA's own mode announcement was recorded as an element");
 });

@@ -13,10 +13,7 @@ import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  CLOSE_TYPING_WINDOW_EXPRESSION, FOCUS_DESCRIPTOR_EXPRESSION, INSTALL_INPUT_WATCH_EXPRESSION,
-  OPEN_TYPING_WINDOW_EXPRESSION, READ_INPUT_WATCH_EXPRESSION, focusTypesIntoPage, unexpectedInput,
-} from "./browse-mode-guard.ts";
+import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, startInputWatch, unexpectedInput } from "./browse-mode-guard.ts";
 import { FOCUS_RESTORE_EXPRESSION } from "./browser-session.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "browse-mode-guard", "focused-search.html");
@@ -51,7 +48,7 @@ async function freePort(): Promise<number> {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
 type Any = any;
-type Page = { evaluate: (expression: string) => Promise<Any>; insertText: (text: string) => Promise<void>; pressKey: (key: string) => Promise<void>; stop: () => Promise<void> };
+type Page = { evaluate: (expression: string) => Promise<Any>; watch: () => ReturnType<typeof startInputWatch>; navigate: (url: string) => Promise<void>; insertText: (text: string) => Promise<void>; pressKey: (key: string) => Promise<void>; stop: () => Promise<void> };
 
 async function open(url: string): Promise<Page> {
   const chromium = (await chromiumPath())!;
@@ -86,7 +83,19 @@ async function open(url: string): Promise<Page> {
     socket.send(JSON.stringify({ id: mine, method, params }));
   });
   await send("Page.enable", {});
+  const handlers: Array<(method: string, params: Any) => void> = [];
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data));
+    if (message.id === undefined && message.method) for (const handler of handlers) handler(message.method, message.params);
+  });
   return {
+    watch: () => startInputWatch({ send, onEvent: (handler) => { handlers.push(handler); } }),
+    navigate: async (to) => {
+      const loaded = new Promise<void>((resolve) => handlers.push((method) => { if (method === "Page.loadEventFired") resolve(); }));
+      await send("Page.navigate", { url: to });
+      await loaded;
+      await new Promise((r) => setTimeout(r, 300)); // the autofocus script
+    },
     evaluate: async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value,
     insertText: async (text) => { await send("Input.insertText", { text }); },
     // A real key press: it goes to the FOCUSED element only (insertText inserts at the last editing selection even after a blur).
@@ -94,7 +103,7 @@ async function open(url: string): Promise<Page> {
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, ...(key.length === 1 ? { text: key } : {}) });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key });
     },
-    stop: async () => { try { socket.close(); } catch (error) { void error; } child.kill(); rmSync(profile, { recursive: true, force: true }); },
+    stop: async () => { try { socket.close(); } catch (error) { void error; } child.kill(); await new Promise((r) => setTimeout(r, 300)); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); },
   };
 }
 
@@ -124,25 +133,40 @@ test("a trusted key outside a typing window is logged and fails the capture; ins
   await served(async (url) => {
     const page = await open(url);
     try {
-      const installed = await page.evaluate(INSTALL_INPUT_WATCH_EXPRESSION);
-      assert.equal(installed.installed, true);
+      const watch = await page.watch();
       await page.evaluate("document.getElementById('q').focus()");
-      await page.evaluate(OPEN_TYPING_WINDOW_EXPRESSION("formFill"));
+      watch.setWindow("formFill");
       await page.insertText("x");
-      await page.evaluate(CLOSE_TYPING_WINDOW_EXPRESSION);
-      assert.deepEqual(unexpectedInput(await page.evaluate(READ_INPUT_WATCH_EXPRESSION)), [], "typed on purpose, inside a window");
-      await page.evaluate("document.dispatchEvent(new Event('input')); document.getElementById('q').dispatchEvent(new Event('input', { bubbles: true }))");
-      assert.deepEqual(unexpectedInput(await page.evaluate(READ_INPUT_WATCH_EXPRESSION)), [], "the page's own untrusted events are not the capture typing");
-      await page.evaluate("document.getElementById('q').value = ''");
-      await page.evaluate("document.getElementById('q').focus()");
-      await page.pressKey("Escape");
-      assert.deepEqual(unexpectedInput(await page.evaluate(READ_INPUT_WATCH_EXPRESSION)), [], "Escape clearing a search field is not typing");
+      watch.setWindow(null);
+      await page.evaluate("document.getElementById('q').dispatchEvent(new Event('input', { bubbles: true }))");
+      await page.pressKey("Escape"); // clears a search field with a trusted deleteContent input
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(await page.evaluate("document.getElementById('q').value"), "", "Escape cleared the field");
+      assert.deepEqual(unexpectedInput(watch.entries()), [], "typed on purpose, the page's own untrusted events, and Escape are not the capture typing");
       await page.insertText("H");
-      const entries = unexpectedInput(await page.evaluate(READ_INPUT_WATCH_EXPRESSION))!;
+      await new Promise((r) => setTimeout(r, 200));
+      const entries = unexpectedInput(watch.entries());
       assert.equal(entries.length, 1);
       assert.equal(entries[0].data, "H");
       assert.match(entries[0].field, /input\[search\] Search/);
-      assert.equal(await page.evaluate("document.getElementById('q').value"), "H");
+    } finally { await page.stop(); }
+  });
+});
+
+test("the watch survives a navigation: typing after it is still caught, and a typing window still allows", { skip, timeout: 60_000 }, async () => {
+  await served(async (url) => {
+    const page = await open(url);
+    try {
+      const watch = await page.watch();
+      await page.insertText("A"); // before the navigation: must not be forgotten by it
+      await page.navigate(`${url}?second`);
+      await page.evaluate("document.getElementById('q').focus()");
+      watch.setWindow("formFill");
+      await page.insertText("B");
+      watch.setWindow(null);
+      await page.insertText("C");
+      await new Promise((r) => setTimeout(r, 200));
+      assert.deepEqual(unexpectedInput(watch.entries()).map((e) => e.data), ["A", "C"], "A (before) and C (after) are caught; B was on purpose");
     } finally { await page.stop(); }
   });
 });
@@ -171,12 +195,13 @@ test("LIVE: the real page's search field stays empty through the focus read and 
     const before = await page.evaluate(FOCUS_DESCRIPTOR_EXPRESSION);
     // The check must be able to fail: the page focuses its search field on load, so focus types into the page BEFORE the blur.
     assert.equal(focusTypesIntoPage(before), "types", `expected focus in the search field on load, read ${JSON.stringify(before)}`);
-    await page.evaluate(INSTALL_INPUT_WATCH_EXPRESSION);
+    const watch = await page.watch();
     await page.evaluate(FOCUS_RESTORE_EXPRESSION);
     const after = await page.evaluate(FOCUS_DESCRIPTOR_EXPRESSION);
     assert.equal(focusTypesIntoPage(after), "clear");
     await page.pressKey("H"); // what the sweep's key would have done on the base
     assert.equal(await page.evaluate("document.querySelector('input[type=search], input[type=text], input:not([type])')?.value ?? ''"), "");
-    assert.deepEqual(unexpectedInput(await page.evaluate(READ_INPUT_WATCH_EXPRESSION)), []);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(unexpectedInput(watch.entries()), []);
   } finally { await page.stop(); }
 });

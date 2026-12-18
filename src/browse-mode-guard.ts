@@ -118,17 +118,25 @@ export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseMo
 
 // ---- the input watch --------------------------------------------------------------------------------------
 
+/** The CDP binding the page-side watch reports through. A binding outlives navigation, which a page-side log does not. */
+export const INPUT_WATCH_BINDING = "__a11ignInput";
+
 /**
- * Installed in the top document and every same-origin frame. Records only TRUSTED `input` events on text-entry fields,
- * which are exactly "a key we sent reached a field"; the page's own scripts dispatch untrusted ones. An entry made
- * while `window.top.__a11ignTypingWindow` names a probe is marked `allowed`.
+ * The page-side listener. Records only TRUSTED `input` events that INSERT into a text-entry target, which is exactly
+ * "a key we sent reached a field": the page's own scripts dispatch untrusted ones, Escape clearing a search field is a
+ * `deleteContent*` and a click on a checkbox is not a text target. Each entry is reported through the binding at once, so
+ * a later navigation cannot drop it. `recursive` also watches the same-origin frames that already exist (the new-document
+ * script covers every frame that loads later, itself).
  */
-export const INSTALL_INPUT_WATCH_EXPRESSION = `(() => {
-  const top = window;
-  if (top.__a11ignInputLog) return { already: true, framesNotWatched: 0 };
-  top.__a11ignInputLog = [];
-  top.__a11ignTypingWindow = null;
+export const inputWatchSource = (recursive: boolean) => `(() => {
+  const textTypes = ${JSON.stringify([...TEXT_ENTRY_TYPES])};
   let framesNotWatched = 0;
+  const typesText = (t) => {
+    if (!t || !t.tagName) return false;
+    const tag = t.tagName.toLowerCase();
+    if (tag === "textarea" || tag === "select" || t.isContentEditable) return true;
+    return tag === "input" && textTypes.indexOf((t.getAttribute("type") || "").toLowerCase()) >= 0;
+  };
   const describe = (e, path) => {
     const t = e.target;
     const label = t && t.getAttribute ? (t.getAttribute("aria-label") || t.getAttribute("name") || t.id || "") : "";
@@ -136,47 +144,69 @@ export const INSTALL_INPUT_WATCH_EXPRESSION = `(() => {
       field: (t && t.tagName ? t.tagName.toLowerCase() : "?") + (t && t.type ? "[" + t.type + "]" : "") + (label ? " " + String(label).slice(0, 40) : ""),
       frame: path, event: e.type, inputType: e.inputType || null,
       data: e.data == null ? null : String(e.data).slice(0, 16),
-      window: top.__a11ignTypingWindow,
     };
   };
   const watch = (win, path) => {
     try {
-      // Text-entry targets only: a click on a checkbox or radio also fires a trusted \`input\`, and a quick-nav letter
-      // typed into a page lands in a text field, a textarea, an editable region or a select.
-      const typesText = (t) => {
-        if (!t || !t.tagName) return false;
-        const tag = t.tagName.toLowerCase();
-        if (tag === "textarea" || tag === "select" || t.isContentEditable) return true;
-        return tag === "input" && ${JSON.stringify([...TEXT_ENTRY_TYPES])}.indexOf((t.getAttribute("type") || "").toLowerCase()) >= 0;
-      };
-      // \`input\` only: it fires when the value really changed, which \`beforeinput\` (cancellable) does not say.
-      // Insertions only: Escape in a search field clears it with a trusted \`input\` (deleteContent*), which the worker's own
-      // Escape presses cause and which is not a key typed into the page.
+      if (win.__a11ignInputWatched) return;
+      win.__a11ignInputWatched = true;
       win.addEventListener("input", (e) => {
-        if (e.isTrusted && typesText(e.target) && String(e.inputType || "").indexOf("insert") === 0) top.__a11ignInputLog.push(describe(e, path));
+        if (!(e.isTrusted && typesText(e.target) && String(e.inputType || "").indexOf("insert") === 0)) return;
+        const report = window.${INPUT_WATCH_BINDING} || win.${INPUT_WATCH_BINDING};
+        if (typeof report === "function") report(JSON.stringify(describe(e, path)));
       }, true);
-      const frames = win.document.querySelectorAll("iframe,frame");
-      Array.prototype.forEach.call(frames, (f, i) => {
+      if (!${recursive}) return;
+      Array.prototype.forEach.call(win.document.querySelectorAll("iframe,frame"), (f, i) => {
         let inner = null;
         try { inner = f.contentWindow && f.contentWindow.document ? f.contentWindow : null; } catch (e) { inner = null; }
         if (inner) watch(inner, path ? path + "/" + i : String(i)); else framesNotWatched += 1;
       });
     } catch (e) { framesNotWatched += 1; }
   };
-  watch(top, "");
+  watch(window, "");
   return { installed: true, framesNotWatched };
 })()`;
 
-export const OPEN_TYPING_WINDOW_EXPRESSION = (label: string) => `(() => { window.__a11ignTypingWindow = ${JSON.stringify(label)}; return true; })()`;
-export const CLOSE_TYPING_WINDOW_EXPRESSION = `(() => { window.__a11ignTypingWindow = null; return true; })()`;
-export const READ_INPUT_WATCH_EXPRESSION = `(() => (window.__a11ignInputLog || null))()`;
+/** The two things the watch needs of a CDP connection. */
+export type CdpLike = {
+  send: (method: string, params: Record<string, unknown>) => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
+  onEvent: (handler: (method: string, params: any) => void) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
+};
+
+export type InputWatch = {
+  /** Everything typed so far, across navigations, each stamped with the typing window open when it arrived. */
+  entries: () => InputEntry[];
+  /** Open (a label) or close (null) a window in which typing is on purpose. */
+  setWindow: (label: string | null) => void;
+  framesNotWatched: number;
+};
+
+/**
+ * Watch the page for typed input for the rest of this connection, across navigations: a binding reports each entry
+ * to us, and a new-document script puts the listener on every document that loads later (A11-702 review).
+ * The typing window is OURS (a variable here), not the page's, so a navigation cannot reset it.
+ */
+export async function startInputWatch(cdp: CdpLike): Promise<InputWatch> {
+  const log: InputEntry[] = [];
+  let window: string | null = null;
+  cdp.onEvent((method, params) => {
+    if (method !== "Runtime.bindingCalled" || params?.name !== INPUT_WATCH_BINDING) return;
+    try { log.push({ ...JSON.parse(String(params.payload)), window }); } catch (error) { void error; }
+  });
+  await cdp.send("Runtime.enable", {}); // bindingCalled is delivered only while the Runtime domain is enabled
+  await cdp.send("Runtime.addBinding", { name: INPUT_WATCH_BINDING });
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: inputWatchSource(false) });
+  const now = await cdp.send("Runtime.evaluate", { expression: inputWatchSource(true), returnByValue: true });
+  const installed = now?.result?.value;
+  if (!installed?.installed) throw new Error("the input watch did not install on the current document");
+  return { entries: () => log, setWindow: (label) => { window = label; }, framesNotWatched: installed.framesNotWatched ?? 0 };
+}
 
 export type InputEntry = { field: string; frame: string; event: string; inputType: string | null; data: string | null; window: string | null };
 
 /** The entries typed OUTSIDE a window the worker opened on purpose. */
-export function unexpectedInput(log: unknown): InputEntry[] | null {
-  if (!Array.isArray(log)) return null;
-  return log.filter((entry): entry is InputEntry => Boolean(entry) && typeof entry === "object" && !(entry as InputEntry).window);
+export function unexpectedInput(log: readonly InputEntry[]): InputEntry[] {
+  return log.filter((entry) => !entry.window);
 }
 
 /** The fault message for a capture whose page was typed into. */

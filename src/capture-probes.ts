@@ -37,9 +37,8 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION,
 } from "./browser-session.ts";
 import {
-  ensureBrowseMode, focusTypesIntoPage, FOCUS_DESCRIPTOR_EXPRESSION, INSTALL_INPUT_WATCH_EXPRESSION,
-  OPEN_TYPING_WINDOW_EXPRESSION, CLOSE_TYPING_WINDOW_EXPRESSION, READ_INPUT_WATCH_EXPRESSION,
-  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor,
+  ensureBrowseMode, focusTypesIntoPage, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
+  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
@@ -1461,6 +1460,8 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
 /** One CDP socket for the capture's guard reads; opened on first use, closed by `closePageGuard`. */
 let guardSession: ReturnType<typeof openPageSession> | null = null;
 let typingWindowDepth = 0;
+/** The capture's input watch; null until installed, and when it could not be. */
+let inputWatch: InputWatch | null = null;
 
 /** The guard's reads never throw synchronously: a missing session is a rejected read, which every caller already handles. */
 function guardEvaluate(expression: string): Promise<Untyped> {
@@ -1477,6 +1478,7 @@ function closePageGuard() {
   guardSession?.close();
   guardSession = null;
   typingWindowDepth = 0;
+  inputWatch = null;
 }
 
 async function readFocusDescriptor(): Promise<FocusDescriptor> {
@@ -1486,13 +1488,13 @@ async function readFocusDescriptor(): Promise<FocusDescriptor> {
 
 /** Run `work` with the input watch told that the worker is typing ON PURPOSE. Nested windows share the outer label. */
 async function withTypingWindow<T>(label: string, work: () => Promise<T>): Promise<T> {
-  if (typingWindowDepth === 0) await guardEvaluate(OPEN_TYPING_WINDOW_EXPRESSION(label)).catch(() => undefined);
+  if (typingWindowDepth === 0) inputWatch?.setWindow(label);
   typingWindowDepth += 1;
   try {
     return await work();
   } finally {
     typingWindowDepth -= 1;
-    if (typingWindowDepth === 0) await guardEvaluate(CLOSE_TYPING_WINDOW_EXPRESSION).catch(() => undefined);
+    if (typingWindowDepth === 0) inputWatch?.setWindow(null);
   }
 }
 
@@ -1544,24 +1546,19 @@ export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo
 /** Install the input watch before the first sweep. Marked either way: not watched is not the same as not typed. */
 async function installInputWatch(diag: Diag): Promise<void> {
   try {
-    const installed = await guardEvaluate(INSTALL_INPUT_WATCH_EXPRESSION);
-    diag.mark("inputWatch", { installed: Boolean(installed?.installed || installed?.already), framesNotWatched: installed?.framesNotWatched ?? null });
+    guardSession ??= openPageSession();
+    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent });
+    diag.mark("inputWatch", { installed: true, framesNotWatched: inputWatch.framesNotWatched });
   } catch (error) {
+    inputWatch = null;
     diag.mark("inputWatch", { installed: false, why: errMsg(error) });
   }
 }
 
 /** Read the watch and fail the capture when anything was typed outside a typing window. */
 async function failIfPageTypedInto(diag: Diag): Promise<void> {
-  let log: unknown;
-  try {
-    log = await guardEvaluate(READ_INPUT_WATCH_EXPRESSION);
-  } catch (error) {
-    diag.mark("pageTypedInto", { checked: false, why: errMsg(error) });
-    return;
-  }
-  const entries = unexpectedInput(log);
-  if (entries === null) { diag.mark("pageTypedInto", { checked: false, why: "the watch was not on the page" }); return; }
+  if (!inputWatch) { diag.mark("pageTypedInto", { checked: false, why: "the input watch was not installed" }); return; }
+  const entries = unexpectedInput(inputWatch.entries());
   diag.mark("pageTypedInto", { checked: true, entries });
   if (entries.length) throw captureFault(FAULT.PAGE_TYPED_INTO, pageTypedIntoMessage(entries));
 }

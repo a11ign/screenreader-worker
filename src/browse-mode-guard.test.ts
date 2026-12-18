@@ -102,10 +102,9 @@ test("the mark callback receives every check, established or not", async () => {
   assert.deepEqual(seen, [false]);
 });
 
-test("unexpectedInput keeps only entries outside a typing window; an unreadable log is null, not empty", () => {
+test("unexpectedInput keeps only entries outside a typing window; ", () => {
   const entry = (window: string | null) => ({ field: "input[search]", frame: "", event: "input", inputType: "insertText", data: "H", window });
   assert.deepEqual(unexpectedInput([entry(null), entry("formFill")]), [entry(null)]);
   assert.deepEqual(unexpectedInput([]), []);
-  assert.equal(unexpectedInput(undefined), null);
   assert.match(pageTypedIntoMessage([entry(null)]), /typed "H" into input\[search\].*never types into the page/);
 });
