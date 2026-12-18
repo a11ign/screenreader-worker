@@ -2565,3 +2565,21 @@ const DOCUMENT_ANNOUNCEMENT_RE = /,\s*document(?:,\s*busy)?$/i;
 export function routeChangeNavigated(announced: string | null | undefined): boolean {
   return DOCUMENT_ANNOUNCEMENT_RE.test(String(announced ?? ""));
 }
+
+/** What runs before a probe step: the caret anchor (first step) or browse mode re-established (later steps). */
+export type ProbePreparation = "anchor-caret" | "establish-browse-mode";
+
+/**
+ * The preparation each step of a probe sequence gets, so that no step starts from wherever the last thing left the caret (A11-693).
+ *
+ * Step 0 is `anchor-caret`: the caret goes to the document's end and nothing else, because the read-through just left NVDA in
+ * browse mode and the mode remedies are a toggle. Every later step is `establish-browse-mode`. Before A11-693 step 0 had none,
+ * and the structure sweep's list, which is reverse(before the caret) then after it, started from a different caret on each pass
+ * of a page whose read-through ended `wrap`.
+ *
+ * @param {readonly string[]} sequence the steps in the order they run
+ * @returns {ProbePreparation[]} one preparation per step
+ */
+export function probeSequencePlan(sequence: readonly string[]): ProbePreparation[] {
+  return sequence.map((_, i) => (i === 0 ? "anchor-caret" : "establish-browse-mode"));
+}

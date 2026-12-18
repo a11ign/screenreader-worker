@@ -25,7 +25,7 @@ import {
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
-  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord,
+  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -1065,14 +1065,17 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
         observed: Record<string, Observation>; ended?: () => boolean;
     }) {
   const K = nvda.keyboardCommands;
-  // No anchor here, deliberately. Measured: anchorToTop costs ~3s -- two nvda.press calls at
+  // No anchor in this function, deliberately: `runProbeSequence` anchors the caret at the document's END before the first
+  // probe (A11-693), so every sweep list starts from the same place. Before that, this relied on the read-through
+  // leaving the caret at the bottom, which holds only when it ends `repeatBottom`; on a `wrap` the caret was
+  // mid-page and differed between passes, rotating the list. Measured: anchorToTop costs ~3s -- two nvda.press calls at
   // roughly 1.3s each plus the settle -- making it the single largest item in a 13.4s capture,
   // where all six structural sweeps together cost 1.7s.
   //
-  // It is redundant by construction: collectByType sweeps BOTH directions precisely so it
+  // It is redundant for COVERAGE by construction: collectByType sweeps BOTH directions precisely so it
   // reaches every element regardless of where the cursor starts, which is the job this anchor
-  // was doing. The read-through leaves the cursor at the bottom, and the backward sweep starts
-  // from there and walks up.
+  // was doing. (It is not redundant for ORDER, which is why the end anchor above exists.) With the caret at the
+  // end, the backward sweep starts from there and walks up.
   //
   // If this regresses, the symptom is missing headings or landmarks on pages where the
   // read-through ended somewhere awkward -- capture-check asserts those counts on all 7 pages.
@@ -1456,14 +1459,17 @@ async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed
   const sequence = probeSequence(probeOrder);
   diag.mark("probeOrder", { order: sequence.join(","), requested: probeOrder ?? "default" });
   let restoredFrom: string | null = null;
+  const plan = probeSequencePlan(sequence);
   for (const [i, step] of sequence.entries()) {
-    if (i > 0) await establishBrowseMode(diag);
+    if (plan[i] === "establish-browse-mode") await establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
     // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
     // control the sweep activated may not have been put back.
     const state = await markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
     if (i === 0) restoredFrom = await restoreFocusBeforeSweeps(state, step, diag);
+    // AFTER the restore. When a restore ran, `establishBrowseMode` has already put the caret at the end: no second press.
+    if (plan[i] === "anchor-caret" && restoredFrom === null) await anchorCaretAtEnd(step, diag);
     await (step === "sweep" ? runSweep() : runFocus());
   }
   // On the FIRST sweep's own record (headings leads `sweepEveryStructuralType`), with `left` read from that
@@ -1539,9 +1545,31 @@ async function establishBrowseMode(diag: Diag) {
   // convention: "The read-through leaves the cursor at the bottom, and the backward sweep starts from there
   // and walks up." So the known-good position is THE END, and restoring it makes both orders converge on
   // the state the pipeline already had rather than on a new one.
+  await pressCaretToEnd();
+  diag.mark("establishBrowseMode", { applied: BROWSE_MODE_REMEDIES.length + 1, caretAnchored: true });
+}
+
+/** The caret half of `establishBrowseMode`: `Control+End`, then wait for the speech to settle. */
+async function pressCaretToEnd() {
   await withTimeout(nvda.press("Control+End"), NAV_TIMEOUT_MS, "anchorCaret").catch(() => undefined);
   await waitForSpeechQuiet("browseModeSettle");
-  diag.mark("establishBrowseMode", { applied: BROWSE_MODE_REMEDIES.length + 1, caretAnchored: true });
+}
+
+/**
+ * Put the caret at the document's end BEFORE THE FIRST PROBE (A11-693), and nothing else. The mode remedies are
+ * not applied: `moveToContainingBrowseModeDocument` is a toggle (see `restoreBrowseMode`), and the read-through
+ * has just left NVDA in browse mode.
+ *
+ * Why: `collectByType` lists reverse(everything before the caret) then everything after it, so the order of
+ * `structure.*` depends on where the caret is when the sweep starts. Only a read-through that ends `repeatBottom`
+ * leaves it at the end; on a `wrap` it is mid-page and differs between passes (vitacost: heading `prevCount` 89
+ * on one pass, 70 on the other, so 23 rows read in a different order).
+ *
+ * @param {string} before the first step @param {Diag} diag
+ */
+async function anchorCaretAtEnd(before: string, diag: Diag) {
+  await pressCaretToEnd();
+  diag.mark("caretAnchored", { before, via: "Control+End" });
 }
 
 /**
