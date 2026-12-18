@@ -42,13 +42,12 @@ It applies where the prelude does: frozen-page captures. A capture without `froz
 
 ## Does it change another page? A/B over the dev set
 
-Tab arm, **90 s** each, 8 pages in parallel, with and without the rule (`--without-interval-rule`), over the pages of the
-65-page dev set (the manifest of fj-20261218T134804Z-2d875a) that this host serves: 51 of the 64 other than 18115. The other
-13 (18128-18131, 18134, 18135, 18137, 18139-18141, 18146, 18148, 18151) answer 404 on this host's page server, so they could
-not be run here; the fleet trial of step 2 is where they get checked. Largest difference on any page: 144 MB;
-largest relative difference 11.7%. Every page is inside the bound (10% or 150 MB, whichever is larger). An earlier 60 s
-run over the 83 served pages other than 18115 showed the same: at most 37 MB. This compares memory only, not speech. The
-fleet trial reads the transcripts of the control pages.
+Tab arm, **90 s** each, 8 pages in parallel, with and without the rule (`--without-interval-rule`), over all 64 pages of
+the 65-page dev set (the manifest of fj-20261218T134804Z-2d875a) other than 18115. Thirteen of them (18128-18131, 18134, 18135,
+18137, 18139-18141, 18146, 18148, 18151) are served under a path, not `/`, so they ran in a second batch with the URL from
+`serve.json`. Largest difference on any page: 144 MB; largest relative difference 11.7%. Every page is inside the bound
+(10% or 150 MB, whichever is larger). An earlier 60 s run over the 83 served pages showed at most 37 MB. This compares memory
+only, not speech. The fleet trial of step 2 reads the transcripts of the control pages.
 
 | port | without rule (MB) | with rule (MB) |
 |---|---|---|
@@ -76,14 +75,27 @@ fleet trial reads the transcripts of the control pages.
 | 18123 | 243 | 241 |
 | 18124 | 355 | 351 |
 | 18125 | 253 | 258 |
+| 18128 | 272 | 275 |
+| 18129 | 376 | 374 |
+| 18130 | 307 | 304 |
+| 18131 | 222 | 223 |
 | 18132 | 227 | 227 |
 | 18133 | 231 | 227 |
+| 18134 | 207 | 206 |
+| 18135 | 225 | 226 |
+| 18137 | 150 | 150 |
+| 18139 | 554 | 587 |
+| 18140 | 285 | 284 |
+| 18141 | 291 | 295 |
 | 18142 | 379 | 379 |
 | 18143 | 321 | 322 |
 | 18144 | 484 | 476 |
 | 18145 | 222 | 215 |
+| 18146 | 343 | 346 |
+| 18148 | 185 | 186 |
 | 18149 | 133 | 134 |
 | 18150 | 184 | 184 |
+| 18151 | 190 | 188 |
 | 18153 | 269 | 268 |
 | 18155 | 382 | 381 |
 | 18156 | 299 | 293 |
