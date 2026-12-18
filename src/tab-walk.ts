@@ -5,7 +5,7 @@
  *
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
-import { focusOrderCycled } from "./capture-pure.ts";
+import { FOCUS_CYCLE_CONFIRM, focusOrderCycled } from "./capture-pure.ts";
 
 /** Presses Tab at most this many times. A safety cap only; a walk normally ends by leaving or cycling. */
 export const MAX_TAB_STOPS = 150;
@@ -102,8 +102,15 @@ export function nextWalkStep(state: WalkState, { phrase, inPage, identity }: Wal
   state.stops.push(phrase);
   state.identities.push(identity);
   if (state.repeats >= TRAP_REPEATS) return { record: true, end: "stalled" };
-  // Inside a cross-origin frame (or after a failed read) there is no identity to compare: fall back to words.
-  if (identity === null && focusOrderCycled(state.stops)) return { record: true, end: "cycled" };
+  // No exact identity to decide with (inside a cross-origin frame, after a failed read, or a first stop that had
+  // none): fall back to words. The returning stop and the ones that confirm it are the second lap: drop them, so
+  // the walk records one lap as an identity-ended walk does.
+  const identityCannotDecide = identity === null || typeof state.identities[0] !== "string";
+  if (identityCannotDecide && focusOrderCycled(state.stops)) {
+    state.stops.length -= FOCUS_CYCLE_CONFIRM;
+    state.identities.length -= FOCUS_CYCLE_CONFIRM;
+    return { record: false, end: "cycled" };
+  }
   return { record: true, end: null };
 }
 

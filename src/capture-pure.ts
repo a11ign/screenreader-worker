@@ -1750,7 +1750,7 @@ export function censusShape(census: { heading?: number; link?: number; graphic?:
 /** Between reads of the browser's current URL. A poll INTERVAL, not a guess at how long a load takes. */
 const LANDED_POLL_MS = 100;
 export const LANDED_BUDGET_MS = 30_000;
-const FOCUS_CYCLE_CONFIRM = 3;
+export const FOCUS_CYCLE_CONFIRM = 3;
 
 const BROWSER_ERROR_TITLE_RE =
   /can.t reach this page|no internet|site can.t be reached|refused to connect|ERR_[A-Z_]+/i;
@@ -1909,12 +1909,27 @@ export function pageServedRefusal(url: string, outcome: { status?: number | null
     + "is an error page rather than the page requested";
 }
 
-/** Have we returned to where we started? See `FOCUS_CYCLE_CONFIRM` for why this is not one comparison. */
-/** @param {string[]} stops */
+/** The control a stop announces: its phrase up to the first ", " (name before role and state). */
+function controlName(phrase: string): string {
+  const cut = phrase.indexOf(", ");
+  return cut === -1 ? phrase : phrase.slice(0, cut);
+}
+
+/**
+ * Have we returned to where we started? See `FOCUS_CYCLE_CONFIRM` for why this is not one comparison.
+ *
+ * The returning stop may read its STATE differently (crates.io's search field is `... required, parser` on the
+ * first lap and `... required, selected parser` on the return), so it must only share the first stop's control
+ * name. The `FOCUS_CYCLE_CONFIRM - 1` stops after it must equal stops 1 onwards word for word, which is what
+ * keeps `Search, edit` then `Search, button` from reading as a lap (A11-682; the same rule as announcement-emulator's
+ * `measure.py` `lap_end`).
+ * @param {string[]} stops
+ */
 export function focusOrderCycled(stops: string[]) {
   if (stops.length < FOCUS_CYCLE_CONFIRM * 2) return false;
-  return stops.slice(-FOCUS_CYCLE_CONFIRM)
-    .every((phrase, i) => phrase === stops[i]);
+  const start = stops.length - FOCUS_CYCLE_CONFIRM;
+  if (controlName(stops[start]!) !== controlName(stops[0]!)) return false;
+  return stops.slice(start + 1).every((phrase, i) => phrase === stops[i + 1]);
 }
 
 /**
