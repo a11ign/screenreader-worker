@@ -40,6 +40,7 @@ import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type Scrol
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
 import { captureFault } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
+import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -140,6 +141,68 @@ export async function walkBothDirections<P, N>(trips: Trips, walks: {
   const nextOutcome = await walks.next();
   const atEnd = { ...trips };
   return { prevOutcome, nextOutcome, ...splitByDirection(atStart, afterPrev, atEnd) };
+}
+
+/** What a walk ended on, as far as the walk decision reads it. */
+type WalkEnd = { stop?: string, steps?: number } | undefined;
+
+/**
+ * Everything the walk decision touches, as one seam: the two walks, the three positionings and the row count. A test
+ * passes stubs and drives `walkSweep`'s real decision (A11-695); `collectByType` passes the live presses.
+ */
+export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
+  type: string,
+  prev: () => Promise<P>, next: () => Promise<N>, found: () => number, onPrevDone: () => void,
+  /** `Control+End`, then wait for the speech to settle. */
+  anchorEnd: () => Promise<void>,
+  /** `anchorToTop`: Escape, `Control+Home`, speech-quiet. */
+  anchorTop: () => Promise<void>,
+  escape: () => Promise<void>,
+  /** One backward step from the end, unrecorded: the caret then stands on the last element the backward walk read. */
+  tailStep: () => Promise<void>,
+  /** The sweep activates controls as it reads (`onItem`), so rows can appear below the caret mid-walk: the forward walk stays whole. */
+  activates?: boolean,
+};
+
+/**
+ * The two walks of one sweep, decided by `sweep-walk-plan.ts`: a leaf sweep starts at the document's end, walks
+ * backwards once, and follows with a tail check (or the first elements, when capped) instead of the whole page again.
+ * A first-step silence is retried once after Escape and the end anchor.
+ */
+export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Trips, walks: SweepWalks<P, N>) {
+  const anchored = isLeafSweepType(walks.type);
+  let silentRecovery: SilentRecovery | undefined;
+  let forward: ForwardWalk = "fromHere";
+  const walked = await walkBothDirections(trips, {
+    prev: async () => {
+      if (anchored) await walks.anchorEnd();
+      let outcome = await walks.prev();
+      // Only a sweep that anchored at the end: a container's caret was put at the top on purpose, and Escape on the
+      // post-submit rescan could dismiss the very dialog it reads.
+      if (anchored && shouldRecoverSilence({ prevStop: outcome?.stop, prevSteps: outcome?.steps, found: walks.found() })) {
+        outcome = await retryAfterEscape(walks);
+        silentRecovery = { tried: true, recovered: outcome?.stop !== "silent" || walks.found() > 0 };
+      }
+      forward = forwardWalkAfter({ type: walks.type, prevStop: outcome?.stop, anchoredAtEnd: anchored && !walks.activates });
+      return outcome;
+    },
+    onPrevDone: walks.onPrevDone,
+    next: async () => {
+      if (forward === "tail") { await walks.anchorEnd(); await walks.tailStep(); }
+      if (forward === "fromTop") await walks.anchorTop();
+      return walks.next();
+    },
+  });
+  return { ...walked, forward, anchored, silentRecovery };
+}
+
+type SilentRecovery = { tried: true, recovered: boolean };
+
+/** The one retry of a sweep that heard nothing at its first step: Escape, the end anchor, the backward walk again. */
+async function retryAfterEscape<P extends WalkEnd>(walks: Pick<SweepWalks<P, WalkEnd>, "escape" | "anchorEnd" | "prev">): Promise<P> {
+  await walks.escape();
+  await walks.anchorEnd();
+  return walks.prev();
 }
 
 /**
@@ -1313,9 +1376,17 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
   // none -- absence must not be read as "the array happens to be in order".
   // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
-  const { prevOutcome, nextOutcome, prevSplit, nextSplit } = await walkBothDirections(ctx.trips, {
+  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await walkSweep(ctx.trips, {
+    type: ctx.label,
     prev: () => sweepInDirection(commands.prev, sweepCtx, LIVE_SWEEP_IO),
     next: () => sweepInDirection(commands.next, sweepCtx, LIVE_SWEEP_IO),
+    found: () => out.length,
+    // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
+    anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
+    anchorTop: () => spendTrip(ctx.trips, "performMs", anchorToTop),
+    escape: () => spendTrip(ctx.trips, "performMs", pressEscape),
+    tailStep: () => spendTrip(ctx.trips, "performMs", () => stepTowardsStart(commands.prev)),
+    activates: Boolean(ctx.onItem),
     onPrevDone: () => {
       prevCount = out.length;
       afterPrev = Date.now();
@@ -1342,6 +1413,10 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
     prevStop: prevOutcome?.stop, nextStop: nextOutcome?.stop,
     prevStopPhrase: prevOutcome?.stopPhrase, nextStopPhrase: nextOutcome?.stopPhrase,
     prevCount,
+    // A11-695: which forward walk ran (`tail`: one to three steps from the end; `fromTop`: a capped sweep's first
+    // elements; `fromHere`: from wherever the caret was), whether the sweep started at the document's end, and, only
+    // when the first step heard nothing, whether Escape and the end anchor recovered it.
+    forward, anchored, silentRecovery,
     // WHAT THIS SWEEP WAS SEALED INSIDE, if anything -- #897. `exhausted` is NVDA's own "no next link",
     // and inside an open modal it is true about the dialog rather than the page: on
     // `runs/781-r1-hubspot.json/capture-1` the `landmark` sweep ended on "Hub Bot, dialog" and the three
@@ -1572,6 +1647,17 @@ async function establishBrowseMode(diag: Diag) {
 async function pressCaretToEnd() {
   await withTimeout(nvda.press("Control+End"), NAV_TIMEOUT_MS, "anchorCaret").catch(() => undefined);
   await waitForSpeechQuiet("browseModeSettle");
+}
+
+/** Escape, which NVDA reads as "leave focus mode"; a failed press is not evidence of anything, so it is not thrown. */
+async function pressEscape() {
+  await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "sweepEscape").catch(() => undefined);
+}
+
+/** One unrecorded step of a sweep's backward command, then the speech settles, so the next walk's first read starts after it. */
+async function stepTowardsStart(prevCommand: object) {
+  await withTimeout(nvda.perform(prevCommand as Untyped), NAV_TIMEOUT_MS, "tailStep").catch(() => undefined);
+  await waitForSpeechQuiet("tailStepSettle");
 }
 
 /**

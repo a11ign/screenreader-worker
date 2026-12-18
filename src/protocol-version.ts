@@ -224,12 +224,21 @@
  * region's text and found again later by the other direction, in another place: 145 order-only link units on one page.
  */
 /**
- * 29 -> 31 on 2026-12-18, A11-698 (30 is A11-695's, in the pull request below this one): a page with an open modal
+ * 29 -> 30 on 2026-12-18, A11-695: the heading, form field, graphic and link sweeps start at the document's end and walk
+ * backwards once, so their rows are in reverse document order on every page; the forward walk is a tail check (one to
+ * three steps) when the backward walk reached the top, and a walk from the top when it hit its cap, so a page with more
+ * than 150 elements of a type records its first and last 150. A sweep that hears nothing at its first step presses
+ * Escape and tries once more.
+ *
+ * A bump: leaf rows change order and a capped page records other rows than a v29 capture did.
+ */
+/**
+ * 30 -> 31 on 2026-12-18, A11-698: a page with an open modal
  * dialog at walk start (shopbop's email sign-up, which holds Tab) is now walked from inside it, where it used to be
  * walked from `document.body`'s first child, outside the dialog, so the first Tab landed on the skip link and every
  * stop after it was one place off. `dialogAtStart` is a new mark on every capture, and `focusOrder` carries
  * `dialogAtStart: { open, name, walkBeganInside }` and `focusReset.scope`.
  *
- * A bump: a v29 `focusOrder` of such a page starts in the wrong place. Pages with no open modal are walked as before.
+ * A bump: a v30 `focusOrder` of such a page starts in the wrong place. Pages with no open modal are walked as before.
  */
 export const CAPTURE_PROTOCOL_VERSION = 31;

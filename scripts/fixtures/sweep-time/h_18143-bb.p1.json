@@ -1,0 +1,3 @@
+{"capture":{"structure":{"links":[]},
+"observed":{"links":{"stop":{"prev":"silent","next":"silent"}}},
+"diagnostics":[{"event":"sweep","type":"link","found":0,"prevMs":4000,"nextMs":1000,"prevCount":0,"prevStop":"silent"}]}}
