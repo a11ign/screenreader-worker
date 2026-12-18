@@ -116,6 +116,12 @@ export const FAULT = {
    * key was typed into the page. NOT in `RECOVERABLE`: a retry on the same page would type again.
    */
   PAGE_TYPED_INTO: "page-typed-into",
+  /**
+   * The frozen page's main thread or DevTools session stopped answering the guard (A11-704): a JavaScript dialog that
+   * would not close, a script that never returns, or a renderer that crashed or hung. The message names which and where.
+   * NOT in `RECOVERABLE`: the page is what hangs, and a fresh NVDA does not cure it.
+   */
+  PAGE_UNRESPONSIVE: "page-unresponsive",
   /** A login step failed and a CAPTCHA widget is on the page that failed it: named, never solved (#2564). */
   AUTH_CHALLENGE_DETECTED: "auth-challenge-detected",
   /** A saved storage state was loaded instead of a login and the page it was meant to sign in is not the signed-in page (#2566, amendment 7). */

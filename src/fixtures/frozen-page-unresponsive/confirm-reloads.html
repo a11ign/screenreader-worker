@@ -1,0 +1,9 @@
+<!doctype html><title>confirm</title><body><h1>Frozen copy</h1><p>A script modelled on an anti-adblock branch.</p>
+<script>
+  window.__commits = (Number(sessionStorage.getItem("commits")) || 0) + 1;
+  sessionStorage.setItem("commits", String(window.__commits));
+  setTimeout(() => {
+    try { confirm("Please allow ads on this site. Click OK to learn more.") ? location.href = "https://blocked.example/" : location.reload(); }
+    catch (e) { location.href = "https://blocked.example/"; }
+  }, 300);
+</script></body>
