@@ -73,3 +73,9 @@ test("a missing error object is not recoverable", () => {
   // Defensive: this is called on whatever a catch block caught.
   assert.equal(isLocallyRecoverable(undefined), false);
 });
+
+test("a lost browser is retried locally; the timeout and the memory fault still are not", () => {
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.BROWSER_LOST, "the page's browser stopped answering")), true);
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.HARD_TIMEOUT, "late")), false);
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.RENDERER_OVER_LIMIT, "big")), false);
+});

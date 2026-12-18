@@ -6,10 +6,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  BROWSER_UI_PATTERNS, MAX_TAB_STOPS, browserUiControl, emptyWalkReason, newWalkState, nextWalkStep,
+  BROWSER_UI_PATTERNS, MAX_TAB_STOPS, browserUiControl, emptyWalkReason, newWalkState, nextWalkStep, walkRefusal,
 } from "./tab-walk.ts";
 import { FOCUS_RESET_EXPRESSION, FOCUS_IDENTITY_EXPRESSION } from "./browser-session.ts";
 import { focusOrderCycled, focusWalkTruncated } from "./capture-pure.ts";
+import { FAULT } from "./capture-faults.ts";
 
 type Walk = { port: number; capture: string; focusOrder: string[] };
 const walks: Walk[] = JSON.parse(
@@ -22,7 +23,7 @@ function driveByPhrase(stops: string[]) {
   const state = newWalkState();
   let end = null as string | null;
   for (const phrase of stops) {
-    const step = nextWalkStep(state, { phrase, inPage: null, identity: null });
+    const step = nextWalkStep(state, { phrase, inPage: null, identity: null, pageAnswered: true });
     if (step.end) { end = step.end; break; }
   }
   return { state, end };
@@ -46,13 +47,13 @@ test("a browser-UI stop is never recorded: the walk ends at the first one (phras
 
 test("CDP ends the walk the moment the document has no focus, whatever the phrase says", () => {
   const state = newWalkState();
-  assert.deepEqual(nextWalkStep(state, { phrase: "Home, link, focused", inPage: false, identity: null }),
+  assert.deepEqual(nextWalkStep(state, { phrase: "Home, link, focused", inPage: false, identity: null, pageAnswered: true }),
     { record: false, end: "left-page", leftPageBy: "cdp" });
   assert.deepEqual(state.stops, []);
 });
 
 test("the phrase list ends the walk when CDP could not be read, and names which signal did", () => {
-  const step = nextWalkStep(newWalkState(), { phrase: "Search tabs, button, focused, collapsed", inPage: null, identity: null });
+  const step = nextWalkStep(newWalkState(), { phrase: "Search tabs, button, focused, collapsed", inPage: null, identity: null, pageAnswered: true });
   assert.deepEqual(step, { record: false, end: "left-page", leftPageBy: "phrase" });
 });
 
@@ -96,7 +97,7 @@ test("the cycle ends on identity, even when the phrases differ between laps", ()
   const lap = ["1|a", "1|b", "1|c"];
   const ends: (string | null)[] = [];
   for (const [i, identity] of [...lap, lap[0]!].entries()) {
-    const step = nextWalkStep(state, { phrase: `stop ${i} ${i === 3 ? "(2 new)" : ""}`, inPage: true, identity });
+    const step = nextWalkStep(state, { phrase: `stop ${i} ${i === 3 ? "(2 new)" : ""}`, inPage: true, identity, pageAnswered: true });
     ends.push(step.end);
     if (step.end) { assert.equal(step.record, false); break; }
   }
@@ -107,7 +108,7 @@ test("the cycle ends on identity, even when the phrases differ between laps", ()
 test("without a return or an exit the walk runs on, and the cap is the loop's", () => {
   const state = newWalkState();
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
-    assert.equal(nextWalkStep(state, { phrase: `stop ${i}`, inPage: true, identity: `|${i}` }).end, null);
+    assert.equal(nextWalkStep(state, { phrase: `stop ${i}`, inPage: true, identity: `|${i}`, pageAnswered: true }).end, null);
   }
   assert.equal(state.stops.length, 150);
   assert.equal(MAX_TAB_STOPS, 150);
@@ -130,7 +131,7 @@ const CRATES_RETURN = [
 test("a stop with no exact identity (cross-origin frame) falls back to the phrase test, and records one lap", () => {
   const state = newWalkState();
   const phrases = ["a", "b", "c", "d", "e", "a", "b", "c"];
-  const steps = phrases.map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null }));
+  const steps = phrases.map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null, pageAnswered: true }));
   assert.equal(focusOrderCycled(phrases), true);
   assert.deepEqual(steps.map((s) => s.end), [null, null, null, null, null, null, null, "cycled"]);
   assert.equal(steps[7]!.record, false);
@@ -140,7 +141,7 @@ test("a stop with no exact identity (cross-origin frame) falls back to the phras
 
 test("the crates.io walk with no identity ends cycled at its first lap, though the return reads `selected parser`", () => {
   const state = newWalkState();
-  const steps = [...CRATES, ...CRATES_RETURN].map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null }));
+  const steps = [...CRATES, ...CRATES_RETURN].map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null, pageAnswered: true }));
   assert.equal(steps.at(-1)!.end, "cycled");
   assert.deepEqual(state.stops, CRATES);
 });
@@ -148,7 +149,7 @@ test("the crates.io walk with no identity ends cycled at its first lap, though t
 test("a first stop with no identity, then stops with identities, still ends by the phrase test", () => {
   const state = newWalkState();
   const all = [...CRATES, ...CRATES_RETURN];
-  const steps = all.map((phrase, i) => nextWalkStep(state, { phrase, inPage: true, identity: i === 0 ? null : `1|${i}` }));
+  const steps = all.map((phrase, i) => nextWalkStep(state, { phrase, inPage: true, identity: i === 0 ? null : `1|${i}`, pageAnswered: true }));
   assert.equal(steps.at(-1)!.end, "cycled");
   assert.deepEqual(state.stops, CRATES);
   assert.equal(state.identities.length, CRATES.length);
@@ -156,16 +157,16 @@ test("a first stop with no identity, then stops with identities, still ends by t
 
 test("the same control announced twice running more stalls the walk", () => {
   const state = newWalkState();
-  const ends = [0, 1, 2].map(() => nextWalkStep(state, { phrase: "Menu, button", inPage: true, identity: "|1" }).end);
+  const ends = [0, 1, 2].map(() => nextWalkStep(state, { phrase: "Menu, button", inPage: true, identity: "|1", pageAnswered: true }).end);
   // the first element again and again is Tab not moving, not a lap: it stays `stalled`, as before identity
   assert.deepEqual(ends, [null, null, "stalled"]);
   const noIdentity = newWalkState();
-  const ends2 = [0, 1, 2].map(() => nextWalkStep(noIdentity, { phrase: "Menu, button", inPage: true, identity: null }).end);
+  const ends2 = [0, 1, 2].map(() => nextWalkStep(noIdentity, { phrase: "Menu, button", inPage: true, identity: null, pageAnswered: true }).end);
   assert.deepEqual(ends2, [null, null, "stalled"]);
 });
 
 test("a silent Tab ends the walk as silent, and records nothing", () => {
-  assert.deepEqual(nextWalkStep(newWalkState(), { phrase: "", inPage: true, identity: null }), { record: false, end: "silent" });
+  assert.deepEqual(nextWalkStep(newWalkState(), { phrase: "", inPage: true, identity: null, pageAnswered: true }), { record: false, end: "silent" });
 });
 
 test("left-page is a complete walk, not a truncated one", () => {
@@ -242,4 +243,32 @@ test("the identity script parses and reports document focus, a frame path and th
   const outer = { activeElement: { tagName: "IFRAME", contentDocument: null, ownerDocument: {} }, hasFocus: () => false };
   const cross = new Function("document", `return ${FOCUS_IDENTITY_EXPRESSION}`)(outer);
   assert.deepEqual([cross.crossOrigin, cross.hasFocus], [true, false]);
+});
+
+// A11-692: the gate job's pass 2 of w3schools walked the worker's console window.
+const CONSOLE = "C: WINDOWS SYSTEM 32 cmd dot exe, terminal, focused, blank";
+
+test("a page that did not answer ends the walk as browser-lost and records nothing", () => {
+  const first = nextWalkStep(newWalkState(), { phrase: CONSOLE, inPage: null, identity: null, pageAnswered: false });
+  assert.deepEqual(first, { record: false, end: "browser-lost" });
+  const state = newWalkState();
+  for (let i = 0; i < 3; i += 1) nextWalkStep(state, { phrase: `stop ${i}`, inPage: true, identity: `|${i}`, pageAnswered: true });
+  const later = nextWalkStep(state, { phrase: CONSOLE, inPage: null, identity: null, pageAnswered: false });
+  assert.deepEqual(later, { record: false, end: "browser-lost" });
+  assert.equal(state.stops.length, 3);
+});
+
+test("the same phrase from a page that answered but failed its read is still a recorded stop", () => {
+  const step = nextWalkStep(newWalkState(), { phrase: CONSOLE, inPage: null, identity: null, pageAnswered: true });
+  assert.deepEqual(step, { record: true, end: null });
+});
+
+test("walkRefusal names browser-lost for a lost walk and for an unreachable calming, and only those", () => {
+  const lost = walkRefusal({ end: "browser-lost", calmingError: null, stops: 2, lastPhrase: CONSOLE });
+  assert.equal(lost?.code, FAULT.BROWSER_LOST);
+  assert.match(lost!.message, /after 2 stop\(s\).*cmd dot exe/);
+  const calm = walkRefusal({ end: null, calmingError: "CDP /json/list did not answer in 3 attempts", stops: 0, lastPhrase: null });
+  assert.equal(calm?.code, FAULT.BROWSER_LOST);
+  assert.equal(walkRefusal({ end: null, calmingError: "the calming style could not be applied", stops: 0, lastPhrase: null }), null);
+  assert.equal(walkRefusal({ end: "deadline", calmingError: null, stops: 2, lastPhrase: CONSOLE }), null);
 });

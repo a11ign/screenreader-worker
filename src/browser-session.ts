@@ -1958,7 +1958,7 @@ const TABBABLE_SELECTOR = "a[href],area[href],button:not([disabled]),input:not([
  * browser's own UI. identity is the deep active element's backendNodeId (through open shadow roots and
  * same-origin frames) plus the frame path; null inside a cross-origin frame, where it reaches only as far as
  * the frame element and so identifies nothing exactly. Never throws: a failed read is
- * { inPage: null, identity: null }, which the walk treats as unknown.
+ * { inPage: null, identity: null, pageAnswered }, which the walk treats as unknown while the page answered.
  */
 export const FOCUS_IDENTITY_EXPRESSION = `(() => {
   const path = [];
@@ -1978,12 +1978,15 @@ export const FOCUS_IDENTITY_EXPRESSION = `(() => {
   return { el, path: path.join("/"), crossOrigin, hasFocus: document.hasFocus() };
 })()`;
 
-export async function focusedElementIdentity(): Promise<{ inPage: boolean | null; identity: string | null }> {
+export async function focusedElementIdentity(): Promise<{ inPage: boolean | null; identity: string | null; pageAnswered: boolean }> {
+  // pageAnswered (A11-692): false only while there is no page to ask (no target, or the socket never opened).
+  let pageAnswered = false;
   try {
     const target = await pageTarget();
     const socket = new WebSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
+      pageAnswered = true;
       const send = (id: number, method: string, params: object) => {
         const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
         socket.send(JSON.stringify({ id, method, params }));
@@ -1994,19 +1997,19 @@ export async function focusedElementIdentity(): Promise<{ inPage: boolean | null
         returnByValue: true,
       });
       const { hasFocus, path, crossOrigin } = flags?.result?.value ?? {};
-      if (typeof hasFocus !== "boolean") return { inPage: null, identity: null };
-      if (!hasFocus || crossOrigin) return { inPage: hasFocus, identity: null };
+      if (typeof hasFocus !== "boolean") return { inPage: null, identity: null, pageAnswered };
+      if (!hasFocus || crossOrigin) return { inPage: hasFocus, identity: null, pageAnswered };
       const element = await send(2, "Runtime.evaluate", { expression: `${FOCUS_IDENTITY_EXPRESSION}.el`, returnByValue: false });
       const objectId = element?.result?.objectId;
-      if (!objectId) return { inPage: true, identity: null };
+      if (!objectId) return { inPage: true, identity: null, pageAnswered };
       const node = await send(3, "DOM.describeNode", { objectId });
       const id = node?.node?.backendNodeId;
-      return { inPage: true, identity: typeof id === "number" ? `${path}|${id}` : null };
+      return { inPage: true, identity: typeof id === "number" ? `${path}|${id}` : null, pageAnswered };
     } finally {
       try { socket.close(); } catch (error) { void error; }
     }
   } catch {
-    return { inPage: null, identity: null };
+    return { inPage: null, identity: null, pageAnswered };
   }
 }
 

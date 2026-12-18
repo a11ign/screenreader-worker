@@ -5,6 +5,7 @@
  *
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
+import { FAULT } from "./capture-faults.ts";
 import { FOCUS_CYCLE_CONFIRM, focusOrderCycled } from "./capture-pure.ts";
 
 /** Presses Tab at most this many times. A safety cap only; a walk normally ends by leaving or cycling. */
@@ -43,7 +44,7 @@ export function browserUiControl(phrase: string): string | null {
   return BROWSER_UI_PATTERNS.find(({ pattern }) => pattern.test(phrase))?.name ?? null;
 }
 
-export type WalkStop = "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page";
+export type WalkStop = "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page" | "browser-lost";
 
 /** What one Tab showed: the phrase, whether the page's document still holds focus, and the element's identity. */
 export interface WalkObservation {
@@ -52,6 +53,11 @@ export interface WalkObservation {
   inPage: boolean | null;
   /** `<frame path>|<backendNodeId>`; null when focus is inside a cross-origin frame or the read failed. */
   identity: string | null;
+  /**
+   * False when the page target could not be reached at all (A11-692), so NVDA was reading some other window.
+   * True once the DevTools socket opened, even if the read then failed (`inPage: null`).
+   */
+  pageAnswered: boolean;
 }
 
 export interface WalkState {
@@ -83,10 +89,12 @@ export function newWalkState(): WalkState {
 /**
  * Decide what one Tab means, and fold a recorded stop into `state`.
  *
- * Order matters: the page boundary first (a browser-UI stop is never recorded, whatever else it looks like),
+ * Order matters: a browser that stopped answering first, then the page boundary (a browser-UI stop is never recorded, whatever else it looks like),
  * then silence, then a stall, then the cycle.
  */
-export function nextWalkStep(state: WalkState, { phrase, inPage, identity }: WalkObservation): WalkStep {
+export function nextWalkStep(state: WalkState, { phrase, inPage, identity, pageAnswered }: WalkObservation): WalkStep {
+  // A browser that does not answer has no page to be in: whatever NVDA read is another window (A11-692).
+  if (!pageAnswered) return { record: false, end: "browser-lost" };
   if (inPage === false) return { record: false, end: "left-page", leftPageBy: "cdp" };
   if (browserUiControl(phrase)) return { record: false, end: "left-page", leftPageBy: "phrase" };
   if (!phrase) return { record: false, end: "silent" };
@@ -125,4 +133,30 @@ export function emptyWalkReason(
   if (end === "left-page") return "left-page-at-once";
   if (end === "deadline") return "deadline";
   return "silent";
+}
+
+/** A calming error that says the page target could not be reached (`pageTarget()` in browser-session.ts). */
+const UNREACHABLE_PAGE_ERROR = /CDP \/json\/list|CDP listed no page target/;
+
+/**
+ * Whether the Tab walk must refuse the capture (A11-692): the browser stopped answering, so what was read is
+ * another window's. `calmingError` is the `before-tab-walk` calming's error; a calming that failed for another
+ * reason keeps today's mark and walk. Null when the walk stands.
+ */
+export function walkRefusal(
+  { end, calmingError, stops, lastPhrase }: { end: WalkStop | null; calmingError: string | null; stops: number; lastPhrase: string | null },
+): { code: string; message: string } | null {
+  if (end === "browser-lost") {
+    return {
+      code: FAULT.BROWSER_LOST,
+      message: `the page's browser stopped answering during the Tab walk after ${stops} stop(s); NVDA was reading ${JSON.stringify(lastPhrase)}`,
+    };
+  }
+  if (calmingError !== null && UNREACHABLE_PAGE_ERROR.test(calmingError)) {
+    return {
+      code: FAULT.BROWSER_LOST,
+      message: `the page's browser did not answer before the Tab walk (${calmingError}), so NVDA would read another window`,
+    };
+  }
+  return null;
 }
