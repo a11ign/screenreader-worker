@@ -214,6 +214,25 @@ test("an awaited evaluate that waits on setTimeout(50) resolves through withTime
   } finally { await copy.close(); }
 });
 
+test("a navigation after the preparation still loads, and the new document's clock is held again", { skip: SKIP, timeout: 60_000 }, async () => {
+  const copy = await frozenCopy();
+  try {
+    await withPausedPage(copy.url, async (page, guard) => {
+      await page.call("Page.navigate", { url: `${copy.url}?second` });
+      const deadline = Date.now() + 15_000;
+      let state = "";
+      while (Date.now() < deadline && state !== "complete") { await sleep(100); state = String(await page.value("document.readyState")); }
+      assert.equal(state, "complete", "the second document loaded under the held clock");
+      await sleep(1_500);
+      const first = await snapshot(page);
+      await sleep(1_000);
+      assert.deepEqual(await snapshot(page), first, "the second document's clock is held too");
+      await guard.close();
+      assert.equal(guard.timeStats().grantTimeouts, 0);
+    });
+  } finally { await copy.close(); }
+});
+
 test("two whole runs of the same sequence give identical snapshots", { skip: SKIP, timeout: 120_000 }, async () => {
   const copy = await frozenCopy();
   try {

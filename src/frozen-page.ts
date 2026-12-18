@@ -131,7 +131,7 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
  * - `requestAnimationFrame` runs on `setTimeout` (a 16 ms frame), so it follows the page's virtual time (A11-701): the
  *   browser's own frames do not stop when virtual time is paused, and a rAF carousel would keep moving.
- * - `performance.now` is left alone (A11-697 plan, Key decisions).
+ * - `performance.now` is left alone: it is the page's virtual clock, which `frozen-time.ts` holds (A11-697, A11-701).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
  */
@@ -474,7 +474,14 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
   // Time stops as the page commits: its clock then depends only on what the worker grants, never on how long the load
   // took in wall time.
   let earlyPause: Promise<{ ok: boolean; error: string | null }> = Promise.resolve({ ok: false, error: "no navigation seen" });
-  commit.run = () => { earlyPause = time.startLoad(); };
+  // The first commit is the page's. A later top-level navigation (a link NVDA pressed, a redirect) is a new document:
+  // its parser stalls under a plain pause, so it gets the same load budget, then time stops again. Counted.
+  let navigations = 0;
+  commit.run = () => {
+    navigations += 1;
+    const started = time.startLoad();
+    if (navigations === 1) earlyPause = started;
+  };
   diag.mark("frozenPageGuard", { host, clock });
   const { seams, pauseTime, settle, grant } = pageTools(send, network, time);
   let closed = false;
@@ -485,6 +492,8 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     blocked: () => [...network.blocked()],
     async prepare() {
       const load = await time.settleLoad();
+      // No commit seen, or the budget could not start: hold time now, or no grant could run and the settle would only wait.
+      if (!time.isPaused()) await time.pause();
       const settled = await settle();
       const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       const scroll = await scrollPass(seams);
@@ -502,7 +511,7 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
       if (closed) return;
       closed = true;
       diag.mark("frozenPageBlocked", summarizeBlocked(network.blocked()));
-      diag.mark("frozenPageTime", { ...time.stats });
+      diag.mark("frozenPageTime", { ...time.stats, navigations });
       session.close();
     },
   };

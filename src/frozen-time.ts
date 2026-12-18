@@ -31,7 +31,7 @@ export const GRANT_WALL_TIMEOUT_MS = 10_000;
 export const SETTLE_CHUNK_MS = 100;
 export const SETTLE_QUIET_MS = 500;
 export const SETTLE_MAX_MS = 10_000;
-export const SETTLE_WALL_MS = 60_000;
+export const SETTLE_WALL_MS = 20_000;
 /**
  * From the moment the page commits, virtual time runs for this long while no request is pending, then stops by itself:
  * the page's clock after its load is the same on every pass, whatever the wall time the load took.
@@ -58,7 +58,7 @@ function createLoadWatch() {
   let finish: () => void = () => undefined;
   return {
     active: () => loading,
-    begin: () => { loading = true; done = new Promise<void>((resolve) => { finish = resolve; }); },
+    begin: () => { finish(); loading = true; done = new Promise<void>((resolve) => { finish = resolve; }); },
     cancel: () => { loading = false; },
     expire: () => { loading = false; finish(); },
     /** `true` when the budget ran out within `wallMs`; `false` when the wall time did (the watch then ends). */
