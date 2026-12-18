@@ -368,11 +368,14 @@ type Send = (method: string, params?: object, sessionId?: string, timeoutMs?: nu
 type SessionOptions = {
   /** How long a call may go unanswered. A seam for tests only: production keeps `CALL_TIMEOUT_MS`. */
   callTimeoutMs?: number;
+  /** Told, as it happens, of a call that got no reply, and on which session (none: the page's own). */
+  onNoReply?: (method: string, sessionId?: string) => void;
 };
 
 /** The error of a call that got no reply, which names the call (a caller that swallows it never reaches the diagnosis). */
 export class NoReplyError extends Error {
-  constructor(readonly method: string) { super(`CDP: no reply to ${method}`); }
+  readonly method: string;
+  constructor(method: string) { super(`CDP: no reply to ${method}`); this.method = method; }
 }
 
 /** A DevTools session on one socket: calls with replies, and every other message handed to `onEvent`. */
@@ -397,6 +400,7 @@ async function openSession(url: string, onEvent: (message: Untyped) => void, opt
     const id = nextId++;
     const timer = setTimeout(() => {
       pending.delete(id);
+      options.onNoReply?.(method, sessionId);
       fail(new NoReplyError(method));
     }, timeoutMs ?? options.callTimeoutMs ?? CALL_TIMEOUT_MS);
     pending.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, fail: (e) => { clearTimeout(timer); fail(e); } });
@@ -692,6 +696,16 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
   /** Script ids to URLs, from `Debugger.scriptParsed`: a call frame names its script by id only. */
   const scripts = new Map<string, string>();
   let onPaused: ((frames: readonly Untyped[]) => void) | null = null;
+  /** The page's own calls that got no reply while a grant ran. */
+  let watching = false;
+  let watched: string | null = null;
+  let raised: Error | null = null;
+  const raise = async (method: string, cause?: Error): Promise<Error> => {
+    const why = await diagnose();
+    const { phase, step } = where;
+    diag.mark("pageUnresponsive", { phase, step, method, cause: why.cause, ...(why.frames ? { frames: why.frames } : {}), ...(why.dialog ? { dialog: why.dialog } : {}) });
+    return captureFault(FAULT.PAGE_UNRESPONSIVE, unresponsiveMessage({ method, phase, step, why, timeoutMs: callTimeoutMs }), cause ? { cause } : undefined);
+  };
   const diagnose = async (): Promise<Unresponsive> => {
     try {
       const dialog = dialogs.stillOpen();
@@ -704,7 +718,7 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
   return {
     where,
     bindSend: (bound: Send) => { send = bound; },
-    session: { callTimeoutMs },
+    session: { callTimeoutMs, onNoReply: (method: string, sessionId?: string) => { if (watching && !sessionId) watched ??= method; } },
     /** The page session's events: a crash, a script's url, a pause (resumed unless a diagnosis asked for it). */
     events: (message: Untyped) => {
       dialogs.handle(message);
@@ -720,11 +734,22 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
     named: async <T>(work: () => Promise<T>): Promise<T> => {
       try { return await work(); } catch (error) {
         if (!(error instanceof NoReplyError)) throw error;
-        const why = await diagnose();
-        const { phase, step } = where;
-        diag.mark("pageUnresponsive", { phase, step, method: error.method, cause: why.cause, ...(why.frames ? { frames: why.frames } : {}), ...(why.dialog ? { dialog: why.dialog } : {}) });
-        throw captureFault(FAULT.PAGE_UNRESPONSIVE, unresponsiveMessage({ method: error.method, phase, step, why, timeoutMs: callTimeoutMs }), { cause: error });
+        throw await raise(error.method, error);
       }
+    },
+    /**
+     * A grant is NVDA's wait after each input and swallows its own timeouts (`frozen-time.ts`), so a hang during the
+     * walk shows only as a call with no reply on the page's session while it ran. That is raised as the same fault, and
+     * kept: every later grant throws it again, so a probe that swallows it once cannot carry on against a hung page.
+     */
+    guardGrant: (grant: Grant): Grant => async (ms) => {
+      if (raised) throw raised;
+      watching = true; watched = null;
+      let granted: boolean;
+      try { granted = await grant(ms); } finally { watching = false; }
+      if (watched === null) return granted;
+      raised = await raise(watched);
+      throw raised;
     },
   };
 }
@@ -773,7 +798,7 @@ export async function openFrozenGuard({ port, host, clock, diag, callTimeoutMs }
   let closed = false;
   return {
     pauseTime,
-    grant: tools.grant, // never throws: NVDA's input waits on it (frozen-time.ts)
+    grant: responsive.guardGrant(tools.grant),
     timeStats: () => time.stats,
     blocked: () => [...network.blocked()],
     async prepare() {

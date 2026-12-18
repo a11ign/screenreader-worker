@@ -97,7 +97,7 @@ async function copy() {
 type Mark = { event: string; detail?: Record<string, unknown> };
 
 /** Launch, guard, navigate, prepare; the page's URL afterwards, every mark, and what prepare threw. */
-async function runOnce(url: string, { callTimeoutMs, leaveBy }: { callTimeoutMs?: number; leaveBy?: string } = {}) {
+async function runOnce(url: string, { callTimeoutMs, leaveBy, hangAfterPrepare }: { callTimeoutMs?: number; leaveBy?: string; hangAfterPrepare?: boolean } = {}) {
   const host = new URL(url).hostname;
   const browser = await launch(host);
   const marks: Mark[] = [];
@@ -124,9 +124,17 @@ async function runOnce(url: string, { callTimeoutMs, leaveBy }: { callTimeoutMs?
     let thrown: (Error & { code?: string }) | null = null;
     try { await guard.prepare(); } catch (error) { thrown = error as Error; }
     const pageUrl = thrown ? null : await call("Runtime.evaluate", { expression: "location.href", returnByValue: true }) as string;
+    // A page that stops answering while NVDA walks it: a timer set now loops as soon as virtual time is granted.
+    let grantThrown: (Error & { code?: string }) | null = null;
+    let grantAgain: (Error & { code?: string }) | null = null;
+    if (hangAfterPrepare) {
+      await call("Runtime.evaluate", { expression: "setTimeout(function spinInWalk() { for (;;) {} }, 10); 1" });
+      try { await guard.grant(100); } catch (error) { grantThrown = error as Error; }
+      try { await guard.grant(100); } catch (error) { grantAgain = error as Error; }
+    }
     socket.close();
     await guard.close();
-    return { marks, thrown, pageUrl };
+    return { marks, thrown, pageUrl, grantThrown, grantAgain };
   } finally {
     await browser.stop();
   }
@@ -188,5 +196,17 @@ test("a script that never returns fails prepare as page-unresponsive, naming the
     assert.match(String(mark.method), /^(Runtime\.evaluate|Page\.captureScreenshot)$/, "the first guard call the busy page left unanswered");
     assert.match(String(run.thrown?.message), /busy in spinForever at http:\/\/127\.0\.0\.1:\d+\/busy-on-scroll\.html:\d+:\d+/);
     assert.ok(String(run.thrown?.message).includes(`during the frozen scroll (step ${mark.step})`), String(run.thrown?.message));
+  } finally { await site.close(); }
+});
+
+test("a page that stops answering while NVDA walks it fails the grant as page-unresponsive, and every later grant too", { skip: SKIP, timeout: 120_000 }, async () => {
+  const site = await copy();
+  try {
+    const run = await runOnce(site.url("other.html"), { callTimeoutMs: 3_000, hangAfterPrepare: true });
+    assert.equal(run.thrown, null, `prepare resolves: ${run.thrown?.message}`);
+    assert.equal(run.grantThrown?.code, "page-unresponsive", `got ${run.grantThrown?.message}`);
+    assert.match(String(run.grantThrown?.message), /during the frozen capture: busy in spinInWalk/);
+    assert.equal(marksOf(run, "pageUnresponsive")[0].phase, "capture");
+    assert.equal(run.grantAgain, run.grantThrown, "the same fault again: a probe that swallowed it once cannot carry on");
   } finally { await site.close(); }
 });
