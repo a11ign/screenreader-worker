@@ -69,6 +69,12 @@ test("the 22631 taskbar, read as one phrase, is a wrong-window fault even when N
   assert.equal(code, FAULT.SCREEN_READER_MUTE);
 });
 
+test("a console read as the page's sweeps (more than two distinct phrases) is still a wrong-window fault (A11-692)", () => {
+  const { diag } = consoleCapture();
+  const transcript = ["C: WINDOWS SYSTEM 32 cmd dot exe, terminal, focused, blank", "Copyright 2026 Example", "Privacy policy, link"];
+  assert.equal(thrownFaultCode(() => failIfCaptureIsOnWrongWindow(transcript, diag, PAGE_TITLE)), FAULT.SCREEN_READER_MUTE);
+});
+
 test("a window with a non-shell title, read as two identical phrases, is a wrong-window fault", () => {
   const { diag, transcript } = otherWindowCapture();
   const code = thrownFaultCode(() => failIfCaptureIsOnWrongWindow(transcript, diag, PAGE_TITLE));

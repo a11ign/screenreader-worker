@@ -17,6 +17,8 @@ setlocal
 for %%I in ("%~dp0..\dist\server.mjs") do set "SERVER=%%~fI"
 for %%I in ("%~dp0apply-foreground-lock-timeout.ps1") do set "FLT=%%~fI"
 
+for %%I in ("%~dp0minimise-own-console.ps1") do set "MIN=%%~fI"
+
 set "WORK_DIR=%~2"
 if not defined WORK_DIR set "WORK_DIR=%A11Y_WORKER_DIR%"
 if not defined WORK_DIR (
@@ -39,6 +41,13 @@ rem makes Edge lose the foreground and every capture return 0 phrases with no er
 if exist "%FLT%" powershell -NoProfile -ExecutionPolicy Bypass -File "%FLT%" >> server.log 2>&1
 if not exist "%FLT%" echo [run-server] WARNING: apply-foreground-lock-timeout.ps1 not beside this launcher -- ForegroundLockTimeout NOT re-applied for this session>> server.log
 if not exist "%FLT%" echo [run-server] WARNING: apply-foreground-lock-timeout.ps1 not beside this launcher -- ForegroundLockTimeout NOT re-applied for this session
+
+rem Minimise THIS console (A11-692). The scheduled task runs this file in the logged-on session, so its console is a
+rem visible cmd.exe window, and it took the foreground on a box's first capture before Edge did: NVDA read
+rem "C: WINDOWS SYSTEM 32 cmd dot exe" as the page on 7 of 130 captures of A11-673's gate job. Minimised, not hidden or
+rem closed: an operator still finds it in the taskbar, and the worker's stdout stays in it. Best-effort, like the lock
+rem script: a failure is logged, never fatal.
+if exist "%MIN%" powershell -NoProfile -ExecutionPolicy Bypass -File "%MIN%" >> server.log 2>&1
 
 rem Resolve node WITHOUT trusting the environment, because a scheduled task does not get the one
 rem an interactive shell has. Measured on the first bare-metal worker: manual runs logged
