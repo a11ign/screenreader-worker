@@ -2255,6 +2255,14 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
   return { stops: state.stops, state, stop, leftPageBy, startCheck, lastPhrase, walkBeganInside };
 }
 
+/** A11-698: the `focusOrder` record of the dialog open at the walk's start; one shape whether or not the read worked. */
+function dialogAtStartRecord(openAtStart: { open: boolean; name: string | null } | null, walkBeganInside: boolean | null) {
+  return {
+    open: openAtStart?.open ?? null, name: openAtStart?.name ?? null,
+    walkBeganInside: openAtStart?.open ? walkBeganInside : null,
+  };
+}
+
 /** Throws what `walkRefusal` decided, as a coded fault the worker retries once; nothing when the walk stands. */
 function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
   if (refusal) throw captureFault(refusal.code, refusal.message);
@@ -2310,8 +2318,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   }
   const { stops, state, stop, leftPageBy, startCheck, walkBeganInside } = walk;
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
-  const dialogAtStart = { open: openAtStart?.open ?? null, name: openAtStart?.name ?? null,
-    walkBeganInside: openAtStart?.open ? walkBeganInside : null };
+  const dialogAtStart = dialogAtStartRecord(openAtStart, walkBeganInside);
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
