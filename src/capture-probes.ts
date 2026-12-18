@@ -2156,7 +2156,10 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
   // `off screen` is not a race.
   recordScrollSettle(scroll, await waitForScrollToSettle());
   const phrase = await reportFocusedControl();
-  const { inPage, identity, pageAnswered } = await focusedElementIdentity();
+  // One re-read before the page is called unreachable: a single socket that would not open is not a lost browser.
+  let read = await focusedElementIdentity();
+  if (!read.pageAnswered) read = await focusedElementIdentity();
+  const { inPage, identity, pageAnswered } = read;
   return { ...nextWalkStep(state, { phrase, inPage, identity, pageAnswered }), phrase };
 }
 
@@ -2245,7 +2248,11 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   const { stops, state, stop, leftPageBy, startCheck } = walk;
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
-  if (stop === "browser-lost") throw captureFault(lost!.code, lost!.message);
+  if (stop === "browser-lost") {
+    // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
+    diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset });
+    throw captureFault(lost!.code, lost!.message);
+  }
   const cycled = stop === "cycled";
   const repeats = state.repeats;
   const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabbableCount() });
