@@ -26,6 +26,8 @@ export const WORKER_FILES = [
   "capture-probes.ts",
   "capture-pure.ts",
   "sweep-page-extent.ts",
+  // Which walks a structure sweep makes (A11-695); `capture-probes.ts` imports it, so the guest runs it. Guidepup-free.
+  "sweep-walk-plan.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
   "tab-walk.ts",
   // Clean, calmed captures (A11-667); `browser-profile.ts`, `browsers.ts` and `browser-session.ts` import it.

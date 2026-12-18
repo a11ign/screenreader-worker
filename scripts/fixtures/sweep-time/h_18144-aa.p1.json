@@ -1,0 +1,5 @@
+{"capture":{"structure":{"links":["a","b","c"],"headings":["h1","h2","h3","h4"]},
+"observed":{"links":{"stop":{"prev":"deadline","next":"deadline"}},"headings":{"stop":{"prev":"exhausted","next":"exhausted"}}},
+"diagnostics":[{"event":"pageState"},
+{"event":"sweep","type":"heading","found":4,"prevMs":10000,"nextMs":8000,"prevCount":4,"prevStop":"exhausted"},
+{"event":"sweep","type":"link","found":3,"prevMs":5000,"nextMs":2000,"prevCount":3,"prevStop":"deadline"}]}}
