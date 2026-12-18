@@ -1,0 +1,185 @@
+// Frozen-page mode, the half that needs no browser (A11-697): the request field, the launch switch, the block
+// decision, the record, the prelude run twice in `node:vm`, the preparation loops, and that a request without the
+// field gets the launch arguments it always got.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+
+import { BROWSERS, browserArgs } from "./browsers.ts";
+import {
+  BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
+  blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, resolverRuleSwitch,
+  scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
+} from "./frozen-page.ts";
+
+// ---- the request field ----
+
+test("frozenPage absent is not frozen; {} is frozen at the default clock; a good clock is kept", () => {
+  assert.equal(validateFrozenPage(undefined), undefined);
+  assert.equal(validateFrozenPage(null), undefined, "an option serialised as null is unset");
+  assert.deepEqual(validateFrozenPage({}), { clock: DEFAULT_FROZEN_CLOCK });
+  assert.deepEqual(validateFrozenPage({ clock: "2026-01-02T03:04:05Z" }), { clock: "2026-01-02T03:04:05.000Z" });
+});
+
+test("a malformed frozenPage is refused, naming the field", () => {
+  for (const bad of ["yes", 3, [], { clock: "yesterday" }, { clock: 5 }]) {
+    assert.throws(() => validateFrozenPage(bad), /frozenPage/, JSON.stringify(bad));
+  }
+});
+
+test("frozenPage with auth is refused; frozenPage forces reuseBrowser false; no frozenPage adds nothing", () => {
+  assert.throws(() => frozenPageOptionsFor({ frozenPage: {}, auth: { flow: [] } }), /frozenPage cannot be combined with auth/);
+  assert.deepEqual(frozenPageOptionsFor({ frozenPage: {} }), { frozenPage: { clock: DEFAULT_FROZEN_CLOCK }, reuseBrowser: false });
+  assert.deepEqual(frozenPageOptionsFor({}), {});
+  assert.deepEqual(frozenPageOptionsFor({ auth: {} }), {}, "auth alone is not this module's business");
+});
+
+// ---- the launch switch and the block decision ----
+
+test("the launch switch maps every host name away and excludes the frozen host, for a name and for an IP literal", () => {
+  assert.equal(resolverRuleSwitch(frozenHostOf("http://frozen.lab:8080/p")), "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE frozen.lab");
+  assert.equal(resolverRuleSwitch(frozenHostOf("http://192.168.1.108:5050/p")), "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 192.168.1.108");
+});
+
+test("the Fetch decision: the frozen host on any port continues, data/blob continue, every other host is blocked", () => {
+  const host = "192.168.1.108";
+  assert.equal(fetchDecision("http://192.168.1.108:5050/a.css", host), "continue");
+  assert.equal(fetchDecision("http://192.168.1.108/a.css", host), "continue");
+  assert.equal(fetchDecision("data:image/png;base64,AAAA", host), "continue");
+  assert.equal(fetchDecision("blob:http://192.168.1.108:5050/1-2", host), "continue");
+  assert.equal(fetchDecision("https://cdn.example.com/lib.js", host), "block");
+  assert.equal(fetchDecision("http://10.0.0.1/pixel", host), "block");
+  assert.equal(fetchDecision("http://192.168.1.109/x", host), "block");
+  assert.equal(fetchDecision("https://192.168.1.108.evil.test/x", host), "block");
+  assert.equal(fetchDecision("not a url", host), "block");
+});
+
+test("a request without frozenPage gets the launch arguments it always got", () => {
+  const edge = BROWSERS.edge;
+  const plain = browserArgs(edge, "http://pages/case/good");
+  assert.ok(!plain.some((a) => a.startsWith("--host-resolver-rules")));
+  assert.equal(plain.at(-1), "--app=http://pages/case/good");
+  const frozen = browserArgs(edge, "about:blank", [resolverRuleSwitch("pages")]);
+  assert.deepEqual(frozen.filter((a) => !a.startsWith("--user-data-dir") && !a.startsWith("--app=") && !a.startsWith("--host-resolver-rules")),
+    plain.filter((a) => !a.startsWith("--user-data-dir") && !a.startsWith("--app=")), "the one extra switch is the only difference");
+  assert.equal(frozen.at(-1), "--app=about:blank");
+});
+
+// ---- the record ----
+
+test("a blocked request is recorded without its query string or fragment", () => {
+  assert.deepEqual(blockedRequestOf("https://t.example.com/pixel.gif?token=abc#frag", "Image"),
+    { origin: "https://t.example.com", path: "/pixel.gif", type: "Image" });
+});
+
+test("the blocked list is capped at 100 distinct requests with the whole count beside it", () => {
+  const all = Array.from({ length: 130 }, (_, i) => blockedRequestOf(`https://h${i}.example.com/x`, "Script"));
+  const summary = summarizeBlocked([...all, ...all.slice(0, 5)]);
+  assert.equal(summary.count, 135);
+  assert.equal(summary.requests.length, BLOCKED_LIST_CAP);
+  assert.equal(summarizeBlocked([all[0], all[0]]).requests.length, 1, "the same request twice is listed once");
+});
+
+// ---- the prelude ----
+
+type Handler = () => void;
+function runPrelude(clock: string) {
+  let loadHandler: Handler = () => undefined;
+  let perfNow = 5;
+  const context: Record<string, unknown> = {
+    performance: { now: () => perfNow },
+    addEventListener: (_: string, handler: Handler) => { loadHandler = handler; },
+    crypto: {},
+  };
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(preludeSource(clock), context);
+  const evaluate = (source: string) => vm.runInContext(source, context);
+  return { evaluate, load: () => loadHandler(), advance: (ms: number) => { perfNow += ms; } };
+}
+
+test("run twice, the prelude gives the same Date, Math.random, getRandomValues and randomUUID sequences", () => {
+  const read = () => {
+    const page = runPrelude(DEFAULT_FROZEN_CLOCK);
+    return page.evaluate(`JSON.stringify({
+      now: Date.now(), iso: new Date().toISOString(), made: new Date(2020, 0, 1).getFullYear(),
+      random: [Math.random(), Math.random(), Math.random()],
+      bytes: Array.from(crypto.getRandomValues(new Uint8Array(6))),
+      uuid: [crypto.randomUUID(), crypto.randomUUID()],
+    })`);
+  };
+  const first = read();
+  assert.equal(first, read());
+  const parsed = JSON.parse(first as string);
+  assert.equal(parsed.now, Date.parse(DEFAULT_FROZEN_CLOCK));
+  assert.equal(parsed.made, 2020, "Date with arguments is untouched");
+  assert.match(parsed.uuid[0], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(parsed.uuid[0], parsed.uuid[1]);
+  assert.ok(parsed.random.every((r: number) => r >= 0 && r < 1));
+});
+
+test("Date holds still until load, then advances with real time", () => {
+  const page = runPrelude(DEFAULT_FROZEN_CLOCK);
+  const start = Date.parse(DEFAULT_FROZEN_CLOCK);
+  page.advance(500);
+  assert.equal(page.evaluate("Date.now()"), start, "before load a script reads one value however long it takes");
+  page.load();
+  page.advance(250);
+  assert.equal(page.evaluate("Date.now()"), start + 250);
+  assert.equal(page.evaluate("new Date().getTime()"), start + 250);
+});
+
+test("a page that spins on the clock before load is not hung: a value read 1000 times moves on", () => {
+  const page = runPrelude(DEFAULT_FROZEN_CLOCK);
+  const moved = page.evaluate(`(() => { const s = Date.now(); let n = 0; while (Date.now() === s) n++; return n; })()`);
+  assert.ok((moved as number) <= 1001);
+});
+
+// ---- the preparation ----
+
+function fakeSeams(over: Partial<PreparationSeams> & { inFlightAt?: (t: number) => number } = {}) {
+  let t = 0;
+  const seams: PreparationSeams = {
+    inFlight: () => over.inFlightAt?.(t) ?? 0,
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+    scrollStep: async () => ({ y: 0, height: 1000, viewport: 800, atBottom: true }),
+    scrollToTop: async () => undefined,
+    ...over,
+  };
+  return { seams, time: () => t };
+}
+
+test("network idle needs a quiet period, and gives up at its cap, saying so", async () => {
+  const quiet = fakeSeams();
+  assert.deepEqual(await waitForNetworkIdle(quiet.seams, 500, 10_000), { waitedMs: 500, timedOut: false });
+  const busy = fakeSeams({ inFlightAt: () => 1 });
+  const result = await waitForNetworkIdle(busy.seams, 500, 10_000);
+  assert.equal(result.timedOut, true);
+  assert.ok(result.waitedMs >= 10_000);
+  const late = fakeSeams({ inFlightAt: (t) => (t < 2_000 ? 1 : 0) });
+  const settled = await waitForNetworkIdle(late.seams, 500, 10_000);
+  assert.equal(settled.timedOut, false);
+  assert.ok(settled.waitedMs >= 2_500);
+});
+
+test("the scroll pass stops at the bottom once the page stops growing, then returns to the top", async () => {
+  let step = 0;
+  let top = false;
+  const heights = [3000, 3000, 3400, 3400, 3400];
+  const { seams } = fakeSeams({
+    scrollStep: async () => { const height = heights[Math.min(step, heights.length - 1)]; step += 1; return { y: step * 700, height, viewport: 800, atBottom: step >= 3 }; },
+    scrollToTop: async () => { top = true; },
+  });
+  const result = await scrollPass(seams);
+  assert.equal(result.reachedBottom, true);
+  assert.equal(result.steps, 4, "the bottom was reached at step 3, but the page grew; it stops when a step shows no growth");
+  assert.equal(top, true);
+});
+
+test("the scroll pass is capped by steps, and says it did not reach the bottom", async () => {
+  const { seams } = fakeSeams({ scrollStep: async () => ({ y: 1, height: Math.random(), viewport: 800, atBottom: false }) });
+  const result = await scrollPass(seams);
+  assert.equal(result.steps, SCROLL_MAX_STEPS);
+  assert.equal(result.reachedBottom, false);
+});

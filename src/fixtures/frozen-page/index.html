@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><title>Frozen page fixture</title></head>
+<body>
+<h1>Frozen page</h1>
+<p id="clock"></p>
+<p id="random"></p>
+<p id="uuid"></p>
+<div style="height: 3000px">spacer</div>
+<section id="lazy" aria-label="Lazy section">not loaded</section>
+<script>
+  // Read at load time, before any real time can have passed on the page's own clock.
+  document.getElementById("clock").textContent = "now=" + Date.now() + " iso=" + new Date().toISOString();
+  document.getElementById("random").textContent = "random=" + Math.random() + " bytes=" + Array.from(crypto.getRandomValues(new Uint8Array(4))).join(",");
+  document.getElementById("uuid").textContent = "uuid=" + crypto.randomUUID();
+  // Two requests that leave the frozen server: a host name, and an IP literal the resolver rule cannot see.
+  new Image().src = "http://outside.example.invalid/tracker.gif?token=secret";
+  fetch("http://10.255.255.1:81/beacon?id=1").catch(() => {});
+  // Loaded only when scrolled into view.
+  new IntersectionObserver((entries, observer) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    observer.disconnect();
+    fetch("/lazy.json").then((r) => r.json()).then((j) => { document.getElementById("lazy").textContent = j.text; });
+  }).observe(document.getElementById("lazy"));
+</script>
+</body>
+</html>

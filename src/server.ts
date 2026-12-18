@@ -44,6 +44,7 @@ import { createBrowserGuard } from "./browser-guard.ts";
 import { faultCode, captureFault, FAULT } from "./capture-faults.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
+import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { edgePolicy, guestDiagnostics, processCounts, screenReaderState, screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
@@ -779,8 +780,10 @@ function captureOptions(parsed: Untyped) {
     reuseScreenReader: typeof parsed.reuseScreenReader === "boolean"
       ? parsed.reuseScreenReader
       : REUSE_NVDA,
-    // LAST, so an authenticated request's `reuseBrowser: false` wins over whatever the request said (ADR 0038).
+    // Late, so an authenticated request's `reuseBrowser: false` wins over whatever the request said (ADR 0038).
     ...authOptionsFor({ parsed, env }),
+    // A11-697: a frozen copy. Refuses `auth` beside it, and forces `reuseBrowser: false` so the clean start runs.
+    ...frozenPageOptionsFor(parsed),
   };
 }
 
