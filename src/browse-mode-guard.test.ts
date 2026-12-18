@@ -41,63 +41,74 @@ test("modeAnnounced reads the LAST mode NVDA said", () => {
   assert.equal(modeAnnounced([]), null);
 });
 
-/** A fake page and NVDA: `mode` flips on each toggle and NVDA says so, unless `silent`. */
-function world({ startFocus, startMode, silent = false, blurClearsFocus = true }: {
-  startFocus: FocusDescriptor; startMode: "browse" | "focus"; silent?: boolean; blurClearsFocus?: boolean;
+/** A fake page and NVDA. NVDA is silent by default (its default gives the mode as a sound). */
+function world({ startFocus, said = null, blurClearsFocus = true }: {
+  startFocus: FocusDescriptor; said?: "browse" | "focus" | null; blurClearsFocus?: boolean;
 }) {
-  const state = { focus: startFocus, mode: startMode, calls: [] as string[] };
+  const state = { focus: startFocus, calls: [] as string[] };
   const io: BrowseModeIo = {
     readFocus: async () => { state.calls.push("read"); return state.focus; },
     blur: async () => { state.calls.push("blur"); if (blurClearsFocus) state.focus = focus({}); },
     escape: async () => { state.calls.push("escape"); },
-    toggleMode: async () => {
-      state.calls.push("toggle");
-      state.mode = state.mode === "browse" ? "focus" : "browse";
-      return silent ? [] : [state.mode === "browse" ? "Browse mode" : "Focus mode"];
-    },
+    spokenMode: async () => said,
   };
   return { state, io };
 }
 
-test("the 18150 case: focus in the search field, NVDA in focus mode -> blurred, escaped, browse mode, established", async () => {
-  const { state, io } = world({ startFocus: focus({ tag: "input", type: "search" }), startMode: "focus" });
+test("a silent NVDA with focus clear: established by focus, and nothing is pressed", async () => {
+  const { state, io } = world({ startFocus: focus({}) });
+  const check = await ensureBrowseMode(io);
+  assert.equal(check.established, true);
+  assert.equal(check.decidedBy, "focus");
+  assert.deepEqual(check.nvdaSaid, []);
+  assert.deepEqual(state.calls.filter((c) => c !== "read"), [], "no blur, no Escape, and the io has no NVDA key at all");
+});
+
+test("the 18150 case: focus in the search field -> blurred BEFORE Escape, then established", async () => {
+  const { state, io } = world({ startFocus: focus({ tag: "input", type: "search" }) });
   const check = await ensureBrowseMode(io);
   assert.equal(check.established, true);
   assert.equal(check.blurred, true);
   assert.equal(check.escaped, true);
-  assert.deepEqual(state.calls.filter((c) => c !== "read"), ["blur", "escape", "toggle"], "blur BEFORE Escape: Escape alone clears a search field");
+  assert.deepEqual(state.calls.filter((c) => c !== "read"), ["blur", "escape"], "Escape alone clears a search field");
 });
 
-test("already in browse mode: the first toggle says focus mode, the second says browse mode, established, no blur", async () => {
-  const { state, io } = world({ startFocus: focus({}), startMode: "browse" });
+test("NVDA said focus mode: not established, and the mark says speech decided", async () => {
+  const { io } = world({ startFocus: focus({}), said: "focus" });
+  const check = await ensureBrowseMode(io);
+  assert.equal(check.established, false);
+  assert.equal(check.decidedBy, "focus+speech");
+  assert.deepEqual(check.nvdaSaid, ["focus"]);
+});
+
+test("NVDA said browse mode: established, decided by focus+speech", async () => {
+  const { io } = world({ startFocus: focus({}), said: "browse" });
   const check = await ensureBrowseMode(io);
   assert.equal(check.established, true);
-  assert.equal(check.blurred, false);
-  assert.deepEqual(check.nvdaSaid, ["focus", "browse"]);
-  assert.equal(state.mode, "browse");
-});
-
-test("NVDA silent: not established", async () => {
-  const { io } = world({ startFocus: focus({}), startMode: "browse", silent: true });
-  assert.equal((await ensureBrowseMode(io)).established, false);
+  assert.equal(check.decidedBy, "focus+speech");
 });
 
 test("focus still in an editable after the blur: not established", async () => {
-  const { io } = world({ startFocus: focus({ tag: "input", type: "text" }), startMode: "focus", blurClearsFocus: false });
+  const { io } = world({ startFocus: focus({ tag: "input", type: "text" }), blurClearsFocus: false });
   const check = await ensureBrowseMode(io);
   assert.equal(check.focusAfter, "types");
   assert.equal(check.established, false);
 });
 
 test("the page not answering, or a throwing seam: not established, and never thrown", async () => {
-  const { io } = world({ startFocus: null, startMode: "browse" });
+  const { io } = world({ startFocus: null });
   assert.equal((await ensureBrowseMode({ ...io, readFocus: async () => null })).established, false);
-  assert.equal((await ensureBrowseMode({ ...io, toggleMode: async () => { throw new Error("socket"); } })).established, false);
+  assert.equal((await ensureBrowseMode({ ...io, blur: async () => { throw new Error("socket"); }, readFocus: async () => focus({ tag: "textarea" }) })).established, false);
+});
+
+test("a speech read that throws does not block when focus is clear", async () => {
+  const { io } = world({ startFocus: focus({}) });
+  assert.equal((await ensureBrowseMode({ ...io, spokenMode: async () => { throw new Error("log"); } })).established, true);
 });
 
 test("the mark callback receives every check, established or not", async () => {
   const seen: boolean[] = [];
-  const { io } = world({ startFocus: focus({}), startMode: "browse", silent: true });
+  const { io } = world({ startFocus: focus({ tag: "textarea" }), blurClearsFocus: false });
   await ensureBrowseMode(io, (check) => seen.push(check.established));
   assert.deepEqual(seen, [false]);
 });

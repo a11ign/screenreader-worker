@@ -37,7 +37,7 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION,
 } from "./browser-session.ts";
 import {
-  ensureBrowseMode, focusTypesIntoPage, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
+  ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
@@ -1498,24 +1498,28 @@ async function withTypingWindow<T>(label: string, work: () => Promise<T>): Promi
   }
 }
 
-/** NVDA+Space, then what NVDA said: the only answer NVDA gives about its mode. */
-async function toggleModeAndListen(): Promise<string[]> {
-  const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck")) || []).length;
-  await withTimeout(nvda.perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, "browseModeCheck");
-  await waitForSpeechQuiet("browseModeCheckSettle");
+/** Where the speech log stood when the current browse-mode check began. */
+let spokenBaseline: number | null = 0;
+
+/** The mode NVDA announced since the check began (a default NVDA gives it as a sound, so usually `null`). Presses nothing. */
+async function liveSpokenMode(): Promise<"browse" | "focus" | null> {
+  if (spokenBaseline === null) return null; // the baseline could not be read: no veto, rather than reading the whole capture's speech
   const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck")) || [];
-  return log.slice(before).map((phrase: unknown) => String(phrase));
+  return modeAnnounced(log.slice(spokenBaseline).map((phrase: unknown) => String(phrase)));
 }
 
 const LIVE_BROWSE_MODE_IO: BrowseModeIo = {
   readFocus: readFocusDescriptor,
   blur: async () => { await guardEvaluate(FOCUS_RESTORE_EXPRESSION); },
   escape: pressEscape,
-  toggleMode: toggleModeAndListen,
+  spokenMode: liveSpokenMode,
 };
 
 /** `ensureBrowseMode` against the live NVDA and page, marked as `browseModeCheck` EVERY time. */
 export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<boolean> {
+  spokenBaseline = io === LIVE_BROWSE_MODE_IO
+    ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
+    : 0;
   const check = await ensureBrowseMode(io);
   diag.mark("browseModeCheck", { where, ...check });
   return check.established;
@@ -1736,7 +1740,7 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
  * @param {Diag} diag
  */
 async function establishBrowseMode(diag: Diag) {
-  // FIRST: blur a focused field, and ask NVDA for its mode. Escape alone, in a search field, clears it (A11-702).
+  // FIRST: blur a focused field and read focus (NVDA's spoken mode can only veto). Escape alone, in a search field, clears it (A11-702).
   await checkBrowseMode("establishBrowseMode", diag);
   for (const remedy of BROWSE_MODE_REMEDIES) await remedy().catch(() => undefined);
   // AND THE CARET, because a known state is a MODE AND A POSITION — but the position has to be the one the
