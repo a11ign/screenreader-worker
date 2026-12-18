@@ -359,6 +359,8 @@ function watchNetwork(host: string) {
   const counted = new Set<string>();
   const known = new Map<string, { url: string; type: string }>();
   const inFlight = new Set<string>();
+  /** The main frame's id per session, so a blocked document says whether the top window tried to leave. */
+  const topFrameId = new Map<string, string>();
   const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
   const note = (key: string, url: string, type: string) => {
     if (counted.has(key)) return;
@@ -381,8 +383,6 @@ function watchNetwork(host: string) {
     }
     reply?.("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }, sessionId).catch(() => undefined);
   };
-  /** The main frame's id per session, so a blocked document says whether the top window tried to leave. */
-  const topFrameId = new Map<string, string>();
   const failed = (p: Untyped, sessionId?: string) => {
     const key = keyOf(sessionId, p.requestId);
     inFlight.delete(key);
