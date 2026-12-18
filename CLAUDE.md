@@ -63,7 +63,11 @@ numbers, and a request recovers first (ends the capture browser, kills strays, w
 then answers **503 `fault: "low-memory"`**, never 429: 429 is "busy" and a caller re-queues it, this box is sick. After
 every capture the tabs are closed, and the browser is ended when a capture-profile process is over
 `A11Y_RENDERER_LIMIT_MB` (default 2048) or the capture was abandoned. Mid-capture a watchdog samples every
-`A11Y_RENDERER_WATCH_MS` (10 s) and fails the capture `renderer-over-limit`. The process list is a timer sample
+`A11Y_RENDERER_WATCH_MS` (10 s) and fails the capture `renderer-over-limit`. Each tick also adds a `rendererMemory` mark
+(`largestMb`, `processType`, `processCount`, and the server's capture-relative `atMs`) to the capture's diagnostics, so a `renderer-over-limit` record
+shows the curve and the phase it grew in (A11-700). A diagnostic, not evidence of speech. The frozen prelude caps the live
+`setInterval`s of one callback (`page-memory-rule.ts`): a page that re-arms its own interval on every tick doubled its
+timers each second and grew the renderer about 90 MB/s (`docs/renderer-memory-a11-700.md`). The limit's default is unchanged. The process list is a timer sample
 (`/health.browserMemory`, with its age), never read on `/health`'s path; only `freemem()` is live.
 
 `ready:false` right after a boot is **normal and self-correcting** — it means "not yet", not

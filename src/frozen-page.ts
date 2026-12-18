@@ -10,6 +10,8 @@
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
 
+import { runawayIntervalRuleSource } from "./page-memory-rule.ts";
+
 /** The instant `Date` reads when a request names none. A calendar date, not "now": the same on every capture. */
 export const DEFAULT_FROZEN_CLOCK = "2026-12-01T00:00:00.000Z";
 
@@ -123,6 +125,7 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  *   same on every capture; after load time passes, so timers and debounces behave. A page that spins on the clock
  *   before load would hang, so a value read a thousand times running moves on by a millisecond.
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
+ * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
  * - `performance.now` is left alone (A11-697 plan, Key decisions).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
@@ -171,7 +174,8 @@ export function preludeSource(clock: string): string {
       return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
     });
   }
-})();`;
+})();
+${runawayIntervalRuleSource()}`;
 }
 
 // ---- the preparation: network idle, then a scroll pass --------------------------------------------------------

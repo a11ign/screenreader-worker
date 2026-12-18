@@ -869,6 +869,12 @@ const browserMemory = createBrowserMemoryWatch({
   },
 });
 
+/** The last mark that names a PHASE. A `rendererMemory` tick is a sample, and would hide the phase that is hanging (A11-700). */
+function lastPhaseMark(marks: Untyped[]): Untyped | null {
+  for (let i = marks.length - 1; i >= 0; i--) if (marks[i].event !== "rendererMemory") return marks[i];
+  return null;
+}
+
 /** The marks of the capture in flight, else the log: `browserEnded` is the proof a guard acted, never a green result. */
 function markGuardAction(event: string, info?: Record<string, unknown>) {
   if (inFlight) inFlight.marks.push({ event, atMs: Date.now() - Date.parse(inFlight.startedAt), ...info });
@@ -1315,7 +1321,7 @@ function respondWithStoredResult(res: Untyped, id: Untyped) {
 function respondWithProgress(res: Untyped) {
   if (!inFlight) return send(res, 200, { busy, capturing: null });
   const marks = inFlight.marks;
-  const last = marks.length ? marks[marks.length - 1] : null;
+  const last = lastPhaseMark(marks);
   send(res, 200, {
     busy,
     capturing: inFlight.url,
@@ -1668,7 +1674,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     // The phases it DID complete, so a caller can see where it stopped. Without this a hung capture
     // reports only "exceeded the hard timeout", which names the symptom and nothing else — and the marks
     // that would name the phase were being discarded with the abandoned capture.
-    const reached = marks.length ? marks[marks.length - 1] : null;
+    const reached = lastPhaseMark(marks);
     if (reached) log(`  reached phase '${reached.event}' at ${reached.atMs}ms, ${marks.length} mark(s)`);
     // Stored like a success, and for a stronger reason: the worker is the component that knows WHY a
     // capture failed, so losing this response replaces a diagnosis with "no answer" -- which this project

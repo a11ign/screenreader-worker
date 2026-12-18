@@ -12,7 +12,7 @@
  * `server.ts` wires the real seams and the timers. No guidepup here.
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { describeOver, type BrowserProcess, type createBrowserMemoryWatch } from "./browser-memory.ts";
+import { describeOver, type BrowserProcess, type MemorySample, type createBrowserMemoryWatch } from "./browser-memory.ts";
 
 type Watch = ReturnType<typeof createBrowserMemoryWatch>;
 type Mark = (event: string, info?: Record<string, unknown>) => void;
@@ -51,6 +51,20 @@ async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
     freeMb = deps.freeMemoryMb();
   }
   return freeMb;
+}
+
+/**
+ * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
+ * so a `renderer-over-limit` record shows the curve and the phase it grew in. A diagnostic, never evidence of speech.
+ */
+function markRendererMemory(sample: MemorySample, deps: BrowserGuardDeps) {
+  if (sample.error !== null) return;
+  const [largest] = [...sample.processes].sort((a, b) => b.mb - a.mb);
+  // `atMs` is the server's to stamp, relative to the capture's start, like every other mark's.
+  // A diagnostic must never stop the guard from acting on the sample, so a throwing sink is swallowed.
+  try {
+    deps.mark("rendererMemory", { largestMb: largest?.mb ?? 0, processType: largest?.type ?? null, processCount: sample.processes.length });
+  } catch (e) { deps.log(`  could not record the renderer memory mark: ${e instanceof Error ? e.message : e}`); }
 }
 
 export function createBrowserGuard(deps: BrowserGuardDeps) {
@@ -99,6 +113,7 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       // FAIL CLOSED, but not on the first miss: one slow PowerShell call must not fail a healthy capture. An
       // unreadable list for MAX_UNREADABLE_TICKS in a row is "unknown", and unknown must not authorize reuse.
       unreadableTicks = sample.error === null ? 0 : unreadableTicks + 1;
+      markRendererMemory(sample, deps);
       const unreadable = unreadableTicks >= MAX_UNREADABLE_TICKS;
       if (sample.over.length === 0 && !unreadable) return;
       const target = armed;
