@@ -202,4 +202,12 @@
  * A bump: a v26 capture may say `visited` because an earlier capture opened the link, and may read a control
  * `off screen` mid-scroll. Two captures of one page must not disagree about what they heard.
  */
-export const CAPTURE_PROTOCOL_VERSION = 27;
+/**
+ * 27 -> 28 on 2026-12-18, A11-682: a Tab walk that ends on the word fallback (no exact element identity) now ends
+ * when the returning stop has the first stop's control name and the stops after it match word for word, even if the
+ * returning stop's state words differ (crates.io: `required, parser` then `required, selected parser`), and it
+ * records the first lap only. Before, such a walk ran to the 150-stop cap.
+ *
+ * A bump: a fallback walk changes length. Two captures of one page must not disagree about what a walk is.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 28;

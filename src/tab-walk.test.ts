@@ -113,12 +113,45 @@ test("without a return or an exit the walk runs on, and the cap is the loop's", 
   assert.equal(MAX_TAB_STOPS, 150);
 });
 
-test("a stop with no exact identity (cross-origin frame) falls back to the phrase test", () => {
+const CRATES = [
+  "Search, edit, focused, required, parser",
+  "Search, button, focused",
+  "Change color scheme. Current: system, button, focused, collapsed",
+  "Log in with Git Hub, button, focused",
+  "Relevance, button, focused, collapsed",
+  "parser, link, focused, linked",
+];
+const CRATES_RETURN = [
+  "Search, edit, focused, required, selected parser",
+  "Search, button, focused",
+  "Change color scheme. Current: system, button, focused, collapsed",
+];
+
+test("a stop with no exact identity (cross-origin frame) falls back to the phrase test, and records one lap", () => {
   const state = newWalkState();
   const phrases = ["a", "b", "c", "d", "e", "a", "b", "c"];
-  const ends = phrases.map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null }).end);
+  const steps = phrases.map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null }));
   assert.equal(focusOrderCycled(phrases), true);
-  assert.deepEqual(ends, [null, null, null, null, null, null, null, "cycled"]);
+  assert.deepEqual(steps.map((s) => s.end), [null, null, null, null, null, null, null, "cycled"]);
+  assert.equal(steps[7]!.record, false);
+  assert.deepEqual(state.stops, ["a", "b", "c", "d", "e"]);
+  assert.equal(state.identities.length, 5);
+});
+
+test("the crates.io walk with no identity ends cycled at its first lap, though the return reads `selected parser`", () => {
+  const state = newWalkState();
+  const steps = [...CRATES, ...CRATES_RETURN].map((phrase) => nextWalkStep(state, { phrase, inPage: true, identity: null }));
+  assert.equal(steps.at(-1)!.end, "cycled");
+  assert.deepEqual(state.stops, CRATES);
+});
+
+test("a first stop with no identity, then stops with identities, still ends by the phrase test", () => {
+  const state = newWalkState();
+  const all = [...CRATES, ...CRATES_RETURN];
+  const steps = all.map((phrase, i) => nextWalkStep(state, { phrase, inPage: true, identity: i === 0 ? null : `1|${i}` }));
+  assert.equal(steps.at(-1)!.end, "cycled");
+  assert.deepEqual(state.stops, CRATES);
+  assert.equal(state.identities.length, CRATES.length);
 });
 
 test("the same control announced twice running more stalls the walk", () => {

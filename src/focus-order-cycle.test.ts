@@ -52,3 +52,33 @@ test("a page walked exactly once, with no wrap, is NOT complete", () => {
   // returned to the start. Reporting this as complete would assert a clean pass on unexamined content.
   assert.equal(focusOrderCycled(stops("a", "b", "c", "d", "e", "f", "g", "h")), false);
 });
+
+// crates.io, round two's f1 record (announcement-emulator, agreement-round-2): stops 0 to 5, a later page stop, then the
+// return to the search field, which reads `selected parser`, and the two stops after it.
+const CRATES_FIRST_LAP = [
+  "Search, edit, focused, required, parser",
+  "Search, button, focused",
+  "Change color scheme. Current: system, button, focused, collapsed",
+  "Log in with Git Hub, button, focused",
+  "Relevance, button, focused, collapsed",
+  "parser, link, focused, linked",
+  "crates dot io, link, focused, linked",
+];
+const CRATES_RETURN = [
+  "Search, edit, focused, required, selected parser",
+  "Search, button, focused",
+  "Change color scheme. Current: system, button, focused, collapsed",
+];
+
+test("a returning stop whose state words differ still ends the lap (crates.io, A11-682)", () => {
+  assert.equal(focusOrderCycled([...CRATES_FIRST_LAP, ...CRATES_RETURN]), true);
+});
+
+test("a returning stop with the first's name whose next stops differ is not a lap", () => {
+  assert.equal(focusOrderCycled([...CRATES_FIRST_LAP, CRATES_RETURN[0]!, "Search, button, focused", "Something else, link"]), false);
+});
+
+test("the same name with a different control is not a lap: `Search, edit` then `Search, button`", () => {
+  const first = ["Search, edit, focused", "Search, button, focused", "Help, link", "x, link", "y, link"];
+  assert.equal(focusOrderCycled([...first, "Search, button, focused", "Search, edit, focused", "Help, link"]), false);
+});
