@@ -45,3 +45,42 @@ test("from the document's end both passes list the headings in the same order", 
   assert.deepEqual(sweepList(HEADINGS, HEADINGS.length).list, sweepList(HEADINGS, HEADINGS.length).list);
   assert.equal(sweepList(HEADINGS, HEADINGS.length).list[0], "heading 105");
 });
+
+// --- `runProbeSequence` itself, driven over a recording seam (no NVDA) -------------------------------------------------
+
+import { runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
+
+type Calls = string[];
+
+/** A seam that records what `runProbeSequence` did, in order. `restoredFrom` is what the focus restore reports. */
+function recorder(calls: Calls, restoredFrom: string | null): ProbeSequenceIo {
+  return {
+    establishBrowseMode: async () => { calls.push("establish-browse-mode"); },
+    anchorCaretAtEnd: async (before) => { calls.push(`anchor-caret(before ${before})`); },
+    markPageState: async () => null,
+    restoreFocusBeforeSweeps: async () => { calls.push("restore"); return restoredFrom; },
+  };
+}
+
+async function run(probeOrder: string | undefined, restoredFrom: string | null): Promise<Calls> {
+  const calls: Calls = [];
+  const diag = { mark: () => undefined, sinceStart: () => 0 } as unknown as Parameters<typeof runProbeSequence>[0]["diag"];
+  await runProbeSequence({
+    probeOrder, diag, observed: {},
+    runSweep: async () => { calls.push("SWEEP"); },
+    runFocus: async () => { calls.push("FOCUS"); },
+  }, recorder(calls, restoredFrom));
+  return calls;
+}
+
+test("the caret is anchored after the restore and before the first probe, and browse mode is re-established before the second", async () => {
+  assert.deepEqual(await run(undefined, null), ["restore", "anchor-caret(before sweep)", "SWEEP", "establish-browse-mode", "FOCUS"]);
+});
+
+test("the focus-first order anchors before its first probe too", async () => {
+  assert.deepEqual(await run("focus-first", null), ["restore", "anchor-caret(before focus)", "FOCUS", "establish-browse-mode", "SWEEP"]);
+});
+
+test("when a focus restore ran, which anchors by itself, there is no second anchor", async () => {
+  assert.deepEqual(await run(undefined, "frame"), ["restore", "SWEEP", "establish-browse-mode", "FOCUS"]);
+});

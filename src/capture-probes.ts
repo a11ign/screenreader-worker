@@ -1428,6 +1428,22 @@ async function markPageState(beforeProbe: string, diag: Diag) {
   return dom;
 }
 
+/** What `runProbeSequence` does to NVDA and the page, as one seam, so a test can record the order without a screen reader. */
+export type ProbeSequenceIo = {
+  establishBrowseMode: (diag: Diag) => Promise<void>;
+  anchorCaretAtEnd: (before: string, diag: Diag) => Promise<void>;
+  markPageState: (beforeProbe: string, diag: Diag) => Promise<Record<string, Untyped> | null>;
+  restoreFocusBeforeSweeps: (state: Record<string, Untyped> | null, firstStep: string, diag: Diag) => Promise<string | null>;
+};
+
+// A function expression is not hoisted: the four functions it names are, so this is safe above their declarations.
+const LIVE_PROBE_SEQUENCE_IO: ProbeSequenceIo = {
+  establishBrowseMode: (diag) => establishBrowseMode(diag),
+  anchorCaretAtEnd: (before, diag) => anchorCaretAtEnd(before, diag),
+  markPageState: (beforeProbe, diag) => markPageState(beforeProbe, diag),
+  restoreFocusBeforeSweeps: (state, firstStep, diag) => restoreFocusBeforeSweeps(state, firstStep, diag),
+};
+
 /**
  * Run the two position-dependent probes, each from a KNOWN-GOOD STARTING POINT — determinism-plan D3.
  *
@@ -1451,25 +1467,25 @@ async function markPageState(beforeProbe: string, diag: Diag) {
  *           runSweep: () => Promise<void>, runFocus: () => Promise<void>,
  *           observed?: Record<string, any> }} ctx
  */
-async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
+export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
         probeOrder: string | undefined; diag: Diag;
         runSweep: () => Promise<void>; runFocus: () => Promise<void>;
         observed?: Record<string, Untyped>;
-    }) {
+    }, io: ProbeSequenceIo = LIVE_PROBE_SEQUENCE_IO) {
   const sequence = probeSequence(probeOrder);
   diag.mark("probeOrder", { order: sequence.join(","), requested: probeOrder ?? "default" });
   let restoredFrom: string | null = null;
   const plan = probeSequencePlan(sequence);
   for (const [i, step] of sequence.entries()) {
-    if (plan[i] === "establish-browse-mode") await establishBrowseMode(diag);
+    if (plan[i] === "establish-browse-mode") await io.establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
     // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
     // control the sweep activated may not have been put back.
-    const state = await markPageState(step, diag);
+    const state = await io.markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
-    if (i === 0) restoredFrom = await restoreFocusBeforeSweeps(state, step, diag);
+    if (i === 0) restoredFrom = await io.restoreFocusBeforeSweeps(state, step, diag);
     // AFTER the restore. When a restore ran, `establishBrowseMode` has already put the caret at the end: no second press.
-    if (plan[i] === "anchor-caret" && restoredFrom === null) await anchorCaretAtEnd(step, diag);
+    if (plan[i] === "anchor-caret" && restoredFrom === null) await io.anchorCaretAtEnd(step, diag);
     await (step === "sweep" ? runSweep() : runFocus());
   }
   // On the FIRST sweep's own record (headings leads `sweepEveryStructuralType`), with `left` read from that
