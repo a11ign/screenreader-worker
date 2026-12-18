@@ -38,14 +38,13 @@ test("beforeKey is called once per step, before that step's key", async () => {
   assert.deepEqual(order, ["check", "press", "check", "press", "check", "press"]);
 });
 
-/** A fake world whose focus the page can move mid-sweep. */
-function fakeIo(startFocus: FocusDescriptor, { silent = false }: { silent?: boolean } = {}) {
-  const state = { focus: startFocus, mode: "focus" as "focus" | "browse", blurs: 0 };
+/** A fake world whose focus the page can move mid-sweep. NVDA says nothing (its default), so only focus decides. */
+function fakeIo(startFocus: FocusDescriptor, { stuck = false }: { stuck?: boolean } = {}) {
+  const state = { focus: startFocus, blurs: 0 };
   const io: BrowseModeIo = {
     readFocus: async () => state.focus,
-    blur: async () => { state.blurs += 1; state.focus = body; },
+    blur: async () => { state.blurs += 1; if (!stuck) state.focus = body; },
     escape: async () => undefined,
-    toggleMode: async () => { state.mode = state.mode === "browse" ? "focus" : "browse"; return silent ? [] : [state.mode === "browse" ? "Browse mode" : "Focus mode"]; },
   };
   return { state, io };
 }
@@ -64,7 +63,7 @@ test("the sweep's check runs BEFORE its first key, and is marked", async () => {
 
 test("a sweep whose check could not establish refuses every key, and says so", async () => {
   const marks: Array<[string, Record<string, unknown>]> = [];
-  const { io } = fakeIo(body, { silent: true });
+  const { io } = fakeIo(searchField, { stuck: true });
   const swept = await guardedSweepIo("sweep:links", diagInto(marks), io);
   let presses = 0;
   const result = await sweepInDirection({ key: "K" }, ctx("links"), { ...swept, perform: async () => { presses += 1; }, spokenPhraseLog: async () => [] });
@@ -79,32 +78,28 @@ test("focus that lands on a field mid-sweep runs the full check before the key, 
   const swept = await guardedSweepIo("sweep:headings", diagInto(marks), io);
   assert.equal(await swept.beforeKey!("headings"), true);
   state.focus = searchField; // the page grabbed focus
-  state.mode = "focus";
   assert.equal(await swept.beforeKey!("headings"), true, "the full check blurs it and establishes");
   assert.equal(marks.at(-1)![0], "browseModeCheck");
   assert.equal(marks.at(-1)![1].where, "sweep:headings:keyBlocked");
-  const stuck = fakeIo(body);
+  const stuck = fakeIo(body, { stuck: true });
   const swept2 = await guardedSweepIo("sweep:headings", diagInto([]), stuck.io);
   stuck.state.focus = searchField;
-  stuck.io.blur = async () => undefined; // the page refuses the blur
   assert.equal(await swept2.beforeKey!("headings"), false);
   assert.equal(await swept2.beforeKey!("headings"), false, "and stays refused");
 });
 
-test("speech from a mid-sweep mode re-check is not taken for a step's element when the key itself says nothing", async () => {
+test("a silent NVDA (its default) does not block the sweep: focus is clear, so every key is pressed (A11-710)", async () => {
+  const marks: Array<[string, Record<string, unknown>]> = [];
+  const { io } = fakeIo(body);
+  const swept = await guardedSweepIo("sweep:headings", diagInto(marks), io);
+  let presses = 0;
   const log: string[] = [];
-  const { state, io } = fakeIo(body);
-  const listening = { ...io, toggleMode: async () => { const said = await io.toggleMode(); log.push(...said); return said; } };
-  const swept = await guardedSweepIo("sweep:headings", diagInto([]), listening);
-  state.focus = searchField; // the page grabbed focus before the first key; the re-check speaks "Browse mode"
-  state.mode = "focus";
-  const out: string[] = [];
-  // The key is silent. With the baseline re-read, that is `silent`, which goes on to wait on NVDA itself: there is none in
-  // this test, so that wait throws and ends the sweep. Without it, the re-check's own phrase is recorded as an element.
-  await sweepInDirection({ key: "H" }, { ...ctx(), out }, {
+  const result = await sweepInDirection({ key: "H" }, ctx(), {
     ...swept,
-    perform: async () => undefined,
+    perform: async () => { presses += 1; log.push(presses < 3 ? `Heading ${presses}, heading, level 2` : "no next heading"); },
     spokenPhraseLog: async () => [...log],
-  }).catch(() => undefined);
-  assert.deepEqual(out, [], "NVDA's own mode announcement was recorded as an element");
+  });
+  assert.equal(marks[0][1].established, true);
+  assert.equal(result.stop, "exhausted");
+  assert.equal(presses, 3);
 });

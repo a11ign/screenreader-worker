@@ -6,8 +6,11 @@
 // test drives them without NVDA or a browser:
 //
 //   1. `focusTypesIntoPage`  where focus is, and would a key sent now reach the page as text?
-//   2. `ensureBrowseMode`    blur, Escape, then ASK NVDA (its own browse/focus toggle announces the mode), then
-//                            re-read focus. Established only when NVDA said "browse mode" and focus does not type.
+//   2. `ensureBrowseMode`    blur and Escape when focus types, then re-read focus. FOCUS decides: established when
+//                            focus no longer types. NVDA's spoken mode can only VETO ("focus mode" said since the check
+//                            began); silence does not block, because NVDA's default gives the mode as a sound
+//                            (`virtualBuffers.passThroughAudioIndication` is true), and the check never presses NVDA+Space
+//                            (A11-710: it waited for words NVDA never speaks and refused 126 of 130 captures' sweeps).
 //   3. the input watch       trusted `input` events outside a typing window the worker opened on
 //                            purpose, read at the end of the capture; any entry fails the capture.
 
@@ -69,28 +72,30 @@ export function modeAnnounced(phrases: readonly string[]): "browse" | "focus" | 
   return null;
 }
 
-/** Everything `ensureBrowseMode` does to the world, as one seam. */
+/** Everything `ensureBrowseMode` does to the world, as one seam. It presses no NVDA key. */
 export type BrowseModeIo = {
   readFocus: () => Promise<FocusDescriptor>;
   /** Blur the active element and take focus back to the window (`FOCUS_RESTORE_EXPRESSION`). */
   blur: () => Promise<void>;
   escape: () => Promise<void>;
-  /** NVDA+Space, and what NVDA then said. */
-  toggleMode: () => Promise<string[]>;
+  /** The mode NVDA announced in speech since the check began, or `null` when it said none. Presses nothing. */
+  spokenMode?: () => Promise<"browse" | "focus" | null>;
 };
 
 export type BrowseModeCheck = {
   before: FocusVerdict; focusWas: FocusDescriptor; blurred: boolean; escaped: boolean;
-  nvdaSaid: Array<"browse" | "focus" | null>; focusAfter: FocusVerdict; established: boolean;
+  nvdaSaid: Array<"browse" | "focus">; focusAfter: FocusVerdict; established: boolean;
+  decidedBy: "focus" | "focus+speech";
 };
 
 /**
- * Put NVDA in browse mode with focus out of any editable field, and PROVE it. Never throws: any failure is
- * `established: false`, which the caller turns into a refused sweep.
+ * Get focus out of any editable field and PROVE it: established when focus afterwards reads `clear` and NVDA has not
+ * said "focus mode". Never throws: any failure is `established: false`, which the caller turns into a refused sweep.
  */
 export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseModeCheck) => void): Promise<BrowseModeCheck> {
   const check: BrowseModeCheck = {
     before: "unknown", focusWas: null, blurred: false, escaped: false, nvdaSaid: [], focusAfter: "unknown", established: false,
+    decidedBy: "focus",
   };
   try {
     check.focusWas = await io.readFocus().catch(() => null);
@@ -100,15 +105,10 @@ export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseMo
       await io.blur(); check.blurred = true;
       await io.escape(); check.escaped = true;
     }
-    const first = modeAnnounced(await io.toggleMode());
-    check.nvdaSaid.push(first);
-    let last = first;
-    if (first === "focus") { // it was in browse mode and the toggle left it: toggle back
-      last = modeAnnounced(await io.toggleMode());
-      check.nvdaSaid.push(last);
-    }
     check.focusAfter = focusTypesIntoPage(await io.readFocus().catch(() => null));
-    check.established = last === "browse" && check.focusAfter === "clear";
+    const said = io.spokenMode ? await io.spokenMode().catch(() => null) : null;
+    if (said) { check.nvdaSaid.push(said); check.decidedBy = "focus+speech"; }
+    check.established = check.focusAfter === "clear" && said !== "focus";
   } catch (error) {
     void error; // not established; the mark says so
   }
