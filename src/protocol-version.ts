@@ -223,4 +223,13 @@
  * "research + innovation. / arts + culture. / ...") speaks after the link's own speech, so the link was recorded as the
  * region's text and found again later by the other direction, in another place: 145 order-only link units on one page.
  */
-export const CAPTURE_PROTOCOL_VERSION = 29;
+/**
+ * 29 -> 31 on 2026-12-18, A11-698 (30 is A11-695's, in the pull request below this one): a page with an open modal
+ * dialog at walk start (shopbop's email sign-up, which holds Tab) is now walked from inside it, where it used to be
+ * walked from `document.body`'s first child, outside the dialog, so the first Tab landed on the skip link and every
+ * stop after it was one place off. `dialogAtStart` is a new mark on every capture, and `focusOrder` carries
+ * `dialogAtStart: { open, name, walkBeganInside }` and `focusReset.scope`.
+ *
+ * A bump: a v29 `focusOrder` of such a page starts in the wrong place. Pages with no open modal are walked as before.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 31;
