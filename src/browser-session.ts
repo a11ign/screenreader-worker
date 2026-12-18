@@ -2422,3 +2422,45 @@ export async function mediaCensus() {
     return null;
   }
 }
+
+/**
+ * One CDP socket on the page target, kept open for a whole capture (A11-702). The guard reads focus before EVERY
+ * quick-navigation key, hundreds a capture; a socket per read (as every other read here does) would add seconds.
+ * Opened lazily on the first `evaluate`, reopened if it dropped, closed by `close`. `evaluate` rejects on any failure.
+ */
+export function openPageSession(): { evaluate: (expression: string) => Promise<Untyped>; close: () => void } {
+  let socket: WebSocket | null = null;
+  let nextId = 1;
+  const connect = async (): Promise<WebSocket> => {
+    if (socket && socket.readyState === WebSocket.OPEN) return socket;
+    const target = await pageTarget();
+    const fresh = new WebSocket(target.webSocketDebuggerUrl);
+    await once(fresh, "open", CDP_READY_TIMEOUT_MS);
+    socket = fresh;
+    return fresh;
+  };
+  return {
+    async evaluate(expression: string) {
+      const live = await connect();
+      const id = nextId++;
+      // Its own listener, removed on reply: `waitForResult` never removes its own, and hundreds of them on one socket warn.
+      const reply = new Promise<Untyped>((resolve, reject) => {
+        const timer = setTimeout(() => { live.removeEventListener("message", onMessage); reject(new Error(`CDP: no reply to ${id}`)); }, AX_TREE_TIMEOUT_MS);
+        const onMessage = (event: MessageEvent) => {
+          const message = JSON.parse(String(event.data));
+          if (message.id !== id) return;
+          clearTimeout(timer);
+          live.removeEventListener("message", onMessage);
+          if (message.error) reject(new Error(`CDP error: ${message.error.message}`)); else resolve(message.result);
+        };
+        live.addEventListener("message", onMessage);
+      });
+      live.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+      return (await reply)?.result?.value;
+    },
+    close() {
+      try { socket?.close(); } catch (error) { void error; }
+      socket = null;
+    },
+  };
+}

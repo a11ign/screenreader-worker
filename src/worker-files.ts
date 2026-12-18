@@ -49,6 +49,7 @@ export const WORKER_FILES = [
   "abandoned-capture.ts",
   // Frozen-page mode (A11-697): `server.ts` and `capture-setup.ts` import it, so the guest runs it and it is hashed.
   "frozen-page.ts",
+  "browse-mode-guard.ts",
   "server.ts",
   "server-log.ts",
   "worker-recovery.ts",
