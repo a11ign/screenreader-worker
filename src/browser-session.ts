@@ -2423,3 +2423,59 @@ export async function mediaCensus() {
     return null;
   }
 }
+
+/**
+ * One CDP socket on the page target, kept open for a whole capture (A11-702). The guard reads focus before EVERY
+ * quick-navigation key, hundreds a capture; a socket per read (as every other read here does) would add seconds.
+ * Opened lazily on the first `evaluate`, reopened if it dropped, closed by `close`. `evaluate` rejects on any failure.
+ */
+export function openPageSession(): {
+  evaluate: (expression: string) => Promise<Untyped>;
+  send: (method: string, params: Record<string, unknown>) => Promise<Untyped>;
+  onEvent: (handler: (method: string, params: Untyped) => void) => void;
+  close: () => void;
+} {
+  let socket: WebSocket | null = null;
+  let nextId = 1;
+  const handlers: Array<(method: string, params: Untyped) => void> = [];
+  const connect = async (): Promise<WebSocket> => {
+    if (socket && socket.readyState === WebSocket.OPEN) return socket;
+    const target = await pageTarget();
+    const fresh = new WebSocket(target.webSocketDebuggerUrl);
+    await once(fresh, "open", CDP_READY_TIMEOUT_MS);
+    // Events (no id) go to the handlers; replies are matched by `send` itself.
+    fresh.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.id === undefined && message.method) for (const handler of handlers) handler(message.method, message.params);
+    });
+    socket = fresh;
+    return fresh;
+  };
+  const send = async (method: string, params: Record<string, unknown>): Promise<Untyped> => {
+    const live = await connect();
+    const id = nextId++;
+    // Its own listener, removed on reply: `waitForResult` never removes its own, and hundreds of them on one socket warn.
+    const reply = new Promise<Untyped>((resolve, reject) => {
+      const timer = setTimeout(() => { live.removeEventListener("message", onMessage); reject(new Error(`CDP: no reply to ${id}`)); }, AX_TREE_TIMEOUT_MS);
+      const onMessage = (event: MessageEvent) => {
+        const message = JSON.parse(String(event.data));
+        if (message.id !== id) return;
+        clearTimeout(timer);
+        live.removeEventListener("message", onMessage);
+        if (message.error) reject(new Error(`CDP error: ${message.error.message}`)); else resolve(message.result);
+      };
+      live.addEventListener("message", onMessage);
+    });
+    live.send(JSON.stringify({ id, method, params }));
+    return reply;
+  };
+  return {
+    evaluate: async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true }))?.result?.value,
+    send,
+    onEvent: (handler) => { handlers.push(handler); },
+    close() {
+      try { socket?.close(); } catch (error) { void error; }
+      socket = null;
+    },
+  };
+}

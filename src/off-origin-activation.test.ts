@@ -164,7 +164,8 @@ test("#1363 WIRING: every sweep activation is followed by the site check, and no
 
 test("#1363 WIRING: a sweep stops where the site was left, and the probe sequence skips what would follow", () => {
   assert.match(bodyOf("sweepInDirection"),
-    /const mustStop = sweepMustStop\(\{ deadline, ended \}\);\s*if \(mustStop\) return \{ stop: mustStop/);
+    /const mustStop = await stopBeforeStep\(\{ deadline, ended \}, io, label\);\s*if \(mustStop\) return \{ stop: mustStop/);
+  assert.match(bodyOf("stopBeforeStep"), /sweepMustStop\(ctx\) \?\?/, "the site/deadline stops still come first (A11-702 adds the guard after them)");
   assert.match(bodyOf("sweepMustStop"), /if \(ended\?\.\(\)\) return "leftSite";/);
   assert.match(bodyOf("sweepEveryStructuralType"), /onItem: onFormField, deadline, diag, trips, observed, ended \}/);
   const passes = bodyOf("probePasses");

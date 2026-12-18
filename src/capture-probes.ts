@@ -34,12 +34,16 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
-  installLiveTextLog, readLiveTexts,
+  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION,
 } from "./browser-session.ts";
+import {
+  ensureBrowseMode, focusTypesIntoPage, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
+  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
+} from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { deadlineEndsWalk, timeIsHeld } from "./frozen-time.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
-import { captureFault } from "./capture-faults.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
@@ -395,7 +399,7 @@ export async function navigateByStructureThenAudit(options: Record<string, Untyp
       census: Record<string, Untyped>; dom: Record<string, Untyped> | null;
       mediaCensus: Record<string, Untyped> | null; formInputCensus: Record<string, Untyped> | null;
       readAt: Record<"census" | "dom" | "media" | "formInputs", { readAt: { startedAtMs: number; tookMs: number; }; }>;
-  } = await navigateByStructure(options);
+  } = await navigateByStructure(options).finally(closePageGuard);
   const { census, dom, mediaCensus: mediaRead, formInputCensus: formsRead, readAt } = result;
   // BESIDE the tree census, never instead of it. The two answer different questions — what Chromium
   // EXPOSES versus what the markup CONTAINS — and it is their disagreement that is informative:
@@ -892,6 +896,7 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
         task?: string;
     }) {
   const reads = await censusBeforeNavigating(diag);
+  await installInputWatch(diag);
   // BOTH ACCUMULATORS ARE DECLARED, because both are filled in by probes that run later and elsewhere.
   // An inferred type here describes only the fields present at construction -- `never[]` for each array,
   // and no `navigatedOnSubmit`, `postSubmitNames` or `media` at all -- so every probe that adds evidence
@@ -961,6 +966,7 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
   // requested document, so the last at which its title can be trusted against the foreground window's. It also
   // keeps a link that opens a window of its own from refusing a capture whose other evidence is already read. A
   // window a probe BEFORE this point opened is refused like any other: NVDA has been reading it.
+  await failIfPageTypedInto(diag);
   await refuseForeignWindow(diag);
   // LAST of the four [probes]: `probeRouteChange` is the only one that can leave the page under
   // measurement, activating a link to test 2.4.2. #1363: skipped once the site was left, and watched itself.
@@ -1354,6 +1360,8 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // `beforeProbe` and compares them with `FINGERPRINT_KEYS`, so this answers per sweep with no new
   // comparator and no second spelling of the key list.
   const scopeAt = await markPageState(`sweep:${ctx.label}`, ctx.diag);
+  // A11-702: browse mode with focus out of any field is checked, and marked, BEFORE this sweep's first key.
+  const sweepIo = await guardedSweepIo(`sweep:${ctx.label}`, ctx.diag);
   await installLiveTextLog();
   const out: string[] = [];
   const seenKeys: Set<string> = new Set();
@@ -1379,8 +1387,8 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await walkSweep(ctx.trips, {
     type: ctx.label,
-    prev: () => sweepInDirection(commands.prev, sweepCtx, LIVE_SWEEP_IO),
-    next: () => sweepInDirection(commands.next, sweepCtx, LIVE_SWEEP_IO),
+    prev: () => sweepInDirection(commands.prev, sweepCtx, sweepIo),
+    next: () => sweepInDirection(commands.next, sweepCtx, sweepIo),
     found: () => out.length,
     // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
     anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
@@ -1446,6 +1454,114 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
     ctx.observed[ctx.observedAs ?? ctx.label] = heldInFrame(ctx.observed[ctx.observedAs ?? ctx.label], focusInFrameOf(scopeAt));
   }
   return out;
+}
+
+// ---- A11-702: a capture never types into the page ---------------------------------------------------------
+
+/** One CDP socket for the capture's guard reads; opened on first use, closed by `closePageGuard`. */
+let guardSession: ReturnType<typeof openPageSession> | null = null;
+let typingWindowDepth = 0;
+/** The capture's input watch; null until installed, and when it could not be. */
+let inputWatch: InputWatch | null = null;
+
+/** The guard's reads never throw synchronously: a missing session is a rejected read, which every caller already handles. */
+function guardEvaluate(expression: string): Promise<Untyped> {
+  try {
+    guardSession ??= openPageSession();
+    return guardSession.evaluate(expression);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+/** End the capture's guard socket and forget its typing window. */
+function closePageGuard() {
+  guardSession?.close();
+  guardSession = null;
+  typingWindowDepth = 0;
+  inputWatch = null;
+}
+
+async function readFocusDescriptor(): Promise<FocusDescriptor> {
+  const value = await guardEvaluate(FOCUS_DESCRIPTOR_EXPRESSION);
+  return value && typeof value === "object" ? value as FocusDescriptor : null;
+}
+
+/** Run `work` with the input watch told that the worker is typing ON PURPOSE. Nested windows share the outer label. */
+async function withTypingWindow<T>(label: string, work: () => Promise<T>): Promise<T> {
+  if (typingWindowDepth === 0) inputWatch?.setWindow(label);
+  typingWindowDepth += 1;
+  try {
+    return await work();
+  } finally {
+    typingWindowDepth -= 1;
+    if (typingWindowDepth === 0) inputWatch?.setWindow(null);
+  }
+}
+
+/** NVDA+Space, then what NVDA said: the only answer NVDA gives about its mode. */
+async function toggleModeAndListen(): Promise<string[]> {
+  const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck")) || []).length;
+  await withTimeout(nvda.perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, "browseModeCheck");
+  await waitForSpeechQuiet("browseModeCheckSettle");
+  const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck")) || [];
+  return log.slice(before).map((phrase: unknown) => String(phrase));
+}
+
+const LIVE_BROWSE_MODE_IO: BrowseModeIo = {
+  readFocus: readFocusDescriptor,
+  blur: async () => { await guardEvaluate(FOCUS_RESTORE_EXPRESSION); },
+  escape: pressEscape,
+  toggleMode: toggleModeAndListen,
+};
+
+/** `ensureBrowseMode` against the live NVDA and page, marked as `browseModeCheck` EVERY time. */
+export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<boolean> {
+  const check = await ensureBrowseMode(io);
+  diag.mark("browseModeCheck", { where, ...check });
+  return check.established;
+}
+
+/**
+ * The sweep's io with the guard attached: the full check once, before the sweep's first key; then, before each key,
+ * ONE focus read. A sweep whose check failed refuses every key. A key whose focus read finds focus on a field (the
+ * page moved it mid-sweep) runs the full check again and presses only if that establishes.
+ */
+export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
+  let established = await checkBrowseMode(where, diag, io);
+  let rebase = false;
+  return {
+    ...LIVE_SWEEP_IO,
+    consumeRebase: () => { const was = rebase; rebase = false; return was; },
+    beforeKey: async () => {
+      if (!established) return false;
+      const verdict = focusTypesIntoPage(await io.readFocus().catch(() => null));
+      if (verdict === "clear") return true;
+      established = await checkBrowseMode(`${where}:keyBlocked`, diag, io);
+      rebase = true;
+      return established;
+    },
+  };
+}
+
+/** Install the input watch before the first sweep. Marked either way: not watched is not the same as not typed. */
+async function installInputWatch(diag: Diag): Promise<void> {
+  try {
+    guardSession ??= openPageSession();
+    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent });
+    diag.mark("inputWatch", { installed: true, framesNotWatched: inputWatch.framesNotWatched });
+  } catch (error) {
+    inputWatch = null;
+    diag.mark("inputWatch", { installed: false, why: errMsg(error) });
+  }
+}
+
+/** Read the watch and fail the capture when anything was typed outside a typing window. */
+async function failIfPageTypedInto(diag: Diag): Promise<void> {
+  if (!inputWatch) { diag.mark("pageTypedInto", { checked: false, why: "the input watch was not installed" }); return; }
+  const entries = unexpectedInput(inputWatch.entries());
+  diag.mark("pageTypedInto", { checked: true, entries });
+  if (entries.length) throw captureFault(FAULT.PAGE_TYPED_INTO, pageTypedIntoMessage(entries));
 }
 
 /**
@@ -1621,6 +1737,8 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
  * @param {Diag} diag
  */
 async function establishBrowseMode(diag: Diag) {
+  // FIRST: blur a focused field, and ask NVDA for its mode. Escape alone, in a search field, clears it (A11-702).
+  await checkBrowseMode("establishBrowseMode", diag);
   for (const remedy of BROWSE_MODE_REMEDIES) await remedy().catch(() => undefined);
   // AND THE CARET, because a known state is a MODE AND A POSITION — but the position has to be the one the
   // PIPELINE ALREADY ESTABLISHES, not one chosen by intuition. `Control+Home` was tried first and made
@@ -1674,6 +1792,7 @@ async function stepTowardsStart(prevCommand: object) {
  * @param {string} before the first step @param {Diag} diag
  */
 async function anchorCaretAtEnd(before: string, diag: Diag) {
+  await checkBrowseMode("beforeFirstSweep", diag);
   await pressCaretToEnd();
   diag.mark("caretAnchored", { before, via: "Control+End" });
 }
@@ -1770,12 +1889,35 @@ type SweepIo = {
   spokenPhraseLog: (label: string) => Promise<string[] | undefined>,
   /** What the page's live regions were seen to say; read only for a step with two or more new entries. */
   liveTexts?: () => Promise<string[]>,
+  /**
+   * Called before EVERY quick-navigation key (A11-702). `false` refuses the sweep: nothing is pressed and the sweep
+   * ends `browseModeNotEstablished`. Absent in a fake that does not care.
+   */
+  beforeKey?: (label: string) => Promise<boolean>,
+  /** True once after `beforeKey` spoke (a mode re-check): the sweep re-reads its speech-log baseline so that speech is not a step's. */
+  consumeRebase?: () => boolean,
 };
 const LIVE_SWEEP_IO: SweepIo = {
   perform: (cmd, label) => withTimeout(nvda.perform(cmd as Untyped), NAV_TIMEOUT_MS, label),
   spokenPhraseLog: (label) => withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label),
   liveTexts: readLiveTexts,
 };
+
+/** Why the sweep must not take its next step: the budget (`sweepMustStop`), or the guard refusing the key. `null`: take it. */
+async function stopBeforeStep(ctx: { deadline: number; ended?: () => boolean }, io: SweepIo, label: string) {
+  return sweepMustStop(ctx) ?? ((await keyRefused(io, label)) ? "browseModeNotEstablished" as const : null);
+}
+
+/** A mode re-check made NVDA speak ("Browse mode") before this key: start the step's speech delta after it. */
+async function rebaselineAfterGuard(io: SweepIo, label: string, seen: number): Promise<number> {
+  if (!io.consumeRebase?.()) return seen;
+  return ((await io.spokenPhraseLog(label).catch(() => undefined)) ?? []).length || seen;
+}
+
+/** A11-702: true when the sweep's guard says this key must not be pressed. A throwing guard refuses: it could not say. */
+async function keyRefused(io: SweepIo, label: string): Promise<boolean> {
+  return io.beforeKey ? !(await io.beforeKey(label).catch(() => false)) : false;
+}
 
 /** The page's live-region texts for a step that spoke `newEntries` times; `[]` for one entry (the element) or no seam. */
 async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string[]> {
@@ -1824,8 +1966,10 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     // sweep" is the conflation this project forbids -- absence must never be reported as a finding.
     // #1363 added `leftSite` to this check: the activation this sweep just made took the browser off the page's
     // site. Stop with what was read ON the page -- a throw would lose it -- recorded incomplete rather than done.
-    const mustStop = sweepMustStop({ deadline, ended });
+    // A11-702: after the budget checks, a key sent while focus is in an editable field is typed into the page. Refuse rather than press.
+    const mustStop = await stopBeforeStep({ deadline, ended }, io, label);
     if (mustStop) return { stop: mustStop, steps: i, stopPhrase: prev };
+    seen = await rebaselineAfterGuard(io, label, seen);
     // Declared: written in a `try` and again in a conditional, so inference gives up across both.
     let step: import("./capture-pure.ts").SweepStep;
     try {
@@ -2714,7 +2858,7 @@ async function operateControl(phrase: string, ctx: Record<string, Untyped>) {
   const probe = chooseProbe(phrase, ctx);
   if (!probe) return undefined;
   try {
-    return await probe();
+    return await withTypingWindow<unknown>("operateControl", probe as () => Promise<unknown>);
   } finally {
     await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "browseMode")
       // Recorded as an ERROR because it is one: a failed restore leaves NVDA typing this pipeline's own
@@ -3262,7 +3406,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
     if (!match) continue;
     const fill = fillActionFor(match);
     if (!fill) { diag.mark("formFill", { skipped: "no verb", field: match.field }); continue; }
-    await applyFill(fill, "formFill", diag);
+    await withTypingWindow("formFill", () => applyFill(fill, "formFill", diag));
     match.done = true;
     filled.push({ field: match.field, action: fill.action });
     // RE-ANCHOR AND RESTART, because `applyFill` ends in `restoreBrowseMode`, which anchors — so the
@@ -3783,7 +3927,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // landing above navigates, and a title read before that would be measuring the navigation too.
     const titleBefore = await currentTitle(diag);
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "typing")) || []).length;
-    await withTimeout(nvda.type(TYPED_PROBE_TEXT), NAV_TIMEOUT_MS, "typing").catch(() => undefined);
+    await withTypingWindow("typing", () => withTimeout(nvda.type(TYPED_PROBE_TEXT), NAV_TIMEOUT_MS, "typing").catch(() => undefined));
     // WAIT FOR SPEECH TO SETTLE, do not read the log the instant `type` returns. The first version did,
     // and the consequence is the exact defect this file has a section about: a live region that DID
     // announce arrived after the read, so `announced` was empty and the page looked silent -- which IS

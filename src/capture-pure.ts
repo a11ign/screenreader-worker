@@ -592,7 +592,7 @@ export const MAX_CONSECUTIVE_REPEATS = 25;
  * of the `else`. Written down, the eight reasons are also the answer to "why did this sweep find
  * nothing?", which is the question `stopPhrase` was added for.
  */
-type SweepStop = "cap"|"channelReset"|"deadline"|"error"|"exhausted"|"focusModeStuck"|"repeat"|"silent";
+type SweepStop = "cap"|"channelReset"|"deadline"|"error"|"exhausted"|"focusModeStuck"|"browseModeNotEstablished"|"repeat"|"silent";
 
 type SweepStopped = { seen: number, stop: SweepStop, phrase?: undefined, repeats?: number, silentRetries?: number };
 

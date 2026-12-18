@@ -111,6 +111,11 @@ export const FAULT = {
   AUTH_LITERAL_SECRET: "auth-literal-secret",
   /** The login succeeded and the requested page then showed the login form: the session did not hold (#2563). */
   AUTH_SESSION_LOST: "auth-session-lost",
+  /**
+   * A trusted input event reached a form field outside a typing window the worker opened (A11-702): a quick-navigation
+   * key was typed into the page. NOT in `RECOVERABLE`: a retry on the same page would type again.
+   */
+  PAGE_TYPED_INTO: "page-typed-into",
   /** A login step failed and a CAPTCHA widget is on the page that failed it: named, never solved (#2564). */
   AUTH_CHALLENGE_DETECTED: "auth-challenge-detected",
   /** A saved storage state was loaded instead of a login and the page it was meant to sign in is not the signed-in page (#2566, amendment 7). */
