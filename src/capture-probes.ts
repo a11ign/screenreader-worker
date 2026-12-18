@@ -41,7 +41,6 @@ import {
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
-import { deadlineEndsWalk, timeIsHeld } from "./frozen-time.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
@@ -2466,7 +2465,7 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
   let walkBeganInside: boolean | null = null;
   const startedOutside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
-    if (deadlineEndsWalk(Date.now(), budget)) { stop = "deadline"; break; }
+    if (Date.now() > budget) { stop = "deadline"; break; }
     let step = await pressTabAndObserve(state, scroll);
     if (i === 0) {
       startCheck.inPage = !startedOutside(step.end);
@@ -2577,8 +2576,6 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     startCheck,
     ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
-    // A11-701: with the page's time held the walk ends on its stop count and never on the wall-clock deadline.
-    ...(timeIsHeld() ? { endedOnStopCount: stop === "cap" } : {}),
     scrollSettle,
     startedFrom, focusReset, dialogAtStart,
     ...(leftOpen ? { leftOpen } : {}),

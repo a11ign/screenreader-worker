@@ -43,7 +43,6 @@ import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
-import { withTimeRunning } from "./frozen-time.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -1586,7 +1585,7 @@ export async function readLiveTexts(): Promise<string[]> {
  */
 export async function waitForScrollToSettle(): Promise<{ settledMs: number; timedOut: boolean } | null> {
   try {
-    const { value } = await withTimeRunning(() => evaluateOnPageTarget(SCROLL_SETTLE_EXPRESSION, { awaitPromise: true }));
+    const { value } = await evaluateOnPageTarget(SCROLL_SETTLE_EXPRESSION, { awaitPromise: true });
     return value && typeof value.settledMs === "number" ? { settledMs: value.settledMs, timedOut: value.timedOut === true } : null;
   } catch (error) {
     void error; // a settle that cannot run must not fail the walk
@@ -2345,7 +2344,7 @@ export async function formInputCensus(): Promise<{
         method: "Runtime.evaluate",
         params: { expression: FORM_INPUT_CENSUS_EXPRESSION, returnByValue: true, awaitPromise: true },
       }));
-      const value = (await withTimeRunning(() => result))?.result?.value;
+      const value = (await result)?.result?.value;
       return {
         elements: Array.isArray(value?.elements) ? value.elements : null,
         total: typeof value?.total === "number" ? value.total : null,
