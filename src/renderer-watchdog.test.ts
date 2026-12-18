@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createBrowserGuard } from "./browser-guard.ts";
+import { createBrowserGuard, lastPhaseMark } from "./browser-guard.ts";
 import { createBrowserMemoryWatch, type BrowserProcess } from "./browser-memory.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 
@@ -183,7 +183,14 @@ test("a throwing mark sink does not stop the watchdog ending an over-limit brows
   assert.deepEqual(calls, ["endBrowser"]);
 });
 
-test("wiring: the hang report names the last PHASE, not a rendererMemory tick (A11-700)", () => {
-  assert.match(server, /const last = lastPhaseMark\(marks\)/, "lastPhase skips rendererMemory marks");
-  assert.match(server, /const reached = lastPhaseMark\(marks\)/, "the timeout log's reached phase skips them too");
+test("a trailing rendererMemory mark is not the hanging phase; an empty or all-sample list has none (A11-700)", () => {
+  const marks = [{ event: "pageSettled" }, { event: "readBudget" }, { event: "rendererMemory" }, { event: "rendererMemory" }];
+  assert.equal(lastPhaseMark(marks)?.event, "readBudget");
+  assert.equal(lastPhaseMark([...marks, { event: "browserEnded" }])?.event, "browserEnded");
+  assert.equal(lastPhaseMark([{ event: "rendererMemory" }]), null);
+  assert.equal(lastPhaseMark([]), null);
+});
+
+test("wiring: server.ts reports the hang phase through lastPhaseMark, at both places that read the last mark (A11-700)", () => {
+  assert.equal(server.match(/lastPhaseMark<Untyped>\(marks\)/g)?.length, 2);
 });

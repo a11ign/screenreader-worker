@@ -86,7 +86,7 @@ try {
     if (profileSeconds && !profiled && Date.now() - started > (seconds - profileSeconds) * 1000) {
       profiled = true;
       await cdp.send("HeapProfiler.enable");
-      await cdp.send("HeapProfiler.startSampling", { samplingInterval: 32768 });
+      await cdp.send("HeapProfiler.startSampling", { samplingInterval: 32768, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
       await new Promise((r) => setTimeout(r, profileSeconds * 1000));
       const { profile } = await cdp.send("HeapProfiler.stopSampling");
       const flat = new Map();

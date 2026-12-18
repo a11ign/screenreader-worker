@@ -53,6 +53,12 @@ async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
   return freeMb;
 }
 
+/** The last mark that names a PHASE. A `rendererMemory` tick is a sample, and would hide the phase that is hanging (A11-700). */
+export function lastPhaseMark<T extends { event: string }>(marks: readonly T[]): T | null {
+  for (let i = marks.length - 1; i >= 0; i--) if (marks[i].event !== "rendererMemory") return marks[i];
+  return null;
+}
+
 /**
  * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
  * so a `renderer-over-limit` record shows the curve and the phase it grew in. A diagnostic, never evidence of speech.

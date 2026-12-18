@@ -15,7 +15,7 @@ RSS is the largest renderer of the run's profile, sampled every 2 s.
 Idle and tab behave alike: about 90 MB/s from 15 s on, past 5000 MB by 68 s. With scripts off the renderer stays near
 180 MB for the full 180 s. So the growth is the page's own script, needs no input, and is not the JS heap (4 MB), the DOM
 (about 5,200 nodes, flat) or images (aborting every image, font and media request changed nothing: 1.1 GB at 24 s).
-Heap sampling was not taken: the heap is flat, and the trace below names the function. This is **unbounded growth**, so the
+V8 heap sampling (`HeapProfiler` sampling, 15 s from 30 s on the idle arm without the rule, collected objects included) attributes 0 KB to any function: it reports only the root. That is the result, not a gap: the growth is native timer state, and the heap is flat. The trace below names the function. This is **unbounded growth**, so the
 plan's rule says do not raise the limit; fix the mechanism in the capture.
 
 ## The mechanism
@@ -40,94 +40,66 @@ It applies where the prelude does: frozen-page captures. A capture without `froz
 
 18115 with the rule, tab arm, 90 s: peak 229 MB (limit 2048 MB, so over 89% headroom). Without it: 5017 MB at 67 s, still growing.
 
-## Does it change another page? A/B over 83 other pages of the served dev set
+## Does it change another page? A/B over the dev set
 
-Tab arm, 60 s each, 8 pages in parallel, with and without the rule (`--without-interval-rule`). Largest difference on any
-page: 37 MB; largest relative difference 8.1%. Every page is inside the bound (10% or 150 MB, whichever is larger).
-This compares memory only, not speech. The fleet trial of step 2 reads the transcripts of the control pages.
+Tab arm, **90 s** each, 8 pages in parallel, with and without the rule (`--without-interval-rule`), over the pages of the
+65-page dev set (the manifest of fj-20261218T134804Z-2d875a) that this host serves: 51 of the 64 other than 18115. The other
+13 (18128-18131, 18134, 18135, 18137, 18139-18141, 18146, 18148, 18151) answer 404 on this host's page server, so they could
+not be run here; the fleet trial of step 2 is where they get checked. Largest difference on any page: 144 MB;
+largest relative difference 11.7%. Every page is inside the bound (10% or 150 MB, whichever is larger). An earlier 60 s
+run over the 83 served pages other than 18115 showed the same: at most 37 MB. This compares memory only, not speech. The
+fleet trial reads the transcripts of the control pages.
 
 | port | without rule (MB) | with rule (MB) |
 |---|---|---|
-| 18100 | 231 | 234 |
-| 18101 | 238 | 239 |
-| 18102 | 280 | 280 |
-| 18103 | 293 | 294 |
-| 18104 | 435 | 434 |
-| 18105 | 262 | 260 |
-| 18106 | 197 | 197 |
-| 18107 | 276 | 278 |
-| 18108 | 242 | 240 |
-| 18109 | 314 | 313 |
-| 18110 | 273 | 274 |
-| 18111 | 390 | 401 |
-| 18112 | 912 | 930 |
-| 18113 | 204 | 204 |
-| 18114 | 422 | 439 |
-| 18116 | 713 | 714 |
-| 18117 | 305 | 306 |
-| 18118 | 211 | 210 |
-| 18119 | 327 | 327 |
-| 18120 | 354 | 354 |
-| 18121 | 283 | 283 |
-| 18122 | 494 | 495 |
-| 18123 | 243 | 243 |
-| 18124 | 355 | 355 |
-| 18125 | 257 | 252 |
-| 18126 | 469 | 462 |
-| 18127 | 171 | 171 |
-| 18128 | 277 | 277 |
-| 18129 | 372 | 342 |
-| 18130 | 307 | 311 |
-| 18131 | 228 | 227 |
-| 18132 | 229 | 229 |
-| 18133 | 230 | 231 |
-| 18134 | 207 | 207 |
-| 18135 | 227 | 228 |
-| 18136 | 207 | 207 |
-| 18137 | 149 | 150 |
-| 18138 | 301 | 299 |
-| 18139 | 573 | 536 |
-| 18140 | 292 | 291 |
-| 18141 | 291 | 295 |
-| 18142 | 380 | 380 |
-| 18143 | 322 | 322 |
-| 18144 | 488 | 480 |
-| 18145 | 216 | 216 |
-| 18146 | 344 | 342 |
-| 18147 | 390 | 391 |
-| 18148 | 185 | 185 |
-| 18149 | 133 | 132 |
-| 18150 | 185 | 185 |
-| 18151 | 189 | 190 |
-| 18152 | 389 | 388 |
-| 18153 | 266 | 268 |
-| 18154 | 472 | 472 |
-| 18155 | 386 | 384 |
-| 18156 | 300 | 294 |
-| 18157 | 216 | 216 |
+| 18100 | 237 | 237 |
+| 18101 | 241 | 242 |
+| 18102 | 284 | 284 |
+| 18103 | 296 | 296 |
+| 18104 | 434 | 436 |
+| 18105 | 264 | 265 |
+| 18106 | 198 | 199 |
+| 18107 | 288 | 288 |
+| 18108 | 243 | 244 |
+| 18109 | 313 | 314 |
+| 18110 | 275 | 275 |
+| 18111 | 399 | 398 |
+| 18112 | 1234 | 1090 |
+| 18113 | 205 | 205 |
+| 18114 | 450 | 454 |
+| 18116 | 713 | 716 |
+| 18117 | 305 | 305 |
+| 18118 | 213 | 212 |
+| 18120 | 356 | 355 |
+| 18121 | 281 | 283 |
+| 18122 | 495 | 499 |
+| 18123 | 243 | 241 |
+| 18124 | 355 | 351 |
+| 18125 | 253 | 258 |
+| 18132 | 227 | 227 |
+| 18133 | 231 | 227 |
+| 18142 | 379 | 379 |
+| 18143 | 321 | 322 |
+| 18144 | 484 | 476 |
+| 18145 | 222 | 215 |
+| 18149 | 133 | 134 |
+| 18150 | 184 | 184 |
+| 18153 | 269 | 268 |
+| 18155 | 382 | 381 |
+| 18156 | 299 | 293 |
+| 18157 | 216 | 215 |
 | 18158 | 225 | 223 |
-| 18159 | 221 | 221 |
-| 18160 | 386 | 386 |
-| 18161 | 257 | 257 |
-| 18162 | 351 | 351 |
-| 18163 | 286 | 286 |
-| 18164 | 294 | 294 |
-| 18165 | 580 | 562 |
-| 18166 | 644 | 655 |
-| 18167 | 473 | 483 |
-| 18168 | 429 | 428 |
-| 18169 | 302 | 303 |
-| 18170 | 389 | 387 |
-| 18171 | 148 | 148 |
-| 18172 | 578 | 577 |
-| 18173 | 344 | 345 |
-| 18174 | 225 | 224 |
-| 18175 | 292 | 294 |
-| 18176 | 659 | 643 |
-| 18177 | 149 | 149 |
-| 18178 | 232 | 232 |
-| 18179 | 150 | 150 |
-| 18180 | 274 | 274 |
-| 18181 | 218 | 217 |
-| 18182 | 341 | 337 |
-| 18183 | 180 | 180 |
+| 18160 | 386 | 388 |
+| 18163 | 286 | 285 |
+| 18164 | 297 | 297 |
+| 18166 | 661 | 652 |
+| 18167 | 502 | 530 |
+| 18170 | 377 | 397 |
+| 18171 | 148 | 147 |
+| 18173 | 344 | 343 |
+| 18174 | 225 | 225 |
+| 18176 | 655 | 647 |
+| 18179 | 149 | 149 |
+| 18180 | 275 | 271 |
+| 18181 | 217 | 217 |
+| 18182 | 342 | 344 |
