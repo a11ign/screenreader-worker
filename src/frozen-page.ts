@@ -311,7 +311,7 @@ async function pageSocketUrl(port: number): Promise<string> {
   throw new Error(`frozen-page guard: the browser's DevTools port ${port} gave no page target (${why})`);
 }
 
-type Send = (method: string, params?: object) => Promise<Untyped>;
+type Send = (method: string, params?: object, sessionId?: string) => Promise<Untyped>;
 
 /** A DevTools session on one socket: calls with replies, and every other message handed to `onEvent`. */
 async function openSession(url: string, onEvent: (message: Untyped) => void): Promise<{ send: Send; close: () => void }> {
@@ -331,58 +331,139 @@ async function openSession(url: string, onEvent: (message: Untyped) => void): Pr
     socket.addEventListener("open", () => resolve(), { once: true });
     socket.addEventListener("error", () => reject(new Error("frozen-page guard: the DevTools socket did not open")), { once: true });
   });
-  const send: Send = (method, params = {}) => new Promise((ok, fail) => {
+  const send: Send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
     const id = nextId++;
     const timer = setTimeout(() => { pending.delete(id); fail(new Error(`CDP: no reply to ${method}`)); }, CALL_TIMEOUT_MS);
     pending.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, fail: (e) => { clearTimeout(timer); fail(e); } });
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
   });
   return { send, close: () => { try { socket.close(); } catch { /* already gone */ } } };
 }
 
-/** What the network did: which requests were blocked (by either layer), and how many are in flight. */
+export type NavigationBlocked = { origin: string; path: string; frame: "top" | "frame" };
+export type UnguardedTarget = { type: string; origin: string };
+
+/** Target types that run their own requests and are guarded: frames, and the three kinds of worker. */
+const GUARDED_TARGET_TYPES = new Set(["iframe", "worker", "shared_worker", "service_worker"]);
+
+/**
+ * What the network did, on every session (the page's and each attached frame's or worker's): which requests were
+ * blocked (by either layer), and how many are in flight. A request is keyed by its session, since two targets reuse ids.
+ * A blocked document is answered with a 204, which Chromium does not commit: the window or frame keeps its document
+ * and there is no error page to read.
+ */
 function watchNetwork(host: string) {
   let reply: Send | null = null;
   const blocked: BlockedRequest[] = [];
+  const navigationsBlocked: NavigationBlocked[] = [];
   const counted = new Set<string>();
   const known = new Map<string, { url: string; type: string }>();
   const inFlight = new Set<string>();
-  const note = (id: string, url: string, type: string) => {
-    if (counted.has(id)) return;
-    counted.add(id);
+  const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
+  const note = (key: string, url: string, type: string) => {
+    if (counted.has(key)) return;
+    counted.add(key);
     blocked.push(blockedRequestOf(url, type));
   };
-  const paused = (p: Untyped) => {
+  const paused = (p: Untyped, sessionId?: string) => {
     const url = String(p.request?.url ?? "");
     if (fetchDecision(url, host) === "continue") {
-      reply?.("Fetch.continueRequest", { requestId: p.requestId }).catch(() => undefined);
+      reply?.("Fetch.continueRequest", { requestId: p.requestId }, sessionId).catch(() => undefined);
       return;
     }
-    note(String(p.networkId ?? p.requestId), url, String(p.resourceType ?? "Other"));
-    reply?.("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+    const type = String(p.resourceType ?? "Other");
+    note(keyOf(sessionId, String(p.networkId ?? p.requestId)), url, type);
+    if (type === "Document") {
+      const { origin, path } = blockedRequestOf(url, type);
+      navigationsBlocked.push({ origin, path, frame: p.frameId && p.frameId === topFrameId.get(sessionId ?? "") ? "top" : "frame" });
+      reply?.("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 204, responseHeaders: [] }, sessionId).catch(() => undefined);
+      return;
+    }
+    reply?.("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }, sessionId).catch(() => undefined);
   };
-  const failed = (p: Untyped) => {
-    inFlight.delete(p.requestId);
-    const request = known.get(p.requestId);
+  /** The main frame's id per session, so a blocked document says whether the top window tried to leave. */
+  const topFrameId = new Map<string, string>();
+  const failed = (p: Untyped, sessionId?: string) => {
+    const key = keyOf(sessionId, p.requestId);
+    inFlight.delete(key);
+    const request = known.get(key);
     const text = String(p.errorText ?? "");
-    if (request && (text === "net::ERR_NAME_NOT_RESOLVED" || text === "net::ERR_BLOCKED_BY_CLIENT")) note(p.requestId, request.url, request.type);
+    if (request && (text === "net::ERR_NAME_NOT_RESOLVED" || text === "net::ERR_BLOCKED_BY_CLIENT")) note(key, request.url, request.type);
   };
-  const sent = (p: Untyped) => {
-    known.set(p.requestId, { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other") });
-    inFlight.add(p.requestId);
+  const sent = (p: Untyped, sessionId?: string) => {
+    const key = keyOf(sessionId, p.requestId);
+    known.set(key, { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other") });
+    inFlight.add(key);
   };
-  const handlers: Record<string, (p: Untyped) => void> = {
+  const handlers: Record<string, (p: Untyped, sessionId?: string) => void> = {
     "Fetch.requestPaused": paused,
     "Network.requestWillBeSent": sent,
-    "Network.loadingFinished": (p) => { inFlight.delete(p.requestId); },
+    "Network.loadingFinished": (p, sessionId) => { inFlight.delete(keyOf(sessionId, p.requestId)); },
     "Network.loadingFailed": failed,
+    "Page.frameNavigated": (p, sessionId) => { if (!p.frame?.parentId) topFrameId.set(sessionId ?? "", String(p.frame.id)); },
   };
   return {
     /** The session's `send`, once there is one: the guard answers paused requests through it. */
     answerThrough: (send: Send) => { reply = send; },
-    handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}),
+    /**
+     * A frame that attached already showing another host: its document request was refused by the resolver rule before
+     * any Fetch pause could see it (a frame that becomes its own process is navigated by the browser, not the page). Counted
+     * here, once per target.
+     */
+    refusedFrame: (sessionId: string, url: string) => {
+      note(keyOf(sessionId, "frame-document"), url, "Document");
+      const { origin, path } = blockedRequestOf(url, "Document");
+      navigationsBlocked.push({ origin, path, frame: "frame" });
+    },
+    /** The page's main frame, known before its first navigation. */
+    topFrame: (sessionId: string | undefined, frameId: string) => { topFrameId.set(sessionId ?? "", frameId); },
+    handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}, message.sessionId),
     blocked: () => blocked,
+    navigationsBlocked: () => navigationsBlocked,
     inFlight: () => inFlight.size,
+  };
+}
+
+/**
+ * Puts the guard on every other target the browser starts for this page: out-of-process frames and workers. Each
+ * arrives paused (`waitForDebuggerOnStart`), is given the same network watch and request pause, and only then runs.
+ * `Target.attachedToTarget` carries the flattened session's id, and its messages come on the page's socket.
+ */
+function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host: string) {
+  const attachedByType: Record<string, number> = {};
+  const unguarded: UnguardedTarget[] = [];
+  const autoAttach = (sessionId?: string) => send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+  const onAttached = async (params: Untyped) => {
+    const sessionId = String(params.sessionId);
+    const info = params.targetInfo ?? {};
+    const type = String(info.type ?? "other");
+    attachedByType[type] = (attachedByType[type] ?? 0) + 1;
+    try {
+      if (GUARDED_TARGET_TYPES.has(type)) {
+        await send("Network.enable", {}, sessionId);
+        try {
+          await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sessionId);
+        } catch {
+          const { origin } = blockedRequestOf(String(info.url ?? ""), type);
+          unguarded.push({ type, origin }); // the resolver rule still blocks its names
+        }
+        await autoAttach(sessionId).catch(() => undefined);
+      }
+    } catch { /* a target that went away while attaching has nothing to guard */ }
+    await send("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => undefined);
+    // A frame that arrives on another host holds Chromium's error page (a focusable document titled with the host):
+    // record the refusal, and put the frame on an empty document, the same on every pass.
+    const url = String(info.url ?? "");
+    if (type === "iframe" && url !== "" && fetchDecision(url, host) === "block") {
+      network.refusedFrame(sessionId, url);
+      await send("Page.navigate", { url: "about:blank" }, sessionId).catch(() => undefined);
+    }
+  };
+  return {
+    start: () => autoAttach(),
+    handle: (message: Untyped) => { if (message.method === "Target.attachedToTarget") void onAttached(message.params ?? {}); },
+    targets: () => ({ attached: Object.values(attachedByType).reduce((a, b) => a + b, 0), byType: { ...attachedByType } }),
+    unguarded: () => [...unguarded],
   };
 }
 
@@ -392,10 +473,14 @@ type VirtualTime = ReturnType<typeof createVirtualTime>;
 /** The session, the network watch and the page's virtual clock, with the prelude registered and every request paused. */
 async function attachGuard({ port, host, clock }: { port: number; host: string; clock: string }) {
   const network = watchNetwork(host);
+  let targets: ReturnType<typeof guardTargets> | null = null;
   let time: VirtualTime | null = null;
   const commit: { run: () => void } = { run: () => undefined };
   const session = await openSession(await pageSocketUrl(port), (message) => {
     network.handle(message);
+    targets?.handle(message);
+    // Virtual time and the commit belong to the page's own session; a frame's events must not drive them.
+    if (message.sessionId) return;
     time?.handle(message);
     // The page's renderer is replaced when it navigates off about:blank, and a policy set before that does not follow
     // it: time is held as the document commits, before its scripts have run for long.
@@ -407,13 +492,16 @@ async function attachGuard({ port, host, clock }: { port: number; host: string; 
   try {
     await send("Page.enable");
     await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock) });
+    network.topFrame(undefined, String((await send("Page.getFrameTree")).frameTree?.frame?.id ?? ""));
+    targets = guardTargets(send, network, host);
+    await targets.start();
     await send("Network.enable");
     await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   } catch (error) {
     session.close();
     throw error;
   }
-  return { session, send, network, time, commit };
+  return { session, send, network, time, commit, targets };
 }
 
 /** The preparation's seams over the page: time it counts is time it granted (or waited for a request), never wall time. */
@@ -470,7 +558,14 @@ function pageTools(send: Send, network: Network, time: VirtualTime) {
  * flight. The socket stays open for the capture.
  */
 export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
-  const { session, send, network, time, commit } = await attachGuard({ port, host, clock });
+  const { session, send, network, time, commit, targets } = await attachGuard({ port, host, clock });
+  /** The blocked list, and what the guard reached: every target, and every attempt to leave the frozen page. */
+  const guardRecord = () => ({
+    ...summarizeBlocked(network.blocked()),
+    targets: targets.targets(),
+    navigationsBlocked: network.navigationsBlocked(),
+    unguardedTargets: targets.unguarded(),
+  });
   // Time stops as the page commits: its clock then depends only on what the worker grants, never on how long the load
   // took in wall time.
   let earlyPause: Promise<{ ok: boolean; error: string | null }> = Promise.resolve({ ok: false, error: "no navigation seen" });
@@ -505,12 +600,13 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
         idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
         scroll,
         blocked: summarizeBlocked(network.blocked()),
+        targets: targets.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets.unguarded(),
       });
     },
     async close() {
       if (closed) return;
       closed = true;
-      diag.mark("frozenPageBlocked", summarizeBlocked(network.blocked()));
+      diag.mark("frozenPageBlocked", guardRecord());
       diag.mark("frozenPageTime", { ...time.stats, navigations });
       session.close();
     },
