@@ -2248,7 +2248,7 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
       }
     }
     // A11-698: after the FIRST stop only, where did the walk begin: inside the open modal dialog, or not?
-    if (i === 0) walkBeganInside = await focusIsInsideOpenDialog();
+    if (i === 0 && !step.end) walkBeganInside = await focusIsInsideOpenDialog();
     lastPhrase = step.phrase;
     if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
   }
@@ -2310,7 +2310,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   }
   const { stops, state, stop, leftPageBy, startCheck, walkBeganInside } = walk;
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
-  const dialogAtStart = openAtStart && { ...openAtStart, walkBeganInside: openAtStart.open ? walkBeganInside : null };
+  const dialogAtStart = { open: openAtStart?.open ?? null, name: openAtStart?.name ?? null,
+    walkBeganInside: openAtStart?.open ? walkBeganInside : null };
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
