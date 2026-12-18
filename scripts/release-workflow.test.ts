@@ -18,7 +18,7 @@ type Job = {
 };
 type Workflow = { on?: Record<string, { branches?: string[] }>; jobs?: Record<string, Job> };
 
-const REUSABLE = /^a11ign\/toolchain\/\.github\/workflows\/release-per-merge\.yml@[0-9a-f]{40}$/;
+const REUSABLE = /^hey-proxie\/toolchain\/\.github\/workflows\/release-per-merge\.yml@[0-9a-f]{40}$/;
 // What opens a branch or a pull request from a workflow: the action's own inputs, the permission, the CLI, or a push that is not of tags.
 const BRANCH_WRITING_RUN = /gh pr create|git (checkout|switch) +-[bBcC]\b|git push(?!.*--tags)/;
 const PULL_REQUEST_INPUTS = ["pr-title", "commit-message", "version-script", "branch"];
@@ -98,7 +98,7 @@ function mutated(edit: (workflow: Workflow) => void): string[] {
 const MUTATIONS: { breaks: string; edit: (workflow: Workflow) => void }[] = [
   {
     breaks: "calls the reusable per-merge workflow, pinned by full sha",
-    edit: (w) => void (callers(w)[0].uses = "a11ign/toolchain/.github/workflows/release-per-merge.yml@main"),
+    edit: (w) => void (callers(w)[0].uses = "hey-proxie/toolchain/.github/workflows/release-per-merge.yml@main"),
   },
   {
     breaks: "has no changesets/action step",
