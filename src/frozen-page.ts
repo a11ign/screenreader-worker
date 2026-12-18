@@ -6,6 +6,10 @@
  * before its first script runs, the profile is the empty one, and lazy content is brought in before the first read.
  * Without it nothing in this file runs, and a capture is what it always was.
  *
+ * The page's clock stops and moves only by grants (A11-701, `frozen-time.ts`): the guard holds virtual time from the
+ * page's commit, so timers, `requestAnimationFrame` (run on timers by the prelude) and `performance.now()` stand still
+ * while NVDA walks the page.
+ *
  * The pure half (validation, the launch switch, the block decision, the prelude, the record) is tested without a
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
@@ -29,6 +33,8 @@ export const SCROLL_MAX_MS = 20_000;
 /** After each step the page gets up to this long to start and finish what scrolling asked for. */
 export const SCROLL_STEP_IDLE_MAX_MS = 300;
 export const SCROLL_STEP_QUIET_MS = 100;
+
+import { createVirtualTime, settleUnderPausedTime, type Grant, type TimeStats } from "./frozen-time.ts";
 
 export type FrozenPage = { clock: string };
 
@@ -126,7 +132,9 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  *   before load would hang, so a value read a thousand times running moves on by a millisecond.
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
  * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
- * - `performance.now` is left alone (A11-697 plan, Key decisions).
+ * - `requestAnimationFrame` runs on `setTimeout` (a 16 ms frame), so it follows the page's virtual time (A11-701): the
+ *   browser's own frames do not stop when virtual time is paused, and a rAF carousel would keep moving.
+ * - `performance.now` is left alone: it is the page's virtual clock, which `frozen-time.ts` holds (A11-697, A11-701).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
  */
@@ -158,6 +166,16 @@ export function preludeSource(clock: string): string {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   Math.random = next;
+  // Counts the document's DOM mutations, so "settled" can mean "quiet for a fixed virtual interval" (A11-701).
+  globalThis.__frozenMutations = 0;
+  if (typeof MutationObserver === "function" && typeof document === "object" && document) {
+    new MutationObserver((records) => { globalThis.__frozenMutations += records.length; })
+      .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }
+  if (typeof requestAnimationFrame === "function" && typeof setTimeout === "function") {
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(perf.now()), 16);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  }
   const byte = () => Math.floor(next() * 256);
   const define = (object, name, value) => Object.defineProperty(object, name, { value, configurable: true, writable: true });
   if (typeof crypto !== "undefined") {
@@ -242,7 +260,24 @@ export type FrozenGuard = {
   /** Closes the session and records the whole capture's blocked list. Safe to call twice. */
   close: () => Promise<void>;
   blocked: () => BlockedRequest[];
+  /** Stops the page's virtual time (the last act of `prepare`); recorded on the `frozenPage` mark. */
+  pauseTime: () => Promise<TimePause>;
+  /** Grants the paused page `ms` of virtual time; `false` when it could not (not paused, or timed out and re-paused). */
+  grant: Grant;
+  /** What the page's clock was granted so far. */
+  timeStats: () => TimeStats;
 };
+
+export type TimePause = { timePaused: boolean; timePauseError: string | null; randomSeeded: boolean; animationRate: 0 | null };
+
+/** The prelude's running count of DOM mutations. */
+export const MUTATION_COUNT_EXPRESSION = "globalThis.__frozenMutations ?? 0";
+
+/** Whether `Math.random` and `crypto.getRandomValues` are the prelude's: a native function prints `[native code]`. */
+export const RANDOM_SEEDED_EXPRESSION = `(() => {
+  const own = (fn) => typeof fn === "function" && !/\\[native code\\]/.test(Function.prototype.toString.call(fn));
+  return own(Math.random) && typeof crypto !== "undefined" && own(crypto.getRandomValues);
+})()`;
 
 const CALL_TIMEOUT_MS = 15_000;
 const READY_TIMEOUT_MS = 60_000;
@@ -355,15 +390,23 @@ function watchNetwork(host: string) {
   };
 }
 
-/**
- * Opens the guard on the page target, BEFORE any navigation: the prelude is registered for new documents, every
- * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
- * flight. The socket stays open for the capture.
- */
-export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
+type Network = ReturnType<typeof watchNetwork>;
+type VirtualTime = ReturnType<typeof createVirtualTime>;
+
+/** The session, the network watch and the page's virtual clock, with the prelude registered and every request paused. */
+async function attachGuard({ port, host, clock }: { port: number; host: string; clock: string }) {
   const network = watchNetwork(host);
-  const session = await openSession(await pageSocketUrl(port), network.handle);
+  let time: VirtualTime | null = null;
+  const commit: { run: () => void } = { run: () => undefined };
+  const session = await openSession(await pageSocketUrl(port), (message) => {
+    network.handle(message);
+    time?.handle(message);
+    // The page's renderer is replaced when it navigates off about:blank, and a policy set before that does not follow
+    // it: time is held as the document commits, before its scripts have run for long.
+    if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId && message.params?.frame?.url !== "about:blank") commit.run();
+  });
   const { send } = session;
+  time = createVirtualTime({ send, readClock: async () => Number((await send("Runtime.evaluate", { expression: "performance.now()", returnByValue: true })).result?.value) });
   network.answerThrough(send);
   try {
     await send("Page.enable");
@@ -374,24 +417,95 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     session.close();
     throw error;
   }
-  diag.mark("frozenPageGuard", { host, clock });
+  return { session, send, network, time, commit };
+}
+
+/** The preparation's seams over the page: time it counts is time it granted (or waited for a request), never wall time. */
+function pageTools(send: Send, network: Network, time: VirtualTime) {
   const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
+  // A step with nothing in flight is GRANTED to the page (virtual time moves by exactly that much); a step with a
+  // request pending is waited out in wall time, during which the page's clock stands still. So the page's clock after
+  // the preparation is the same on every pass.
+  let waited = 0;
+  // A paused page makes no frames of its own, and an IntersectionObserver (what lazy content waits on) is only told at
+  // a frame: a one-pixel screenshot makes the browser render one.
+  const renderFrame = () => send("Page.captureScreenshot", { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
+  /** A grant, then a frame, so what the granted time (or a scroll) set going on the rendering step runs too. */
+  const grant: Grant = async (ms) => {
+    const granted = await time.grant(ms);
+    if (granted) await renderFrame();
+    return granted;
+  };
   const seams: PreparationSeams = {
     inFlight: network.inFlight,
-    now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
-    scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
+    now: () => waited,
+    sleep: async (ms) => {
+      waited += ms;
+      if (network.inFlight() === 0 && await grant(ms)) return;
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    },
+    scrollStep: async () => {
+      const where = (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true };
+      await renderFrame();
+      return where;
+    },
+    scrollToTop: async () => { await evaluate(TOP_EXPRESSION); await renderFrame(); },
   };
+  const pauseTime = async (): Promise<TimePause> => {
+    const paused = time.isPaused() ? { ok: true, error: null } : await time.pause();
+    // Animations a script starts after the calming ran are held at rate 0; the document timeline stops with virtual time.
+    const rate = await send("Animation.enable").then(() => send("Animation.setPlaybackRate", { playbackRate: 0 })).then(() => 0 as const, () => null);
+    const randomSeeded = (await evaluate(RANDOM_SEEDED_EXPRESSION).catch(() => false)) === true;
+    return { timePaused: paused.ok, timePauseError: paused.error, randomSeeded, animationRate: rate };
+  };
+  const settle = () => settleUnderPausedTime({
+    inFlight: network.inFlight,
+    mutations: async () => Number(await evaluate(MUTATION_COUNT_EXPRESSION)) || 0,
+    grant,
+    waitWall: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    wallNow: () => Date.now(),
+  });
+  return { seams, pauseTime, settle, grant };
+}
+
+/**
+ * Opens the guard on the page target, BEFORE any navigation: the prelude is registered for new documents, every
+ * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
+ * flight. The socket stays open for the capture.
+ */
+export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
+  const { session, send, network, time, commit } = await attachGuard({ port, host, clock });
+  // Time stops as the page commits: its clock then depends only on what the worker grants, never on how long the load
+  // took in wall time.
+  let earlyPause: Promise<{ ok: boolean; error: string | null }> = Promise.resolve({ ok: false, error: "no navigation seen" });
+  // The first commit is the page's. A later top-level navigation (a link NVDA pressed, a redirect) is a new document:
+  // its parser stalls under a plain pause, so it gets the same load budget, then time stops again. Counted.
+  let navigations = 0;
+  commit.run = () => {
+    navigations += 1;
+    const started = time.startLoad();
+    if (navigations === 1) earlyPause = started;
+  };
+  diag.mark("frozenPageGuard", { host, clock });
+  const { seams, pauseTime, settle, grant } = pageTools(send, network, time);
   let closed = false;
   return {
+    pauseTime,
+    grant,
+    timeStats: () => time.stats,
     blocked: () => [...network.blocked()],
     async prepare() {
+      const load = await time.settleLoad();
+      // No commit seen, or the budget could not start: hold time now, or no grant could run and the settle would only wait.
+      if (!time.isPaused()) await time.pause();
+      const settled = await settle();
       const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       const scroll = await scrollPass(seams);
       const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      const timePause = await pauseTime();
       diag.mark("frozenPage", {
-        host, clock, storage: "empty",
+        host, clock, storage: "empty", ...timePause,
+        timePausedEarly: (await earlyPause).ok, loadBudgetExpired: load.expired, settle: settled,
         idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
         scroll,
         blocked: summarizeBlocked(network.blocked()),
@@ -401,6 +515,7 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
       if (closed) return;
       closed = true;
       diag.mark("frozenPageBlocked", summarizeBlocked(network.blocked()));
+      diag.mark("frozenPageTime", { ...time.stats, navigations });
       session.close();
     },
   };
