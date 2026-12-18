@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><title>Focused search fixture</title></head>
+<body>
+<h1>Browser support tables</h1>
+<input id="q" type="search" aria-label="Search" autofocus>
+<h2>Results</h2>
+<ul id="list"><li>Alpha</li><li>Bravo</li><li>Hotel</li></ul>
+<script>
+  // Like caniuse: the page filters itself on `input`, so a typed key changes what a screen reader reads.
+  const q = document.getElementById("q");
+  q.addEventListener("input", () => {
+    for (const li of document.querySelectorAll("#list li")) li.hidden = !li.textContent.toLowerCase().includes(q.value.toLowerCase());
+  });
+  q.focus();
+</script>
+</body>
+</html>
