@@ -202,10 +202,3 @@ pnpm test        # what the `gate` check runs on every pull request and merge-qu
 `a11ign/a11ign`: a change that should reach npm carries a changeset (`pnpm exec changeset`); **its merge is the release**, with no version
 pull request (`.github/workflows/release.yml`, `.changeset/README.md`). The publish uses npm trusted publishing over OIDC with provenance
 and no stored token.
-
-**A worker change that touches capture timing, focus, frozen mode or NVDA handling, once released, is smoked on ONE box before any multi-box trial or gate (A11-707).** 0.22.0 held the page's clock and every capture then failed (`reportFocus timed out`, `NVDA read ""`); unit tests and a real Chromium could not see it, because only a real NVDA reads the browser-side accessibility tree. The smoke is after the release and before the trial, not before the merge: control trials only npm-published worker versions, and no pre-release is published for this. There is no CI gate (hosted runners cannot reach the fleet). The author of the change runs it, about 5 minutes, one box:
-
-1. Pick one free box (`fleet lease list`). In `a11ign`, on a throwaway branch that descends from the core commit the box is on (a deploy only moves a guest forward), set `@a11ign/screenreader-worker` in `package.json` (range and override) to the released version and run `pnpm install`; push it. Its head is `--trial-core`.
-2. In control: `pnpm run fleet:deploy -- --limit=<box> --trial=nvda-worker@<version> --trial-core=<sha> --allow-protocol-change`, then `pnpm run fleet -- capture submit --pages <pages 18100 and 18114> --body-json <body with "frozenPage": {}> --boxes <box> --passes 1 --trial nvda-worker@<version> --label <ticket>`.
-3. Pass: both captures are `done`, no record carries `reportFocus timed out` or `NVDA read ""`, NVDA's transcript is not empty, and a focus report is present. Quote the job id and the result on the ticket and in the trial's pull request.
-4. On failure the box returns to the last good version (the same deploy with that trial) and the change is reverted forward at once; no multi-box trial or gate runs on it.
