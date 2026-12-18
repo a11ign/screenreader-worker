@@ -31,7 +31,7 @@ export const SCROLL_MAX_MS = 20_000;
 export const SCROLL_STEP_IDLE_MAX_MS = 300;
 export const SCROLL_STEP_QUIET_MS = 100;
 
-import { createVirtualTime, type Grant, type TimeStats } from "./frozen-time.ts";
+import { createVirtualTime, SETTLE_CHUNK_MS, SETTLE_GRANT_MS, type Grant, type TimeStats } from "./frozen-time.ts";
 
 export type FrozenPage = { clock: string };
 
@@ -128,6 +128,8 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  *   same on every capture; after load time passes, so timers and debounces behave. A page that spins on the clock
  *   before load would hang, so a value read a thousand times running moves on by a millisecond.
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
+ * - `requestAnimationFrame` runs on `setTimeout` (a 16 ms frame), so it follows the page's virtual time (A11-701): the
+ *   browser's own frames do not stop when virtual time is paused, and a rAF carousel would keep moving.
  * - `performance.now` is left alone (A11-697 plan, Key decisions).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
@@ -160,6 +162,10 @@ export function preludeSource(clock: string): string {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   Math.random = next;
+  if (typeof requestAnimationFrame === "function" && typeof setTimeout === "function") {
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(perf.now()), 16);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  }
   const byte = () => Math.floor(next() * 256);
   const define = (object, name, value) => Object.defineProperty(object, name, { value, configurable: true, writable: true });
   if (typeof crypto !== "undefined") {
@@ -378,7 +384,14 @@ function watchNetwork(host: string) {
 export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
   let virtualTime: ReturnType<typeof createVirtualTime> | null = null;
-  const session = await openSession(await pageSocketUrl(port), (message) => { network.handle(message); virtualTime?.handle(message); });
+  let onCommit: (() => void) | null = null;
+  const session = await openSession(await pageSocketUrl(port), (message) => {
+    network.handle(message);
+    virtualTime?.handle(message);
+    // The page's renderer is replaced when it navigates off about:blank, and a policy set before that does not follow
+    // it: time is held as the document commits, before its scripts have run for long.
+    if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId && message.params?.frame?.url !== "about:blank") onCommit?.();
+  });
   const { send } = session;
   virtualTime = createVirtualTime({ send });
   const time = virtualTime;
@@ -392,21 +405,43 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     session.close();
     throw error;
   }
+  // Time stops before the page starts: its clock then depends only on what the worker grants, never on how long the
+  // load took. The preparation grants the page time to start up (`SETTLE_GRANT_MS`).
+  let earlyPause: Promise<{ ok: boolean; error: string | null }> = Promise.resolve({ ok: false, error: "no navigation seen" });
+  onCommit = () => { earlyPause = time.startLoad(); };
   diag.mark("frozenPageGuard", { host, clock });
   const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
+  // Time the preparation counts is the time it waited, in steps: a step with nothing in flight is GRANTED to the page
+  // (virtual time moves by exactly that much), a step with a request pending is waited out in wall time, during which
+  // the page's clock stands still. So the page's clock after the preparation is the same on every pass.
+  let waited = 0;
   const seams: PreparationSeams = {
     inFlight: network.inFlight,
-    now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => waited,
+    sleep: async (ms) => {
+      waited += ms;
+      if (network.inFlight() === 0 && await time.grant(ms)) return;
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    },
     scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
     scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
   };
   const pauseTime = async (): Promise<TimePause> => {
-    const paused = await time.pause();
+    const paused = time.isPaused() ? { ok: true, error: null } : await time.pause();
     // Animations a script starts after the calming ran are held at rate 0; the document timeline stops with virtual time.
     const rate = await send("Animation.enable").then(() => send("Animation.setPlaybackRate", { playbackRate: 0 })).then(() => 0 as const, () => null);
     const randomSeeded = (await evaluate(RANDOM_SEEDED_EXPRESSION).catch(() => false)) === true;
     return { timePaused: paused.ok, timePauseError: paused.error, randomSeeded, animationRate: rate };
+  };
+  /** Grants the page `SETTLE_GRANT_MS` in chunks; a chunk with a request pending waits for it in wall time instead (capped). */
+  const settleStartUp = async (): Promise<{ grantedMs: number }> => {
+    let grantedMs = 0;
+    const deadline = Date.now() + IDLE_MAX_MS * 2;
+    while (grantedMs < SETTLE_GRANT_MS && Date.now() < deadline) {
+      if (network.inFlight() > 0 || !(await time.grant(SETTLE_CHUNK_MS))) { await new Promise((resolve) => setTimeout(resolve, 50)); if (!time.isPaused()) break; continue; }
+      grantedMs += SETTLE_CHUNK_MS;
+    }
+    return { grantedMs };
   };
   let closed = false;
   return {
@@ -415,12 +450,15 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     timeStats: () => time.stats,
     blocked: () => [...network.blocked()],
     async prepare() {
+      const load = await time.settleLoad();
+      const settle = await settleStartUp();
       const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       const scroll = await scrollPass(seams);
       const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       const timePause = await pauseTime();
       diag.mark("frozenPage", {
         host, clock, storage: "empty", ...timePause,
+        timePausedEarly: (await earlyPause).ok, loadBudgetExpired: load.expired, settleGrantedMs: settle.grantedMs,
         idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
         scroll,
         blocked: summarizeBlocked(network.blocked()),

@@ -20,6 +20,20 @@ export const AWAIT_GRANT_CHUNK_MS = 100;
 export const AWAIT_GRANT_MAX_MS = 5_000;
 /** A grant whose budget-expired event has not come after this much wall time is re-paused and counted. */
 export const GRANT_WALL_TIMEOUT_MS = 10_000;
+/**
+ * Virtual time is paused from before the page starts (so the page's clock never depends on how long the load took in
+ * wall time). The preparation then grants the page this much, in `SETTLE_CHUNK_MS` steps, for its own start-up
+ * timers (carousels, lazy renderers) to run: the same fixed amount on every pass.
+ */
+export const SETTLE_GRANT_MS = 1_000;
+/**
+ * From the moment the page commits, virtual time runs for this long while no request is pending, then stops by itself:
+ * the page's clock after its load is the same on every pass, whatever the wall time the load took.
+ */
+export const LOAD_BUDGET_MS = 15_000;
+/** Wall time the load budget may take to be used up before time is paused anyway, and the mark says so. */
+export const LOAD_WALL_TIMEOUT_MS = 30_000;
+export const SETTLE_CHUNK_MS = 100;
 
 /** Grants `ms` of virtual time and resolves `true` once it has run; `false` when it could not be granted. */
 export type Grant = (ms: number) => Promise<boolean>;
@@ -35,6 +49,9 @@ type Send = (method: string, params?: object) => Promise<unknown>;
 export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS }: { send: Send; wallTimeoutMs?: number }) {
   const stats: TimeStats = { grants: 0, grantedMs: 0, awaitedEvaluates: 0, grantTimeouts: 0 };
   let paused = false;
+  let loading = false;
+  let loadExpired: () => void = () => undefined;
+  let loadDone: Promise<void> = Promise.resolve();
   let onExpired: (() => void) | null = null;
   let tail: Promise<unknown> = Promise.resolve();
 
@@ -46,6 +63,32 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
     } catch (error) {
       return { ok: false, error: (error as Error).message };
     }
+  };
+
+  /** As the page commits: virtual time runs for `budgetMs` (stopping while a request is pending), then stops by itself. */
+  const startLoad = async (budgetMs: number = LOAD_BUDGET_MS): Promise<{ ok: boolean; error: string | null }> => {
+    loadDone = new Promise<void>((resolve) => { loadExpired = resolve; });
+    loading = true;
+    try {
+      await send("Emulation.setVirtualTimePolicy", { policy: "pauseIfNetworkFetchesPending", budget: budgetMs });
+      return { ok: true, error: null };
+    } catch (error) {
+      loading = false;
+      return { ok: false, error: (error as Error).message };
+    }
+  };
+
+  /** Waits for the load budget to be used up; past `wallMs` it pauses time itself. `expired` says which happened. */
+  const settleLoad = async (wallMs: number = LOAD_WALL_TIMEOUT_MS): Promise<{ expired: boolean }> => {
+    if (!loading) return { expired: paused };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), wallMs); });
+    const cut = await Promise.race([loadDone.then(() => false), timedOut]);
+    clearTimeout(timer);
+    if (!cut) return { expired: true };
+    loading = false;
+    await pause();
+    return { expired: false };
   };
 
   const grantNow: Grant = async (ms) => {
@@ -80,12 +123,18 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
     stats,
     isPaused: () => paused,
     pause,
+    startLoad,
+    settleLoad,
     grant: ((ms) => {
       const run = tail.then(() => grantNow(ms));
       tail = run.catch(() => undefined);
       return run;
     }) as Grant,
-    handle: (message: { method?: string }) => { if (message.method === "Emulation.virtualTimeBudgetExpired") onExpired?.(); },
+    handle: (message: { method?: string }) => {
+      if (message.method !== "Emulation.virtualTimeBudgetExpired") return;
+      if (onExpired) onExpired();
+      else if (loading) { loading = false; paused = true; loadExpired(); }
+    },
   };
 }
 

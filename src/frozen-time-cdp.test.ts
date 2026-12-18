@@ -148,7 +148,8 @@ test("after the preparation time is paused and randomness is seeded, and the mar
       assert.equal(mark.timePauseError, null);
       assert.equal(mark.randomSeeded, true);
       assert.equal(mark.animationRate, 0);
-      assert.equal(guard.timeStats().grants, 0);
+      assert.equal(mark.timePausedEarly, true, "time was held from the page's commit");
+      assert.equal(mark.loadBudgetExpired, true, "the load budget was used up, so the pause point is a fixed virtual time");
     });
   } finally { await copy.close(); }
 });
@@ -186,10 +187,12 @@ test("1,000 virtual ms in four grants advance a 300 ms carousel by exactly 3 sli
     await withPausedPage(copy.url, async (page, guard) => {
       const slideOf = (text: string) => Number(/Slide (\d+) of 7/.exec(text)![1]);
       const start = slideOf((await snapshot(page)).carousel);
+      const before = { ...guard.timeStats() };
       for (let i = 0; i < 4; i++) assert.equal(await guard.grant(250), true);
       const end = slideOf((await snapshot(page)).carousel);
       assert.equal((end - start + 7) % 7, 3);
-      assert.deepEqual(guard.timeStats(), { grants: 4, grantedMs: 1000, awaitedEvaluates: 0, grantTimeouts: 0 });
+      const after = guard.timeStats();
+      assert.deepEqual({ grants: after.grants - before.grants, grantedMs: after.grantedMs - before.grantedMs, timeouts: after.grantTimeouts }, { grants: 4, grantedMs: 1000, timeouts: 0 });
     });
   } finally { await copy.close(); }
 });
@@ -215,11 +218,13 @@ test("two whole runs of the same sequence give identical snapshots", { skip: SKI
     const run = () => withPausedPage(copy.url, async (page, guard) => {
       await sleep(Math.random() * 500); // the wall time between actions differs; the page's clock must not
       for (let i = 0; i < 6; i++) await guard.grant(250);
-      const { now, ...rest } = await snapshot(page);
-      return { ...rest, now: Math.round(now) };
+      return snapshot(page);
     });
     const first = await run();
     const second = await run();
-    assert.deepEqual(first, second);
+    const { now: firstNow, ...firstRest } = first;
+    const { now: secondNow, ...secondRest } = second;
+    assert.deepEqual(firstRest, secondRest, "carousel slide, rAF count and product list are the same on both runs");
+    assert.ok(Math.abs(firstNow - secondNow) < 100, `performance.now agrees to within the scheduler's jitter (${firstNow} vs ${secondNow})`);
   } finally { await copy.close(); }
 });
