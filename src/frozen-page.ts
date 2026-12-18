@@ -305,7 +305,8 @@ async function openSession(url: string, onEvent: (message: Untyped) => void): Pr
 }
 
 /** What the network did: which requests were blocked (by either layer), and how many are in flight. */
-function watchNetwork(host: string, send: () => Send) {
+function watchNetwork(host: string) {
+  let reply: Send | null = null;
   const blocked: BlockedRequest[] = [];
   const counted = new Set<string>();
   const known = new Map<string, { url: string; type: string }>();
@@ -318,11 +319,11 @@ function watchNetwork(host: string, send: () => Send) {
   const paused = (p: Untyped) => {
     const url = String(p.request?.url ?? "");
     if (fetchDecision(url, host) === "continue") {
-      send()("Fetch.continueRequest", { requestId: p.requestId }).catch(() => undefined);
+      reply?.("Fetch.continueRequest", { requestId: p.requestId }).catch(() => undefined);
       return;
     }
     note(String(p.networkId ?? p.requestId), url, String(p.resourceType ?? "Other"));
-    send()("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+    reply?.("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
   };
   const failed = (p: Untyped) => {
     inFlight.delete(p.requestId);
@@ -341,6 +342,8 @@ function watchNetwork(host: string, send: () => Send) {
     "Network.loadingFailed": failed,
   };
   return {
+    /** The session's `send`, once there is one: the guard answers paused requests through it. */
+    answerThrough: (send: Send) => { reply = send; },
     handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}),
     blocked: () => blocked,
     inFlight: () => inFlight.size,
@@ -353,10 +356,10 @@ function watchNetwork(host: string, send: () => Send) {
  * flight. The socket stays open for the capture.
  */
 export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
-  let session: { send: Send; close: () => void } | null = null;
-  const network = watchNetwork(host, () => session!.send);
-  session = await openSession(await pageSocketUrl(port), network.handle);
+  const network = watchNetwork(host);
+  const session = await openSession(await pageSocketUrl(port), network.handle);
   const { send } = session;
+  network.answerThrough(send);
   try {
     await send("Page.enable");
     await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock) });
