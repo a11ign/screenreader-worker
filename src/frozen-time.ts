@@ -2,11 +2,13 @@
  * Frozen-page mode stops the page's clock (A11-701).
  *
  * Pinning `Date` does not stop time: timers, `requestAnimationFrame` and `performance.now()` keep running, so a
- * carousel advances while NVDA walks the page and two passes read it at different moments. After the preparation the
- * guard pauses the page's VIRTUAL time (`Emulation.setVirtualTimePolicy`), and time moves only when the worker grants
- * it, a fixed number of virtual milliseconds at a time, at three kinds of point: after each input NVDA sends, around an
- * in-page awaited evaluate, and nowhere else. A grant is a fixed amount of virtual time, so the page's clock after N
- * actions is the same on every pass whatever the box's speed.
+ * carousel advances while NVDA walks the page and two passes read it at different moments. The guard holds the page's
+ * VIRTUAL time (`Emulation.setVirtualTimePolicy`) from the moment the page commits: it runs for a fixed load budget,
+ * then stops. After that time moves only when the worker grants it, a fixed number of virtual milliseconds at a time:
+ * to settle the page after load, after each input NVDA sends, and around an in-page awaited evaluate. A grant is a
+ * fixed amount of virtual time, so the page's clock after N actions is the same on every pass whatever the box's
+ * speed. (The prelude runs `requestAnimationFrame` on `setTimeout`, so it follows virtual time: the browser's own
+ * frames do not stop when virtual time does.)
  *
  * This file is the pure half (no browser): the virtual-time controller over a `send`, the wrappers that grant after
  * each input, and `withTimeRunning`. The guard (`frozen-page.ts`) owns the session and hands the controller its `send`.
