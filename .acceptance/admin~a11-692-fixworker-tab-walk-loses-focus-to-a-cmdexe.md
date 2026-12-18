@@ -5,5 +5,5 @@ A Tab walk whose page target stops answering ends as `browser-lost` and fails th
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/tab-walk.test.ts src/worker-recovery.test.ts
+pnpm exec rstest run src/tab-walk.test.ts src/worker-recovery.test.ts src/focused-identity.test.ts src/capture-pure.test.ts
 ```
