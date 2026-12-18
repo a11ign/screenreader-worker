@@ -6,6 +6,6 @@ Acceptance:
 
 ```bash
 pnpm run typecheck
-pnpm exec rstest run src/frozen-frames.test.ts src/frozen-time-cdp.test.ts
+pnpm exec rstest run src/frozen-frames.test.ts src/frozen-hold.test.ts src/frozen-time-cdp.test.ts
 pnpm run lint
 ```

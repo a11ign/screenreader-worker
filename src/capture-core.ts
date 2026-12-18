@@ -155,14 +155,29 @@ export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof r
   diag.mark("dialogAtStart", (await read()) ?? { open: null, name: null });
 }
 
-/** A11-701: frozen-page mode's grants after each NVDA input; the release puts the input methods back. */
-async function holdFrozenTime(guard: FrozenGuard | null, diag: Pick<Diag, "mark">): Promise<() => Promise<void>> {
+/** The seams of `holdFrozenTime`: what a test replaces. The defaults are the production ones. */
+export type FrozenHoldSeams = {
+  ready: () => Promise<unknown>;
+  inputs: Record<string, unknown>;
+  openSession: typeof openPageSession;
+  startPump: typeof startFramePump;
+};
+
+/**
+ * A11-701: frozen-page mode's grants after each NVDA input; the release puts the input methods back.
+ * A11-707: and, while time is held, a frame pump on its own page session: a held page makes no frames, and the screen
+ * reader hears of a focus change or the document's name at a frame. The release stops the pump and marks what it did.
+ */
+export async function holdFrozenTime(
+  guard: Pick<FrozenGuard, "grant" | "timeStats"> | null,
+  diag: Pick<Diag, "mark">,
+  seams: FrozenHoldSeams = { ready: ensureGuidepup, inputs: nvda as Record<string, unknown>, openSession: openPageSession, startPump: startFramePump },
+): Promise<() => Promise<void>> {
   if (!guard) return async () => undefined;
-  await ensureGuidepup();
-  const releaseInputs = holdTimeBetweenActions(nvda, guard.grant, guard.timeStats());
-  // A11-707: a held page makes no frames, and the screen reader hears of a focus change or the document's name at a frame.
-  const session = openPageSession();
-  const pump = startFramePump({ send: session.send });
+  await seams.ready();
+  const releaseInputs = holdTimeBetweenActions(seams.inputs, guard.grant, guard.timeStats());
+  const session = seams.openSession();
+  const pump = seams.startPump({ send: session.send });
   return async () => {
     releaseInputs();
     try { diag.mark("frozenPageFrames", await pump.stop()); } finally { session.close(); }
