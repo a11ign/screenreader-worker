@@ -81,3 +81,33 @@ test("mutation: pointing the launcher back at server.ts fails the launcher check
   assert.notEqual(mutant, launcherText(), "the mutation must change the text it claims to change");
   assert.deepEqual(forbiddenIn(mutant), ["server.ts"]);
 });
+
+test("the launcher minimises its own console before serving, with a script the pack carries (A11-692)", () => {
+  const text = launcherText();
+  assert.match(text, /minimise-own-console\.ps1/);
+  assert.ok(text.indexOf("minimise-own-console.ps1") < text.indexOf('"%NODE_EXE%" "%SERVER%"'),
+    "the console is minimised before the worker starts");
+  assert.ok(packedFiles().includes("launcher/minimise-own-console.ps1"));
+  const script = readFileSync(join(PACKAGE_ROOT, "launcher/minimise-own-console.ps1"), "utf8");
+  assert.match(script, /GetConsoleWindow/);
+  assert.match(script, /ShowWindow\(\$handle, 6\)/, "SW_MINIMIZE, not SW_HIDE");
+});
+
+/** PowerShell on PATH (pwsh, or Windows PowerShell on a guest), or null: the executable test below says why it skipped. */
+function powershell(): string | null {
+  for (const name of ["pwsh", "powershell"]) {
+    try {
+      execFileSync(name, ["-NoProfile", "-Command", "exit 0"], { stdio: "ignore" });
+      return name;
+    } catch { /* not installed */ }
+  }
+  return null;
+}
+
+test("minimise-own-console.ps1 runs, reports what it did, and never fails the launcher (A11-692)", { skip: powershell() === null ? "no PowerShell on this host" : false }, () => {
+  const script = join(PACKAGE_ROOT, "launcher/minimise-own-console.ps1");
+  // Where there is no Windows console API (this test's host may be Linux) the script must still report and exit 0:
+  // the launcher runs it best-effort, so a throw here would be a worker that does not start.
+  const out = execFileSync(powershell()!, ["-NoProfile", "-File", script], { encoding: "utf8" });
+  assert.match(out, /^\[minimise-own-console\] (minimised console window|no console window to minimise|not minimised: )/m);
+});

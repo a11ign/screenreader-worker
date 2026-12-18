@@ -36,7 +36,8 @@ import {
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
 } from "./browser-session.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
-import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, type WalkStop } from "./tab-walk.ts";
+import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
+import { captureFault } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -2155,8 +2156,11 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
   // `off screen` is not a race.
   recordScrollSettle(scroll, await waitForScrollToSettle());
   const phrase = await reportFocusedControl();
-  const { inPage, identity } = await focusedElementIdentity();
-  return nextWalkStep(state, { phrase, inPage, identity });
+  // One re-read before the page is called unreachable: a single socket that would not open is not a lost browser.
+  let read = await focusedElementIdentity();
+  if (!read.pageAnswered) read = await focusedElementIdentity();
+  const { inPage, identity, pageAnswered } = read;
+  return { ...nextWalkStep(state, { phrase, inPage, identity, pageAnswered }), phrase };
 }
 
 /**
@@ -2170,23 +2174,31 @@ async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
   const state = newWalkState();
   let stop: WalkStop = "cap";
   let leftPageBy: "cdp" | "phrase" | undefined;
+  let lastPhrase: string | null = null;
   const startCheck = { inPage: null as boolean | null, retried: false };
+  const startedOutside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
   for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
     if (Date.now() > budget) { stop = "deadline"; break; }
     let step = await pressTabAndObserve(state, scroll);
     if (i === 0) {
-      startCheck.inPage = step.end !== "left-page";
+      startCheck.inPage = !startedOutside(step.end);
       if (!startCheck.inPage) {
         startCheck.retried = true;
         await bringPageToFront();
         await resetFocusToDocumentStart();
         step = await pressTabAndObserve(state, scroll);
-        startCheck.inPage = step.end !== "left-page";
+        startCheck.inPage = !startedOutside(step.end);
       }
     }
+    lastPhrase = step.phrase;
     if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
   }
-  return { stops: state.stops, state, stop, leftPageBy, startCheck };
+  return { stops: state.stops, state, stop, leftPageBy, startCheck, lastPhrase };
+}
+
+/** Throws what `walkRefusal` decided, as a coded fault the worker retries once; nothing when the walk stands. */
+function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
+  if (refusal) throw captureFault(refusal.code, refusal.message);
 }
 
 /** @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | undefined }} ctx */
@@ -2223,15 +2235,24 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // The page is calmed again right before the walk: a probe before it may have opened something that animates.
   const calmed = await calmPage();
   diag.mark("pageCalmed", { phase: "before-tab-walk", ...calmed, incomplete: calmingIncomplete(calmed) });
+  // A11-692: a page target that cannot be reached means NVDA would read another window. Refuse before walking.
+  throwWalkRefusal(walkRefusal({ end: null, calmingError: calmed.error, stops: 0, lastPhrase: null }));
   const scrollSettle = newScrollSettleTally();
   let walk = await walkTabOrder(budget, scrollSettle);
   let emptyRetried = false;
-  if (walk.stops.length === 0) {
+  if (walk.stops.length === 0 && walk.stop !== "browser-lost") {
     emptyRetried = true;
     await resetFocusToDocumentStart();
     walk = await walkTabOrder(budget, scrollSettle);
   }
   const { stops, state, stop, leftPageBy, startCheck } = walk;
+  const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
+  // Inline, so `stop` narrows: a lost walk never reaches the marks below.
+  if (stop === "browser-lost") {
+    // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
+    diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset });
+    throw captureFault(lost!.code, lost!.message);
+  }
   const cycled = stop === "cycled";
   const repeats = state.repeats;
   const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabbableCount() });

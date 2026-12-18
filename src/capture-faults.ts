@@ -49,7 +49,8 @@ export const FAULT = {
    * Edge's "Copilot" and "Microsoft 365 Copilot" windows on both captures of nidirect.gov.uk.
    *
    * Separate from WRONG_PAGE because the remedies differ: the site is fine and the worker's desktop is not. NOT in
-   * `RECOVERABLE`: a fresh NVDA does not move a window. The retake on arrival (`waitForDocument`) is the recovery.
+   * `RECOVERABLE` for the screen reader's sake (a fresh NVDA does not move a window), but the worker retakes the whole
+   * capture once (A11-692): the retake starts with the arrival retake (`waitForDocument`), which puts the window away.
    */
   FOREIGN_WINDOW: "foreign-window",
   /**
@@ -91,6 +92,11 @@ export const FAULT = {
    * paused. Reading it anyway would record a page that moves between two reads, which is what calming exists to stop.
    */
   PAGE_NOT_CALMED: "page-not-calmed",
+  /**
+   * The page's browser stopped answering during the capture, so NVDA was reading whatever window was left (the
+   * worker's console on A11-673's gate job, A11-692). Recoverable: a fresh capture launches a fresh browser and NVDA.
+   */
+  BROWSER_LOST: "browser-lost",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

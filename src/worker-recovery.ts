@@ -18,13 +18,21 @@
 // failed -- work the worker was going to do on the next request anyway. The only thing that changes is
 // who pays for it.
 //
+// BROWSER_LOST (A11-692) is the third: a browser that stopped answering mid-walk is gone, and the retry launches
+// a new one, so the page stays in the comparison instead of failing the caller's case.
+//
+// FOREIGN_WINDOW (A11-692, the Owner's decision on the ticket) is the fourth: another window held the foreground and the
+// evidence is not the page's. A fresh NVDA does not move a window, but the retake does: it starts by minimising the
+// foreign window and bringing the browser forward (`retakeFromForeignWindow`), and a window still there after that fails
+// the retry too, which is the refusal that names it.
+//
 // The hard timeout is deliberately absent. It has already spent its full budget, so retrying locally
 // would double a request the caller has likely abandoned; the run classifies it transient and reissues
 // it, which is the right place for a fault that expensive.
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** Faults a fresh screen reader fixes. Keyed on FAULT codes, never on message text — see capture-faults.ts. */
-const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED]);
+const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.FOREIGN_WINDOW]);
 
 /**
  * @param {unknown} error

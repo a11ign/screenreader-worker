@@ -1039,13 +1039,23 @@ export async function retakeFromForeignWindow(spokenTitle: string, attempt: numb
 
 /**
  * After the evidence: did another window take over part way through? Some unknown part of what was read then came
- * from it, so the capture is refused. Marked either way.
+ * from it, so the capture is refused (retryably, A11-692: the window is minimised and the browser brought forward first). Marked either way.
  */
 export async function refuseForeignWindow(diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
   const spokenTitle = await io.spokenTitle(diag);
   const { document, foreign } = await foreignWindowNow(spokenTitle, diag, io);
   diag.mark("foreignWindowCheck", { spokenTitle, documentTitle: document.title, foreign });
-  if (foreign) throw foreignWindowFault(foreign, document.title);
+  if (!foreign) return;
+  // A11-692: the evidence is contaminated, so the capture is refused, and refused as RETRYABLE: the window is put away
+  // and the browser brought back first, so the retake the worker runs once starts on the page. Best-effort: a failed
+  // minimise must not hide the fault it was meant to help recover from.
+  try {
+    await io.minimise(foreign.handle);
+    await io.returnToPage(diag);
+  } catch (error) {
+    diag.mark("foreignWindowRecovery", { error: error instanceof Error ? error.message : String(error) });
+  }
+  throw foreignWindowFault(foreign, document.title);
 }
 
 // Polling here is not a shortcut, it is the only option: guidepup's NVDA client is purely
@@ -1788,7 +1798,7 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
     diag.mark("browserQuit", { ok: false, error: errMsg(e) });
   }
   if (!exited) {
-    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore" });
+    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore", windowsHide: true });
     diag.mark("browserClosed", { owned: false });
     return;
   }

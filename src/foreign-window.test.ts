@@ -215,10 +215,14 @@ test("a title that moves while it is compared fails nothing: a countdown is not 
   assert.deepEqual(calls, ["probe", "probe"], "asked, and neither minimised nor refused");
 });
 
-test("a takeover found after the evidence is refused, not retaken", async () => {
+test("a takeover found after the evidence is refused as retryable, with the window put away first", async () => {
   const { io, calls, diag } = fakeDesktop();
-  await assert.rejects(refuseForeignWindow(diag, io), (error) => faultCode(error) === FAULT.FOREIGN_WINDOW);
-  assert.deepEqual(calls, ["probe"], "nothing is moved: the evidence is already read");
+  await assert.rejects(refuseForeignWindow(diag, io), (error) => {
+    assert.equal(faultCode(error), FAULT.FOREIGN_WINDOW);
+    assert.equal(isLocallyRecoverable(error), true, "the worker retakes it once");
+    return true;
+  });
+  assert.deepEqual(calls, ["probe", "minimise 4242", "return"], "the foreign window is minimised and the browser brought back");
   assert.equal(diag.entries.find((e) => e.event === "foreignWindowCheck")?.documentTitle, PAGE);
 });
 
@@ -228,8 +232,15 @@ test("a clean check is marked too", async () => {
   assert.equal(diag.entries.find((e) => e.event === "foreignWindowCheck")?.foreign, null);
 });
 
-test("a fresh screen reader does not move a window, so the fault is not locally recoverable", () => {
-  assert.equal(isLocallyRecoverable(Object.assign(new Error(), { code: FAULT.FOREIGN_WINDOW })), false);
+test("a failing minimise does not hide the foreign-window fault", async () => {
+  const { io, diag } = fakeDesktop();
+  io.minimise = async () => { throw new Error("no such window"); };
+  await assert.rejects(refuseForeignWindow(diag, io), (error) => faultCode(error) === FAULT.FOREIGN_WINDOW);
+  assert.equal(diag.entries.find((e) => e.event === "foreignWindowRecovery")?.error, "no such window");
+});
+
+test("foreign-window is locally recoverable (A11-692): the retake puts the window away and starts on the page", () => {
+  assert.equal(isLocallyRecoverable(Object.assign(new Error(), { code: FAULT.FOREIGN_WINDOW })), true);
 });
 
 // Source-reading: both call sites sit inside functions that drive NVDA.

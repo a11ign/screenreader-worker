@@ -248,7 +248,7 @@ export function killStrayBrowsers({ count, image }: { count: number | null; imag
   if (process.platform !== "win32" || !count) return false;
   log(`${count} orphaned ${image} process(es) at boot — a previous capture did not clean up; killing them`);
   try {
-    execFileSync("taskkill", ["/im", image, "/f"], { stdio: "ignore", timeout: 30_000 });
+    execFileSync("taskkill", ["/im", image, "/f"], { stdio: "ignore", timeout: 30_000, windowsHide: true });
     return true;
   } catch {
     // taskkill exits non-zero when nothing matched, which is a race we do not care about losing.
