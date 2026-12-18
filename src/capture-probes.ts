@@ -2298,6 +2298,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   diag.mark("pageCalmed", { phase: "before-tab-walk", ...calmed, incomplete: calmingIncomplete(calmed) });
   // A11-692: a page target that cannot be reached means NVDA would read another window. Refuse before walking.
   throwWalkRefusal(walkRefusal({ end: null, calmingError: calmed.error, stops: 0, lastPhrase: null }));
+  // A11-698: read before the first Tab, so a dialog that opens or closes mid-walk cannot rewrite where it began.
+  const openAtStart = await readOpenDialog();
   const scrollSettle = newScrollSettleTally();
   let walk = await walkTabOrder(budget, scrollSettle);
   let emptyRetried = false;
@@ -2307,9 +2309,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     walk = await walkTabOrder(budget, scrollSettle);
   }
   const { stops, state, stop, leftPageBy, startCheck, walkBeganInside } = walk;
-  // A11-698: the dialog the walk began in, if one was open, and whether the first Tab landed inside it.
-  const openDialog = await readOpenDialog();
-  const dialogAtStart = openDialog && { ...openDialog, walkBeganInside: openDialog.open ? walkBeganInside : null };
+  // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
+  const dialogAtStart = openAtStart && { ...openAtStart, walkBeganInside: openAtStart.open ? walkBeganInside : null };
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
