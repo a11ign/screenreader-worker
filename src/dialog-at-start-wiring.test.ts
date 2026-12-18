@@ -23,7 +23,7 @@ test("an unreadable page marks open: null, never no dialog", async () => {
   assert.deepEqual(marks, [["dialogAtStart", { open: null, name: null }]]);
 });
 
-test("captureWithNvda marks dialogAtStart before it reads the page's probes", () => {
+test("captureWithNvda's source marks dialogAtStart before the capture's phases (the seam test drives it for real)", () => {
   const source = stripComments(readFileSync(resolve(import.meta.dirname, "./capture-core.ts"), "utf8"));
   const start = source.indexOf("export async function captureWithNvda");
   const body = source.slice(start);
