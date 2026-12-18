@@ -78,6 +78,6 @@ test("CONTROL: the not-in-flight branch is untouched -- this fix only changes wh
 test("lastPhase/lastPhaseAtMs are read straight off the mark, not reconstructed from the widened phases "
   + "array -- the two must not drift into two different readings of the same fact", () => {
   const body = respondWithProgressBody();
-  assert.match(body, /lastPhase:\s*last\s*&&\s*last\.event/);
-  assert.match(body, /lastPhaseAtMs:\s*last\s*&&\s*last\.atMs/);
+  // The two fields come from one helper over the same marks (behaviour: renderer-watchdog.test.ts, A11-700).
+  assert.match(body, /\.\.\.progressPhaseFields<Untyped>\(marks\)/);
 });

@@ -40,7 +40,7 @@ import { createDisplaySampler } from "./display-sample.ts";
 import { closeSurplusTabs } from "./browser-session.ts";
 import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_RENDERER_LIMIT_MB,
   DEFAULT_FREE_MEMORY_FLOOR_MB } from "./browser-memory.ts";
-import { createBrowserGuard, lastPhaseMark } from "./browser-guard.ts";
+import { createBrowserGuard, progressPhaseFields, reachedPhaseOf } from "./browser-guard.ts";
 import { faultCode, captureFault, FAULT } from "./capture-faults.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
@@ -1315,7 +1315,6 @@ function respondWithStoredResult(res: Untyped, id: Untyped) {
 function respondWithProgress(res: Untyped) {
   if (!inFlight) return send(res, 200, { busy, capturing: null });
   const marks = inFlight.marks;
-  const last = lastPhaseMark<Untyped>(marks);
   send(res, 200, {
     busy,
     capturing: inFlight.url,
@@ -1323,8 +1322,7 @@ function respondWithProgress(res: Untyped) {
     elapsedMs: Date.now() - Date.parse(inFlight.startedAt),
     // The phase it is IN is the one after the last completed mark, so report the last mark and its age:
     // a phase that has been current for four minutes is the one that is hanging.
-    lastPhase: last && last.event,
-    lastPhaseAtMs: last && last.atMs,
+    ...progressPhaseFields<Untyped>(marks),
     // Spread into a fresh object per mark, never the SAME reference `inFlight.marks` holds -- a caller
     // must not be able to mutate this worker's own in-memory diagnostic state through the HTTP response.
     phases: marks.map((m: Untyped) => ({ ...m })),
@@ -1668,7 +1666,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     // The phases it DID complete, so a caller can see where it stopped. Without this a hung capture
     // reports only "exceeded the hard timeout", which names the symptom and nothing else — and the marks
     // that would name the phase were being discarded with the abandoned capture.
-    const reached = lastPhaseMark<Untyped>(marks);
+    const { reached, reachedPhase } = reachedPhaseOf<Untyped>(marks);
     if (reached) log(`  reached phase '${reached.event}' at ${reached.atMs}ms, ${marks.length} mark(s)`);
     // Stored like a success, and for a stronger reason: the worker is the component that knows WHY a
     // capture failed, so losing this response replaces a diagnosis with "no answer" -- which this project
@@ -1677,7 +1675,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
       error: String((e && (e as Untyped).message) || e),
       fault: faultCode(e),
       diagnostics: marks,
-      reachedPhase: reached && reached.event,
+      reachedPhase,
     });
     // A capture that died may have left NVDA unusable. Stop claiming readiness and try to get
     // back to it, rather than accepting the next case and failing that one too.

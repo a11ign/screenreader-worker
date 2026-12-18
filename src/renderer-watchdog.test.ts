@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createBrowserGuard, lastPhaseMark } from "./browser-guard.ts";
+import { createBrowserGuard, lastPhaseMark, progressPhaseFields, reachedPhaseOf } from "./browser-guard.ts";
 import { createBrowserMemoryWatch, type BrowserProcess } from "./browser-memory.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 
@@ -191,6 +191,12 @@ test("a trailing rendererMemory mark is not the hanging phase; an empty or all-s
   assert.equal(lastPhaseMark([]), null);
 });
 
-test("wiring: server.ts reports the hang phase through lastPhaseMark, at both places that read the last mark (A11-700)", () => {
-  assert.equal(server.match(/lastPhaseMark<Untyped>\(marks\)/g)?.length, 2);
+test("the progress and failure reports both skip trailing rendererMemory marks (A11-700)", () => {
+  const marks = [{ event: "pageSettled", atMs: 3500 }, { event: "readBudget", atMs: 17200 }, { event: "rendererMemory", atMs: 30000 }];
+  assert.deepEqual(progressPhaseFields(marks), { lastPhase: "readBudget", lastPhaseAtMs: 17200 });
+  assert.deepEqual(progressPhaseFields([{ event: "rendererMemory", atMs: 1 }]), { lastPhase: null, lastPhaseAtMs: null });
+  const failed = reachedPhaseOf(marks);
+  assert.equal(failed.reachedPhase, "readBudget");
+  assert.equal(failed.reached?.atMs, 17200);
+  assert.equal(reachedPhaseOf([]).reachedPhase, null);
 });

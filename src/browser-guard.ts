@@ -59,6 +59,18 @@ export function lastPhaseMark<T extends { event: string }>(marks: readonly T[]):
   return null;
 }
 
+/** The progress endpoint's phase fields: the last real phase, never a trailing `rendererMemory` sample (A11-700). */
+export function progressPhaseFields<T extends { event: string; atMs?: number }>(marks: readonly T[]) {
+  const last = lastPhaseMark(marks);
+  return { lastPhase: last && last.event, lastPhaseAtMs: last && last.atMs };
+}
+
+/** The failure response's `reachedPhase`, and the mark it came from, with the same sample skipping (A11-700). */
+export function reachedPhaseOf<T extends { event: string; atMs?: number }>(marks: readonly T[]) {
+  const reached = lastPhaseMark(marks);
+  return { reached, reachedPhase: reached && reached.event };
+}
+
 /**
  * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
  * so a `renderer-over-limit` record shows the curve and the phase it grew in. A diagnostic, never evidence of speech.
