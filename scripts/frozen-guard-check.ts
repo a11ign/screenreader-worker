@@ -1,5 +1,7 @@
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment -- a linear diagnostic script over untyped CDP JSON
+// @ts-nocheck
 /* eslint-disable max-depth -- a linear diagnostic script, read top to bottom */
-// Real-page check for A11-703: node scripts/frozen-guard-check.mjs <url> [<url>...]
+// Real-page check for A11-703: node scripts/frozen-guard-check.ts <url> [<url>...]
 // Opens the frozen-page guard on Playwright's Chromium, loads each frozen copy, prepares it, and prints per page: the
 // page target's final URL, any target whose document is Chromium's error page, and the guard's blocked count.
 // Exit 1 when a page left its URL, a target holds an error page, or nothing foreign was counted where `--expect-blocked`.
@@ -13,7 +15,7 @@ import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "../sr
 
 const urls = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const expectBlocked = process.argv.includes("--expect-blocked");
-const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); }); });
 let failed = false;
 for (const url of urls) {
   const host = new URL(url).hostname;
