@@ -43,6 +43,8 @@ export const WORKER_FILES = [
   // An abandoned capture holds the worker busy until its orphan has ended (A11-691). `server.ts` imports it, so a
   // guest without it cannot start; guidepup-free so a Linux test runs it.
   "abandoned-capture.ts",
+  // Frozen-page mode (A11-697): `server.ts` and `capture-setup.ts` import it, so the guest runs it and it is hashed.
+  "frozen-page.ts",
   "server.ts",
   "server-log.ts",
   "worker-recovery.ts",

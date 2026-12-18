@@ -176,7 +176,7 @@ export const CAPTURE_WINDOW_SIZE = `${CAPTURE_WINDOW.width}x${CAPTURE_WINDOW.hei
  * @param {string} url
  * @param {string} profileDir
  */
-function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string) {
+function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string, extraArgs: readonly string[] = []) {
   return [
     "--no-first-run", "--no-default-browser-check",
     // A11-643: the size is the desktop the fleet is provisioned to, and maximised is what gives the page its
@@ -191,6 +191,7 @@ function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string) {
     // A11-667: the page is calmed from its first paint, the same on every pass.
     ...CALM_LAUNCH_ARGS,
     ...browser.extraArgs,
+    ...extraArgs,
     `--user-data-dir=${profileDir}`, `--app=${url}`,
   ];
 }
@@ -345,9 +346,11 @@ export function browserFor(request?: { browser?: string; }): BrowserPreset {
  *
  * @param {BrowserPreset} browser
  * @param {string} url
+ * @param {readonly string[]} [extraArgs] switches one capture adds (frozen-page mode's resolver rule, A11-697); none by default,
+ *   so every other capture's command line is what it always was
  */
-export function browserArgs(browser: BrowserPreset, url: string) {
-  return chromiumArgs(browser, url, browserProfileDir(browser));
+export function browserArgs(browser: BrowserPreset, url: string, extraArgs: readonly string[] = []) {
+  return chromiumArgs(browser, url, browserProfileDir(browser), extraArgs);
 }
 
 /** Every image name a worker might have to kill or count, whichever browser it is configured for. */

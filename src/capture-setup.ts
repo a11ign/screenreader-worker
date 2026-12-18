@@ -19,6 +19,7 @@ import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { clearPageState } from "./browser-profile.ts";
 import { startCleanCapture } from "./clean-capture.ts";
+import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, type FrozenPage } from "./frozen-page.ts";
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { powershell } from "./powershell.ts";
@@ -38,7 +39,7 @@ import {
 } from "./capture-pure.ts";
 import {
   browserAlive, currentPageUrl, launchReusable, navigateExisting, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle,
+  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
 import { connect } from "node:net";
@@ -481,6 +482,35 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   }
 }
 
+/**
+ * Frozen-page mode's open (A11-697): the clean start, then Edge on `about:blank` with every host but the page's own
+ * unresolvable, a guard session attached BEFORE any navigation (the prelude, the request guard, the network watch),
+ * and only then the page. `--app=<url>` would start the page before any client could attach, so the page's first
+ * scripts would run unguarded.
+ *
+ * The window is navigated after launch, so NVDA's buffer must be re-read exactly as for a reused window.
+ */
+export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), frozenPage }: { app?: BrowserPreset; frozenPage: FrozenPage; }) {
+  navigatedExistingWindow = false;
+  setExpectedPageUrl(url);
+  const host = frozenHostOf(url);
+  await startClean(diag, app);
+  const browser = launchBrowser("about:blank", diag, app, [resolverRuleSwitch(host)]);
+  let guard: FrozenGuard | null = null;
+  try {
+    guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, diag });
+    await navigateExisting(url);
+    navigatedExistingWindow = true;
+  } catch (error) {
+    await guard?.close();
+    endCaptureUrls();
+    await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser: false })
+      .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+    throw error;
+  }
+  return { browser, guard };
+}
+
 // Open the page in a fresh, maximized Edge window, returning the process when we own it.
 //
 // Owning it matters: with a dedicated --user-data-dir there is no existing instance to hand
@@ -502,9 +532,9 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
  * when there is no reusable browser holding the port already.
  */
 /** @param {string} url @param {Diag} diag @param {BrowserPreset} app */
-function launchBrowser(url: string, diag: Diag, app: BrowserPreset) {
+function launchBrowser(url: string, diag: Diag, app: BrowserPreset, extraArgs: readonly string[] = []) {
   const exe = resolveExe(app);
-  const args = reusableArgs(url, browserArgs(app, url));
+  const args = reusableArgs(url, browserArgs(app, url, extraArgs));
   activeApp = app;
   if (!exe) {
     // Fall back to the old indirect launch rather than failing the capture: an unusual browser
