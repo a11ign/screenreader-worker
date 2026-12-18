@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { BROWSERS, browserArgs } from "./browsers.ts";
 import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
-  blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, resolverRuleSwitch,
+  blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, RANDOM_SEEDED_EXPRESSION, resolverRuleSwitch,
   scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
 } from "./frozen-page.ts";
 
@@ -182,4 +182,30 @@ test("the scroll pass is capped by steps, and says it did not reach the bottom",
   const result = await scrollPass(seams);
   assert.equal(result.steps, SCROLL_MAX_STEPS);
   assert.equal(result.reachedBottom, false);
+});
+
+test("A11-701: the prelude runs requestAnimationFrame on setTimeout, so it follows the page's virtual time", () => {
+  const timers: { ms: number; callback: () => void }[] = [];
+  const context: Record<string, unknown> = {
+    performance: { now: () => 5 },
+    setTimeout: (callback: () => void, ms: number) => { timers.push({ ms, callback }); return timers.length; },
+    clearTimeout: () => undefined,
+    requestAnimationFrame: () => { throw new Error("the native requestAnimationFrame must not be reached"); },
+    cancelAnimationFrame: () => undefined,
+  };
+  context.globalThis = context;
+  vm.runInNewContext(preludeSource(DEFAULT_FROZEN_CLOCK), context);
+  let seen: number | null = null;
+  (context.requestAnimationFrame as (cb: (t: number) => void) => number)((t) => { seen = t; });
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0]!.ms, 16);
+  assert.equal(seen, null, "no frame runs until the page's timers do");
+  timers[0]!.callback();
+  assert.equal(seen, 5);
+});
+
+test("A11-701: randomSeeded is true for a script's Math.random and false for a native one", () => {
+  const script = { random: () => 0.5, getRandomValues: () => 0 };
+  assert.equal(vm.runInNewContext(RANDOM_SEEDED_EXPRESSION, { Math: { random: script.random }, crypto: { getRandomValues: script.getRandomValues }, Function }), true);
+  assert.equal(vm.runInNewContext(RANDOM_SEEDED_EXPRESSION, { Math, crypto: { getRandomValues: crypto.getRandomValues.bind(crypto) }, Function }), false);
 });
