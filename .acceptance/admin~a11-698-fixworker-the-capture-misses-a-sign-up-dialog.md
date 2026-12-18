@@ -3,5 +3,5 @@ A capture now records whether a modal dialog was open at the start (`dialogAtSta
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/dialog-at-start.test.ts src/dialog-at-start-cdp.test.ts src/dialog-at-start-capture.test.ts src/dialog-at-start-wiring.test.ts src/tab-probe-start-position.test.ts
+pnpm exec rstest run src/dialog-at-start.test.ts src/dialog-at-start-cdp.test.ts src/dialog-at-start-capture.test.ts src/dialog-at-start-wiring.test.ts src/dialog-at-start-unreadable.test.ts src/tab-probe-start-position.test.ts
 ```

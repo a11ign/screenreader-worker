@@ -1902,8 +1902,10 @@ export const FOCUS_RESET_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
     if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
     // A11-698: an open MODAL dialog holds Tab, so the walk starts at the top of IT, as a keyboard user's does.
     // Anchored at body's first child, the first Tab would land outside the dialog.
+    // A read that throws is NOT "no modal": falling back to the document would start the walk outside a dialog
+    // that may be open. The reset refuses (no anchor moved) and says so.
     let modal = null;
-    try { modal = findOpenModal(); } catch (error) { modal = null; }
+    try { modal = findOpenModal(); } catch (error) { return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope: "unreadable" }; }
     const host = modal || document.body;
     if (modal) scope = "dialog";
     const anchor = document.createElement("span");
@@ -1968,7 +1970,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
  *                      error?: string }>}
  */
 export async function resetFocusToDocumentStart(): Promise<{
-    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; scope?: "dialog" | "document" | null; targetMatch: UsablePageTarget["targetMatch"] | null;
+    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; scope?: "dialog" | "document" | "unreadable" | null; targetMatch: UsablePageTarget["targetMatch"] | null;
     targetUrl: string | undefined; expectedUrl: string | null; candidates: number | undefined;
     error?: string;
 }> {
@@ -1976,7 +1978,7 @@ export async function resetFocusToDocumentStart(): Promise<{
     const { value, targetMatch, targetUrl, expectedUrl, candidates } = await evaluateOnPageTarget(FOCUS_RESET_EXPRESSION);
     return {
       blurred: value?.blurred ?? null, logSuppressed: !!value?.logSuppressed, startMoved: value?.startMoved ?? null,
-      scope: value?.scope === "dialog" ? "dialog" : value?.scope === "document" ? "document" : null,
+      scope: value?.scope === "dialog" ? "dialog" : value?.scope === "document" ? "document" : value?.scope === "unreadable" ? "unreadable" : null,
       targetMatch, targetUrl, expectedUrl, candidates,
     };
   } catch (error) {

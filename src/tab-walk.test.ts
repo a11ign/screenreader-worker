@@ -188,7 +188,7 @@ test("an empty walk says why", () => {
 type Listener = () => void;
 function fakePage(opts: { focusThrows?: boolean; active?: boolean } = {}) {
   const log: string[] = [];
-  const doc: Record<string, unknown> = {};
+  const doc: Record<string, unknown> = { querySelectorAll: () => [] }; // a page with no dialog: the modal read succeeds and finds none
   const body = { firstChild: { id: "first" } as unknown, inserted: null as unknown };
   const anchor = {
     attrs: {} as Record<string, string>,
