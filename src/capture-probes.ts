@@ -34,6 +34,7 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
+  installLiveTextLog, readLiveTexts,
 } from "./browser-session.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, type WalkStop } from "./tab-walk.ts";
@@ -1288,6 +1289,7 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // `beforeProbe` and compares them with `FINGERPRINT_KEYS`, so this answers per sweep with no new
   // comparator and no second spelling of the key list.
   const scopeAt = await markPageState(`sweep:${ctx.label}`, ctx.diag);
+  await installLiveTextLog();
   const out: string[] = [];
   const seenKeys: Set<string> = new Set();
   const sweepCtx = { ...ctx, out, seenKeys };
@@ -1678,11 +1680,20 @@ async function awaitLateSpeech({ step, prev, repeats, label, trips }: {
 type SweepIo = {
   perform: (cmd: object, label: string) => Promise<unknown>,
   spokenPhraseLog: (label: string) => Promise<string[] | undefined>,
+  /** What the page's live regions were seen to say; read only for a step with two or more new entries. */
+  liveTexts?: () => Promise<string[]>,
 };
 const LIVE_SWEEP_IO: SweepIo = {
   perform: (cmd, label) => withTimeout(nvda.perform(cmd as Untyped), NAV_TIMEOUT_MS, label),
   spokenPhraseLog: (label) => withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label),
+  liveTexts: readLiveTexts,
 };
+
+/** The page's live-region texts for a step that spoke `newEntries` times; `[]` for one entry (the element) or no seam. */
+async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string[]> {
+  if (newEntries < 2 || !io.liveTexts) return [];
+  return io.liveTexts().catch(() => []);
+}
 
 /**
  * @param {object} cmd
@@ -1733,7 +1744,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
       trips.count += 2;
       await spendTrip(trips, "performMs", () => io.perform(cmd, label));
       const log = (await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))) || [];
-      step = sweepStepFromSpeech({ log, seen, prev, repeats });
+      // Two or more new entries is the only step a live region can have changed: one entry is the element.
+      step = sweepStepFromSpeech({ log, seen, prev, repeats, liveTexts: await liveTextsForStep(io, log.length - seen) });
     } catch (error) {
       // Same asymmetry: a round trip that threw is not evidence the page ran out of elements.
       return { stop: "error", steps: i, stopPhrase: prev,

@@ -617,15 +617,44 @@ type SweepAdvanced = { seen: number, stop?: undefined, phrase: string, repeats?:
 export type SweepStep = SweepStopped | SweepAdvanced;
 
 /**
+ * What a speech entry says, with the spelling NVDA changes undone, so a live region's text in the page
+ * ("arts + culture.") matches what NVDA spoke for it ("arts plus culture."). Letters and digits only.
+ */
+export function speechKey(text: string): string {
+  return String(text).toLowerCase().replace(/\+/g, " plus ").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * A POLITE LIVE REGION SPEAKS AFTER THE STEP'S OWN SPEECH, and the sweep takes the LAST entry of the step's
+ * speech as the element -- so a region that updates during a step replaces that step's element with its own
+ * text (A11-693). Measured on page 18107 (`<span aria-live="polite" class="fade-text" data-words="research +
+ * innovation., stories of impact., arts + culture., ...">`): pass 1 recorded "arts plus culture." where
+ * pass 2 recorded "PARENTS and FAMILIES, link", and the link each pass lost was found again later by the
+ * other direction, in a different place. Same rows, different order.
+ *
+ * `liveTexts` is what the page's live regions were seen to say (the page-side log). An entry equal to one
+ * is dropped, but ONLY when another entry remains: a step whose whole speech is one live text keeps it, so
+ * a link that happens to be named like a live region is never turned into silence and the sweep never ends
+ * early on it.
+ */
+export function withoutLiveRegionSpeech(spoken: string[], liveTexts: readonly string[]): string[] {
+  if (spoken.length < 2 || liveTexts.length === 0) return spoken;
+  const live = new Set(liveTexts.map(speechKey).filter(Boolean));
+  const kept = spoken.filter((entry) => !live.has(speechKey(entry)));
+  return kept.length > 0 ? kept : spoken;
+}
+
+/**
  * @param {{ log: string[], seen: number, prev?: string, repeats?: number }} state
  * @returns {SweepStep}
  */
-export function sweepStepFromSpeech({ log, seen, prev, repeats = 0 }: { log: string[]; seen: number; prev?: string; repeats?: number; }): SweepStep {
+export function sweepStepFromSpeech({ log, seen, prev, repeats = 0, liveTexts = [] }: { log: string[]; seen: number; prev?: string; repeats?: number; liveTexts?: readonly string[]; }): SweepStep {
   const entries = log ?? [];
   // Shorter than what we already consumed means the log was cleared under us: a speech-channel
   // rebuild. Slicing into it would silently invent a delta out of unrelated phrases.
   if (entries.length < seen) return { stop: "channelReset", seen: entries.length };
-  const spoken = entries.slice(seen).map((phrase) => String(phrase).trim()).filter(Boolean);
+  const spoken = withoutLiveRegionSpeech(
+    entries.slice(seen).map((phrase) => String(phrase).trim()).filter(Boolean), liveTexts);
   const advanced = entries.length;
   // The whole point: no new speech means no movement. This is the branch where the old test lied.
   if (!spoken.length) return { stop: "silent", seen: advanced };

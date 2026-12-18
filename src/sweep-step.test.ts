@@ -249,3 +249,44 @@ test("a sweep that keeps finding new speech stops at MAX_SWEEP_STEPS, and says i
   assert.equal(result.steps, MAX_SWEEP_STEPS, "the cap is the step count the sweep reports");
   assert.equal(performs, MAX_SWEEP_STEPS, `the cap is a count of round trips: ${performs} ran`);
 });
+
+// A11-693: page 18107 has `<span aria-live="polite" data-words="... arts + culture. ...">`. NVDA speaks its text after the
+// link's own speech, and the sweep took the LAST entry, so the live text replaced the link on that step.
+test("a live region's text spoken after the element does not replace the element", () => {
+  const log = ["old", "PARENTS and FAMILIES, link", "arts plus culture."];
+  const without = sweepStepFromSpeech({ log, seen: 1, prev: "" });
+  assert.equal(without.phrase, "arts plus culture.", "precondition: without the live texts the live region wins");
+  const step = sweepStepFromSpeech({ log, seen: 1, prev: "", liveTexts: ["arts + culture."] });
+  assert.equal(step.phrase, "PARENTS and FAMILIES, link");
+  assert.equal(step.seen, 3);
+});
+
+test("a step whose only speech matches a live text keeps it, so a link named like one never ends the sweep", () => {
+  const step = sweepStepFromSpeech({ log: ["arts plus culture."], seen: 0, prev: "", liveTexts: ["arts + culture."] });
+  assert.equal(step.phrase, "arts plus culture.");
+});
+
+test("the two passes of 18107 record the same element whichever step the live text lands in", () => {
+  // Pass 1 heard the live text after PARENTS, pass 2 after FACULTY: the step's element is the same either way.
+  const live = ["arts + culture."];
+  const pass1 = sweepStepFromSpeech({ log: ["PARENTS and FAMILIES, link", "arts plus culture."], seen: 0, prev: "", liveTexts: live });
+  const pass2 = sweepStepFromSpeech({ log: ["FACULTY and STAFF, link", "arts plus culture."], seen: 0, prev: "", liveTexts: live });
+  assert.equal(pass1.phrase, "PARENTS and FAMILIES, link");
+  assert.equal(pass2.phrase, "FACULTY and STAFF, link");
+});
+
+test("sweepInDirection reads the live texts only for a step with two or more new entries, and records the element", async () => {
+  const logs = [["PARENTS and FAMILIES, link", "arts plus culture."], ["PARENTS and FAMILIES, link", "arts plus culture.", "no next link"]];
+  let step = 0, reads = 0;
+  const out: string[] = [];
+  const result = await sweepInDirection({}, {
+    label: "link", out, seenKeys: new Set(), onItem: null, deadline: Date.now() + 60_000, trips: { count: 0 },
+  } as never, {
+    perform: async () => { step += 1; },
+    spokenPhraseLog: async () => (step === 0 ? [] : logs[step - 1]),
+    liveTexts: async () => { reads += 1; return ["arts + culture."]; },
+  });
+  assert.equal(result.stop, "exhausted");
+  assert.deepEqual(out, ["PARENTS and FAMILIES, link"]);
+  assert.equal(reads, 1, "the step with one new entry did not read the page");
+});
