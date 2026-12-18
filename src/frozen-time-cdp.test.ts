@@ -1,5 +1,5 @@
 // FROZEN TIME AGAINST A REAL CHROMIUM (A11-701): after the preparation the page's clock stands still and moves only by
-// a grant; input and the accessibility tree still work while it is paused; two whole runs read the same.
+// a grant; input still works while it is paused, and the accessibility tree the RENDERER answers (`Accessibility.getFullAXTree`) too. That is not the browser-side tree NVDA reads, which is only updated at a frame: see `frozen-frames.ts` (A11-707); two whole runs read the same.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, exactly as `auth-flow-cdp.test.ts` does.
 import { test } from "node:test";
@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "./frozen-page.ts";
 import { holdTimeBetweenActions, withTimeRunning } from "./frozen-time.ts";
+import { startFramePump } from "./frozen-frames.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "frozen-time");
 
@@ -248,4 +249,22 @@ test("two whole runs of the same sequence give identical snapshots", { skip: SKI
     assert.deepEqual(firstRest, secondRest, "carousel slide, rAF count and product list are the same on both runs");
     assert.ok(Math.abs(firstNow - secondNow) < 100, `performance.now agrees to within the scheduler's jitter (${firstNow} vs ${secondNow})`);
   } finally { await copy.close(); }
+});
+
+test("the frame pump renders frames and moves no page time (A11-707)", { skip: SKIP }, async () => {
+  const copy = await frozenCopy();
+  try {
+    await withPausedPage(copy.url, async (page) => {
+      const before = await snapshot(page);
+      const nowBefore = await page.value("Date.now()");
+      const pump = startFramePump({ send: async (method, params) => (await page.call(method, params)).result });
+      await sleep(1_000);
+      const stats = await pump.stop();
+      assert.ok(stats.frames >= 3, `frames rendered: ${stats.frames}, errors: ${stats.frameErrors}`);
+      assert.deepEqual(await snapshot(page), before);
+      assert.equal(await page.value("Date.now()"), nowBefore);
+    });
+  } finally {
+    await copy.close();
+  }
 });
