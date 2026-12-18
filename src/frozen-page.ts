@@ -35,8 +35,9 @@ export type FrozenPage = { clock: string };
  * frozen at the default clock. A malformed value throws an error naming the field, which `server.ts` answers as a 400.
  */
 export function validateFrozenPage(raw: unknown): FrozenPage | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  // `null` is an option a caller left unset, as `undefined` is: a request that serialises it is not frozen.
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("frozenPage must be an object, e.g. {} or { \"clock\": \"2026-12-01T00:00:00.000Z\" }");
   }
   const clock = (raw as { clock?: unknown }).clock;

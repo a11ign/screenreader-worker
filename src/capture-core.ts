@@ -192,6 +192,7 @@ export async function captureWithNvda(url: string, opts: {
   diag.mark("browserSelected", { id: app.id, name: app.name });
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
+  if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
   let guard: FrozenGuard | null = null;
   let browser;
   if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage }));

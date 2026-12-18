@@ -492,8 +492,8 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
  */
 export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), frozenPage }: { app?: BrowserPreset; frozenPage: FrozenPage; }) {
   navigatedExistingWindow = false;
+  const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
-  const host = frozenHostOf(url);
   await startClean(diag, app);
   const browser = launchBrowser("about:blank", diag, app, [resolverRuleSwitch(host)]);
   let guard: FrozenGuard | null = null;

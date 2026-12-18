@@ -16,12 +16,13 @@ import {
 
 test("frozenPage absent is not frozen; {} is frozen at the default clock; a good clock is kept", () => {
   assert.equal(validateFrozenPage(undefined), undefined);
+  assert.equal(validateFrozenPage(null), undefined, "an option serialised as null is unset");
   assert.deepEqual(validateFrozenPage({}), { clock: DEFAULT_FROZEN_CLOCK });
   assert.deepEqual(validateFrozenPage({ clock: "2026-01-02T03:04:05Z" }), { clock: "2026-01-02T03:04:05.000Z" });
 });
 
 test("a malformed frozenPage is refused, naming the field", () => {
-  for (const bad of [null, "yes", 3, [], { clock: "yesterday" }, { clock: 5 }]) {
+  for (const bad of ["yes", 3, [], { clock: "yesterday" }, { clock: 5 }]) {
     assert.throws(() => validateFrozenPage(bad), /frozenPage/, JSON.stringify(bad));
   }
 });
