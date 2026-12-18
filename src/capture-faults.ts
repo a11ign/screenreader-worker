@@ -49,7 +49,8 @@ export const FAULT = {
    * Edge's "Copilot" and "Microsoft 365 Copilot" windows on both captures of nidirect.gov.uk.
    *
    * Separate from WRONG_PAGE because the remedies differ: the site is fine and the worker's desktop is not. NOT in
-   * `RECOVERABLE`: a fresh NVDA does not move a window. The retake on arrival (`waitForDocument`) is the recovery.
+   * `RECOVERABLE` for the screen reader's sake (a fresh NVDA does not move a window), but the worker retakes the whole
+   * capture once (A11-692): the retake starts with the arrival retake (`waitForDocument`), which puts the window away.
    */
   FOREIGN_WINDOW: "foreign-window",
   /**
