@@ -51,6 +51,16 @@ type Send = (method: string, params?: object) => Promise<unknown>;
  * The page's virtual clock over a DevTools `send`. `handle` takes the session's events. Grants are serialised, one at a
  * time. Never throws: a failed command answers `false` (a pause) or counts a timeout (a grant).
  */
+/**
+ * Whether an expiry event is this grant's. After a grant timed out, an expiry event of its budget may still arrive, and the
+ * event names no grant; so the next grant takes one only once the page's virtual clock has moved by what it granted.
+ */
+async function clockMovedBy(readClock: (() => Promise<number>) | undefined, before: number | null, ms: number): Promise<boolean> {
+  if (before === null || !readClock) return true;
+  const now = await readClock().catch(() => null);
+  return now !== null && now - before >= ms - 5;
+}
+
 /** The load budget's state: begun as the page commits, over when Chromium says the budget is used up. */
 function createLoadWatch() {
   let loading = false;
@@ -72,21 +82,14 @@ function createLoadWatch() {
   };
 }
 
-export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS }: { send: Send; wallTimeoutMs?: number }) {
+export function createVirtualTime({ send, readClock, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS }: { send: Send; readClock?: () => Promise<number>; wallTimeoutMs?: number }) {
   const stats: TimeStats = { grants: 0, grantedMs: 0, awaitedEvaluates: 0, grantTimeouts: 0 };
   let paused = false;
   const load = createLoadWatch();
-  let onExpired: (() => void) | null = null;
+  let onExpired: (() => void | Promise<void>) | null = null;
   let tail: Promise<unknown> = Promise.resolve();
-  const pause = async (): Promise<{ ok: boolean; error: string | null }> => {
-    try {
-      await send("Emulation.setVirtualTimePolicy", { policy: "pause" });
-      paused = true;
-      return { ok: true, error: null };
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-  };
+  const pause = (): Promise<{ ok: boolean; error: string | null }> => send("Emulation.setVirtualTimePolicy", { policy: "pause" })
+    .then(() => { paused = true; return { ok: true, error: null }; }, (error: Error) => ({ ok: false, error: error.message }));
   /** As the page commits: virtual time runs for `budgetMs` (stopping while a request is pending), then stops by itself. */
   const startLoad = async (budgetMs: number = LOAD_BUDGET_MS): Promise<{ ok: boolean; error: string | null }> => {
     load.begin();
@@ -101,28 +104,30 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
   /** Waits for the load budget to be used up; past `wallMs` it pauses time itself. `expired` says which happened. */
   const settleLoad = async (wallMs: number = LOAD_WALL_TIMEOUT_MS): Promise<{ expired: boolean }> => {
     if (!load.active()) return { expired: paused };
-    if (await load.wait(wallMs)) return { expired: true };
-    await pause();
-    return { expired: false };
+    const expired = await load.wait(wallMs);
+    if (!expired) await pause();
+    return { expired };
   };
+  let quarantined = false; // after a timeout a late expiry may arrive and names no grant: see `clockMovedBy`
   const grantNow: Grant = async (ms) => {
     if (!paused) return false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const before = quarantined && readClock ? await readClock().catch(() => null) : null;
     const expired = new Promise<boolean>((resolve) => {
-      onExpired = () => resolve(true);
+      onExpired = async () => { if (await clockMovedBy(readClock, before, ms)) resolve(true); };
       timer = setTimeout(() => resolve(false), wallTimeoutMs);
     });
-    // a page that went away or refused grants nothing, and counts as no run
     const ran = await send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: ms }).then(() => expired, () => false);
     clearTimeout(timer);
     onExpired = null;
     if (!ran) {
-      stats.grantTimeouts += 1; // (a refused command counts too: either way the page is re-paused)
+      stats.grantTimeouts += 1; // (a refused command or a gone page counts too: either way the page is re-paused)
+      quarantined = true;
       await send("Emulation.setVirtualTimePolicy", { policy: "pause" }).catch(() => undefined);
       return false;
     }
-    stats.grants += 1;
-    stats.grantedMs += ms;
+    quarantined = false;
+    Object.assign(stats, { grants: stats.grants + 1, grantedMs: stats.grantedMs + ms });
     return true;
   };
 

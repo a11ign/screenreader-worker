@@ -402,7 +402,7 @@ async function attachGuard({ port, host, clock }: { port: number; host: string; 
     if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId && message.params?.frame?.url !== "about:blank") commit.run();
   });
   const { send } = session;
-  time = createVirtualTime({ send });
+  time = createVirtualTime({ send, readClock: async () => Number((await send("Runtime.evaluate", { expression: "performance.now()", returnByValue: true })).result?.value) });
   network.answerThrough(send);
   try {
     await send("Page.enable");

@@ -124,3 +124,21 @@ test("the focus walk's wall-clock deadline ends it only when the page's time is 
   const release = holdTimeBetweenActions({}, async () => true);
   try { assert.equal(deadlineEndsWalk(2_000, 1_000), false, "frozen: the walk ends on its stop count"); } finally { release(); }
 });
+
+test("a stale expiry event after a timed-out grant does not complete the next grant", async () => {
+  let clock = 0;
+  const time = createVirtualTime({ send: async () => undefined, readClock: async () => clock, wallTimeoutMs: 30 });
+  await time.pause();
+  assert.equal(await time.grant(250), false, "no event: the first grant times out");
+  let secondDone = false;
+  const second = time.grant(250).then((ran) => { secondDone = true; return ran; });
+  await new Promise((r) => setTimeout(r, 5));
+  time.handle({ method: "Emulation.virtualTimeBudgetExpired" }); // the first grant's late event; the clock has not moved
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(secondDone, false, "the stale event must not complete the second grant");
+  clock = 250; // the second grant's time runs
+  time.handle({ method: "Emulation.virtualTimeBudgetExpired" });
+  assert.equal(await second, true);
+  assert.equal(time.stats.grants, 1);
+  assert.equal(time.stats.grantedMs, 250);
+});
