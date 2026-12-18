@@ -2,79 +2,17 @@
 // against a real Chromium. SKIPS, WITH ITS REASON, where none is installed, as `frozen-page-cdp.test.ts` does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "./frozen-page.ts";
+import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
+import { launch, skipReason } from "./frozen-chromium.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "frozen-page-unresponsive");
 
-async function chromiumPath(): Promise<string | null> {
-  const named = process.env.A11Y_TEST_CHROMIUM;
-  if (named) return existsSync(named) ? named : null;
-  const cache = join(process.env.HOME ?? "", ".cache", "ms-playwright");
-  const shells = existsSync(cache)
-    ? readdirSync(cache).filter((dir) => dir.startsWith("chromium_headless_shell-"))
-      .map((dir) => join(cache, dir, "chrome-headless-shell-linux64", "chrome-headless-shell"))
-    : [];
-  const shell = shells.find((path) => existsSync(path));
-  if (shell) return shell;
-  try {
-    const { chromium } = await import("playwright");
-    const path = chromium.executablePath();
-    return existsSync(path) ? path : null;
-  } catch (error) {
-    void error;
-    return null;
-  }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createTcpServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
-
-async function launch(frozenHost: string): Promise<{ port: number; stop: () => Promise<void> }> {
-  const chromium = (await chromiumPath())!;
-  const port = await freePort();
-  const profile = mkdtempSync(join(tmpdir(), "frozen-page-unresponsive-"));
-  const child: ChildProcess = spawn(chromium, [
-    ...(chromium.endsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
-    "--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-    resolverRuleSwitch(frozenHost), "about:blank",
-  ], { stdio: "ignore" });
-  let died: string | null = null;
-  child.once("exit", (code) => { died = `exited with code ${code}`; });
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    if (died) throw new Error(`Chromium ${died} before opening its debugging port`);
-    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch (error) { void error; }
-    if (Date.now() > deadline) throw new Error("Chromium did not open its debugging port");
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return {
-    port,
-    stop: async () => {
-      const exited = new Promise<void>((resolve) => { if (child.exitCode !== null) resolve(); else child.once("exit", () => resolve()); });
-      child.kill("SIGKILL");
-      await exited;
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    },
-  };
-}
-
-const CHROMIUM = await chromiumPath();
-const PROBLEM = CHROMIUM ? await launch("127.0.0.1").then(async (b) => { await b.stop(); return null; }, (e: Error) => e.message) : null;
-const SKIP = !CHROMIUM
-  ? "no Chromium is installed here (run `npx playwright install chromium`); dialog answers were NOT exercised"
-  : PROBLEM ? `Chromium is installed but cannot start here (${PROBLEM}); dialog answers were NOT exercised` : undefined;
+const SKIP = await skipReason('dialog answers');
 
 async function copy() {
   const commits: string[] = [];
@@ -152,6 +90,7 @@ test("a confirm that reloads on dismiss is accepted once, and the page stays on 
     assert.equal(dialogs[0].type, "confirm");
     assert.equal(dialogs[0].answer, "accept");
     assert.equal(dialogs[0].frame, "top");
+    assert.deepEqual(marksOf(run, "frozenPagePhase").map((m) => m.phase), ["settleLoad", "settle", "idle", "scroll", "idleAfter", "pauseTime"], "prepare marks each phase once, in order");
     assert.equal(dialogs[0].messageLength, "Please allow ads on this site. Click OK to learn more.".length);
     assert.equal(run.pageUrl, site.url("confirm-reloads.html"), "the page is still on its frozen document");
     assert.deepEqual(site.commits, ["confirm-reloads.html"], "the page was committed once: no reload");
