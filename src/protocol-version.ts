@@ -223,4 +223,13 @@
  * "research + innovation. / arts + culture. / ...") speaks after the link's own speech, so the link was recorded as the
  * region's text and found again later by the other direction, in another place: 145 order-only link units on one page.
  */
-export const CAPTURE_PROTOCOL_VERSION = 29;
+/**
+ * 29 -> 30 on 2026-12-18, A11-695: the heading, form field, graphic and link sweeps start at the document's end and walk
+ * backwards once, so their rows are in reverse document order on every page; the forward walk is a tail check (one to
+ * three steps) when the backward walk reached the top, and a walk from the top when it hit its cap, so a page with more
+ * than 150 elements of a type records its first and last 150. A sweep that hears nothing at its first step presses
+ * Escape and tries once more.
+ *
+ * A bump: leaf rows change order and a capped page records other rows than a v29 capture did.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 30;

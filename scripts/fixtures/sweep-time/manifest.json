@@ -1,0 +1,7 @@
+{"captures":[
+{"page":"http://h:18144/","pass":1,"file":"h_18144-aa.p1.json","status":"done"},
+{"page":"http://h:18143/","pass":1,"file":"h_18143-bb.p1.json","status":"done"},
+{"page":"http://h:18100/","pass":1,"file":"h_18100-cc.p1.json","status":"done"},
+{"page":"http://h:18101/","pass":1,"file":"h_18101-dd.p1.json","status":"failed"},
+{"page":"http://h:18102/","pass":1,"file":"h_18102-ee.p1.json","status":"done"}
+]}

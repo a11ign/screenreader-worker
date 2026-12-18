@@ -120,8 +120,9 @@ test("the sweep mark carries each direction's split", () => {
     assert.equal(mark.match(new RegExp(`\\b${split}\\b`, "g"))?.length, 1, `the sweep mark must carry ${split} once`);
   }
   // collectByType must reach the edges through the seam the behavioural test below drives, not around it.
-  assert.ok(source.includes("walkBothDirections(ctx.trips, {"),
-    "collectByType must take its splits through walkBothDirections");
+  // A11-695: through `walkSweep`, which takes the edges with `walkBothDirections` and decides the walks.
+  assert.ok(source.includes("walkSweep(ctx.trips, {"), "collectByType must take its splits through walkSweep");
+  assert.ok(source.includes("walkBothDirections(trips, {"), "walkSweep must take the edges through walkBothDirections");
 });
 
 test("each direction's split is the bucket deltas between its own two edges", () => {
