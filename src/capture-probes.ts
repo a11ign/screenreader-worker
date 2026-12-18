@@ -25,7 +25,7 @@ import {
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
-  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord,
+  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -34,6 +34,7 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
+  installLiveTextLog, readLiveTexts,
 } from "./browser-session.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
@@ -1066,14 +1067,17 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
         observed: Record<string, Observation>; ended?: () => boolean;
     }) {
   const K = nvda.keyboardCommands;
-  // No anchor here, deliberately. Measured: anchorToTop costs ~3s -- two nvda.press calls at
+  // No anchor in this function, deliberately: `runProbeSequence` anchors the caret at the document's END before the first
+  // probe (A11-693), so every sweep list starts from the same place. Before that, this relied on the read-through
+  // leaving the caret at the bottom, which holds only when it ends `repeatBottom`; on a `wrap` the caret was
+  // mid-page and differed between passes, rotating the list. Measured: anchorToTop costs ~3s -- two nvda.press calls at
   // roughly 1.3s each plus the settle -- making it the single largest item in a 13.4s capture,
   // where all six structural sweeps together cost 1.7s.
   //
-  // It is redundant by construction: collectByType sweeps BOTH directions precisely so it
+  // It is redundant for COVERAGE by construction: collectByType sweeps BOTH directions precisely so it
   // reaches every element regardless of where the cursor starts, which is the job this anchor
-  // was doing. The read-through leaves the cursor at the bottom, and the backward sweep starts
-  // from there and walks up.
+  // was doing. (It is not redundant for ORDER, which is why the end anchor above exists.) With the caret at the
+  // end, the backward sweep starts from there and walks up.
   //
   // If this regresses, the symptom is missing headings or landmarks on pages where the
   // read-through ended somewhere awkward -- capture-check asserts those counts on all 7 pages.
@@ -1286,6 +1290,7 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // `beforeProbe` and compares them with `FINGERPRINT_KEYS`, so this answers per sweep with no new
   // comparator and no second spelling of the key list.
   const scopeAt = await markPageState(`sweep:${ctx.label}`, ctx.diag);
+  await installLiveTextLog();
   const out: string[] = [];
   const seenKeys: Set<string> = new Set();
   const sweepCtx = { ...ctx, out, seenKeys };
@@ -1426,6 +1431,22 @@ async function markPageState(beforeProbe: string, diag: Diag) {
   return dom;
 }
 
+/** What `runProbeSequence` does to NVDA and the page, as one seam, so a test can record the order without a screen reader. */
+export type ProbeSequenceIo = {
+  establishBrowseMode: (diag: Diag) => Promise<void>;
+  anchorCaretAtEnd: (before: string, diag: Diag) => Promise<void>;
+  markPageState: (beforeProbe: string, diag: Diag) => Promise<Record<string, Untyped> | null>;
+  restoreFocusBeforeSweeps: (state: Record<string, Untyped> | null, firstStep: string, diag: Diag) => Promise<string | null>;
+};
+
+// A function expression is not hoisted: the four functions it names are, so this is safe above their declarations.
+const LIVE_PROBE_SEQUENCE_IO: ProbeSequenceIo = {
+  establishBrowseMode: (diag) => establishBrowseMode(diag),
+  anchorCaretAtEnd: (before, diag) => anchorCaretAtEnd(before, diag),
+  markPageState: (beforeProbe, diag) => markPageState(beforeProbe, diag),
+  restoreFocusBeforeSweeps: (state, firstStep, diag) => restoreFocusBeforeSweeps(state, firstStep, diag),
+};
+
 /**
  * Run the two position-dependent probes, each from a KNOWN-GOOD STARTING POINT — determinism-plan D3.
  *
@@ -1449,22 +1470,25 @@ async function markPageState(beforeProbe: string, diag: Diag) {
  *           runSweep: () => Promise<void>, runFocus: () => Promise<void>,
  *           observed?: Record<string, any> }} ctx
  */
-async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
+export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
         probeOrder: string | undefined; diag: Diag;
         runSweep: () => Promise<void>; runFocus: () => Promise<void>;
         observed?: Record<string, Untyped>;
-    }) {
+    }, io: ProbeSequenceIo = LIVE_PROBE_SEQUENCE_IO) {
   const sequence = probeSequence(probeOrder);
   diag.mark("probeOrder", { order: sequence.join(","), requested: probeOrder ?? "default" });
   let restoredFrom: string | null = null;
+  const plan = probeSequencePlan(sequence);
   for (const [i, step] of sequence.entries()) {
-    if (i > 0) await establishBrowseMode(diag);
+    if (plan[i] === "establish-browse-mode") await io.establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
     // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
     // control the sweep activated may not have been put back.
-    const state = await markPageState(step, diag);
+    const state = await io.markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
-    if (i === 0) restoredFrom = await restoreFocusBeforeSweeps(state, step, diag);
+    if (i === 0) restoredFrom = await io.restoreFocusBeforeSweeps(state, step, diag);
+    // AFTER the restore. When a restore ran, `establishBrowseMode` has already put the caret at the end: no second press.
+    if (plan[i] === "anchor-caret" && restoredFrom === null) await io.anchorCaretAtEnd(step, diag);
     await (step === "sweep" ? runSweep() : runFocus());
   }
   // On the FIRST sweep's own record (headings leads `sweepEveryStructuralType`), with `left` read from that
@@ -1540,9 +1564,31 @@ async function establishBrowseMode(diag: Diag) {
   // convention: "The read-through leaves the cursor at the bottom, and the backward sweep starts from there
   // and walks up." So the known-good position is THE END, and restoring it makes both orders converge on
   // the state the pipeline already had rather than on a new one.
+  await pressCaretToEnd();
+  diag.mark("establishBrowseMode", { applied: BROWSE_MODE_REMEDIES.length + 1, caretAnchored: true });
+}
+
+/** The caret half of `establishBrowseMode`: `Control+End`, then wait for the speech to settle. */
+async function pressCaretToEnd() {
   await withTimeout(nvda.press("Control+End"), NAV_TIMEOUT_MS, "anchorCaret").catch(() => undefined);
   await waitForSpeechQuiet("browseModeSettle");
-  diag.mark("establishBrowseMode", { applied: BROWSE_MODE_REMEDIES.length + 1, caretAnchored: true });
+}
+
+/**
+ * Put the caret at the document's end BEFORE THE FIRST PROBE (A11-693), and nothing else. The mode remedies are
+ * not applied: `moveToContainingBrowseModeDocument` is a toggle (see `restoreBrowseMode`), and the read-through
+ * has just left NVDA in browse mode.
+ *
+ * Why: `collectByType` lists reverse(everything before the caret) then everything after it, so the order of
+ * `structure.*` depends on where the caret is when the sweep starts. Only a read-through that ends `repeatBottom`
+ * leaves it at the end; on a `wrap` it is mid-page and differs between passes (vitacost: heading `prevCount` 89
+ * on one pass, 70 on the other, so 23 rows read in a different order).
+ *
+ * @param {string} before the first step @param {Diag} diag
+ */
+async function anchorCaretAtEnd(before: string, diag: Diag) {
+  await pressCaretToEnd();
+  diag.mark("caretAnchored", { before, via: "Control+End" });
 }
 
 /**
@@ -1635,11 +1681,20 @@ async function awaitLateSpeech({ step, prev, repeats, label, trips }: {
 type SweepIo = {
   perform: (cmd: object, label: string) => Promise<unknown>,
   spokenPhraseLog: (label: string) => Promise<string[] | undefined>,
+  /** What the page's live regions were seen to say; read only for a step with two or more new entries. */
+  liveTexts?: () => Promise<string[]>,
 };
 const LIVE_SWEEP_IO: SweepIo = {
   perform: (cmd, label) => withTimeout(nvda.perform(cmd as Untyped), NAV_TIMEOUT_MS, label),
   spokenPhraseLog: (label) => withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label),
+  liveTexts: readLiveTexts,
 };
+
+/** The page's live-region texts for a step that spoke `newEntries` times; `[]` for one entry (the element) or no seam. */
+async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string[]> {
+  if (newEntries < 2 || !io.liveTexts) return [];
+  return io.liveTexts().catch(() => []);
+}
 
 /**
  * @param {object} cmd
@@ -1690,7 +1745,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
       trips.count += 2;
       await spendTrip(trips, "performMs", () => io.perform(cmd, label));
       const log = (await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))) || [];
-      step = sweepStepFromSpeech({ log, seen, prev, repeats });
+      // Two or more new entries is the only step a live region can have changed: one entry is the element.
+      step = sweepStepFromSpeech({ log, seen, prev, repeats, liveTexts: await liveTextsForStep(io, log.length - seen) });
     } catch (error) {
       // Same asymmetry: a round trip that threw is not evidence the page ran out of elements.
       return { stop: "error", steps: i, stopPhrase: prev,

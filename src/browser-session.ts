@@ -1538,6 +1538,54 @@ export async function calmPage() {
 }
 
 /**
+ * The text of every live region as it changes (A11-693). A polite live region that updates while a quick-nav sweep
+ * runs is spoken after the step's own speech and, being last, was recorded in place of the element
+ * (`withoutLiveRegionSpeech`). Installed once per page, idempotent; read back as the strings the regions were seen to
+ * hold. A live region is `aria-live` other than `off`, or role `status`, `alert` or `log`.
+ */
+export const LIVE_TEXT_LOG_INSTALL = `(() => {
+  if (window.__a11ignLiveText) return true;
+  const seen = new Set();
+  window.__a11ignLiveText = seen;
+  const SELECTOR = '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"]';
+  const note = (node) => {
+    try {
+      const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      const region = el && el.closest ? el.closest(SELECTOR) : null;
+      const text = region && region.textContent ? region.textContent.trim() : "";
+      if (text && seen.size < 500) seen.add(text.slice(0, 300));
+    } catch (e) { /* a log must never break the page */ }
+  };
+  document.querySelectorAll(SELECTOR).forEach(note);
+  new MutationObserver((records) => records.forEach((r) => note(r.target)))
+    .observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  return true;
+})()`;
+
+export const LIVE_TEXT_LOG_READ = `(() => Array.from(window.__a11ignLiveText || []))()`;
+
+/** Install the live-text log. Never throws: a page that cannot be asked simply has no log. */
+export async function installLiveTextLog(): Promise<boolean> {
+  try {
+    return (await evaluateOnPageTarget(LIVE_TEXT_LOG_INSTALL)).value === true;
+  } catch (error) {
+    void error;
+    return false;
+  }
+}
+
+/** What the page's live regions were seen to say; `[]` when there is no log or the page cannot answer. */
+export async function readLiveTexts(): Promise<string[]> {
+  try {
+    const { value } = await evaluateOnPageTarget(LIVE_TEXT_LOG_READ);
+    return Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : [];
+  } catch (error) {
+    void error;
+    return [];
+  }
+}
+
+/**
  * Wait until scrolling has settled (A11-667): `SCROLL_SETTLE_EXPRESSION`, awaited in the page. `null` when the page
  * could not answer, which the caller counts as a wait that did not settle. Never throws.
  */

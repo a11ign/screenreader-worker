@@ -210,4 +210,17 @@
  *
  * A bump: a fallback walk changes length. Two captures of one page must not disagree about what a walk is.
  */
-export const CAPTURE_PROTOCOL_VERSION = 28;
+/**
+ * 28 -> 29 on 2026-12-18, A11-693: the structure sweep now starts with the caret at the document's end on every capture
+ * (`Control+End` before the first probe), so a page whose read-through did not end at the bottom lists its rows in another
+ * order than before. Two passes of a page now list their headings, links and other rows in the same order.
+ *
+ * A bump: a v28 capture of a page whose read-through ended `wrap`, `deadline` or `maxSteps` has its sweep lists rotated
+ * around wherever the caret stopped. Two captures of one page must not disagree about the order of its rows.
+ *
+ * Same version (A11-693, page 18107): a step's element is no longer replaced by the text of a live region that updated
+ * during it. The sweep took the last entry of a step's speech, and a polite live region (`aria-live="polite"`, rotating
+ * "research + innovation. / arts + culture. / ...") speaks after the link's own speech, so the link was recorded as the
+ * region's text and found again later by the other direction, in another place: 145 order-only link units on one page.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 29;
