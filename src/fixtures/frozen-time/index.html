@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>frozen time</title></head>
+<body>
+<p id="carousel">Slide 1 of 7</p>
+<p id="raf">0</p>
+<ul id="products"></ul>
+<button id="reveal" type="button">Reveal</button>
+<p id="revealed"></p>
+<script>
+  let slide = 1;
+  setInterval(() => { slide = slide % 7 + 1; document.getElementById("carousel").textContent = "Slide " + slide + " of 7"; }, 300);
+  let frames = 0;
+  (function tick() { frames += 1; document.getElementById("raf").textContent = String(frames); requestAnimationFrame(tick); })();
+  const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"];
+  const list = document.getElementById("products");
+  for (let i = 0; i < 3; i++) { const li = document.createElement("li"); li.textContent = names[Math.floor(Math.random() * names.length)]; list.appendChild(li); }
+  document.getElementById("reveal").addEventListener("click", () => {
+    document.getElementById("revealed").textContent = "clicked";
+    setTimeout(() => { document.getElementById("revealed").textContent = "clicked and settled"; }, 0);
+  });
+  window.waitFor50 = () => new Promise((resolve) => setTimeout(() => resolve("done"), 50));
+</script>
+</body></html>

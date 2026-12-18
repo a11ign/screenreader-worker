@@ -6,6 +6,9 @@
  * before its first script runs, the profile is the empty one, and lazy content is brought in before the first read.
  * Without it nothing in this file runs, and a capture is what it always was.
  *
+ * After the preparation the page's clock stops and moves only by grants (A11-701, `frozen-time.ts`): the guard pauses
+ * virtual time, so timers, `requestAnimationFrame` and `performance.now()` stand still while NVDA walks the page.
+ *
  * The pure half (validation, the launch switch, the block decision, the prelude, the record) is tested without a
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
@@ -27,6 +30,8 @@ export const SCROLL_MAX_MS = 20_000;
 /** After each step the page gets up to this long to start and finish what scrolling asked for. */
 export const SCROLL_STEP_IDLE_MAX_MS = 300;
 export const SCROLL_STEP_QUIET_MS = 100;
+
+import { createVirtualTime, type Grant, type TimeStats } from "./frozen-time.ts";
 
 export type FrozenPage = { clock: string };
 
@@ -238,7 +243,21 @@ export type FrozenGuard = {
   /** Closes the session and records the whole capture's blocked list. Safe to call twice. */
   close: () => Promise<void>;
   blocked: () => BlockedRequest[];
+  /** Stops the page's virtual time (the last act of `prepare`); recorded on the `frozenPage` mark. */
+  pauseTime: () => Promise<TimePause>;
+  /** Grants the paused page `ms` of virtual time; `false` when it could not (not paused, or timed out and re-paused). */
+  grant: Grant;
+  /** What the page's clock was granted so far. */
+  timeStats: () => TimeStats;
 };
+
+export type TimePause = { timePaused: boolean; timePauseError: string | null; randomSeeded: boolean; animationRate: 0 | null };
+
+/** Whether `Math.random` and `crypto.getRandomValues` are the prelude's: a native function prints `[native code]`. */
+export const RANDOM_SEEDED_EXPRESSION = `(() => {
+  const own = (fn) => typeof fn === "function" && !/\\[native code\\]/.test(Function.prototype.toString.call(fn));
+  return own(Math.random) && typeof crypto !== "undefined" && own(crypto.getRandomValues);
+})()`;
 
 const CALL_TIMEOUT_MS = 15_000;
 const READY_TIMEOUT_MS = 60_000;
@@ -358,8 +377,11 @@ function watchNetwork(host: string) {
  */
 export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
-  const session = await openSession(await pageSocketUrl(port), network.handle);
+  let virtualTime: ReturnType<typeof createVirtualTime> | null = null;
+  const session = await openSession(await pageSocketUrl(port), (message) => { network.handle(message); virtualTime?.handle(message); });
   const { send } = session;
+  virtualTime = createVirtualTime({ send });
+  const time = virtualTime;
   network.answerThrough(send);
   try {
     await send("Page.enable");
@@ -379,15 +401,26 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
     scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
   };
+  const pauseTime = async (): Promise<TimePause> => {
+    const paused = await time.pause();
+    // Animations a script starts after the calming ran are held at rate 0; the document timeline stops with virtual time.
+    const rate = await send("Animation.enable").then(() => send("Animation.setPlaybackRate", { playbackRate: 0 })).then(() => 0 as const, () => null);
+    const randomSeeded = (await evaluate(RANDOM_SEEDED_EXPRESSION).catch(() => false)) === true;
+    return { timePaused: paused.ok, timePauseError: paused.error, randomSeeded, animationRate: rate };
+  };
   let closed = false;
   return {
+    pauseTime,
+    grant: time.grant,
+    timeStats: () => time.stats,
     blocked: () => [...network.blocked()],
     async prepare() {
       const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       const scroll = await scrollPass(seams);
       const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      const timePause = await pauseTime();
       diag.mark("frozenPage", {
-        host, clock, storage: "empty",
+        host, clock, storage: "empty", ...timePause,
         idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
         scroll,
         blocked: summarizeBlocked(network.blocked()),
@@ -397,6 +430,7 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
       if (closed) return;
       closed = true;
       diag.mark("frozenPageBlocked", summarizeBlocked(network.blocked()));
+      diag.mark("frozenPageTime", { ...time.stats });
       session.close();
     },
   };
