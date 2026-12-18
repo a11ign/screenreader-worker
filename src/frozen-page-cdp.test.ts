@@ -201,6 +201,8 @@ test("a page that sets top.location to another host stays on the frozen page, an
     assert.equal(run.pageUrl, `${copy.url}leaves-on-load.html`, "the top window never left the frozen page");
     assert.deepEqual(mark.navigationsBlocked, [{ origin: "http://other-b.test", path: "/away.html", frame: "top" }]);
     assert.equal(mark.count, 1);
+    const idle = (run.marks.find((m) => m.event === "frozenPage")!.detail as { idle: { timedOut: boolean } }).idle;
+    assert.equal(idle.timedOut, false, "a blocked navigation is not left in flight, so the network goes idle");
   } finally {
     await copy.close();
   }

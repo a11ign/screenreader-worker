@@ -377,7 +377,9 @@ function watchNetwork(host: string) {
     note(keyOf(sessionId, String(p.networkId ?? p.requestId)), url, type);
     if (type === "Document") {
       const { origin, path } = blockedRequestOf(url, type);
-      navigationsBlocked.push({ origin, path, frame: p.frameId && p.frameId === topFrameId.get(sessionId ?? "") ? "top" : "frame" });
+      inFlight.delete(keyOf(sessionId, String(p.networkId ?? p.requestId))); // a 204 navigation ends with no network event
+      inFlight.delete(keyOf(sessionId, String(p.requestId)));
+      if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: p.frameId && p.frameId === topFrameId.get(sessionId ?? "") ? "top" : "frame" });
       reply?.("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 204, responseHeaders: [] }, sessionId).catch(() => undefined);
       return;
     }
@@ -413,8 +415,10 @@ function watchNetwork(host: string) {
     refusedFrame: (sessionId: string, url: string) => {
       note(keyOf(sessionId, "frame-document"), url, "Document");
       const { origin, path } = blockedRequestOf(url, "Document");
-      navigationsBlocked.push({ origin, path, frame: "frame" });
+      if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: "frame" });
     },
+    /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
+    forgetSession: (sessionId: string) => { for (const key of inFlight) if (key.startsWith(`${sessionId}:`)) inFlight.delete(key); },
     /** The page's main frame, known before its first navigation. */
     topFrame: (sessionId: string | undefined, frameId: string) => { topFrameId.set(sessionId ?? "", frameId); },
     handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}, message.sessionId),
@@ -461,9 +465,12 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
   };
   return {
     start: () => autoAttach(),
-    handle: (message: Untyped) => { if (message.method === "Target.attachedToTarget") void onAttached(message.params ?? {}); },
+    handle: (message: Untyped) => {
+      if (message.method === "Target.attachedToTarget") void onAttached(message.params ?? {});
+      if (message.method === "Target.detachedFromTarget") network.forgetSession(String(message.params?.sessionId));
+    },
     targets: () => ({ attached: Object.values(attachedByType).reduce((a, b) => a + b, 0), byType: { ...attachedByType } }),
-    unguarded: () => [...unguarded],
+    unguarded: () => unguarded.slice(0, BLOCKED_LIST_CAP),
   };
 }
 
