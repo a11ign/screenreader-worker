@@ -21,11 +21,15 @@ export const AWAIT_GRANT_MAX_MS = 5_000;
 /** A grant whose budget-expired event has not come after this much wall time is re-paused and counted. */
 export const GRANT_WALL_TIMEOUT_MS = 10_000;
 /**
- * Virtual time is paused from before the page starts (so the page's clock never depends on how long the load took in
- * wall time). The preparation then grants the page this much, in `SETTLE_CHUNK_MS` steps, for its own start-up
- * timers (carousels, lazy renderers) to run: the same fixed amount on every pass.
+ * "Settled", deterministically (A11-701): the preparation grants the page time in `SETTLE_CHUNK_MS` steps, while no
+ * request is pending, until the DOM has not mutated for `SETTLE_QUIET_MS` of granted time, or `SETTLE_MAX_MS` has been
+ * granted (a page that never goes quiet, a carousel, is bounded at the same virtual time on every pass). Wall time
+ * spent waiting for a request is not page time; it is capped by `SETTLE_WALL_MS`.
  */
-export const SETTLE_GRANT_MS = 1_000;
+export const SETTLE_CHUNK_MS = 100;
+export const SETTLE_QUIET_MS = 500;
+export const SETTLE_MAX_MS = 10_000;
+export const SETTLE_WALL_MS = 60_000;
 /**
  * From the moment the page commits, virtual time runs for this long while no request is pending, then stops by itself:
  * the page's clock after its load is the same on every pass, whatever the wall time the load took.
@@ -33,7 +37,6 @@ export const SETTLE_GRANT_MS = 1_000;
 export const LOAD_BUDGET_MS = 15_000;
 /** Wall time the load budget may take to be used up before time is paused anyway, and the mark says so. */
 export const LOAD_WALL_TIMEOUT_MS = 30_000;
-export const SETTLE_CHUNK_MS = 100;
 
 /** Grants `ms` of virtual time and resolves `true` once it has run; `false` when it could not be granted. */
 export type Grant = (ms: number) => Promise<boolean>;
@@ -46,15 +49,33 @@ type Send = (method: string, params?: object) => Promise<unknown>;
  * The page's virtual clock over a DevTools `send`. `handle` takes the session's events. Grants are serialised, one at a
  * time. Never throws: a failed command answers `false` (a pause) or counts a timeout (a grant).
  */
+/** The load budget's state: begun as the page commits, over when Chromium says the budget is used up. */
+function createLoadWatch() {
+  let loading = false;
+  let done: Promise<void> = Promise.resolve();
+  let finish: () => void = () => undefined;
+  return {
+    active: () => loading,
+    begin: () => { loading = true; done = new Promise<void>((resolve) => { finish = resolve; }); },
+    cancel: () => { loading = false; },
+    expire: () => { loading = false; finish(); },
+    /** `true` when the budget ran out within `wallMs`; `false` when the wall time did (the watch then ends). */
+    async wait(wallMs: number): Promise<boolean> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cut = await Promise.race([done.then(() => false), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), wallMs); })]);
+      clearTimeout(timer);
+      if (cut) loading = false;
+      return !cut;
+    },
+  };
+}
+
 export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS }: { send: Send; wallTimeoutMs?: number }) {
   const stats: TimeStats = { grants: 0, grantedMs: 0, awaitedEvaluates: 0, grantTimeouts: 0 };
   let paused = false;
-  let loading = false;
-  let loadExpired: () => void = () => undefined;
-  let loadDone: Promise<void> = Promise.resolve();
+  const load = createLoadWatch();
   let onExpired: (() => void) | null = null;
   let tail: Promise<unknown> = Promise.resolve();
-
   const pause = async (): Promise<{ ok: boolean; error: string | null }> => {
     try {
       await send("Emulation.setVirtualTimePolicy", { policy: "pause" });
@@ -64,33 +85,24 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
       return { ok: false, error: (error as Error).message };
     }
   };
-
   /** As the page commits: virtual time runs for `budgetMs` (stopping while a request is pending), then stops by itself. */
   const startLoad = async (budgetMs: number = LOAD_BUDGET_MS): Promise<{ ok: boolean; error: string | null }> => {
-    loadDone = new Promise<void>((resolve) => { loadExpired = resolve; });
-    loading = true;
+    load.begin();
     try {
       await send("Emulation.setVirtualTimePolicy", { policy: "pauseIfNetworkFetchesPending", budget: budgetMs });
       return { ok: true, error: null };
     } catch (error) {
-      loading = false;
+      load.cancel();
       return { ok: false, error: (error as Error).message };
     }
   };
-
   /** Waits for the load budget to be used up; past `wallMs` it pauses time itself. `expired` says which happened. */
   const settleLoad = async (wallMs: number = LOAD_WALL_TIMEOUT_MS): Promise<{ expired: boolean }> => {
-    if (!loading) return { expired: paused };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), wallMs); });
-    const cut = await Promise.race([loadDone.then(() => false), timedOut]);
-    clearTimeout(timer);
-    if (!cut) return { expired: true };
-    loading = false;
+    if (!load.active()) return { expired: paused };
+    if (await load.wait(wallMs)) return { expired: true };
     await pause();
     return { expired: false };
   };
-
   const grantNow: Grant = async (ms) => {
     if (!paused) return false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -98,19 +110,12 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
       onExpired = () => resolve(true);
       timer = setTimeout(() => resolve(false), wallTimeoutMs);
     });
-    try {
-      await send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: ms });
-    } catch (error) {
-      void error; // the page went away or refused: nothing was granted
-      clearTimeout(timer);
-      onExpired = null;
-      return false;
-    }
-    const ran = await expired;
+    // a page that went away or refused grants nothing, and counts as no run
+    const ran = await send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: ms }).then(() => expired, () => false);
     clearTimeout(timer);
     onExpired = null;
     if (!ran) {
-      stats.grantTimeouts += 1;
+      stats.grantTimeouts += 1; // (a refused command counts too: either way the page is re-paused)
       await send("Emulation.setVirtualTimePolicy", { policy: "pause" }).catch(() => undefined);
       return false;
     }
@@ -133,7 +138,7 @@ export function createVirtualTime({ send, wallTimeoutMs = GRANT_WALL_TIMEOUT_MS 
     handle: (message: { method?: string }) => {
       if (message.method !== "Emulation.virtualTimeBudgetExpired") return;
       if (onExpired) onExpired();
-      else if (loading) { loading = false; paused = true; loadExpired(); }
+      else if (load.active()) { load.expire(); paused = true; }
     },
   };
 }
@@ -196,3 +201,41 @@ export async function withTimeRunning<T>(run: () => Promise<T>): Promise<T> {
   }
   return pending;
 }
+
+// ---- settling, deterministically; and the focus walk's end --------------------------------------------------------
+
+export type SettleSeams = {
+  inFlight: () => number;
+  /** The page's running count of DOM mutations. */
+  mutations: () => Promise<number>;
+  grant: Grant;
+  /** Waits in wall time (for a request); the page's clock does not move. */
+  waitWall: (ms: number) => Promise<void>;
+  wallNow: () => number;
+};
+
+export type SettleResult = { grantedMs: number; quietMs: number; settled: boolean; wallCapped: boolean };
+
+/** Grants virtual time until the network is idle and the DOM has been quiet for `SETTLE_QUIET_MS`, bounded. */
+export async function settleUnderPausedTime(seams: SettleSeams): Promise<SettleResult> {
+  const wallStart = seams.wallNow();
+  let grantedMs = 0, quietMs = 0, last = await seams.mutations();
+  while (grantedMs < SETTLE_MAX_MS && quietMs < SETTLE_QUIET_MS) {
+    if (seams.wallNow() - wallStart > SETTLE_WALL_MS) return { grantedMs, quietMs, settled: false, wallCapped: true };
+    if (seams.inFlight() > 0 || !(await seams.grant(SETTLE_CHUNK_MS))) { await seams.waitWall(50); continue; }
+    grantedMs += SETTLE_CHUNK_MS;
+    const now = await seams.mutations();
+    quietMs = now === last ? quietMs + SETTLE_CHUNK_MS : 0;
+    last = now;
+  }
+  return { grantedMs, quietMs, settled: quietMs >= SETTLE_QUIET_MS, wallCapped: false };
+}
+
+/** Whether the page's time is held by the capture (frozen-page mode): then wall time is not a measure of the walk. */
+export function timeIsHeld(): boolean { return activeGrant !== null; }
+
+/**
+ * Whether the focus walk ends on the wall-clock deadline. With time held the walk ends on its stop count, never on
+ * wall time: its length must not depend on how fast the box is (A11-701).
+ */
+export function deadlineEndsWalk(now: number, budget: number): boolean { return !timeIsHeld() && now > budget; }

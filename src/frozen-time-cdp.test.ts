@@ -149,6 +149,8 @@ test("after the preparation time is paused and randomness is seeded, and the mar
       assert.equal(mark.randomSeeded, true);
       assert.equal(mark.animationRate, 0);
       assert.equal(mark.timePausedEarly, true, "time was held from the page's commit");
+      const settle = mark.settle as { grantedMs: number; quietMs: number; settled: boolean };
+      assert.ok(settle.grantedMs >= 500 && settle.grantedMs <= 10_000, "the settle used a bounded, recorded amount of virtual time");
       assert.equal(mark.loadBudgetExpired, true, "the load budget was used up, so the pause point is a fixed virtual time");
     });
   } finally { await copy.close(); }

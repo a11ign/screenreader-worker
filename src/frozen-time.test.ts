@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  ACTION_GRANT_MS, AWAIT_GRANT_CHUNK_MS, AWAIT_GRANT_MAX_MS, createVirtualTime, holdTimeBetweenActions, withTimeRunning,
+  ACTION_GRANT_MS, AWAIT_GRANT_CHUNK_MS, AWAIT_GRANT_MAX_MS, SETTLE_CHUNK_MS, SETTLE_MAX_MS, SETTLE_QUIET_MS,
+  createVirtualTime, deadlineEndsWalk, holdTimeBetweenActions, settleUnderPausedTime, withTimeRunning,
 } from "./frozen-time.ts";
 
 test("the wrappers await the original, then grant ACTION_GRANT_MS once", async () => {
@@ -80,4 +81,46 @@ test("a pause the browser refuses is reported, not thrown", async () => {
   const time = createVirtualTime({ send: async () => { throw new Error("CDP error: nope"); } });
   assert.deepEqual(await time.pause(), { ok: false, error: "CDP error: nope" });
   assert.equal(time.isPaused(), false);
+});
+
+function settleSeams(mutationsAt: (grantedMs: number) => number, inFlight: () => number = () => 0) {
+  let granted = 0;
+  const waits: number[] = [];
+  return {
+    granted: () => granted, waits,
+    seams: {
+      inFlight, grant: async (ms: number) => { granted += ms; return true; },
+      mutations: async () => mutationsAt(granted),
+      waitWall: async (ms: number) => { waits.push(ms); }, wallNow: () => 0,
+    },
+  };
+}
+
+test("settling grants until the DOM has been quiet for the fixed virtual interval, and says how much it used", async () => {
+  const run = settleSeams((granted) => (granted < 700 ? Math.floor(granted / 100) : 7));
+  const result = await settleUnderPausedTime(run.seams);
+  assert.deepEqual(result, { grantedMs: 700 + SETTLE_QUIET_MS, quietMs: SETTLE_QUIET_MS, settled: true, wallCapped: false });
+});
+
+test("a page that never goes quiet is bounded at the same virtual time every pass", async () => {
+  const first = await settleUnderPausedTime(settleSeams((granted) => granted).seams);
+  const second = await settleUnderPausedTime(settleSeams((granted) => granted).seams);
+  assert.deepEqual(first, { grantedMs: SETTLE_MAX_MS, quietMs: 0, settled: false, wallCapped: false });
+  assert.deepEqual(second, first);
+});
+
+test("settling grants nothing while a request is pending, and the wall wait is not page time", async () => {
+  let pending = 3;
+  const run = settleSeams(() => 0, () => (pending-- > 0 ? 1 : 0));
+  const result = await settleUnderPausedTime(run.seams);
+  assert.equal(run.waits.length, 3);
+  assert.equal(result.grantedMs, SETTLE_QUIET_MS);
+  assert.ok(SETTLE_CHUNK_MS > 0);
+});
+
+test("the focus walk's wall-clock deadline ends it only when the page's time is not held", () => {
+  assert.equal(deadlineEndsWalk(2_000, 1_000), true, "not frozen: the deadline ends the walk, as it always did");
+  assert.equal(deadlineEndsWalk(500, 1_000), false);
+  const release = holdTimeBetweenActions({}, async () => true);
+  try { assert.equal(deadlineEndsWalk(2_000, 1_000), false, "frozen: the walk ends on its stop count"); } finally { release(); }
 });
