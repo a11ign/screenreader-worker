@@ -28,6 +28,7 @@ import {
   screenReaderReady, shutdownScreenReader, warmUpScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
+import { createAttemptTracker, createWorkerRelease, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
 import { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, PROBE_FLAGS, viewportFromMarks } from "./capture-pure.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 import { codeVersion } from "./code-version.ts";
@@ -895,8 +896,6 @@ const browserGuard = createBrowserGuard({
 //
 // Extracted from the request handler because the handler was at the complexity ceiling, and because
 // "what we do after a failure" deserves a name.
-/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
-const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
 
 async function recoverFromFailure(error: Untyped) {
   forgetScreenReader();
@@ -930,6 +929,14 @@ async function recoverFromFailure(error: Untyped) {
 const CAPTURE_HARD_TIMEOUT_MS =
   Number(process.env.A11Y_CAPTURE_HARD_TIMEOUT_MS || CAPTURE_HARD_TIMEOUT_DEFAULT_MS);
 
+// Every `captureWithNvda` attempt, while it runs. An abandoned attempt keeps running with nothing to kill it, so the
+// handler holds `busy` until this is empty again (A11-691): see `abandoned-capture.ts` for what an orphan does.
+const attempts = createAttemptTracker();
+// How long the handler waits before it SAYS an orphan is still running. It never lets the next capture start beside it.
+const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
+/** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
+let lastAbandoned: LastAbandoned | null = null;
+
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
 // The retry happens BEFORE the response, so a caller never sees a fault the guest could have fixed
@@ -940,7 +947,7 @@ const CAPTURE_HARD_TIMEOUT_MS =
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
 async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal) {
   try {
-    const clean = await withHardTimeout(captureWithNvda(url, opts));
+    const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)));
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
@@ -965,7 +972,9 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
     log(`  recoverable fault: ${(error && (error as Untyped).message) || error}`);
     log("  retrying once on a fresh screen reader rather than failing the caller's case");
     await recoverFromFailure(error);
-    const result = await withHardTimeout(captureWithNvda(url, opts));
+    // Abandoned while NVDA was being stopped: a retry now would start after the handler has counted the orphan's attempts.
+    if (abandoned?.aborted) throw error;
+    const result = await withHardTimeout(attempts.track(captureWithNvda(url, opts)));
     worked.recoveries += 1;
     consecutiveRecoveries += 1;
     log(`  retry succeeded (${worked.recoveries} recovered on this guest, ${consecutiveRecoveries} in a row)`);
@@ -1331,6 +1340,7 @@ function respondWithHealth(res: Untyped) {
     readiness: state,
     screenReader: environment.screenReader,
     busy,
+    lastAbandoned,
     code: CODE_VERSION,
     environment,
   })).catch((e) => send(res, 500, { error: String((e && (e as Untyped).message) || e) }));
@@ -1568,6 +1578,25 @@ async function prepareDesktopBounded(marks: Record<string, unknown>[]) {
     });
 }
 
+/** Free the worker for the next capture, or hold it until an abandoned capture's orphan has ended (A11-691). */
+const freeWorkerAfterCapture = createWorkerRelease({
+  attempts,
+  capMs: ABANDONED_SETTLE_CAP_MS,
+  now: Date.now,
+  sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+  endBrowser: (abandoned) => {
+    cleaning = browserGuard.afterCapture({ abandoned })
+      .catch((e) => log("  browser cleanup failed: " + e?.message))
+      .finally(() => { cleaning = null; });
+    return cleaning;
+  },
+  log,
+  setLastAbandoned: (last) => { lastAbandoned = last; },
+  // `inFlight` is per-capture data: cleared in the same synchronous step as `busy`, never after an await, or it
+  // could erase the NEXT capture's record.
+  release: () => { busy = false; inFlight = null; },
+});
+
 /**
  * Drive one capture and answer with it. `busy` was claimed by the caller and is released here.
  *
@@ -1601,7 +1630,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   const watchdog = browserGuard.beginCapture();
   const watchTimer = setInterval(() => { void browserGuard.watchTick().catch((e) => log("  memory watchdog: " + e?.message)); }, RENDERER_WATCH_MS);
   watchTimer.unref?.();
-  let abandoned = false;
+  let failure: unknown = null;
   const orphan = new AbortController();
   try {
     await prepareDesktopBounded(marks);
@@ -1628,8 +1657,8 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
   } catch (e) {
     worked.failures += 1;
     // The orphan of either fault below is still driving the reused browser, so it is ended, not just emptied.
-    abandoned = isAbandonment(e);
-    if (abandoned) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
+    failure = e;
+    if (isAbandonment(e)) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
     log("  capture failed: " + ((e && (e as Untyped).stack) || e));
     // `fault` is additive on the wire: an older host ignores it and keeps matching on `error`,
     // a newer one can classify without parsing prose. See capture-faults.ts for why that matters.
@@ -1658,23 +1687,12 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     watchdog.end();
     // Whatever the outcome (success, failure, a recovered retry, an abandonment) the capture's tabs are closed
     // and an over-limit browser is ended, BEFORE `busy` is released: the next request must find a clean box.
-    // Started here, awaited by the NEXT request, and `busy` is released at once: the answer is already sent, and
-    // holding `busy` for a PowerShell sample would 429 a pool that posts its next case the moment it reads this one.
-    cleaning = browserGuard.afterCapture({ abandoned })
-      .catch((e) => log("  browser cleanup failed: " + e?.message))
-      .finally(() => { cleaning = null; });
-    busy = false;
-    // `inFlight` is PER-CAPTURE data and was never cleared here, so it silently outlived every capture:
-    // once the first one ran, `/progress` reported the LAST capture's url/marks and a growing `elapsedMs`
-    // FOREVER afterwards, on an idle worker with `busy: false`. Measured in production
-    // (`fleet-status.mjs`'s own comment): `{busy: false, capturing: ".../table-unassociated-hilltown/bad.html",
-    // elapsedMs: 2526239}` — 42 minutes after that capture had finished, still climbing. The one consumer
-    // that reads `/progress` today (`fleet-status.mjs`) already works around it by checking `busy` first,
-    // but that is a downstream patch over a source that still lies to any other or future reader. Cleared
-    // in the SAME `finally` as `busy`, for the identical reason: whatever the outcome, this worker is no
-    // longer capturing anything, and `respondWithProgress`'s own `!inFlight` branch already reports exactly
-    // `{ busy, capturing: null }` — it was simply never reached.
-    inFlight = null;
+    // For a capture that was not abandoned the cleanup is started here, awaited by the NEXT request, and `busy` is
+    // released at once: the answer is already sent, and holding `busy` for a PowerShell sample would 429 a pool that
+    // posts its next case the moment it reads this one.
+    // An ABANDONED capture is different (A11-691): its orphan is still running and will stop NVDA and drive keys
+    // into whatever capture runs next. `busy` is held, and `inFlight` with it, until the orphan has ended.
+    await freeWorkerAfterCapture({ url, failure });
   }
 }
 

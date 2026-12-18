@@ -79,18 +79,19 @@ test("closeSurplusTabs closes every page target but the first, and never a servi
 test("wiring: runCapture starts the cleanup without holding busy, and the next request waits for it instead of being refused", () => {
   const run = /async function runCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
   assert.ok(run, "runCapture not found; this scan is broken, not passing");
-  const finallyBlock = run.slice(run.lastIndexOf("} finally {"));
-  const cleanup = finallyBlock.indexOf("cleaning = browserGuard.afterCapture");
-  const release = finallyBlock.indexOf("busy = false");
-  assert.ok(cleanup >= 0 && release > cleanup, "cleanup starts first, so nothing can claim busy ahead of it");
-  assert.doesNotMatch(finallyBlock, /await browserGuard\.afterCapture/, "awaiting it here would 429 the next case for seconds");
+  assert.match(run.slice(run.lastIndexOf("} finally {")), /await freeWorkerAfterCapture\(/, "the finally releases busy through freeWorkerAfterCapture");
+  // A11-691: the cleanup and the release now run in `createWorkerRelease`; its ordering is tested at runtime in
+  // `abandoned-capture.test.ts`. Here: the server's collaborator starts the cleanup, and does not await it.
+  assert.match(server, /endBrowser: \(abandoned\) => \{\s*cleaning = browserGuard\.afterCapture\(\{ abandoned \}\)/);
+  assert.doesNotMatch(server, /await browserGuard\.afterCapture/, "awaiting it here would 429 the next case for seconds");
   const accept = /function acceptCaptureRequest\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
   assert.match(accept, /await cleaning;[\s\S]*recoverLowMemory/, "the next request waits for the cleanup before recovering or capturing");
   assert.match(run, /FAULT\.HARD_TIMEOUT[\s\S]*FAULT\.RENDERER_OVER_LIMIT|isAbandonment\(e\)/, "abandonment is keyed on fault codes");
 });
 
 test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA running", () => {
-  assert.match(server, /const isAbandonment = [^\n]*HARD_TIMEOUT[^\n]*RENDERER_OVER_LIMIT/);
+  // A11-691: the fault list moved to `abandoned-capture.ts`, where `abandoned-capture.test.ts` runs it.
+  assert.match(server, /import \{[^}]*isAbandonment[^}]*\} from "\.\/abandoned-capture\.ts"/);
   assert.match(server, /if \(!isAbandonment\(error\)\) return;/, "recoverFromFailure stops NVDA for both faults");
   assert.match(server, /abandoned\?\.aborted \|\| !isLocallyRecoverable\(error\)/, "the orphan is not retried");
 });
