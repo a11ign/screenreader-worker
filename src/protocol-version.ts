@@ -210,4 +210,12 @@
  *
  * A bump: a fallback walk changes length. Two captures of one page must not disagree about what a walk is.
  */
-export const CAPTURE_PROTOCOL_VERSION = 28;
+/**
+ * 28 -> 29 on 2026-12-18, A11-693: the structure sweep now starts with the caret at the document's end on every capture
+ * (`Control+End` before the first probe), so a page whose read-through did not end at the bottom lists its rows in another
+ * order than before. Two passes of a page now list their headings, links and other rows in the same order.
+ *
+ * A bump: a v28 capture of a page whose read-through ended `wrap`, `deadline` or `maxSteps` has its sweep lists rotated
+ * around wherever the caret stopped. Two captures of one page must not disagree about the order of its rows.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 29;
