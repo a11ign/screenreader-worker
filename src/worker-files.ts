@@ -50,9 +50,6 @@ export const WORKER_FILES = [
   // Frozen-page mode (A11-697): `server.ts` and `capture-setup.ts` import it, so the guest runs it and it is hashed.
   "frozen-page.ts",
   "page-memory-rule.ts",
-  // A11-707: frames while the clock is held; `capture-core.ts` imports it, so the guest runs it.
-  "frozen-frames.ts",
-  "frozen-time.ts",
   "browse-mode-guard.ts",
   "server.ts",
   "server-log.ts",

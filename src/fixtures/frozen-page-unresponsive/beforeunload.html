@@ -1,6 +1,0 @@
-<!doctype html><title>beforeunload</title><body><p>stays put</p>
-<script>
-  // The handler of a page that asks before it is left. The test leaves it with a script navigation made in a user gesture,
-  // since Chromium opens `beforeunload` only for a page the user has acted on.
-  addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = "leave?"; });
-</script></body>

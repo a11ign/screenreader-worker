@@ -6,10 +6,6 @@
  * before its first script runs, the profile is the empty one, and lazy content is brought in before the first read.
  * Without it nothing in this file runs, and a capture is what it always was.
  *
- * The page's clock stops and moves only by grants (A11-701, `frozen-time.ts`): the guard holds virtual time from the
- * page's commit, so timers, `requestAnimationFrame` (run on timers by the prelude) and `performance.now()` stand still
- * while NVDA walks the page.
- *
  * The pure half (validation, the launch switch, the block decision, the prelude, the record) is tested without a
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
@@ -33,9 +29,6 @@ export const SCROLL_MAX_MS = 20_000;
 /** After each step the page gets up to this long to start and finish what scrolling asked for. */
 export const SCROLL_STEP_IDLE_MAX_MS = 300;
 export const SCROLL_STEP_QUIET_MS = 100;
-
-import { captureFault, FAULT } from "./capture-faults.ts";
-import { createVirtualTime, settleUnderPausedTime, type Grant, type TimeStats } from "./frozen-time.ts";
 
 export type FrozenPage = { clock: string };
 
@@ -133,9 +126,7 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  *   before load would hang, so a value read a thousand times running moves on by a millisecond.
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
  * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
- * - `requestAnimationFrame` runs on `setTimeout` (a 16 ms frame), so it follows the page's virtual time (A11-701): the
- *   browser's own frames do not stop when virtual time is paused, and a rAF carousel would keep moving.
- * - `performance.now` is left alone: it is the page's virtual clock, which `frozen-time.ts` holds (A11-697, A11-701).
+ * - `performance.now` is left alone (A11-697 plan, Key decisions).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
  */
@@ -167,16 +158,6 @@ export function preludeSource(clock: string): string {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   Math.random = next;
-  // Counts the document's DOM mutations, so "settled" can mean "quiet for a fixed virtual interval" (A11-701).
-  globalThis.__frozenMutations = 0;
-  if (typeof MutationObserver === "function" && typeof document === "object" && document) {
-    new MutationObserver((records) => { globalThis.__frozenMutations += records.length; })
-      .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  }
-  if (typeof requestAnimationFrame === "function" && typeof setTimeout === "function") {
-    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(perf.now()), 16);
-    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
-  }
   const byte = () => Math.floor(next() * 256);
   const define = (object, name, value) => Object.defineProperty(object, name, { value, configurable: true, writable: true });
   if (typeof crypto !== "undefined") {
@@ -249,73 +230,6 @@ export async function scrollPass(seams: PreparationSeams): Promise<ScrollResult>
   return { steps, reachedBottom, waitedMs: seams.now() - start };
 }
 
-// ---- JavaScript dialogs and an unresponsive page (A11-704) ----------------------------------------------------------
-
-export type DialogType = "alert" | "confirm" | "prompt" | "beforeunload";
-export type DialogAnswer = { accept: boolean; promptText?: string; label: "accept" | "dismiss" };
-
-/**
- * How the guard answers a dialog, chosen so the page stays on its frozen document. `alert`, `confirm` and `prompt` are
- * accepted: a page that dismisses its own `confirm` reloads the frozen host, which nothing holds, and would open the
- * dialog again; accepting leaves for another host, which the guard answers with a 204. `beforeunload` is dismissed,
- * which cancels the departure.
- */
-export function dialogAnswerFor(type: string): DialogAnswer {
-  if (type === "beforeunload") return { accept: false, label: "dismiss" };
-  if (type === "prompt") return { accept: true, promptText: "", label: "accept" };
-  return { accept: true, label: "accept" };
-}
-
-export type JavaScriptDialog = {
-  type: string; messageLength: number; origin: string; path: string; answer: "accept" | "dismiss"; phase: string; frame: "top" | "frame";
-};
-
-export type UnresponsiveCause = "dialog" | "script" | "renderer-crashed" | "renderer-unresponsive";
-export type SourceFrame = { functionName: string; origin: string; path: string; line: number; column: number };
-export type Unresponsive = { cause: UnresponsiveCause; frames?: SourceFrame[]; dialog?: { type: string; messageLength: number } };
-
-/** The fault's message: what did not answer, when, and what held it. Names the function and place for a script. */
-export function unresponsiveMessage({ method, phase, step, why, timeoutMs = CALL_TIMEOUT_MS }: { method: string; phase: string; step: number | null; why: Unresponsive; timeoutMs?: number }): string {
-  const where = `the frozen ${phase}${step === null ? "" : ` (step ${step})`}`;
-  const head = `the page did not answer ${method} for ${Math.round(timeoutMs / 1000)} s during ${where}`;
-  if (why.cause === "dialog") return `${head}: a JavaScript ${why.dialog?.type ?? "dialog"} is open and was not closed`;
-  if (why.cause === "script") {
-    const top = why.frames?.[0];
-    const at = top ? `${top.functionName || "(anonymous)"} at ${top.origin}${top.path}:${top.line}:${top.column}` : "a script";
-    return `${head}: busy in ${at}`;
-  }
-  if (why.cause === "renderer-crashed") return `${head}: the renderer crashed`;
-  return `${head}: the renderer did not answer a debugger interrupt either`;
-}
-
-/** The phases `prepare()` runs, in order. */
-export const PREPARE_PHASES = ["settleLoad", "settle", "idle", "scroll", "idleAfter", "pauseTime"] as const;
-
-type PreparationResults<T> = { [K in keyof T]: T[K] extends () => Promise<infer R> ? R : never };
-
-/**
- * Runs each phase in order, announcing it first (the scroll pass starts at step 0), and answers what each returned.
- * The one place the order lives, so a test can drive it with fakes.
- */
-export async function runPreparation<T extends Record<(typeof PREPARE_PHASES)[number], () => Promise<unknown>>>(
-  setPhase: (phase: string, step: number | null) => void, phases: T,
-): Promise<PreparationResults<T>> {
-  const results: Record<string, unknown> = {};
-  for (const phase of PREPARE_PHASES) {
-    setPhase(phase, phase === "scroll" ? 0 : null);
-    results[phase] = await phases[phase]();
-  }
-  return results as PreparationResults<T>;
-}
-
-/** What a debugger pause saw: the top call frames, with each script's origin and path only (never its query string). */
-export function framesOfPause(callFrames: readonly Untyped[], urlOf: (scriptId: string) => string | undefined = () => undefined, limit = 5): SourceFrame[] {
-  return callFrames.slice(0, limit).map((frame) => {
-    const { origin, path } = blockedRequestOf(String(frame.url || urlOf(String(frame.location?.scriptId ?? "")) || ""), "Script");
-    return { functionName: String(frame.functionName ?? ""), origin, path, line: Number(frame.location?.lineNumber ?? 0) + 1, column: Number(frame.location?.columnNumber ?? 0) + 1 };
-  });
-}
-
 // ---- the guard session -----------------------------------------------------------------------------------------
 
 type Untyped = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP's JSON, shaped by the other end
@@ -328,24 +242,7 @@ export type FrozenGuard = {
   /** Closes the session and records the whole capture's blocked list. Safe to call twice. */
   close: () => Promise<void>;
   blocked: () => BlockedRequest[];
-  /** Stops the page's virtual time (the last act of `prepare`); recorded on the `frozenPage` mark. */
-  pauseTime: () => Promise<TimePause>;
-  /** Grants the paused page `ms` of virtual time; `false` when it could not (not paused, or timed out and re-paused). */
-  grant: Grant;
-  /** What the page's clock was granted so far. */
-  timeStats: () => TimeStats;
 };
-
-export type TimePause = { timePaused: boolean; timePauseError: string | null; randomSeeded: boolean; animationRate: 0 | null };
-
-/** The prelude's running count of DOM mutations. */
-export const MUTATION_COUNT_EXPRESSION = "globalThis.__frozenMutations ?? 0";
-
-/** Whether `Math.random` and `crypto.getRandomValues` are the prelude's: a native function prints `[native code]`. */
-export const RANDOM_SEEDED_EXPRESSION = `(() => {
-  const own = (fn) => typeof fn === "function" && !/\\[native code\\]/.test(Function.prototype.toString.call(fn));
-  return own(Math.random) && typeof crypto !== "undefined" && own(crypto.getRandomValues);
-})()`;
 
 const CALL_TIMEOUT_MS = 15_000;
 const READY_TIMEOUT_MS = 60_000;
@@ -383,23 +280,10 @@ async function pageSocketUrl(port: number): Promise<string> {
   throw new Error(`frozen-page guard: the browser's DevTools port ${port} gave no page target (${why})`);
 }
 
-type Send = (method: string, params?: object, sessionId?: string, timeoutMs?: number) => Promise<Untyped>;
-
-type SessionOptions = {
-  /** How long a call may go unanswered. A seam for tests only: production keeps `CALL_TIMEOUT_MS`. */
-  callTimeoutMs?: number;
-  /** Told, as it happens, of a call that got no reply, and on which session (none: the page's own). */
-  onNoReply?: (method: string, sessionId?: string) => void;
-};
-
-/** The error of a call that got no reply, which names the call (a caller that swallows it never reaches the diagnosis). */
-export class NoReplyError extends Error {
-  readonly method: string;
-  constructor(method: string) { super(`CDP: no reply to ${method}`); this.method = method; }
-}
+type Send = (method: string, params?: object, sessionId?: string) => Promise<Untyped>;
 
 /** A DevTools session on one socket: calls with replies, and every other message handed to `onEvent`. */
-async function openSession(url: string, onEvent: (message: Untyped) => void, options: SessionOptions = {}): Promise<{ send: Send; close: () => void }> {
+async function openSession(url: string, onEvent: (message: Untyped) => void): Promise<{ send: Send; close: () => void }> {
   const socket = new WebSocket(url);
   let nextId = 1;
   const pending = new Map<number, { ok: (v: Untyped) => void; fail: (e: Error) => void }>();
@@ -416,13 +300,9 @@ async function openSession(url: string, onEvent: (message: Untyped) => void, opt
     socket.addEventListener("open", () => resolve(), { once: true });
     socket.addEventListener("error", () => reject(new Error("frozen-page guard: the DevTools socket did not open")), { once: true });
   });
-  const send: Send = (method, params = {}, sessionId, timeoutMs) => new Promise((ok, fail) => {
+  const send: Send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
     const id = nextId++;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      options.onNoReply?.(method, sessionId);
-      fail(new NoReplyError(method));
-    }, timeoutMs ?? options.callTimeoutMs ?? CALL_TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); fail(new Error(`CDP: no reply to ${method}`)); }, CALL_TIMEOUT_MS);
     pending.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, fail: (e) => { clearTimeout(timer); fail(e); } });
     socket.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
   });
@@ -491,7 +371,7 @@ function watchNetwork(host: string) {
     "Network.requestWillBeSent": sent,
     "Network.loadingFinished": (p, sessionId) => { inFlight.delete(keyOf(sessionId, p.requestId)); },
     "Network.loadingFailed": failed,
-    "Page.frameNavigated": (p, sessionId) => { if (!sessionId && !p.frame?.parentId) topFrameId.set("", String(p.frame.id)); },
+    "Page.frameNavigated": (p, sessionId) => { if (!p.frame?.parentId) topFrameId.set(sessionId ?? "", String(p.frame.id)); },
   };
   return {
     /** The session's `send`, once there is one: the guard answers paused requests through it. */
@@ -533,8 +413,6 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
     attachedByType[type] = (attachedByType[type] ?? 0) + 1;
     try {
       if (GUARDED_TARGET_TYPES.has(type)) {
-        // A frame's own dialogs open on its own session (A11-704).
-        if (type === "iframe") await send("Page.enable", {}, sessionId).catch(() => undefined);
         await send("Network.enable", {}, sessionId);
         try {
           await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sessionId);
@@ -565,35 +443,22 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
   };
 }
 
-type Network = ReturnType<typeof watchNetwork>;
-type VirtualTime = ReturnType<typeof createVirtualTime>;
-
-/** The session, the network watch and the page's virtual clock, with the prelude registered and every request paused. */
-async function attachGuard({ port, host, clock, events, session: sessionOptions }: {
-  port: number; host: string; clock: string; events: (message: Untyped) => void; session: SessionOptions;
-}) {
+/**
+ * Opens the guard on the page target, BEFORE any navigation: the prelude is registered for new documents, every
+ * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
+ * flight. The socket stays open for the capture.
+ */
+export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
   let targets: ReturnType<typeof guardTargets> | null = null;
-  let time: VirtualTime | null = null;
-  const commit: { run: () => void } = { run: () => undefined };
   const session = await openSession(await pageSocketUrl(port), (message) => {
     network.handle(message);
     targets?.handle(message);
-    events(message);
-    // Virtual time and the commit belong to the page's own session; a frame's events must not drive them.
-    if (message.sessionId) return;
-    time?.handle(message);
-    // The page's renderer is replaced when it navigates off about:blank, and a policy set before that does not follow
-    // it: time is held as the document commits, before its scripts have run for long.
-    if (message.method === "Page.frameNavigated" && !message.params?.frame?.parentId && message.params?.frame?.url !== "about:blank") commit.run();
-  }, sessionOptions);
+  });
   const { send } = session;
-  time = createVirtualTime({ send, readClock: async () => Number((await send("Runtime.evaluate", { expression: "performance.now()", returnByValue: true })).result?.value) });
   network.answerThrough(send);
   try {
     await send("Page.enable");
-    // On from the start so a hung script can be paused and named later (`pauseAndLook`); a `debugger;` statement is resumed.
-    await send("Debugger.enable").catch(() => undefined);
     await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock) });
     network.topFrame(undefined, String((await send("Page.getFrameTree")).frameTree?.frame?.id ?? ""));
     targets = guardTargets(send, network, host);
@@ -604,262 +469,40 @@ async function attachGuard({ port, host, clock, events, session: sessionOptions 
     session.close();
     throw error;
   }
-  return { session, send, network, time, commit, targets };
-}
-
-/** The preparation's seams over the page: time it counts is time it granted (or waited for a request), never wall time. */
-function pageTools(send: Send, network: Network, time: VirtualTime) {
-  const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
-  // A step with nothing in flight is GRANTED to the page (virtual time moves by exactly that much); a step with a
-  // request pending is waited out in wall time, during which the page's clock stands still. So the page's clock after
-  // the preparation is the same on every pass.
-  let waited = 0;
-  // A paused page makes no frames of its own, and an IntersectionObserver (what lazy content waits on) is only told at
-  // a frame: a one-pixel screenshot makes the browser render one.
-  const renderFrame = () => send("Page.captureScreenshot", { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
-  /** A grant, then a frame, so what the granted time (or a scroll) set going on the rendering step runs too. */
-  const grant: Grant = async (ms) => {
-    const granted = await time.grant(ms);
-    if (granted) await renderFrame();
-    return granted;
-  };
-  const seams: PreparationSeams = {
-    inFlight: network.inFlight,
-    now: () => waited,
-    sleep: async (ms) => {
-      waited += ms;
-      if (network.inFlight() === 0 && await grant(ms)) return;
-      await new Promise((resolve) => setTimeout(resolve, ms));
-    },
-    scrollStep: async () => {
-      const where = (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true };
-      await renderFrame();
-      return where;
-    },
-    scrollToTop: async () => { await evaluate(TOP_EXPRESSION); await renderFrame(); },
-  };
-  const pauseTime = async (): Promise<TimePause> => {
-    const paused = time.isPaused() ? { ok: true, error: null } : await time.pause();
-    // Animations a script starts after the calming ran are held at rate 0; the document timeline stops with virtual time.
-    const rate = await send("Animation.enable").then(() => send("Animation.setPlaybackRate", { playbackRate: 0 })).then(() => 0 as const, () => null);
-    const randomSeeded = (await evaluate(RANDOM_SEEDED_EXPRESSION).catch(() => false)) === true;
-    return { timePaused: paused.ok, timePauseError: paused.error, randomSeeded, animationRate: rate };
-  };
-  const settle = () => settleUnderPausedTime({
-    inFlight: network.inFlight,
-    mutations: async () => Number(await evaluate(MUTATION_COUNT_EXPRESSION)) || 0,
-    grant,
-    waitWall: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    wallNow: () => Date.now(),
-  });
-  return { seams, pauseTime, settle, grant };
-}
-
-/** Answers every JavaScript dialog the moment it opens, on the session it opened on, and keeps the record. */
-function watchDialogs(diag: Marker, currentPhase: () => string) {
-  let reply: Send | null = null;
-  const answered: JavaScriptDialog[] = [];
-  let count = 0;
-  /** Dialogs open and not yet closed, per session: what holds a page whose answer did not land. */
-  const open = new Map<string, { type: string; messageLength: number }>();
-  const handlers: Record<string, (p: Untyped, sessionId: string) => void> = {
-    "Page.javascriptDialogOpening": (p, sessionId) => {
-      const type = String(p.type ?? "alert");
-      const messageLength = String(p.message ?? "").length;
-      const answer = dialogAnswerFor(type);
-      open.set(sessionId, { type, messageLength });
-      const { origin, path } = blockedRequestOf(String(p.url ?? ""), "Document");
-      count += 1;
-      const entry: JavaScriptDialog = { type, messageLength, origin, path, answer: answer.label, phase: currentPhase(), frame: sessionId === "" ? "top" : "frame" };
-      if (answered.length < BLOCKED_LIST_CAP) { answered.push(entry); diag.mark("pageJavaScriptDialog", entry); } // a loop of alerts is counted, not each marked
-      reply?.("Page.handleJavaScriptDialog", { accept: answer.accept, ...(answer.promptText === undefined ? {} : { promptText: answer.promptText }) }, sessionId || undefined)
-        .then(() => open.delete(sessionId), () => undefined);
-    },
-    "Page.javascriptDialogClosed": (_p, sessionId) => { open.delete(sessionId); },
-  };
-  return {
-    answerThrough: (send: Send) => { reply = send; },
-    handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}, message.sessionId ?? ""),
-    /** A dialog that opened and was not closed. */
-    stillOpen: () => [...open.values()][0],
-    summary: () => ({ count, list: answered }),
-  };
-}
-
-/**
- * What a debugger pause saw: the top call frames, or null when the thread did not stop. The debugger is enabled at
- * attach (`attachGuard`): a busy main thread answers nothing, not even `Debugger.enable`, but a V8 interrupt delivers
- * `Debugger.pause` to a debugger that is already on.
- */
-async function pauseAndLook(send: Send, urlOf: (scriptId: string) => string | undefined, onPaused: (listener: (frames: readonly Untyped[]) => void) => void, boundMs: number): Promise<SourceFrame[] | null> {
-  try {
-    const paused = new Promise<readonly Untyped[]>((resolve, reject) => {
-      onPaused(resolve);
-      setTimeout(() => reject(new Error("no pause")), boundMs);
-    });
-    paused.catch(() => undefined);
-    void send("Debugger.pause", {}, undefined, boundMs).catch(() => undefined);
-    const frames = framesOfPause(await paused, urlOf);
-    await send("Debugger.resume", {}, undefined, boundMs).catch(() => undefined);
-    return frames;
-  } catch { return null; }
-}
-
-const DIAGNOSIS_MAX_MS = 5_000;
-const MAX_SCRIPTS_KEPT = 5_000;
-
-/** Where the capture is, and what to do when a guard call gets no reply: diagnose, mark, throw the named fault. */
-function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: ReturnType<typeof watchDialogs>; diag: Marker; callTimeoutMs?: number }) {
-  const where: { phase: string; step: number | null } = { phase: "capture", step: null };
-  let send: Send | null = null;
-  let crashed = false;
-  /** Script ids to URLs, from `Debugger.scriptParsed`: a call frame names its script by id only. */
-  const scripts = new Map<string, string>();
-  let onPaused: ((frames: readonly Untyped[]) => void) | null = null;
-  /** The page's own calls that got no reply while a grant ran. */
-  let watching = false;
-  let watched: string | null = null;
-  let raised: Error | null = null;
-  const raise = async (method: string, cause?: Error): Promise<Error> => {
-    const why = await diagnose();
-    const { phase, step } = where;
-    diag.mark("pageUnresponsive", { phase, step, method, cause: why.cause, ...(why.frames ? { frames: why.frames } : {}), ...(why.dialog ? { dialog: why.dialog } : {}) });
-    return captureFault(FAULT.PAGE_UNRESPONSIVE, unresponsiveMessage({ method, phase, step, why, timeoutMs: callTimeoutMs }), cause ? { cause } : undefined);
-  };
-  const diagnose = async (): Promise<Unresponsive> => {
-    try {
-      const dialog = dialogs.stillOpen();
-      if (dialog) return { cause: "dialog", dialog };
-      if (crashed) return { cause: "renderer-crashed" };
-      const frames = await pauseAndLook(send!, (id) => scripts.get(id), (listener) => { onPaused = listener; }, DIAGNOSIS_MAX_MS);
-      return frames ? { cause: "script", frames } : { cause: "renderer-unresponsive" };
-    } finally { onPaused = null; }
-  };
-  return {
-    where,
-    bindSend: (bound: Send) => { send = bound; },
-    session: { callTimeoutMs, onNoReply: (method: string, sessionId?: string) => { if (watching && !sessionId) watched ??= method; } },
-    /** The page session's events: a crash, a script's url, a pause (resumed unless a diagnosis asked for it). */
-    events: (message: Untyped) => {
-      dialogs.handle(message);
-      if (message.sessionId) return;
-      if (message.method === "Inspector.targetCrashed") crashed = true;
-      if (message.method === "Debugger.scriptParsed" && message.params?.url && scripts.size < MAX_SCRIPTS_KEPT) scripts.set(String(message.params.scriptId), String(message.params.url));
-      if (message.method === "Debugger.paused") {
-        if (onPaused) onPaused(message.params?.callFrames ?? []);
-        else void send?.("Debugger.resume").catch(() => undefined); // a `debugger;` statement must not hold the capture
-      }
-    },
-    /**
-     * Runs `work` (the preparation); a call of the page's own session that got no reply meanwhile fails it as
-     * `page-unresponsive`, whether or not the call's own caller swallowed the timeout. The first such call is the one named.
-     */
-    named: async <T>(work: () => Promise<T>): Promise<T> => {
-      watching = true; watched = null;
-      let result: T;
-      try { result = await work(); } catch (error) {
-        watching = false;
-        if (!(error instanceof NoReplyError)) throw error;
-        throw await raise(watched ?? error.method, error);
-      } finally { watching = false; }
-      if (watched !== null) throw await raise(watched);
-      return result;
-    },
-    /**
-     * A grant is NVDA's wait after each input and swallows its own timeouts (`frozen-time.ts`), so a hang during the
-     * walk shows only as a call with no reply on the page's session while it ran. That is raised as the same fault, and
-     * kept: every later grant throws it again, so a probe that swallows it once cannot carry on against a hung page.
-     */
-    guardGrant: (grant: Grant): Grant => async (ms) => {
-      if (raised) throw raised;
-      watching = true; watched = null;
-      let granted: boolean;
-      try { granted = await grant(ms); } finally { watching = false; }
-      if (watched === null) return granted;
-      raised = await raise(watched);
-      throw raised;
-    },
-  };
-}
-
-/**
- * Opens the guard on the page target, BEFORE any navigation: the prelude is registered for new documents, every
- * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
- * flight. The socket stays open for the capture. JavaScript dialogs are answered as they open (A11-704), and a call
- * the page does not answer fails the capture with `page-unresponsive` and the cause, never a bare timeout.
- * `callTimeoutMs` is a seam for tests.
- */
-export async function openFrozenGuard({ port, host, clock, diag, callTimeoutMs }: { port: number; host: string; clock: string; diag: Marker; callTimeoutMs?: number }): Promise<FrozenGuard> {
-  const dialogs = watchDialogs(diag, () => where.phase);
-  const responsive = watchResponsiveness({ dialogs, diag, callTimeoutMs });
-  const { where, named } = responsive;
-  const { session, send, network, time, commit, targets } = await attachGuard({ port, host, clock, events: responsive.events, session: responsive.session });
-  dialogs.answerThrough(send); responsive.bindSend(send);
-  const setPhase = (next: string, step: number | null = null) => {
-    where.phase = next; where.step = step;
-    if (next !== "capture") diag.mark("frozenPagePhase", { phase: next, step });
-  };
-  /** The blocked list, and what the guard reached: every target, and every attempt to leave the frozen page. */
+  diag.mark("frozenPageGuard", { host, clock });
   const guardRecord = () => ({
     ...summarizeBlocked(network.blocked()),
-    targets: targets.targets(),
+    targets: targets!.targets(),
     navigationsBlocked: network.navigationsBlocked(),
-    unguardedTargets: targets.unguarded(),
-    javaScriptDialogs: dialogs.summary(),
+    unguardedTargets: targets!.unguarded(),
   });
-  // Time stops as the page commits: its clock then depends only on what the worker grants, never on how long the load
-  // took in wall time.
-  let earlyPause: Promise<{ ok: boolean; error: string | null }> = Promise.resolve({ ok: false, error: "no navigation seen" });
-  // The first commit is the page's. A later top-level navigation (a link NVDA pressed, a redirect) is a new document:
-  // its parser stalls under a plain pause, so it gets the same load budget, then time stops again. Counted.
-  let navigations = 0;
-  commit.run = () => {
-    navigations += 1;
-    const started = time.startLoad();
-    if (navigations === 1) earlyPause = started;
+  const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
+  const seams: PreparationSeams = {
+    inFlight: network.inFlight,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
+    scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
   };
-  diag.mark("frozenPageGuard", { host, clock });
-  const tools = pageTools(send, network, time);
-  const { pauseTime, settle } = tools;
-  let scrollSteps = 0;
-  const seams: PreparationSeams = { ...tools.seams, scrollStep: async () => { scrollSteps += 1; where.step = scrollSteps; return tools.seams.scrollStep(); } };
   let closed = false;
   return {
-    pauseTime,
-    grant: responsive.guardGrant(tools.grant),
-    timeStats: () => time.stats,
     blocked: () => [...network.blocked()],
     async prepare() {
-      await named(async () => {
-        const done = await runPreparation(setPhase, {
-          settleLoad: async () => {
-            const load = await time.settleLoad();
-            // No commit seen, or the budget could not start: hold time now, or no grant could run and the settle would only wait.
-            if (!time.isPaused()) await time.pause();
-            return load;
-          },
-          settle,
-          idle: () => waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS),
-          scroll: () => scrollPass(seams),
-          idleAfter: () => waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS),
-          pauseTime,
-        });
-        diag.mark("frozenPage", {
-          host, clock, storage: "empty", ...done.pauseTime,
-          timePausedEarly: (await earlyPause).ok, loadBudgetExpired: done.settleLoad.expired, settle: done.settle,
-          idle: { waitedMs: done.idle.waitedMs + done.idleAfter.waitedMs, timedOut: done.idle.timedOut || done.idleAfter.timedOut },
-          scroll: done.scroll,
-          blocked: summarizeBlocked(network.blocked()),
-          targets: targets.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets.unguarded(),
-          javaScriptDialogs: dialogs.summary(),
-        });
-      }).finally(() => setPhase("capture"));
+      const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      const scroll = await scrollPass(seams);
+      const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      diag.mark("frozenPage", {
+        host, clock, storage: "empty",
+        idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
+        scroll,
+        blocked: summarizeBlocked(network.blocked()),
+        targets: targets!.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets!.unguarded(),
+      });
     },
     async close() {
       if (closed) return;
       closed = true;
       diag.mark("frozenPageBlocked", guardRecord());
-      diag.mark("frozenPageTime", { ...time.stats, navigations });
       session.close();
     },
   };
