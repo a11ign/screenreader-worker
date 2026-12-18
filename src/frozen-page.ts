@@ -288,6 +288,26 @@ export function unresponsiveMessage({ method, phase, step, why, timeoutMs = CALL
   return `${head}: the renderer did not answer a debugger interrupt either`;
 }
 
+/** The phases `prepare()` runs, in order. */
+export const PREPARE_PHASES = ["settleLoad", "settle", "idle", "scroll", "idleAfter", "pauseTime"] as const;
+
+type PreparationResults<T> = { [K in keyof T]: T[K] extends () => Promise<infer R> ? R : never };
+
+/**
+ * Runs each phase in order, announcing it first (the scroll pass starts at step 0), and answers what each returned.
+ * The one place the order lives, so a test can drive it with fakes.
+ */
+export async function runPreparation<T extends Record<(typeof PREPARE_PHASES)[number], () => Promise<unknown>>>(
+  setPhase: (phase: string, step: number | null) => void, phases: T,
+): Promise<PreparationResults<T>> {
+  const results: Record<string, unknown> = {};
+  for (const phase of PREPARE_PHASES) {
+    setPhase(phase, phase === "scroll" ? 0 : null);
+    results[phase] = await phases[phase]();
+  }
+  return results as PreparationResults<T>;
+}
+
 /** What a debugger pause saw: the top call frames, with each script's origin and path only (never its query string). */
 export function framesOfPause(callFrames: readonly Untyped[], urlOf: (scriptId: string) => string | undefined = () => undefined, limit = 5): SourceFrame[] {
   return callFrames.slice(0, limit).map((frame) => {
@@ -730,12 +750,20 @@ function watchResponsiveness({ dialogs, diag, callTimeoutMs }: { dialogs: Return
         else void send?.("Debugger.resume").catch(() => undefined); // a `debugger;` statement must not hold the capture
       }
     },
-    /** Runs `work`; if a call it awaited got no reply, throws the named fault instead of the bare timeout. */
+    /**
+     * Runs `work` (the preparation); a call of the page's own session that got no reply meanwhile fails it as
+     * `page-unresponsive`, whether or not the call's own caller swallowed the timeout. The first such call is the one named.
+     */
     named: async <T>(work: () => Promise<T>): Promise<T> => {
-      try { return await work(); } catch (error) {
+      watching = true; watched = null;
+      let result: T;
+      try { result = await work(); } catch (error) {
+        watching = false;
         if (!(error instanceof NoReplyError)) throw error;
-        throw await raise(error.method, error);
-      }
+        throw await raise(watched ?? error.method, error);
+      } finally { watching = false; }
+      if (watched !== null) throw await raise(watched);
+      return result;
     },
     /**
      * A grant is NVDA's wait after each input and swallows its own timeouts (`frozen-time.ts`), so a hang during the
@@ -803,25 +831,24 @@ export async function openFrozenGuard({ port, host, clock, diag, callTimeoutMs }
     blocked: () => [...network.blocked()],
     async prepare() {
       await named(async () => {
-        setPhase("settleLoad");
-        const load = await time.settleLoad();
-        // No commit seen, or the budget could not start: hold time now, or no grant could run and the settle would only wait.
-        if (!time.isPaused()) await time.pause();
-        setPhase("settle");
-        const settled = await settle();
-        setPhase("idle");
-        const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
-        setPhase("scroll", 0);
-        const scroll = await scrollPass(seams);
-        setPhase("idleAfter");
-        const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
-        setPhase("pauseTime");
-        const timePause = await pauseTime();
+        const done = await runPreparation(setPhase, {
+          settleLoad: async () => {
+            const load = await time.settleLoad();
+            // No commit seen, or the budget could not start: hold time now, or no grant could run and the settle would only wait.
+            if (!time.isPaused()) await time.pause();
+            return load;
+          },
+          settle,
+          idle: () => waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS),
+          scroll: () => scrollPass(seams),
+          idleAfter: () => waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS),
+          pauseTime,
+        });
         diag.mark("frozenPage", {
-          host, clock, storage: "empty", ...timePause,
-          timePausedEarly: (await earlyPause).ok, loadBudgetExpired: load.expired, settle: settled,
-          idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
-          scroll,
+          host, clock, storage: "empty", ...done.pauseTime,
+          timePausedEarly: (await earlyPause).ok, loadBudgetExpired: done.settleLoad.expired, settle: done.settle,
+          idle: { waitedMs: done.idle.waitedMs + done.idleAfter.waitedMs, timedOut: done.idle.timedOut || done.idleAfter.timedOut },
+          scroll: done.scroll,
           blocked: summarizeBlocked(network.blocked()),
           targets: targets.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets.unguarded(),
           javaScriptDialogs: dialogs.summary(),

@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { BROWSERS, browserArgs } from "./browsers.ts";
 import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
-  blockedRequestOf, dialogAnswerFor, fetchDecision, framesOfPause, unresponsiveMessage, frozenHostOf, frozenPageOptionsFor, preludeSource, RANDOM_SEEDED_EXPRESSION, resolverRuleSwitch,
+  blockedRequestOf, dialogAnswerFor, fetchDecision, PREPARE_PHASES, runPreparation, framesOfPause, unresponsiveMessage, frozenHostOf, frozenPageOptionsFor, preludeSource, RANDOM_SEEDED_EXPRESSION, resolverRuleSwitch,
   scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
 } from "./frozen-page.ts";
 
@@ -234,4 +234,26 @@ test("A11-704: call frames take a script's url from its id when the frame names 
   const frames = framesOfPause(many, (id) => (id === "7" ? "http://h:1/a.js" : undefined));
   assert.equal(frames.length, 5);
   assert.equal(frames[0].path, "/a.js");
+});
+
+test("A11-704: prepare runs its phases in order, announcing each before it starts, and hands each result on", async () => {
+  const log: string[] = [];
+  const phase = (name: (typeof PREPARE_PHASES)[number]) => async () => { log.push(`run ${name}`); return name.toUpperCase(); };
+  const results = await runPreparation((name, step) => { log.push(`phase ${name} step=${step}`); }, {
+    settleLoad: phase("settleLoad"), settle: phase("settle"), idle: phase("idle"), scroll: phase("scroll"), idleAfter: phase("idleAfter"), pauseTime: phase("pauseTime"),
+  });
+  assert.deepEqual(log, [
+    "phase settleLoad step=null", "run settleLoad", "phase settle step=null", "run settle", "phase idle step=null", "run idle",
+    "phase scroll step=0", "run scroll", "phase idleAfter step=null", "run idleAfter", "phase pauseTime step=null", "run pauseTime",
+  ]);
+  assert.equal(results.scroll, "SCROLL");
+});
+
+test("A11-704: a failing phase stops the preparation there", async () => {
+  const seen: string[] = [];
+  const ok = async () => 1;
+  await assert.rejects(runPreparation((name) => { seen.push(name); }, {
+    settleLoad: ok, settle: ok, idle: async () => { throw new Error("stuck"); }, scroll: ok, idleAfter: ok, pauseTime: ok,
+  }), /stuck/);
+  assert.deepEqual(seen, ["settleLoad", "settle", "idle"]);
 });
