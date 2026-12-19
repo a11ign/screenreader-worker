@@ -58,8 +58,9 @@ async function openRealSession(url: string, onEvent: (message: Untyped) => void)
     else waiting.ok(message.result);
   });
   await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("the DevTools socket did not open")), { once: true });
+    const timer = setTimeout(() => reject(new Error("the DevTools socket did not open in time")), CALL_TIMEOUT_MS);
+    socket.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+    socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("the DevTools socket did not open")); }, { once: true });
   });
   const send: DialogSend = (method, params = {}, sessionId) => new Promise((ok, fail) => {
     const id = nextId++;
