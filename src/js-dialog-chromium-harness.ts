@@ -6,6 +6,8 @@ import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import assert from "node:assert/strict";
+import { newWalkState, nextWalkStep, type WalkSeams } from "./tab-walk.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "js-dialog", "confirm-on-load.html");
 export const MESSAGE = "Please allow ads on this site. Click OK to learn more.";
@@ -38,9 +40,9 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
-export async function launch(startUrl = "about:blank"): Promise<{ port: number; stop: () => Promise<void> }> {
+export async function launch(startUrl = "about:blank", wantedPort?: number): Promise<{ port: number; stop: () => Promise<void> }> {
   const chromium = (await chromiumPath())!;
-  const port = await freePort();
+  const port = wantedPort ?? await freePort();
   const profile = mkdtempSync(join(tmpdir(), "js-dialog-cdp-"));
   const child: ChildProcess = spawn(chromium, [
     ...(chromium.endsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
@@ -111,3 +113,67 @@ export async function fixturePage(folder: string, file: string) {
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
 }
+
+// ---- A11-743: a CDP driver for the dialog tests: Tab presses and focus reads standing in for NVDA on Linux (no speech claim). ----
+
+export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies and page values are untyped JSON
+export type Cdp = { evaluate: (expression: string) => Promise<Json>; send: (method: string, params?: object) => Promise<Json>; close: () => void };
+
+export async function connect(port: number): Promise<Cdp> {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
+  const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+  await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
+  let id = 0;
+  const waiting = new Map<number, (message: Json) => void>();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data));
+    waiting.get(message.id)?.(message);
+  });
+  const send = (method: string, params: object = {}) => new Promise<Json>((resolve, reject) => {
+    const mine = ++id;
+    waiting.set(mine, (message) => (message.error ? reject(new Error(message.error.message)) : resolve(message.result)));
+    socket.send(JSON.stringify({ id: mine, method, params }));
+  });
+  const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+  return { evaluate, send, close: () => socket.close() };
+}
+
+export const until = async (what: string, ms: number, check: () => Promise<boolean>) => {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+/** Tab through CDP, then read where focus is. The third press is followed by a wait for the dialog the page opens on its own timer. */
+export function cdpSeams(cdp: Cdp, hold: () => Promise<void>): WalkSeams {
+  let presses = 0;
+  const press = async (state: ReturnType<typeof newWalkState>) => {
+    presses += 1;
+    for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    const read = await cdp.evaluate(FOCUSED);
+    const phrase = `${read.name}`;
+    // Pacing: after the third press the walk waits for the page's own timer, so "step 3" does not race the clock. The next press is stamped after it.
+    if (presses === 3) await hold();
+    return { ...nextWalkStep(state, { phrase, inPage: read.inPage, identity: read.id, pageAnswered: true }), phrase };
+  };
+  return {
+    press, now: Date.now,
+    startAtDocument: async () => { await cdp.evaluate("document.activeElement && document.activeElement.blur()"); return { reset: null, heldBefore: null, heldAfter: null }; },
+    restartAtDocumentStart: async () => undefined,
+    firstStopRead: async () => null,
+    confirmLeftPage: async () => ({ tabbableAfter: null, focus: null }),
+    retryFromLastStop: press,
+  };
+}
+
+
+/** Page-side: the focused element's name, a stable id for it, and whether the document has focus. */
+export const FOCUSED = `(() => {
+  const el = document.activeElement;
+  window.__ids ??= new WeakMap(); window.__next ??= 1;
+  if (el && !window.__ids.has(el)) window.__ids.set(el, window.__next++);
+  const name = el && (el.getAttribute("aria-label") || el.textContent || el.id || el.tagName).trim();
+  return { name, id: el && el !== document.body ? "|" + window.__ids.get(el) : null, inPage: document.hasFocus() };
+})()`;

@@ -8,38 +8,8 @@ import assert from "node:assert/strict";
 
 import { isDialogEvent } from "./capture-events.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, dialogEventsFromWatch } from "./dialog-watch.ts";
-import { fixturePage, launch, SKIP } from "./js-dialog-chromium-harness.ts";
-import { newWalkState, nextWalkStep, runTabWalk, type WalkSeams } from "./tab-walk.ts";
-
-type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies and page values are untyped JSON
-type Cdp = { evaluate: (expression: string) => Promise<Json>; send: (method: string, params?: object) => Promise<Json>; close: () => void };
-
-async function connect(port: number): Promise<Cdp> {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
-  const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
-  await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
-  let id = 0;
-  const waiting = new Map<number, (message: Json) => void>();
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(String(event.data));
-    waiting.get(message.id)?.(message);
-  });
-  const send = (method: string, params: object = {}) => new Promise<Json>((resolve, reject) => {
-    const mine = ++id;
-    waiting.set(mine, (message) => (message.error ? reject(new Error(message.error.message)) : resolve(message.result)));
-    socket.send(JSON.stringify({ id: mine, method, params }));
-  });
-  const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
-  return { evaluate, send, close: () => socket.close() };
-}
-
-const until = async (what: string, ms: number, check: () => Promise<boolean>) => {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-};
+import { cdpSeams, connect, fixturePage, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
+import { runTabWalk } from "./tab-walk.ts";
 
 /** Opens `url`, waits for load, and returns the connection and the instant the capture "started" (just before the navigation). */
 async function open(port: number, url: string) {
@@ -50,36 +20,6 @@ async function open(port: number, url: string) {
   await cdp.send("Page.navigate", { url });
   await until("the page to load", 10_000, async () => (await cdp.evaluate("document.readyState")) === "complete");
   return { cdp, startedAtMs };
-}
-
-const FOCUSED = `(() => {
-  const el = document.activeElement;
-  window.__ids ??= new WeakMap(); window.__next ??= 1;
-  if (el && !window.__ids.has(el)) window.__ids.set(el, window.__next++);
-  const name = el && (el.getAttribute("aria-label") || el.textContent || el.id || el.tagName).trim();
-  return { name, id: el && el !== document.body ? "|" + window.__ids.get(el) : null, inPage: document.hasFocus() };
-})()`;
-
-/** Tab through CDP, then read where focus is. The third press is followed by a wait for the dialog the page opens on its own timer. */
-function cdpSeams(cdp: Cdp, hold: () => Promise<void>): WalkSeams {
-  let presses = 0;
-  const press = async (state: ReturnType<typeof newWalkState>) => {
-    presses += 1;
-    for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-    const read = await cdp.evaluate(FOCUSED);
-    const phrase = `${read.name}`;
-    // Pacing: after the third press the walk waits for the page's own timer, so "step 3" does not race the clock. The next press is stamped after it.
-    if (presses === 3) await hold();
-    return { ...nextWalkStep(state, { phrase, inPage: read.inPage, identity: read.id, pageAnswered: true }), phrase };
-  };
-  return {
-    press, now: Date.now,
-    startAtDocument: async () => { await cdp.evaluate("document.activeElement && document.activeElement.blur()"); return { reset: null, heldBefore: null, heldAfter: null }; },
-    restartAtDocumentStart: async () => undefined,
-    firstStopRead: async () => null,
-    confirmLeftPage: async () => ({ tabbableAfter: null, focus: null }),
-    retryFromLastStop: press,
-  };
 }
 
 test("a dialog the page opens 2 s after load is recorded at the step it was seen, and the walk's stops are inside it", { skip: SKIP, timeout: 60_000 }, async () => {

@@ -52,7 +52,8 @@ import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.
 type Untyped = any;
 
 /** Chromium's DevTools endpoint. Loopback only — it is never reachable off the guest. */
-export const CDP_PORT = 9222;
+// 9222 unless `A11Y_CDP_PORT` names another: a test that drives a real Chromium through the capture path cannot assume 9222 is free (A11-743).
+export const CDP_PORT = Number(process.env.A11Y_CDP_PORT) || 9222;
 const AX_TREE_TIMEOUT_MS = 5_000;
 // How long a `DOM.describeNode` reply may take (#1507). The requests go out together, so this bounds the whole describe
 // step rather than each of up to twelve; a reply that never comes leaves that graphic's `element` null.
