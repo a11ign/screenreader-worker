@@ -44,6 +44,7 @@ import {
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
+import { readFocusOrUnread } from "./focus-read.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
@@ -2487,12 +2488,15 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
   // A11-667: NVDA is asked only once the page has stopped scrolling the focused control into view, so
   // `off screen` is not a race.
   recordScrollSettle(scroll, await waitForScrollToSettle());
-  const phrase = await reportFocusedControl();
+  // A11-726: a stop NVDA does not answer within the read's timeout is recorded as unread with its reason and the walk goes on, never a lost
+  // capture. No retry here: the read already waited NAV_TIMEOUT_MS, and the next Tab's read is the retry.
+  const spoken = await readFocusOrUnread(() => reportFocusedControl(), { attempts: 1 });
+  const phrase = spoken.phrase ?? "";
   // One re-read before the page is called unreachable: a single socket that would not open is not a lost browser.
   let read = await focusedElementIdentity();
   if (!read.pageAnswered) read = await focusedElementIdentity();
   const { inPage, identity, pageAnswered } = read;
-  return { ...nextWalkStep(state, { phrase, inPage, identity, pageAnswered }), phrase };
+  return { ...nextWalkStep(state, { phrase, unread: spoken.unread, inPage, identity, pageAnswered }), phrase, unread: spoken.unread !== null };
 }
 
 /**
@@ -2561,7 +2565,10 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // resulting `focusout` out of the focus-event log the same way `probeFocusReveal` already does, so
   // this probe's own bookkeeping cannot manufacture the F55 finding `probeFocusOrderWithEventLog` exists
   // to detect a page ACTUALLY doing.
-  const startedFrom = await reportFocusedControl();
+  // A11-726: the other uncaught NVDA read before the walk; a failed read is recorded, never a lost capture.
+  const startedFromRead = await readFocusOrUnread(() => reportFocusedControl(), { attempts: 2 });
+  const startedFrom = startedFromRead.phrase;
+  const startedFromUnread = startedFromRead.unread;
   // WHICH DOCUMENT IS ABOUT TO BE WALKED -- #863, and it is the whole finding. Four of eight calendly
   // captures walked `accounts.google.com/v3/signin/identifier`, because the form probe activates
   // "Continue with Google" and this probe runs afterwards. Their walks read `cycled` at 14 stops; the four
@@ -2606,12 +2613,14 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   const { focusReset, startedFromAtWalk, heldAtWalk } = walkStartRecord(walk.documentStart);
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
   const dialogAtStart = dialogAtStartRecord(openAtStart, walkBeganInside);
+  // Always present, so a reader never has to tell "absent" from "none" (A11-726).
+  const unreadFields = { unread: state.unread, unreadCount: state.unread.length };
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
     // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
     diag.mark("focusOrder", {
-      stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
+      stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, startedFromUnread, ...unreadFields, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
       tabbableAtStart, walkMs: Date.now() - walkStartedAt, ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     });
     throw captureFault(lost!.code, lost!.message);
@@ -2638,7 +2647,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
     scrollSettle,
-    startedFrom, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
+    startedFrom, startedFromUnread, ...unreadFields, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
     // A11-710: what decided the end and what the walk started from, so two passes that differ name their own cause.
     lastPhrase: walk.lastPhrase, tabbableAtStart, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
     ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Leaves before load</title></head>
+<body>
+<h1>Leaves before its own load</h1>
+<script>
+  // 18149's shape: the page asks to go elsewhere while it is still parsing. The guard answers the off-host document with a 204,
+  // which leaves this document in place but cancels its load event.
+  location.href = "http://off-host.invalid/";
+</script>
+<img src="/pixel.png" alt="">
+<p>Still here.</p>
+</body>
+</html>
