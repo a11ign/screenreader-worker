@@ -1890,6 +1890,18 @@ export async function collectSubmitEventLog(): Promise<{
 export const FOCUS_RESET_EXPRESSION = `(() => {
   const el = document.activeElement;
   const hadFocus = !!el && el !== document.body;
+  // Who held focus at this instant, in the page's own words (tag, role, label, id), so a walk that began with a banner holding focus can be told
+  // from one that began on the document (A11-724: the final reset, immediately before the first Tab, reports both ends).
+  const describe = (node) => {
+    if (!node || node === document.body || node === document.documentElement) return null;
+    try {
+      const label = node.getAttribute("aria-label") || (node.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 60);
+      return [node.tagName.toLowerCase(), node.getAttribute("role"), node.id ? "#" + node.id : null, label || null].filter(Boolean).join(" ");
+    } catch (error) {
+      return "unreadable";
+    }
+  };
+  const heldBefore = describe(el);
   const onIn = window.__a11yFocusIn;
   const onOut = window.__a11yFocusOut;
   if (onIn) document.removeEventListener("focusin", onIn, true);
@@ -1902,7 +1914,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
   try {
     if (hadFocus) el.blur();
     // A frameset, SVG or XML document has no body to put the anchor in: the blur above is all it gets.
-    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
+    if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope, heldBefore, heldAfter: describe(document.activeElement) };
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
     document.body.insertBefore(anchor, document.body.firstChild);
@@ -1917,8 +1929,12 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
     if (onIn) document.addEventListener("focusin", onIn, true);
     if (onOut) document.addEventListener("focusout", onOut, true);
   }
-  return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
+  return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope, heldBefore, heldAfter: describe(document.activeElement) };
 })()`;
+
+function resetScope(scope: unknown): "dialog" | "document" | "unreadable" | null {
+  return scope === "dialog" || scope === "document" || scope === "unreadable" ? scope : null;
+}
 
 /**
  * Take DOM FOCUS off whatever a PREVIOUS probe left it on, so the next Tab press starts from the FIRST
@@ -1965,7 +1981,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
  *                      error?: string }>}
  */
 export async function resetFocusToDocumentStart(): Promise<{
-    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; scope?: "dialog" | "document" | "unreadable" | null; targetMatch: UsablePageTarget["targetMatch"] | null;
+    blurred: boolean | null; logSuppressed: boolean; startMoved?: boolean | null; heldBefore?: string | null; heldAfter?: string | null; scope?: "dialog" | "document" | "unreadable" | null; targetMatch: UsablePageTarget["targetMatch"] | null;
     targetUrl: string | undefined; expectedUrl: string | null; candidates: number | undefined;
     error?: string;
 }> {
@@ -1973,7 +1989,8 @@ export async function resetFocusToDocumentStart(): Promise<{
     const { value, targetMatch, targetUrl, expectedUrl, candidates } = await evaluateOnPageTarget(FOCUS_RESET_EXPRESSION);
     return {
       blurred: value?.blurred ?? null, logSuppressed: !!value?.logSuppressed, startMoved: value?.startMoved ?? null,
-      scope: value?.scope === "dialog" ? "dialog" : value?.scope === "document" ? "document" : value?.scope === "unreadable" ? "unreadable" : null,
+      heldBefore: value?.heldBefore ?? null, heldAfter: value?.heldAfter ?? null,
+      scope: resetScope(value?.scope),
       targetMatch, targetUrl, expectedUrl, candidates,
     };
   } catch (error) {

@@ -19,7 +19,7 @@ function scriptedPage(opts: {
   let clock = 0;
   let pos = -1;
   let recovered = false;
-  const calls = { confirm: 0, retry: 0, restart: 0 };
+  const calls = { confirm: 0, retry: 0, restart: 0, start: 0 };
   const press = async (state: WalkState) => {
     clock += opts.msPerStep;
     pos += 1;
@@ -31,6 +31,7 @@ function scriptedPage(opts: {
   };
   const seams: WalkSeams = {
     press, now: () => clock,
+    startAtDocument: async () => { calls.start += 1; return { reset: null, heldBefore: null, heldAfter: null }; },
     restartAtDocumentStart: async () => { calls.restart += 1; },
     firstStopRead: async () => null,
     confirmLeftPage: async (): Promise<LeftPageEvidence> => { calls.confirm += 1; return { tabbableAfter: opts.tabbableAfter ?? null, focus: null }; },

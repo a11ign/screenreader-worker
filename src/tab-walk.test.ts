@@ -198,7 +198,7 @@ function fakePage(opts: { focusThrows?: boolean; active?: boolean } = {}) {
     blur() { log.push("blur-anchor"); doc.activeElement = body; },
     remove() { log.push("remove-anchor"); },
   };
-  const held = { blur() { log.push("blur-held"); doc.activeElement = body; } };
+  const held = { tagName: "BUTTON", id: "held", textContent: " Close ", getAttribute: () => null, blur() { log.push("blur-held"); doc.activeElement = body; } };
   doc.activeElement = opts.active === false ? body : held;
   Object.assign(doc, {
     body: Object.assign(body, { insertBefore(node: unknown) { log.push("insert-anchor"); body.inserted = node; } }),
@@ -218,12 +218,12 @@ test("the reset inserts, focuses and removes its element, and the walk starts fr
   assert.deepEqual(page.log.filter((e) => /anchor|held/.test(e)),
     ["blur-held", "insert-anchor", "focus-anchor", "blur-anchor", "remove-anchor"]);
   assert.equal(page.anchor.attrs.tabindex, "-1");
-  assert.deepEqual(result, { blurred: true, logSuppressed: true, startMoved: true, scope: "document" });
+  assert.deepEqual(result, { blurred: true, logSuppressed: true, startMoved: true, scope: "document", heldBefore: "button #held Close", heldAfter: null });
 });
 
 test("the reset moves the starting point even when nothing held focus", () => {
   const page = fakePage({ active: false });
-  assert.deepEqual(runReset(page), { blurred: false, logSuppressed: true, startMoved: true, scope: "document" });
+  assert.deepEqual(runReset(page), { blurred: false, logSuppressed: true, startMoved: true, scope: "document", heldBefore: null, heldAfter: null });
 });
 
 test("the reset brackets both focus listeners and reattaches them when it throws", () => {

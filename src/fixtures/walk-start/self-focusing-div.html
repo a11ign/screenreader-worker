@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Self-focusing banner</title>
+<a id="skip" href="#main">Skip to content</a>
+<div id="banner" class="notice">
+  <button id="accept">Accept</button>
+  <button id="settings">Settings</button>
+</div>
+<main id="main"><a id="first" href="/a">First link</a></main>
+<script>
+  // A consent banner that takes focus by itself, twice, on timers (18121: OneTrust).
+  const take = () => document.getElementById("accept").focus();
+  setTimeout(take, 300);
+  setTimeout(take, 3000);
+</script>
