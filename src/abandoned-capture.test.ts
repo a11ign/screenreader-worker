@@ -182,9 +182,10 @@ function workerRelease() {
   return { events, orphan, clock, last, release };
 }
 
-test("isAbandonment is true for the hard timeout and the renderer limit only", () => {
+test("isAbandonment is true for the hard timeout, the renderer limit and a JavaScript dialog only", () => {
   assert.equal(isAbandonment(captureFault(FAULT.HARD_TIMEOUT, "x")), true);
   assert.equal(isAbandonment(captureFault(FAULT.RENDERER_OVER_LIMIT, "x")), true);
+  assert.equal(isAbandonment(captureFault(FAULT.PAGE_JS_DIALOG, "x")), true);
   assert.equal(isAbandonment(new Error("plain")), false);
   assert.equal(isAbandonment(null), false);
 });

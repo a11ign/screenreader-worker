@@ -72,7 +72,7 @@ test("renderer-over-limit is a declared fault and is not retried locally", async
 
 test("wiring: runCapture races the capture against the watchdog and samples on a timer for its own lifetime", () => {
   const run = /async function runCapture\([\s\S]*?\n}\n/.exec(server)?.[0] ?? "";
-  assert.match(run, /Promise\.race\(\[captureWithLocalRecovery\([^\n]*watchdog\.failure\]\)/);
+  assert.match(run, /Promise\.race\(\[captureWithLocalRecovery\([^\n]*watchdog\.failure(?:, dialogWatch\.failure)?\]\)/);
   assert.match(run, /setInterval\([^\n]*browserGuard\.watchTick/);
   assert.match(run, /finally \{\s*clearInterval\(watchTimer\)/, "the timer must not outlive the capture");
 });

@@ -87,7 +87,7 @@ test("a capture clears the stores and launches fresh by default, and skips both 
   const body = open.slice(0, open.indexOf("\n}\n"));
   const fresh = body.indexOf("if (!reuse) {");
   const clear = body.indexOf("await startClean(diag, app)");
-  const launch = body.indexOf("return launchBrowser(url, diag, app);", fresh);
+  const launch = body.indexOf("return launchWatched(url, diag, app);", fresh);
   const skipped = body.indexOf('{ skipped: "reuse requested" }');
   assert.ok(fresh >= 0 && clear > fresh && launch > clear, "clear before the fresh launch, on the not-reused path");
   assert.ok(setup.indexOf("discardReusable(diag, \"browserDiscarded\", { why: \"clean capture\" })") < setup.indexOf("clearPageState(profileDir)"), "any reused window is closed before the stores go");
@@ -257,7 +257,7 @@ test("openPage's fresh path launches only after the clean start, so a refusal st
   const open = setup.slice(setup.indexOf("export async function openPage("));
   const body = open.slice(0, open.indexOf("\n}\n"));
   const clean = body.indexOf("await startClean(diag, app);");
-  assert.ok(clean >= 0 && clean < body.indexOf("return launchBrowser(url, diag, app);"), "startClean is awaited before the launch");
+  assert.ok(clean >= 0 && clean < body.indexOf("return launchWatched(url, diag, app);"), "startClean is awaited before the launch");
   assert.match(setup, /endProfile: \(\) => releaseProfile\(profileSeams\(app\)\),\n\s+clear: \(\) => clearPageState\(profileDir\)/,
     "the real end and the real clear are what startClean runs");
   assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed, holders\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);

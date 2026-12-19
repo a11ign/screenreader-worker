@@ -76,6 +76,14 @@ export const FAULT = {
    */
   RENDERER_OVER_LIMIT: "renderer-over-limit",
   /**
+   * The page opened a JavaScript dialog (`alert`, `confirm`, `prompt`, `beforeunload`) during the capture (A11-737).
+   * A dialog blocks the renderer: CDP gets no reply and NVDA reads the dialog, not the page. The capture fails at
+   * once, naming the dialog, and the dialog is never answered (accepting navigates away).
+   *
+   * NOT in `RECOVERABLE`: the same page opens the same dialog again on a fresh browser.
+   */
+  PAGE_JS_DIALOG: "page-js-dialog",
+  /**
    * The guest is below its free-memory floor and recovery did not bring it back, so the worker refused the
    * capture instead of starting one that would fail (A11-650). Answered as a 503, never a 429: "busy" and
    * "sick" are different facts, and a caller that re-queues a 429 elsewhere must treat this box as faulty.

@@ -91,8 +91,8 @@ export async function releaseAfterCapture(step: ReleaseAfterCapture): Promise<vo
   }
 }
 
-/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, or its browser was ended under it. */
-export const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT].includes(faultCode(error) ?? "");
+/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, its browser was ended under it, or a JavaScript dialog (A11-737) blocked it. */
+export const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT, FAULT.PAGE_JS_DIALOG].includes(faultCode(error) ?? "");
 
 export type LastAbandoned = { url: string; fault: string | null; waitedMs: number; settled: boolean };
 
