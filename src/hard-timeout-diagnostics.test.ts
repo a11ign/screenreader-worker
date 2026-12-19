@@ -1,44 +1,56 @@
 /**
- * A capture the worker abandons at its hard timeout answers with the marks it had made (A11-724).
+ * The REAL `runCapture` over a capture that hangs past a short hard timeout answers 500 `hard-timeout` with the marks the capture made before it
+ * (A11-724). `captureWithNvda` is the only stub: it makes its marks the way the real one does (into the sink it is given) and never returns.
+ *
  * What check B's 18114 records lacked was NOT these marks: their error is the FLEET's own wait ("did not finish within 620000 ms",
  * `CAPTURE_CLIENT_TIMEOUT_MS` in screenreader-fleet), longer than this worker's hard timeout, so no answer reached the fleet at all.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { failureAnswer, withHardTimeout } from "./hard-timeout.ts";
-import { FAULT, faultCode } from "./capture-faults.ts";
+import { rs } from "@rstest/core";
+import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
+import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-test("a capture held past a short hard timeout fails as hard-timeout, and its answer holds the marks made before it", async () => {
-  const marks: { event: string; atMs: number }[] = [];
-  const held = new Promise<never>(() => {}); // never settles: a capture waiting on NVDA
-  marks.push({ event: "dialogAtStart", atMs: 20 }, { event: "sweepReserve", atMs: 40 });
-  const error = await withHardTimeout(held, 30).then(() => null, (e: unknown) => e);
-  marks.push({ event: "madeAfterTheTimeout", atMs: 90 }); // the orphan keeps marking; the answer reads the array when it is built
-  assert.equal(faultCode(error), FAULT.HARD_TIMEOUT);
-  const answer = failureAnswer(error, marks.slice(0, 2));
-  assert.equal(answer.fault, FAULT.HARD_TIMEOUT);
-  assert.match(answer.error, /hard timeout of 30 ms/);
-  assert.deepEqual(answer.diagnostics.map((m) => m.event), ["dialogAtStart", "sweepReserve"]);
-  assert.equal(answer.reachedPhase, "sweepReserve");
-});
+rs.hoisted(() => { process.env.A11Y_CAPTURE_HARD_TIMEOUT_MS = "40"; });
 
-test("a capture that finishes inside the hard timeout is returned, and no timer is left behind", async () => {
-  assert.equal(await withHardTimeout(Promise.resolve("done"), 60_000), "done");
-});
+const seen = rs.hoisted(() => ({ opts: null as { diagnosticsSink?: { event: string }[] } | null, attempts: 0 }));
 
-test("a failure with no marks says so: no phase, an empty list", () => {
-  const answer = failureAnswer(new Error("boom"), []);
-  assert.deepEqual(answer.diagnostics, []);
-  assert.equal(answer.reachedPhase, null);
-  assert.equal(answer.fault, null);
-});
+rs.mock("./capture-core.ts", () => ({
+  ...captureCore,
+  captureWithNvda: (_url: string, opts: { diagnosticsSink: { event: string; atMs: number }[] }) => {
+    seen.attempts += 1;
+    opts.diagnosticsSink.push({ event: "dialogAtStart", atMs: 10 }, { event: "sweepReserve", atMs: 20 });
+    return new Promise(() => {}); // waiting on NVDA, forever
+  },
+}));
+rs.mock("./desktop-prepare.ts", () => ({
+  ...desktopPrepare,
+  prepareDesktop: async () => undefined,
+}));
 
-test("the server answers every failure through failureAnswer with its own marks array, and gives withHardTimeout the budget", () => {
-  const server = readFileSync(resolve(import.meta.dirname, "server.ts"), "utf8");
-  assert.ok(server.includes("const marks: Untyped[] = [];"), "anti-vacuity: the marks array moved");
-  assert.match(server, /diagnosticsSink: marks \}/);
-  assert.match(server, /answer\(500, failureAnswer\(e, marks\)\);/);
-  assert.equal(server.match(/withHardTimeout\(attempts\.track\(captureWithNvda\(url, opts\)\), CAPTURE_HARD_TIMEOUT_MS\)/g)?.length, 2, "both the first attempt and the retry");
+import { runCapture } from "./server.ts";
+
+function fakeResponse() {
+  const out: { code?: number; body?: Record<string, unknown> } = {};
+  return {
+    out,
+    res: {
+      writeHead: (code: number) => { out.code = code; },
+      end: (text: string) => { out.body = JSON.parse(text); },
+      once: () => undefined,
+    },
+  };
+}
+
+test("a capture held past the hard timeout answers hard-timeout, with the marks made before it", async () => {
+  const { out, res } = fakeResponse();
+  // Not awaited to its end: after it has answered, the handler stops NVDA and holds the worker for the orphan, which has no NVDA to stop here.
+  void runCapture(res, { url: "http://127.0.0.1/", opts: {}, captureId: undefined }).catch(() => undefined);
+  for (let waited = 0; out.code === undefined && waited < 5_000; waited += 10) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(out.code, 500);
+  assert.equal(out.body?.fault, "hard-timeout");
+  assert.match(String(out.body?.error), /hard timeout of 40 ms/);
+  const events = (out.body?.diagnostics as { event: string }[]).map((m) => m.event);
+  assert.ok(events.includes("dialogAtStart") && events.includes("sweepReserve"), `marks in the answer: ${events.join(",")}`);
+  assert.equal(out.body?.reachedPhase, events[events.length - 1]);
 });

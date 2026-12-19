@@ -1596,7 +1596,7 @@ const freeWorkerAfterCapture = createWorkerRelease({
  * point: a result stored only after a successful write would be missing in exactly the case the store
  * exists for -- a socket that died before the host read it.
  */
-async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureId }: Untyped) {
+export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureId }: Untyped) {
   const { deliverOnce } = retentionFor(opts);
   const answer = (status: Untyped, body: Untyped) => {
     // An authenticated response is kept for ONE delivery only (`capture-results.ts`), and never on the synchronous

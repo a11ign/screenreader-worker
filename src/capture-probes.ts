@@ -3840,7 +3840,7 @@ async function currentTitle(diag: Diag) {
  *
  * @param {{ interaction: Record<string, any>, deadline: number, diag: any }} ctx
  */
-async function probeFocusContext({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; }) {
+export async function probeFocusContext({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusContext", fields);
   const escape = escapeHoldFor(diag.entries, readOpenDialog, (fields) => diag.mark("focusContextEscapeHeld", fields));
   try {
@@ -4243,7 +4243,7 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
  *
  * @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx
  */
-async function probeFocusReveal({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
+export async function probeFocusReveal({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusReveal", fields);
   const escape = escapeHoldFor(diag.entries, readOpenDialog, (fields) => diag.mark("focusRevealEscapeHeld", fields));
   try {
