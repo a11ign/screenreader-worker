@@ -1,5 +1,390 @@
 # @a11ign/screenreader-worker
 
+## 0.22.11
+
+### Patch Changes
+
+- 8c718d2: A modal dialog that was open when the capture began (`dialogAtStart`) stays open for the probes before the Tab walk (A11-724). `focusContext` and `focusReveal` hold back their Escape presses (the anchor's, and `focusReveal`'s two deliberate ones) while the open modal is the recorded one, and mark `focusContextEscapeHeld` / `focusRevealEscapeHeld` with `escapeHeldForDialogAtStart: true`. A dialog a probe opened itself is closed as before. Check B's 18112 had OneTrust's banner open on both passes at the start and gone by the walk on one only, so the passes walked 5 and 150 stops. No change to the budgets, `MAX_TAB_STOPS` or `CAPTURE_PROTOCOL_VERSION`.
+
+## 0.22.10
+
+### Patch Changes
+
+- eba178f: The Tab walk keeps its time against the probes that run before it (A11-724, finishing #145). `preWalkDeadlines` reads one clock once and returns where the sweeps end and where every probe between them and the walk (`focusContext`, `focusReveal`, the post-submit re-read) must stop: a fixed `probesEnd`, the walk's reserve before the capture's deadline (270 s on a 420 s budget), so two probes together cannot cross it. The sweeps leave `PRE_WALK_PROBES_RESERVE_MS` (75 s) for them, and the `sweepReserve` mark gains `probesEndInMs`. No change to the soft budget, the hard timeout or `MAX_TAB_STOPS`; no `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.9
+
+### Patch Changes
+
+- 4114a27: The Tab walk keeps its time against the probes that run before it (A11-710). The structure sweeps now also leave `PRE_WALK_PROBES_RESERVE_MS` (75 s) for `focusContext` and `focusReveal`, and those two probes stop where the walk's own reserve begins (`preWalkProbesDeadline`). Check B on 0.22.7 cut the sweeps on time (309 s) but the two probes then ran for about 65 s, so the walk began at 382 s and the capture ended at 503 s of a 420 s budget. No change to the soft budget, the hard timeout or `MAX_TAB_STOPS`; no `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.8
+
+### Patch Changes
+
+- 3651b0e: A capture whose page has headings or links (its DOM census) but whose structure sweeps were all skipped (`browseModeNotEstablished`), or whose structure is empty, now fails with the new fault `structure-sweeps-skipped` instead of returning an empty structure that agrees with any other (A11-711; the v0.22.5 gate). Not recoverable by a retry. Mark: `structureSelfCheck`. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.7
+
+### Patch Changes
+
+- db6bff5: The Tab walk ends on the page or at its 150-stop cap, never on the clock: the time it needs is held back from the structure sweeps (150 s), a walk that reaches its 200 s safety limit fails the capture as `focus-walk-deadline` and is retaken once instead of being recorded short, and a CDP `left-page` with tabbable elements still ahead is retried once from the last stop before it ends the walk (an unreadable count ends it as before). Sweeps the reserve cut say so (`cutByReserve` on the `sweep` mark, and a `sweepReserve` mark). The capture protocol is now 32. `focusOrder` now records `lastPhrase`, `tabbableAtStart`, `walkMs`, `msPerStop` and, whenever focus left the page mid-walk, `leftPageFocus`, `tabbableAfter`, `leftPageRecovered` and `leftPageEarly`.
+
+## 0.22.6
+
+### Patch Changes
+
+- c283313: The structure sweeps run again (A11-710). `ensureBrowseMode` no longer presses NVDA+Space and waits for the words "browse mode", which a default NVDA never speaks (it plays a sound), so it refused every sweep. Focus decides: the check blurs and presses Escape when focus would type, and is established when focus then reads clear. NVDA saying "focus mode" still vetoes. The no-typing guarantee (per-key focus read, input watch) is unchanged.
+
+## 0.22.5
+
+### Patch Changes
+
+- 5ef68a7: Frozen-page mode no longer holds the page's virtual clock or runs a frame pump (A11-707): it is put back to what 0.21.0 and 0.20.1 did, so a frozen capture's screen reader reads the page and the focus report returns. Release 0.22.0 (A11-701) held the clock from commit, and every smoke capture then failed (`reportFocus timed out`, `NVDA read ""`); 0.22.4's frame pump (A11-707) did not cure it (the page did not answer `Page.captureScreenshot` for 15 s, and NVDA stayed silent). The clock hold (A11-701), the frame pump, and the unresponsive-page handling built on the held clock (A11-704) are reverted forward; the runaway-interval cap (A11-700), the guard on every target (A11-703) and the browse-mode check (A11-702) stay. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.4
+
+### Patch Changes
+
+- 5d48a3e: Frozen-page mode renders frames while the page's clock is held, so the screen reader and the focus report see the page again (A11-707). Since 0.22.0 the held clock stopped the page's frames, and Chromium sends accessibility updates to the browser (what NVDA reads) at a frame: every capture failed with `reportFocus timed out` or `NVDA read "" rather than the page`. A pump now asks for one one-pixel frame every 100 ms of wall time while time is held; a frame moves no virtual time, so the page's clock is as deterministic as before. A `frozenPageFrames` mark records `frames`, `frameErrors` and `pumpMs`. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.3
+
+### Patch Changes
+
+- b544037: Frozen-page mode answers every JavaScript dialog the moment it opens (`alert`, `confirm` and `prompt` are accepted, `beforeunload` is dismissed) and marks it `pageJavaScriptDialog` (type, message length, origin, path, answer, phase, frame; never the text). An open dialog stops every CDP evaluate on the page, so a page whose script calls `confirm()` (page 18143's anti-adblock script) used to fail with `CDP: no reply to Runtime.evaluate`. A guard call the page does not answer now fails the capture with the new fault `page-unresponsive` and the cause (`dialog`, `script` with the function and place, `renderer-crashed` or `renderer-unresponsive`), marked `pageUnresponsive`, and the guard marks `frozenPagePhase` as `prepare()` moves through its phases. The guard turns the debugger on so a hung script can be paused and named; a `debugger;` statement is resumed. A capture without `frozenPage` is unchanged. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.2
+
+### Patch Changes
+
+- c480493: A frozen-page capture no longer lets a page's own runaway `setInterval` take the renderer past the 2048 MB limit (A11-700). Dev page 18115 re-armed an interval of the same function on every tick, so its live timers doubled each second and the renderer grew about 90 MB/s with a flat JS heap. The frozen prelude now holds at most 8 live intervals of one callback; a page that arms a few is untouched. Each watchdog tick also records a `rendererMemory` mark (`largestMb`, `processType`, `processCount`; `atMs` is the server's, capture-relative) in the capture's diagnostics. The limit's default is unchanged. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.22.1
+
+### Patch Changes
+
+- 1d0de2c: Frozen-page mode guards every target (A11-703). The guard auto-attaches to out-of-process frames and workers (flattened sessions) and pauses their requests too; every blocked request is counted from every session. A blocked document request is answered with a 204, so a page that sets `top.location` to another host stays on the frozen page, and a frame that arrives on another host is put on an empty document instead of Chromium's focusable error page. The `frozenPage` and `frozenPageBlocked` marks gain `targets`, `navigationsBlocked` and `unguardedTargets`.
+
+## 0.22.0
+
+### Minor Changes
+
+- e560339: Frozen-page mode holds the page's clock (A11-701). Virtual time is held from the moment the page commits: it runs for a fixed load budget (while no request is pending), then stops; the preparation then grants time in fixed steps until the network is idle and the DOM has been quiet for a fixed virtual interval (bounded), and records what it used. From there timers, `requestAnimationFrame` (now driven by timers in the prelude), `performance.now()` and animations stand still, and time moves only by a fixed grant of 250 virtual ms after each NVDA input and around the two in-page awaited evaluates, so two passes read a carousel or a rotating tile set at the same point. The `frozenPage` mark gains `timePaused`, `timePauseError`, `randomSeeded`, `animationRate`, `timePausedEarly`, `loadBudgetExpired` and `settle`; the capture adds a `frozenPageTime` mark (`grants`, `grantedMs`, `awaitedEvaluates`, `grantTimeouts`). In this mode the focus walk ends on its stop count (`MAX_TAB_STOPS`) and never on the wall-clock deadline; the `focusOrder` mark records `endedOnStopCount`, and `truncated` as before. Captures without `frozenPage` are unchanged.
+
+## 0.21.0
+
+### Minor Changes
+
+- f2112bf: A capture never types into the page (A11-702). Before each sweep the worker blurs a focused edit field, presses Escape, and asks NVDA for its mode (the browse/focus toggle's own announcement), marking `browseModeCheck`. Before every quick-navigation key it reads where focus is; a sweep that cannot establish browse mode presses nothing and ends `browseModeNotEstablished`. A trusted `input` event on a text field outside a typing window the worker opened (form fill, typing probe, control activation) fails the capture with the new fault `page-typed-into`, which is not recoverable by a retry. Marks: `inputWatch`, `pageTypedInto`. No `CAPTURE_PROTOCOL_VERSION` change.
+
+## 0.20.1
+
+### Patch Changes
+
+- 2abf15d: A capture records `dialogAtStart` (a mark on every capture, and on `focusOrder`: `{ open, name, walkBeganInside }`), and the Tab walk begins inside an open modal dialog (`role=dialog|alertdialog` with `aria-modal="true"`, or a `:modal` `<dialog>`) instead of at the top of the document, where the first Tab landed on the skip link. `focusOrder.focusReset.scope` says `dialog` or `document`. `CAPTURE_PROTOCOL_VERSION` 29 to 31.
+
+## 0.20.0
+
+### Minor Changes
+
+- 61284e0: A capture request may carry `frozenPage` (`{}`, or `{ "clock": "<ISO instant>" }`) to capture a frozen copy of a page so that two captures of it are identical. The worker starts Edge on a blank page with every host but the page's own unresolvable, blocks and records any other request (IP literals too), fixes `Date` until the page has loaded and seeds `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` before the page's scripts run, forces the clean start, and waits for network idle and a scroll pass before the first read. The capture records `frozenPage` and `frozenPageBlocked` marks. A request that also carries `auth` is refused with a 400. Without `frozenPage` a capture is unchanged, and `CAPTURE_PROTOCOL_VERSION` does not move.
+
+### Patch Changes
+
+- c0f2c25: The heading, form field, graphic and link sweeps walk the page once from its end instead of twice, so big pages reach the link, list and frame sweeps before the capture deadline; a sweep that hears nothing at its first step presses Escape and tries once more. `CAPTURE_PROTOCOL_VERSION` is 30: leaf rows are in reverse document order, and a page with more than 150 elements of a type records its first and last 150. The `sweep` mark gains `forward`, `anchored` and `silentRecovery`.
+
+## 0.19.5
+
+### Patch Changes
+
+- cd0eabf: The structure sweep starts with the caret at the document's end on every capture, and a live region that updates during a step no longer replaces that step's element, so two passes of a page list their headings, links and other rows in the same order. `CAPTURE_PROTOCOL_VERSION` moves from 28 to 29.
+
+## 0.19.4
+
+### Patch Changes
+
+- 549e3a1: A capture whose first read is a console, the taskbar or the desktop fails as `screen-reader-mute` (the worker retakes it once) whatever the length of the transcript, instead of recording the console as the page. The published launcher minimises its own console window before serving, and the `taskkill` calls the worker spawns run hidden.
+  
+  A capture refused as `foreign-window` (another window took the foreground, found after the evidence was read) is now retried once by the worker, after the window is minimised and the browser brought forward, instead of failing at once.
+- 13ef8d9: A Tab walk whose browser stops answering fails the capture as `browser-lost` and the worker retakes it once, instead of recording another window as the page's tab order.
+
+## 0.19.3
+
+### Patch Changes
+
+- 5fe1bb9: An abandoned capture (a renderer over the memory limit, or the hard timeout) holds the worker busy until it has ended, so it can no longer drive the next capture's NVDA or end its browser. A request that arrives meanwhile gets the usual 429, and `/health` reports `busy: true` and `lastAbandoned` (`url`, `fault`, `waitedMs`, `settled`). When the capture's own hard timeout passes with the orphan still running, the worker logs it and stays busy until it ends. A capture that is not abandoned frees the worker as before. No `CAPTURE_PROTOCOL_VERSION` change: an abandoned capture still answers 500 with the same `fault` and `error`.
+
+## 0.19.2
+
+### Patch Changes
+
+- 1b306e8: A Tab walk that has no exact element identity to end its lap on (focus inside a cross-origin frame, a failed read, or a first stop with no identity) now ends when the returning stop has the first stop's control name and the stops after it match word for word. The returning stop's state may read differently (crates.io's search field: `required, parser`, then `required, selected parser`). Before, such a walk ran to the 150-stop cap. The walk records its first lap only, as an identity-ended walk does.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 27 to 28. Captures cached at 27 are not reused.
+
+## 0.19.1
+
+### Patch Changes
+
+- 099a61b: The clean-state step ends the capture profile's browser before it deletes the profile's page-state stores. An earlier Edge that was still running held `Default/History` and `Default/Sessions` open, so two captures in a row failed `browser-state-not-cleared` and the gate job dropped the box (A11-679). Every process of the capture profile (matched on `--user-data-dir`, so an Edge on another profile is never touched) is ended with an awaited `taskkill /f /t`, and the worker waits up to 10 s for them to leave. A store that is still locked is retried once, after the processes are ended again, and only then is the capture refused. The refusal names the holder from the Windows Restart Manager, for example `held by msedge.exe (pid 4312)`, or says that no holder was found or could not be read. The blind 6 x 500 ms retry is removed.
+  
+  A capture that fails before it reads the page now ends its browser and stops the screen reader, whatever the fault (a reused browser is still kept, as before). On `wrong-page` it ends the whole profile, because a launch onto a running profile hands the URL to the old instance and the window on screen is the earlier one. The marks are `profileProcessesEnded` (`found`, `remaining`, `waitedMs`, and `listError` when the process list could not be read) and, on `browserStateCleared`, `holders` and `attempts`.
+  
+  `CAPTURE_PROTOCOL_VERSION` does not change: what a capture records is the same.
+
+## 0.19.0
+
+### Minor Changes
+
+- 0c98ae3: Each capture starts clean and reads a calmed page (A11-667). The browser is launched fresh for every capture and the durable profile's page-state stores (history, visited links, cookies, storage, cache, session files) are deleted first, so a second pass no longer reads links as `visited`; `A11Y_REUSE_BROWSER` now defaults to off (`reuseBrowser: true` still opts in). Edge launches with `--force-prefers-reduced-motion` and `--disable-smooth-scrolling`, the page's CSS animations are paused and its transitions stopped once it settles and again before the Tab walk, and the walk waits for scrolling to settle (stable for 100 ms, at most 1 s) after each Tab before NVDA is asked. New marks: `browserStateCleared`, `pageCalmed`, and `scrollSettle` on `focusOrder`.
+  
+  A capture whose page cannot be calmed fails with `page-not-calmed`. A capture whose page-state stores cannot be deleted fails with `browser-state-not-cleared` rather than launching with history.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 26 to 27. Captures cached at 26 are not reused.
+
+## 0.18.0
+
+### Minor Changes
+
+- 35e9c69: The Tab walk stays in the page. It ends the moment focus leaves the page's document (`stop: "left-page"`, with `leftPageBy: "cdp" | "phrase"`) and records none of Edge's own controls (Search tabs, New Tab, Back, Refresh, Not secure, the address bar and the rest). It ends a lap on the first element's identity (backend node id and frame path) rather than on the spoken words, with the phrase test only inside a cross-origin frame; 150 stays as a safety cap. Every walk starts from the document start (a temporary focusable element is focused and removed, not just a blur), and the mark's `startCheck` says whether the first Tab landed in the page. An empty walk is retried once, and a second empty one carries `emptyReason`, on the mark and on `observed.focusOrder`.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 25 to 26. Captures cached at 25 are not reused.
+
+## 0.17.0
+
+### Minor Changes
+
+- 3ca3d8d: A capture now records the page's document height, scroll position and link count just before and just after the structure sweep, on one `sweepPageExtent` diagnostics mark. NVDA's caret scrolls the page as it sweeps, so a page that loads more as it is scrolled (infinite scroll) grows under the sweep; the mark lets the measure tell that apart from a prediction fault. It holds readings only, with no verdict. A failed read is `{ error: "not measured" }`, and a sweep that left the site records `after: { error: "left the site" }` with no second read. Nothing NVDA hears changes, and `CAPTURE_PROTOCOL_VERSION` is unchanged.
+
+## 0.16.1
+
+### Patch Changes
+
+- 0ac86e4: The wrong-window check now matches the page title's words as whole spoken words, so a capture of the taskbar, the console or the desktop is no longer passed for a page titled "Ask", "Lan" or "Gram". A page word may still end inside a spoken word when the 25-character prefix cut it, and may start where the word before it ended ("W 3C" carries "W3C").
+
+## 0.16.0
+
+### Minor Changes
+
+- 708aaee: The worker guards its capture browser's memory (A11-650). After every capture it closes the capture's tabs, and ends the browser when a capture-profile process is over `A11Y_RENDERER_LIMIT_MB` (2048) or the capture was abandoned. A watchdog fails a capture `renderer-over-limit` when one passes the limit mid-capture. `/health` gains `checks.freeMemory`: below `A11Y_FREE_MEMORY_FLOOR_MB` (1536) the worker is `ready: false` with the numbers in its reason, recovers before taking work, and refuses a capture it cannot make room for with a 503 `low-memory` (not a 429).
+
+## 0.15.0
+
+### Minor Changes
+
+- 9d97b03: Captures are taken in a maximised 1920x1080 window (was a 1024x768 window). `windowSize` on `/health` reads `1920x1080`, so captures taken at 1024x768 are not reused. Focusing the browser window now keeps it maximised: it used to restore it, which would have shrunk a maximised window before every capture.
+
+## 0.14.4
+
+### Patch Changes
+
+- d81a3f0: A `formState` can name `open:`, a button that shows the form, such as "Show search". The configured pass presses it once, before it looks for the fields, and leaves it open. It is not pressed if it reads expanded or pressed, or is not a button, and it is not taken for a field or the submit of the same name. `interaction.formFill.open` says what became of it: `{ control, found, pressed, state, why }`. A request without `open` is handled as before.
+
+## 0.14.3
+
+### Patch Changes
+
+- 745cc88: `observed.focusOrder.leftOpen` no longer names a combo box, edit or tree view item whose activation was only a focus move: NVDA's Enter on these switches to focus mode and clicks nothing. It is left out only when focus then read that control collapsed, so one that opened on focus, or whose focus read failed or landed elsewhere, is still named. `CAPTURE_PROTOCOL_VERSION` stays 25: the record's fields are unchanged, and a v25 record captured before this release can have its `leftOpen` recomputed from `stateChanges` with `leftOpenBeforeWalk`.
+
+## 0.14.2
+
+### Patch Changes
+
+- d96b0c6: A capture of a page whose title NVDA says differently ("GOV.UK" is spoken as "GOV dot UK") no longer runs the Windows foreground-window probe on arrival and again after the evidence. Extra spoken words are allowed only where the page title has a symbol, so "Microsoft 365 Copilot" still does not pass for a page titled "Microsoft Copilot".
+
+## 0.14.1
+
+### Patch Changes
+
+- 2d00cd9: A page with almost nothing to read is no longer refused as `screen-reader-mute` because NVDA says a symbol in its title out loud. "GOV.UK" is spoken as "GOV dot UK", and the wrong-window check looked for the exact title. It now looks for the title's words in order, up to 25 characters of them. A page title with no letters or digits is treated like an unreadable one: only shell windows are caught.
+
+## 0.14.0
+
+### Minor Changes
+
+- dd92b5c: A disclosure the sweep opens is pressed again, so the rest of the sweep and the Tab walk are of the page as loaded. Each `stateChanges[]` entry carries `restored` (`true`, `false` with `restoreError` when the press threw, or `null` when it was not pressed), and `observed.focusOrder.leftOpen` names every control not shown closed when the walk started. A sweep therefore no longer lists, or with `probeForms` presses, what is only inside a disclosure.
+  
+  A capture whose foreground another window took (an Edge or Microsoft 365 Copilot window) has that window minimised and the page read again on arrival, and ends with the new fault `foreign-window` if it is still there, or if it is found there after the probes.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 24 to 25. Captures cached at 24 are not reused.
+
+## 0.13.13
+
+### Patch Changes
+
+- 095d6eb: A capture whose screen reader spoke a window other than the page is now a retryable fault, not a success. The window's spoken title is compared with the page's own title; when it does not contain it, and the transcript is at most two identical phrases, the capture fails. A `cmd.exe` console read as two identical phrases on Windows 11 build 26200, and the taskbar read as one phrase on 22631, both came back as `["blank","blank"]` or `["Taskbar"]` and were returned as a capture. The worker now cold-starts the screen reader and captures again with the browser in front. When the page's title cannot be read, only shell windows are caught.
+
+## 0.13.12
+
+### Patch Changes
+
+- 7c39099: A capture no longer takes Chrome DevTools `Page.bringToFront` as proof that the browser is in front. On Windows 11 build 26200 that request resolved while the foreground stayed on the launcher's `cmd.exe`, NVDA started there, and the capture read `["blank","blank"]`. The foreground handle read back from the operating system now decides; a refused request is retried with a synthetic Alt press and then an attached input queue, and the winning method is reported. Where the operating-system check cannot run at all, the earlier behaviour stands.
+
+## 0.13.11
+
+### Patch Changes
+
+- 56afaea: The per-direction cap on a quick-nav sweep is lowered from 250 steps to 150. On a page that runs to the cap, a sweep now stops after 150 steps where it used to stop after 250, so a form whose fields lie past step 150 is read less and is recorded as incomplete. Ordinary pages are not affected. The cost of the lower cap as evidence is not yet measured.
+
+## 0.13.10
+
+### Patch Changes
+
+- 3b6b476: The `sweep` diagnostic mark now splits each direction's time into four buckets: `tripItemMs` is the `onItem` work between round trips, which the three trip buckets never covered, so the four add up to the direction's time. The trip buckets are measured with `performance.now()`, so a sub-millisecond round is no longer read as zero. The evidence a capture records is unchanged; the mark only gains a field and its numbers are fractional milliseconds.
+
+## 0.13.9
+
+### Patch Changes
+
+- 4d01f94: The `sweep` diagnostic mark now splits each direction's round-trip time into `tripPerformMs` (the NVDA keystroke), `tripLogMs` (the speech-log reads) and `tripQuietMs` (the silence waits), under `prevSplit` and `nextSplit`. The evidence a capture records is unchanged; the mark only gains fields.
+
+## 0.13.8
+
+### Patch Changes
+
+- 91a69ac: The per-field activation under probe-forms takes a quarter of the time left when its sweep begins, not a half (a11ign/agent-org#1643). On a runner's `survey.html` the activation spent 98.2 s of the 187.6 s that half allowed; a quarter binds there. The recapture reads the time and how many fields went unactivated.
+
+## 0.13.7
+
+### Patch Changes
+
+- fc488ce: Each branch the screen loop takes now records the alerts and controls the screen showed. `alerts` lists every `alert` control as its role and accessible name, and is `[]` when the screen had none, so "no alert" and "not recorded" are different readings. `controls` lists every control the same way, so a field error that is not an `alert` role is visible beside the alert. A branch that stops the loop carries both too. Only roles and names are recorded: a field's value and a control's class name never reach a branch.
+
+## 0.13.6
+
+### Patch Changes
+
+- d7437b5: The probe-forms path never presses a control that names an identity provider. `Continue with Google`, `Sign in with Apple`, and the Microsoft, GitHub and Facebook forms were classified as a submit by `probeKindFor` and pressed whenever probe-forms was on, which takes the page to the provider's own login. Now such a control is no probe at all, as a submit, a task or a disclosure, and the plain `Continue` or `Sign in` beside it is still the submit. The provider list is one constant, `PROVIDER_NAME` in `capture-pure.ts`, that the screen loop and the probe both read, so a provider added to one cannot be missing from the other. This is the probe path's counterpart to the screen loop's fix (a11ign#5494).
+
+## 0.13.5
+
+### Patch Changes
+
+- 8b1f3a3: The `left-origin` sentence no longer calls an identity-provider redirect SSO "which v1 does not do". It now says that a redirect to an identity provider the flow does not declare ends the run, and names the `idp-origins:` declaration that allows it; SSO beyond that is still not supported. The CLI prints the same sentence, and the two are held to one literal by a parity test.
+
+## 0.13.4
+
+### Patch Changes
+
+- efe126d: The worker's server now starts when the launcher reaches it through a symlink or a directory junction. Before, it compared the real path of its own module with `process.argv[1]` as typed, found them unequal under a linked `node_modules` path, took itself for a library, and exited 0 with no output: worker-5 went down that way after a provision (a11ign#5155). Both sides are resolved to real paths before the comparison, and a path that does not resolve is not an entry point, so importing the module still stays silent. A run by a real path is unchanged.
+
+## 0.13.3
+
+### Patch Changes
+
+- 3ef5504: The login's screen loop presses the app's `Sign in` once per login. The app's callback page comes back as the landing screen while its token exchange is still in flight, and the loop pressed `Sign in` again, starting a second login on top of the first. Now a landing is pressed once per loop: a landing that returns after another screen is waited on and never pressed. This is the worker's copy of the fix for a11ign#5534 in the CLI.
+
+## 0.13.2
+
+### Patch Changes
+
+- aa9b956: The login's screen loop never presses a provider-named control as a typed form's submit. `Continue with Google` (and `Sign in with Apple`, Microsoft, GitHub, Facebook) was taken by page order, so a tenant that shows it beside the plain `Continue` could have the provider's button pressed. Now a provider's control is never the submit; among several candidates the exact name (`Continue`, `Log in`) wins; and when several share no exact name the typing form is `ambiguous`, so the loop waits instead of guessing. This is the worker's copy of the fix the CLI already carries (a11ign#5493).
+
+## 0.13.1
+
+### Patch Changes
+
+- 657986a: The worker's screen loop presses the app's own sign-in button on a signed-out page that asks for nothing: no field, and exactly one control named "Sign in" or "Log in". Before this, a login that started on such a page (the Auth0 test app's "Sign in required") ended `unknown-screen` before it reached the identity provider. The CLI's loop learned this in a11ign/a11ign#5289 (#5278), and this ports it to the worker's copy, which is the loop that runs a capture's login. A page with two such controls is still not pressed, and a landing page that comes back unchanged is pressed once and never again.
+
+## 0.13.0
+
+### Minor Changes
+
+- ccbdc8d: The package publishes a Windows launcher, `launcher/run-server.cmd`, and the foreground-lock script it runs beside itself, `launcher/apply-foreground-lock-timeout.ps1`. The launcher resolves its own location inside `node_modules/@a11ign/screenreader-worker/`, starts `dist/server.mjs`, and takes the host's working directory from argument 2 or `A11Y_WORKER_DIR` (refusing to start when neither is set) instead of assuming the package sits three levels under a checkout root. The checkout's `src/run-server.cmd` is unchanged for now (ADR 0045, cut 5 of 9).
+
+## 0.12.0
+
+### Minor Changes
+
+- f1c2417: The worker's flow interpreter learns four step keys, with the same semantics and refusals as the CLI's (`packages/cli/src/auth/flows.ts`, `interpreter.ts`): `when: {kind, name}` runs a step only when that control is on the page, and skips it without failing when it is not; `optional: true` on a `fill`, `choose`, `check` or `press` waits the bind bound and skips the step only when no control of that name ever appeared, and still errors on an ambiguous match; `dismiss-if-shown: {control, within?, nth?}` presses a control when it is on the page and skips the step otherwise, reading the page once and never waiting. Every skip is recorded as an `authStepSkipped` mark carrying the phase, index, verb, name and reason.
+  
+  `auto: true` is refused by name: it hands the screen to the CLI's built-in login loop, which the worker runs only for `auth.loginBlock`, so a flow cannot ask for it. `when:` is refused on `capture` and `dismiss-if-shown`, `optional:` on steps that cannot bind a control, and the login's last `expect:` may not carry `when:`, because that step always runs.
+
+## 0.11.0
+
+### Minor Changes
+
+- 7d3767f: `/health`'s `environment` carries `edgeUpdaterGuard`, `{state, checkedAt, reenabled}`, read from `C:\ProgramData\a11ign\edge-updater-guard.json`, the record the elevated `a11y-edge-updater-guard` task writes. The worker runs unelevated and cannot read Edge's update tasks (`edgeUpdater` in `/diagnostics` returned `tasks: []` on a guest carrying three disabled ones), so a re-enabled updater was unreadable from the fleet; the record is the one reading it can open. `state` is `ok` (checked within 45 minutes, nothing re-enabled), `drift` (the last run found the updater re-enabled and put it down), `stale` (the last run is older than 45 minutes, so the guard stopped) or `absent` (no record: a box not yet provisioned with the guard); a record that cannot be read as one, or a read that fails for any reason but the file being absent, is `unknown`, never `ok`. Sampled on the same timer tick as `windowsBuild`, never on the request path, and not memoised: the guard rewrites the record every run. The fleet reports `edgeUpdaterGuard.state` as `REPORTED_ONLY` (#4405).
+
+## 0.10.0
+
+### Minor Changes
+
+- a65789c: The worker holds its own copy of the login screen loop and runs it for a request carrying `auth.loginBlock` (`url`, `usernameEnv`, `passwordEnv`, `totpEnv`, `check`, optional `organization`): `src/screen-loop.ts` is a pure copy of the CLI's, `src/auth-flow.ts` drives it over CDP. A screen is classified by accessible name and `autocomplete` token, never by CSS; the loop acts only when exactly one screen matches, never re-acts on a screen it already acted on, and stops at once on a bot check, an account lock or a wrong password.
+  
+  The wire carries variable NAMES only and is validated again on arrival: a value where a name belongs is refused naming the key, never echoing the value; `loginBlock` with `login` or `state`, an unknown key, or a `url` off the app origin is refused. A secret the environment holds malformed is refused before launch; an unset authenticator secret ends the loop `mfa-required-no-seed` rather than guessing. The app origin and `idpOrigins` are asserted before every observation and every fill, and a TOTP code is generated immediately before it is typed and never reused within a window.
+  
+  `screen-loop.ts`, `totp.ts` and `otpauth.ts` join `WORKER_FILES`, so **`/health.code` changes for every worker** and the fleet reads every worker as stale until it is redeployed.
+
+## 0.9.0
+
+### Minor Changes
+
+- a8bffa5: `/health`'s `environment` carries `windowsBuild`, `"<build>.<ubr>"` (for example `26100.4652`), read from the registry's `CurrentBuild` and `UBR` under `HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion`. `windowsVersion` is `Win32_OperatingSystem.Version` and does not move when a monthly cumulative update lands, so two boxes one update apart read the same; the revision does. It is a NEW field and `windowsVersion` is unchanged, because `windowsVersion` is half of the capture cache's `os` key and appending the revision to it would invalidate every cached capture. `windowsBuild` is not in any key. It is sampled on the same timer tick as `windowsVersion`, never on the request path, and an unreadable or half-read value (a key without `UBR`) reports `"unknown"`. The fleet reports it as `REPORTED_ONLY` first, and it graduates to `MUST_MATCH` once the fleet reads one value (#4405).
+
+## 0.8.0
+
+### Minor Changes
+
+- 847b9da: The form-control census reports `form` (the index of the owning form in `document.forms`, absent when there is none) and `required` (the attribute, not `aria-required`) on each control, and `populatedFromEarlier` on an email field with an earlier email in the same form: a sentinel is written to the earlier field through the native value setter, `input` and `change` are dispatched, and the answer is whether the later field's value changed to non-empty. Both fields are restored. This is the first census key that writes to the page's fields; it presses no button. Other controls carry no `populatedFromEarlier` key.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 23 to 24, because the capture cache would otherwise keep serving captures that lack the fields. Captures cached at 23 are not reused.
+
+## 0.7.0
+
+### Minor Changes
+
+- e03419a: The worker is TypeScript. Its 37 `.mjs` (`src/`, the config and smoke files at the root, `scripts/write-code-version`) are `.ts`, converted by `@a11ign/toolchain`'s `js-to-ts`, and `mjs-ratchet.baseline.json` is EMPTY: a new `.js`, `.mjs` or `.cjs` fails `pnpm test`.
+  
+  What a consumer sees: `exports.*.types` point at `dist/*.d.ts` where they pointed at `dist/*.d.mts` (Rslib names a declaration after its source, and the source is `.ts`); the `exports` and `bin` runtime targets are unchanged (`dist/*.mjs`). `WORKER_FILES` names `.ts` files, so **`/health.code` changes for every worker**, and a fleet that compares it reads every worker as stale until it is redeployed. A guest runs `src/server.ts` and `src/capture/nvda/capture.ts` (`run-server.cmd`, `run-capture.cmd`) under its pinned Node 24, which strips the types itself; `windows-trim` is spawned beside whichever extension the server was loaded as.
+  
+  `pnpm run build` runs its last step under `tsx` (a new dev dependency), as does `eslint.config.ts` under `jiti`: the Node 22 on this host is built without type stripping.
+
+## 0.6.0
+
+### Minor Changes
+
+- 6cbf34a: The form-control census reports `pasteCancelled` on each password field: whether a cancelable `paste` event dispatched at it was cancelled, which reads the outcome of `onpaste="return false"` and of a `paste` listener alike. Other controls carry no such key.
+  
+  `CAPTURE_PROTOCOL_VERSION` moves from 22 to 23, because the capture cache would otherwise keep serving captures that lack the field. Captures cached at 22 are not reused.
+
+## 0.5.2
+
+### Patch Changes
+
+- 4b8184d: The repository holds one package at its root: the private, never-published `nvda-speech` Python subtree moved from `packages/nvda-speech/` into `src/nvda-speech/` and `pnpm-workspace.yaml` is gone (a11ign/a11ign#4214). Nothing in the published tarball changes.
+
+## 0.5.1
+
+### Patch Changes
+
+- 6975ae7: The repository counts its `.js`/`.mjs`/`.cjs` source files against a committed baseline (`mjs-ratchet.baseline.json`, 37 basenames, no exceptions), through `@a11ign/toolchain/mjs-ratchet` (pin 0.1.2 to 0.1.4). `src/mjs-ratchet.test.ts` is run by the existing `pnpm test`: a new such file fails and is named, a drop passes and says the baseline can be lowered. Development tooling only; nothing the package ships changes.
+
+## 0.5.0
+
+### Minor Changes
+
+- d38780d: `node capture.mjs <url> <outFile> [steps] --auth <plan.json>` runs an authenticated capture on the worker's own machine and prints the heading NVDA announced after the login. The plan is the wire `auth` object a capture request carries, validated by the worker's own validator; its `fromEnv` credentials are read from that process's environment, and a variable that is unset or empty stops the run with a sentence naming it before anything is launched. It also prints whether `A11Y_DIAG_SKIP_LOGIN_MARK` is set in that process, so a transcript says which of the two runs it is.
+  
+  Nothing in the request protocol, the server or the CLI changes, and no remote path is opened: the CLI still refuses a remote `--worker` for an auth request and the server still answers `403` to a non-loopback peer. The credentials must be fakes belonging to no account, since the transcript is written to the output file. Without `--auth`, `capture.mjs` is exactly what it was.
+
+## 0.4.0
+
+### Minor Changes
+
+- 3f0b64f: A login may now pass through an identity provider, and a diagnostic switch can show whether the mark after a login matters. Neither was in 0.3.0, so a worker built from it refuses a login that leaves the app's origin with `left-origin` before NVDA is started.
+  
+  - **`auth.idpOrigins` is a new optional request field**: a list of exact origins (scheme, host and port, no path, query, fragment or credential, and no wildcard) that the login steps, and only those, may navigate through. The list is normalised to `URL.origin` and de-duplicated. An entry that is not an origin, or is the app's own origin, is refused with `auth.idpOrigins entry <n> …` and never echoed back, since a request may have put a credential in it. Absent means none, and the plan keeps its old shape. An origin that is not listed still ends the capture `left-origin`, and so does any origin after the login, in the `flow` steps.
+  - **The window is marked navigated after a login even when the requested page is not loaded again.** A login that ends on the requested page used to skip the reload, so the mark NVDA needs to re-read its buffer was never made. It is now made once the sign-in has finished.
+  - **`A11Y_DIAG_SKIP_LOGIN_MARK=1` is a diagnostic-only switch** in the worker process's environment (not in a request): the login then does not mark the window, and the capture's record carries `loginMarkSuppressed`. Only the exact value `1` turns it on, and it is read at each capture; unset, empty, `0` or anything else changes nothing. No request field, CLI flag or Action input can set it. **A capture taken with it set is not a product reading.**
+
+## 0.3.0
+
+### Minor Changes
+
+- e3cb5e1: `codeVersion()` with no argument works from the built package. It returns the hash of the `src` the package was built from, written into `dist/code-version.mjs` by `scripts/write-code-version.mjs` after `rslib build`, where it threw ENOENT because the built `workerSourceDir()` is `dist/`. `codeVersion(dir)` is unchanged, and so are `src/code-version.mjs`, `WORKER_FILES` and every worker's `/health.code` (`912bd620a9960d40`). `workerSourceDir()` still names `dist/`, which is not the source a guest runs, so a consumer that wants the expected hash calls `codeVersion()` and no longer passes it.
+
 ## 0.1.0
 
 ### Minor Changes
