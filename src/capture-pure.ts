@@ -1619,6 +1619,24 @@ export function sweepDeadline(captureDeadline: number, walkRunsAfter: boolean, n
   if (!walkRunsAfter) return captureDeadline;
   const remaining = captureDeadline - now;
   if (remaining <= 0) return captureDeadline;
+  return captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS + PRE_WALK_PROBES_RESERVE_MS, Math.floor(remaining / 2));
+}
+
+/**
+ * Time held back from the structure sweeps for the two probes that run between the sweeps and the Tab walk (`focusContext`, `focusReveal`).
+ * Check B (fj-20261219T012441Z-38fa47) measured them at 63 s and 65 s on 18112, after a sweep that ended on its cut-off exactly: the
+ * reserve covered the walk but not these, so the walk began at 382 s and ended at 503 s of a 420 s budget (A11-710).
+ */
+export const PRE_WALK_PROBES_RESERVE_MS = 75_000;
+
+/**
+ * Where the probes between the sweeps and the walk must stop: the walk's own reserve before the capture's deadline. A probe that reaches it
+ * stops and says so (its own `deadline` handling), so the walk always begins with its reserve intact.
+ */
+export function preWalkProbesDeadline(captureDeadline: number, walkRunsAfter: boolean, now: number = Date.now()): number {
+  if (!walkRunsAfter) return captureDeadline;
+  const remaining = captureDeadline - now;
+  if (remaining <= 0) return captureDeadline;
   return captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS, Math.floor(remaining / 2));
 }
 
