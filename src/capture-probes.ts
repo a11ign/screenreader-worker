@@ -27,6 +27,7 @@ import {
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
   sweepDeadline,
+  preWalkProbesDeadline,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -611,6 +612,8 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   // `probeFocusOrder` is the only probe here that moves real focus, so it is the only one that can put the
   // caret inside a dialog for Escape to leave. Riding with it also means the pair stays together under
   // `focus-first`, where the sweep has not run at all.
+  // A11-710: the probes before the walk end where the walk's own reserve begins, so the walk starts with its time (check B: they ran to 382 s).
+  const preWalkEnds = () => preWalkProbesDeadline(deadline, Boolean(probeFocus));
   const runFocus = async () => {
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
     // FIRST, BEFORE `probeFocusOrder`, and this ordering is the whole correctness of the probe.
@@ -626,7 +629,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // dialog probe are already here for. `probeFocusOrder` anchors to the top itself, so it is unaffected
     // by running second.
     results.focusContext = probeFocusContext_ && probeFocus
-      ? await probeFocusContext({ interaction, deadline, diag })
+      ? await probeFocusContext({ interaction, deadline: preWalkEnds(), diag })
       : null;
     // 1.4.13, and BEFORE `probeFocusOrder` for the identical reason `focusContext` above is: the reveal
     // baseline must be a census of a page nothing has focused yet. It ran after, and every one of its 18
@@ -639,7 +642,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // `capture-real-pages` enables neither, so this is recorded rather than solved -- but turning both on
     // for one capture makes the second one's answer unreliable, and nothing downstream would say so.
     results.focusReveal = probeFocusReveal_ && probeFocus
-      ? await probeFocusReveal({ interaction, deadline, diag })
+      ? await probeFocusReveal({ interaction, deadline: preWalkEnds(), diag })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason } = await probeFocusOrderWithEventLog({

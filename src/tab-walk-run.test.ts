@@ -134,8 +134,12 @@ test("an unreadable tabbable count is not 'tabbable ahead': the walk ends left-p
 });
 
 test("the sweeps stop early enough for the walk: 150 stops at the p90 pace fit in what the sweeps leave", async () => {
-  const { sweepDeadline, FOCUS_WALK_RESERVE_MS } = await import("./capture-pure.ts");
-  assert.equal(sweepDeadline(420_000, true, 0), 420_000 - FOCUS_WALK_RESERVE_MS);
+  const { sweepDeadline, preWalkProbesDeadline, FOCUS_WALK_RESERVE_MS, PRE_WALK_PROBES_RESERVE_MS } = await import("./capture-pure.ts");
+  assert.equal(sweepDeadline(1_000_000, true, 0), 1_000_000 - FOCUS_WALK_RESERVE_MS - PRE_WALK_PROBES_RESERVE_MS, "the sweeps also leave the probes that run before the walk their time");
+  assert.equal(sweepDeadline(420_000, true, 0), 210_000, "on the 420 s budget the reserve is capped at half of it");
+  assert.equal(preWalkProbesDeadline(420_000, true, 0), 420_000 - FOCUS_WALK_RESERVE_MS, "the probes before the walk stop where the walk's reserve begins");
+  assert.equal(preWalkProbesDeadline(420_000, false, 0), 420_000, "no walk follows");
+  assert.equal(preWalkProbesDeadline(100_000, true, 0), 50_000, "half of a small budget");
   assert.equal(sweepDeadline(420_000, false, 0), 420_000, "no walk is asked for, so the sweeps keep the whole budget");
   // A walk that starts when the sweeps must stop reaches its cap at the p90 pace (1.04 s a stop) before the safety limit.
   const page = scriptedPage({ total: 400, msPerStep: 1040 });
@@ -145,7 +149,7 @@ test("the sweeps stop early enough for the walk: 150 stops at the p90 pace fit i
 
 test("the sweep reserve never reaches into the past on a small budget, and is not taken when no walk follows", async () => {
   const { sweepDeadline } = await import("./capture-pure.ts");
-  assert.equal(sweepDeadline(100_000, true, 0), 50_000, "half of a 100 s budget, not 150 s");
+  assert.equal(sweepDeadline(100_000, true, 0), 50_000, "half of a 100 s budget, not 225 s");
   assert.equal(sweepDeadline(100_000, false, 0), 100_000, "focus-first or no focus probe: the sweeps keep the whole budget");
   assert.equal(sweepDeadline(1_000, true, 5_000), 1_000, "a deadline already past stays the deadline");
 });
