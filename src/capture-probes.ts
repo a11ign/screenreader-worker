@@ -2609,6 +2609,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     walk = await walkOrFault();
   }
   const { stops, state, stop, leftPageBy, startCheck, walkBeganInside, leftPage } = walk;
+  // A11-743: when each Tab was sent, so a dialog the page opened is placed at a step (`dialogEvents`). The last walk's, which is the one recorded.
+  diag.mark("walkPresses", { pressTimes: walk.pressTimes, walkEndedAtMs: walk.walkEndedAtMs });
   // The reset the first Tab followed: A11-698's `scope` (the document, always), and who held focus when it ran and after it (A11-724).
   const { focusReset, startedFromAtWalk, heldAtWalk } = walkStartRecord(walk.documentStart);
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.

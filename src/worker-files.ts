@@ -41,6 +41,9 @@ export const WORKER_FILES = [
   "clean-capture.ts",
   // A11-698: the modal-dialog rule the focus reset and the walk share.
   "dialog-at-start.ts",
+  // A11-743: the page dialog watch and the shape of its events; the guest runs both.
+  "capture-events.ts",
+  "dialog-watch.ts",
   "pre-walk-dialog-state.ts",
   "sweep-budget.ts",
   // A11-724: the hard timeout and the failure answer, run by `server.ts`.

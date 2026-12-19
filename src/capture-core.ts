@@ -51,7 +51,9 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { calmPage, endCaptureUrls, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
+import { dialogEventsFromWatch } from "./dialog-watch.ts";
+import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
@@ -147,11 +149,44 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
  * purpose and each has a recorded reason: absent and "we looked and found nothing" must stay
  * distinguishable, because the second IS the finding for 2.4.2, 3.3.1 and 1.4.2 respectively.
  */
-type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, diagnostics: object[] };
+type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, dialogEvents?: DialogEvent[] | null, diagnostics: object[] };
 
 /** A11-698: is a modal dialog open as the capture begins? A mark on every capture; `open: null` when unreadable. */
 export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof readOpenDialog = readOpenDialog) {
   diag.mark("dialogAtStart", (await read()) ?? { open: null, name: null });
+}
+
+/** A11-743: the Tab walk's clock, from the last `walkPresses` mark; `null` when no walk ran. */
+function walkClockFrom(entries: readonly object[]) {
+  type Mark = { event?: string; pressTimes?: number[]; walkEndedAtMs?: number | null; installed?: boolean };
+  const all = entries as Mark[];
+  // Only the walks after this attempt's install: the diagnostics sink is shared by a capture's retries, and an earlier attempt's walk is not this one's clock.
+  const installedAt = all.map((entry) => entry.event).lastIndexOf("dialogWatchInstall");
+  const marks = all.slice(installedAt + 1).filter((entry) => entry.event === "walkPresses");
+  const last = marks[marks.length - 1];
+  return last?.pressTimes ? { pressTimes: last.pressTimes, walkEndedAtMs: last.walkEndedAtMs ?? null } : null;
+}
+
+/**
+ * A11-743: read the dialog watch and remove it, mark what happened, and return the capture's `dialogEvents`. `null` (never `[]`) when the watch
+ * could not be read. A failure here never fails a capture.
+ */
+export async function finishDialogWatch(
+  diag: Pick<Diag, "mark" | "entries">, captureStartEpochMs: number, collect: typeof collectDialogWatch = collectDialogWatch,
+): Promise<DialogEvent[] | null> {
+  const collected = await collect().catch((error: Error) => ({ entries: null, targetMatch: null, error: error.message }));
+  const { events, dropped } = dialogEventsFromWatch(collected.entries, walkClockFrom(diag.entries), captureStartEpochMs);
+  diag.mark("dialogWatch", { entryCount: collected.entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null });
+  return events;
+}
+
+/** A11-743: a capture that failed before its watch was read still takes the observer and listeners off a page the next capture may reuse. */
+async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, alreadyRead: boolean): Promise<void> {
+  const installs = (diag.entries as { event?: string; installed?: boolean }[]).filter((entry) => entry.event === "dialogWatchInstall");
+  // Nothing installed, nothing to take off: a capture that died before the page was read makes no CDP call here (a dead browser would cost seconds).
+  if (alreadyRead || !installs[installs.length - 1]?.installed) return;
+  const { error } = await collectDialogWatch();
+  if (error) diag.mark("dialogWatchTeardownFailed", { error });
 }
 
 /**
@@ -192,6 +227,7 @@ export async function captureWithNvda(url: string, opts: {
     jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch;
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
+  const captureStartedAtMs = Date.now();
   const reuseBrowser = reuseBrowserFor(opts);
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
   // here rather than reaching a shell; and recorded on the result, because the browser is evidence — the
@@ -237,8 +273,12 @@ export async function captureWithNvda(url: string, opts: {
     throw error;
   }
   let succeeded = false;
+  let dialogWatchRead = false;
   try {
     const result = await runCapturePhases(url, opts, diag);
+    // A11-743: the page dialogs that opened or closed while the capture ran, from the DOM; read once, here, and the watch removed.
+    dialogWatchRead = true;
+    const dialogEvents = await finishDialogWatch(diag, captureStartedAtMs);
     // A request can complete without throwing while NVDA is silent or still attached to a
     // blank document. Never preserve that state for the next capture: reusing it turns one
     // transient readiness failure into a whole run of confident empty captures. The host-side
@@ -248,8 +288,10 @@ export async function captureWithNvda(url: string, opts: {
       (event: Record<string, unknown>) => event.event === "documentReady" && event.ok === true,
     );
     succeeded = documentReady && Array.isArray(result.transcript) && result.transcript.length > 0;
-    return result;
+    return { ...result, dialogEvents };
   } finally {
+    // A failed capture still takes the observer and listeners off a page the next capture may reuse.
+    await tearDownDialogWatch(diag, dialogWatchRead);
     // A worker is long-lived and serves many captures, so an expectation set by THIS capture and never
     // cleared is not an edge case, it is the normal state between requests -- every `pageTarget()` call
     // outside a capture (`/diagnostics`, a `bringPageToFront` between cases) would otherwise compare the
@@ -445,6 +487,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // BEFORE the first `anchorToTop()` below -- `known-gaps.md` §42's fix. See
   // `installFocusEventListenerBeforeFirstFocus`'s own comment for why here, specifically.
   await installFocusEventListenerBeforeFirstFocus(opts, diag);
+  // A11-743: on every capture, not only with `probeFocus`: a dialog that opens during a sweep changes what the sweep reads too.
+  diag.mark("dialogWatchInstall", await installDialogWatch());
   // Anchor AFTER the gate. waitForDocument asks NVDA to report the document title, which
   // leaves that title as `lastSpokenPhrase` -- and the read-through deliberately reads the
   // current line in place before its first move, so it captured the TITLE instead of the
