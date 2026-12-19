@@ -11,4 +11,6 @@ node --test src/js-dialog-watch.test.ts src/abandoned-capture.test.ts
 npx rstest run src/js-dialog-watch-openers.test.ts src/js-dialog-watch-capture-core.test.ts src/js-dialog-watch-run-capture.test.ts
 # a real Chromium on a page that calls confirm() on load: the race fails in under 30 s, naming the dialog, nothing accepted
 node --test src/js-dialog-watch-cdp.test.ts
+# the cold-launch follow-up request exists (it lives outside the repo, in the ticket folder); a pass prints 1
+test -s /home/agent/.local/state/agent-org/tickets/A11-737/writer-request.json && grep -c cold-launched /home/agent/.local/state/agent-org/tickets/A11-737/writer-request.json
 ```
