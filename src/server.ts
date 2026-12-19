@@ -41,7 +41,8 @@ import { closeSurplusTabs } from "./browser-session.ts";
 import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_RENDERER_LIMIT_MB,
   DEFAULT_FREE_MEMORY_FLOOR_MB } from "./browser-memory.ts";
 import { createBrowserGuard } from "./browser-guard.ts";
-import { faultCode, captureFault, FAULT } from "./capture-faults.ts";
+import { faultCode, FAULT } from "./capture-faults.ts";
+import { failureAnswer, withHardTimeout } from "./hard-timeout.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
@@ -950,7 +951,7 @@ let lastAbandoned: LastAbandoned | null = null;
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
 async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal) {
   try {
-    const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)));
+    const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
@@ -977,24 +978,12 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
     await recoverFromFailure(error);
     // Abandoned while NVDA was being stopped: a retry now would start after the handler has counted the orphan's attempts.
     if (abandoned?.aborted) throw error;
-    const result = await withHardTimeout(attempts.track(captureWithNvda(url, opts)));
+    const result = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
     worked.recoveries += 1;
     consecutiveRecoveries += 1;
     log(`  retry succeeded (${worked.recoveries} recovered on this guest, ${consecutiveRecoveries} in a row)`);
     return result;
   }
-}
-
-function withHardTimeout(promise: Promise<Untyped>) {
-  let timer: Untyped;
-  const abandon = new Promise((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(captureFault(FAULT.HARD_TIMEOUT,
-        `capture exceeded the hard timeout of ${CAPTURE_HARD_TIMEOUT_MS} ms and was abandoned`)),
-      CAPTURE_HARD_TIMEOUT_MS,
-    );
-  });
-  return Promise.race([promise, abandon]).finally(() => clearTimeout(timer));
 }
 
 // Warm-up state. `error` is kept so a not-ready worker says WHY, which is the difference between
@@ -1673,12 +1662,7 @@ async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureI
     // Stored like a success, and for a stronger reason: the worker is the component that knows WHY a
     // capture failed, so losing this response replaces a diagnosis with "no answer" -- which this project
     // has repeatedly misread as a dead machine.
-    answer(500, {
-      error: String((e && (e as Untyped).message) || e),
-      fault: faultCode(e),
-      diagnostics: marks,
-      reachedPhase: reached && reached.event,
-    });
+    answer(500, failureAnswer(e, marks));
     // A capture that died may have left NVDA unusable. Stop claiming readiness and try to get
     // back to it, rather than accepting the next case and failing that one too.
     // Deliberately NOT re-warmed here. The next capture's startScreenReader probes NVDA and

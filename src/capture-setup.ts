@@ -1777,9 +1777,17 @@ export async function waitForSpeechQuiet(label: string, budgetMs: number = SPEEC
 // still goes to the top.
 export async function anchorToTop(holdEscape?: () => Promise<boolean>) {
   await ensureGuidepup();
-  if (!(await holdEscape?.())) await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "esc").catch(() => undefined);
-  await withTimeout(nvda.press("Control+Home"), NAV_TIMEOUT_MS, "ctrlHome").catch(() => undefined);
-  await waitForSpeechQuiet("anchorSettle");
+  await anchorWith({
+    press: (key, label) => withTimeout(nvda.press(key), NAV_TIMEOUT_MS, label).catch(() => undefined),
+    settle: () => waitForSpeechQuiet("anchorSettle"),
+  }, holdEscape);
+}
+
+/** `anchorToTop` over its two seams, so a test can see which keys it presses. */
+export async function anchorWith(io: { press: (key: string, label: string) => Promise<unknown>; settle: () => Promise<unknown> }, holdEscape?: () => Promise<boolean>) {
+  if (!(await holdEscape?.())) await io.press("Escape", "esc");
+  await io.press("Control+Home", "ctrlHome");
+  await io.settle();
 }
 
 // --- Teardown phase -------------------------------------------------------

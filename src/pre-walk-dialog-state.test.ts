@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { anchorWith } from "./capture-setup.ts";
 import { dialogAtStartFrom, escapeHeldForDialog, escapeHoldFor } from "./pre-walk-dialog-state.ts";
 
 const BANNER = { open: true, name: "div" };
@@ -67,20 +68,34 @@ test("a second dialog over the recorded one is not held for, because it is not t
   assert.equal(await hold.pressUnlessHeld(page.press), true);
 });
 
-const PROBES = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
-const SETUP = readFileSync(resolve(import.meta.dirname, "capture-setup.ts"), "utf8");
+test("anchorToTop skips its Escape while held and still goes to the top, and presses both otherwise", async () => {
+  const run = async (hold: (() => Promise<boolean>) | undefined) => {
+    const keys: string[] = [];
+    await anchorWith({ press: async (key) => { keys.push(key); }, settle: async () => { keys.push("settle"); } }, hold);
+    return keys;
+  };
+  assert.deepEqual(await run(async () => true), ["Control+Home", "settle"]);
+  assert.deepEqual(await run(async () => false), ["Escape", "Control+Home", "settle"]);
+  assert.deepEqual(await run(undefined), ["Escape", "Control+Home", "settle"], "no hold given: as before");
+});
 
-test("focusContext and focusReveal press Escape only through the hold", () => {
+const PROBES = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
+const bodyOf = (name: string) => {
+  const from = PROBES.slice(PROBES.indexOf(`async function ${name}(`));
+  return from.slice(0, from.indexOf("\n}\n"));
+};
+
+test("focusContext and focusReveal reach Escape only through the hold: no bare press in either body", () => {
   assert.ok(PROBES.includes("async function probeFocusContext(") && PROBES.includes("async function probeFocusReveal("), "anti-vacuity: the probes this test reads moved");
-  const reveal = PROBES.slice(PROBES.indexOf("async function probeFocusReveal("));
-  const revealBody = reveal.slice(0, reveal.indexOf("\n}\n"));
-  assert.doesNotMatch(revealBody, /nvda\.press\("Escape"\)[^\n]*\n\s*const focusBefore/, "no bare Escape between the two reads");
-  assert.equal(revealBody.match(/await pressEscape\(\);/g)?.length, 2, "both of focusReveal's deliberate Escapes go through the hold");
-  assert.match(revealBody, /await anchorToTop\(escape\.shouldHold\);/);
-  assert.match(revealBody, /restoreBrowseMode\("focusReveal", diag, escape\.shouldHold\)/);
-  const context = PROBES.slice(PROBES.indexOf("async function probeFocusContext("));
-  const contextBody = context.slice(0, context.indexOf("\n}\n"));
-  assert.match(contextBody, /await anchorToTop\(escape\.shouldHold\);/);
-  assert.match(contextBody, /restoreBrowseMode\("focusContext", diag, escape\.shouldHold\)/);
-  assert.match(SETUP, /if \(!\(await holdEscape\?\.\(\)\)\) await withTimeout\(nvda\.press\("Escape"\)/, "anchorToTop skips its Escape when told to, and still goes to the top");
+  const context = bodyOf("probeFocusContext");
+  const reveal = bodyOf("probeFocusReveal");
+  assert.doesNotMatch(context, /press\("Escape"\)/, "focusContext presses no Escape of its own");
+  assert.equal(reveal.match(/press\("Escape"\)/g)?.length, 1, "focusReveal has one press, inside the closure the hold wraps");
+  assert.match(reveal, /escape\.pressUnlessHeld\(\(\) => withTimeout\(nvda\.press\("Escape"\)/);
+  assert.equal(reveal.match(/await pressEscape\(\);/g)?.length, 2, "and it is awaited twice, the two deliberate Escapes");
+  for (const [probe, body] of [["focusContext", context], ["focusReveal", reveal]] as const) {
+    assert.match(body, /await anchorToTop\(escape\.shouldHold\);/, `${probe}: the opening anchor holds`);
+    assert.match(body, new RegExp(`restoreBrowseMode\\("${probe}", diag, escape\\.shouldHold\\)`), `${probe}: the restore holds`);
+    assert.doesNotMatch(body, /anchorToTop\(\)/, `${probe}: no anchor without the hold`);
+  }
 });
