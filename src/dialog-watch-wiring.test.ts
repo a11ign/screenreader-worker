@@ -1,8 +1,6 @@
 // A11-743: the capture result carries `dialogEvents` and a `dialogWatch` mark; a watch that cannot be read never fails the capture.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 
 import { finishDialogWatch } from "./capture-core.ts";
 import { isDialogEvent } from "./capture-events.ts";
@@ -36,10 +34,7 @@ test("a page with no dialog is [] and a collect that throws is null with the err
   assert.deepEqual(broken.marks, [{ event: "dialogWatch", entryCount: null, dropped: 0, targetMatch: null, error: "socket closed" }]);
 });
 
-test("the capture installs the watch on every capture and reads it into the result; protocol 34; the guest gets both files", () => {
-  const source = readFileSync(resolve(import.meta.dirname, "./capture-core.ts"), "utf8");
-  assert.match(source, /await installDialogWatch\(\)/);
-  assert.match(source, /return \{ \.\.\.result, dialogEvents \}/);
+test("protocol 34, and the guest gets both files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
   assert.equal(CAPTURE_PROTOCOL_VERSION, 34);
   assert.ok(WORKER_FILES.includes("capture-events.ts") && WORKER_FILES.includes("dialog-watch.ts"));
 });
