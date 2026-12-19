@@ -26,6 +26,7 @@ import {
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
+  sweepDeadline,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -34,14 +35,14 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
-  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION,
+  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
-import { MAX_TAB_STOPS, TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, type WalkStop } from "./tab-walk.ts";
+import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
@@ -588,7 +589,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     await sweepWithPageExtent({
       read: pageExtent, now: () => diag.sinceStart(), ended: site.ended,
       mark: (event, detail) => diag.mark(event, detail),
-      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, diag, trips, observed, ended: site.ended }),
+      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline: sweepDeadline(deadline, Boolean(probeFocus)), diag, trips, observed, ended: site.ended }),
     });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
@@ -2287,10 +2288,9 @@ async function enterFirstTable(K: Record<string, Untyped>) {
 // this project a sweep that reported 5 graphics of 66. Requiring the first N to recur IN ORDER makes a
 // coincidence vanishingly unlikely without needing to know anything about the page.
 
-// The probe must not eat the capture. At the ~2s per stop this file's own comment records, 312 stops
-// would be 624s against a 280s hard capture timeout, so full coverage is not achievable on the largest
-// pages at any cap and the honest move is to bound the spend and REPORT the shortfall.
-const FOCUS_PROBE_BUDGET_MS = 120_000;
+// The probe must not eat the capture, and the capture must not eat the probe (A11-710). The walk's length is decided by the page and by
+// `MAX_TAB_STOPS`; the clock is only a safety limit (`walkLimitAt`) that fails the capture. The time the walk needs is held back from the
+// structure sweeps (`FOCUS_WALK_RESERVE_MS`, `sweepDeadline`), so it starts with time to spare.
 
 /**
  * The order the two position-dependent probes run in, so a gate can permute them.
@@ -2454,39 +2454,28 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
 }
 
 /**
- * One walk of the tab order from the document start: Tab, read where focus is, and ask `nextWalkStep` what it
- * means. The walk ends the moment focus leaves the page's document, and records no browser-UI stop.
+ * One walk of the tab order from the document start (`runTabWalk`, tab-walk.ts, which holds the endings and the tests). This is
+ * the live wiring: the presses, the CDP reads and the clock. The walk ends on the page or at `MAX_TAB_STOPS`, never on the clock
+ * (A11-710): reaching `limitAt` throws `FOCUS_WALK_DEADLINE`.
  *
  * The FIRST Tab is asserted to land inside the page. When it does not, the window may simply not be in front:
  * bring it forward, reset once more and Tab again before calling the page's start unreachable.
  */
-async function walkTabOrder(budget: number, scroll: ScrollSettleTally) {
-  const state = newWalkState();
-  let stop: WalkStop = "cap";
-  let leftPageBy: "cdp" | "phrase" | undefined;
-  let lastPhrase: string | null = null;
-  const startCheck = { inPage: null as boolean | null, retried: false };
-  let walkBeganInside: boolean | null = null;
-  const startedOutside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
-  for (let i = 0; i < MAX_TAB_STOPS; i += 1) {
-    if (Date.now() > budget) { stop = "deadline"; break; }
-    let step = await pressTabAndObserve(state, scroll);
-    if (i === 0) {
-      startCheck.inPage = !startedOutside(step.end);
-      if (!startCheck.inPage) {
-        startCheck.retried = true;
-        await bringPageToFront();
-        await resetFocusToDocumentStart();
-        step = await pressTabAndObserve(state, scroll);
-        startCheck.inPage = !startedOutside(step.end);
-      }
-    }
+async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
+  const lastIdentity = (state: ReturnType<typeof newWalkState>) => state.identities[state.identities.length - 1] ?? null;
+  return runTabWalk({
+    press: (state) => pressTabAndObserve(state, scroll),
+    now: Date.now,
+    restartAtDocumentStart: async () => { await bringPageToFront(); await resetFocusToDocumentStart(); },
     // A11-698: after the FIRST stop only, where did the walk begin: inside the open modal dialog, or not?
-    if (i === 0 && !step.end) walkBeganInside = await focusIsInsideOpenDialog();
-    lastPhrase = step.phrase;
-    if (step.end) { stop = step.end; leftPageBy = step.leftPageBy; break; }
-  }
-  return { stops: state.stops, state, stop, leftPageBy, startCheck, lastPhrase, walkBeganInside };
+    firstStopRead: focusIsInsideOpenDialog,
+    confirmLeftPage: (state) => readLeftPageEvidence(lastIdentity(state)),
+    retryFromLastStop: async (state) => {
+      await bringPageToFront();
+      await refocusStop(lastIdentity(state));
+      return pressTabAndObserve(state, scroll);
+    },
+  }, limitAt);
 }
 
 /** A11-698: the `focusOrder` record of the dialog open at the walk's start; one shape whether or not the read worked. */
@@ -2532,7 +2521,8 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // (#758) already fingerprints this, but it is a SEPARATE mark joined to this one only by ordering --
   // and 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 all read `focusOrder` as evidence about the requested page.
   const walkedUrl = await currentPageUrl().catch(() => null);
-  const budget = Math.min(deadline, Date.now() + FOCUS_PROBE_BUDGET_MS);
+  const walkStartedAt = Date.now();
+  const limitAt = walkLimitAt(walkStartedAt, deadline);
   // An empty walk is retried ONCE from a fresh reset (A11-666). A second empty walk is a fact about the page
   // or the read, and the record says which (`emptyReason`).
   // The page is calmed again right before the walk: a probe before it may have opened something that animates.
@@ -2543,14 +2533,23 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // A11-698: read before the first Tab, so a dialog that opens or closes mid-walk cannot rewrite where it began.
   const openAtStart = await readOpenDialog();
   const scrollSettle = newScrollSettleTally();
-  let walk = await walkTabOrder(budget, scrollSettle);
+  // A11-710: the page's tab-stop count at the walk's start, so two passes that differ in length can be told apart by cause:
+  // a different count is page state, an equal count with different lengths is the walk.
+  const tabbableAtStart = await tabbableCount();
+  const walkOrFault = async () => {
+    try { return await walkTabOrder(limitAt, scrollSettle); } catch (error) {
+      diag.mark("focusWalkFault", { code: (error as { code?: string }).code ?? null, tabbableAtStart, walkMs: Date.now() - walkStartedAt, walkedUrl });
+      throw error;
+    }
+  };
+  let walk = await walkOrFault();
   let emptyRetried = false;
   if (walk.stops.length === 0 && walk.stop !== "browser-lost") {
     emptyRetried = true;
     await resetFocusToDocumentStart();
-    walk = await walkTabOrder(budget, scrollSettle);
+    walk = await walkOrFault();
   }
-  const { stops, state, stop, leftPageBy, startCheck, walkBeganInside } = walk;
+  const { stops, state, stop, leftPageBy, startCheck, walkBeganInside, leftPage } = walk;
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
   const dialogAtStart = dialogAtStartRecord(openAtStart, walkBeganInside);
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
@@ -2560,6 +2559,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset, dialogAtStart });
     throw captureFault(lost!.code, lost!.message);
   }
+  const walkMs = Date.now() - walkStartedAt;
   const cycled = stop === "cycled";
   const repeats = state.repeats;
   const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabbableCount() });
@@ -2582,6 +2582,9 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     walkedUrl,
     scrollSettle,
     startedFrom, focusReset, dialogAtStart,
+    // A11-710: what decided the end and what the walk started from, so two passes that differ name their own cause.
+    lastPhrase: walk.lastPhrase, tabbableAtStart, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
+    ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     ...(leftOpen ? { leftOpen } : {}),
   });
   markFocusConfinement({ stops, cycled, controlsOnPage, diag });

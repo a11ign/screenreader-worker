@@ -97,6 +97,12 @@ export const FAULT = {
    * worker's console on A11-673's gate job, A11-692). Recoverable: a fresh capture launches a fresh browser and NVDA.
    */
   BROWSER_LOST: "browser-lost",
+  /**
+   * The Tab walk reached its wall-clock safety limit before it ended on the page (A11-710). Refused rather than recorded: a walk
+   * the clock cut short differs in length from one that was not, and nothing downstream could tell them apart. Recoverable: a
+   * fresh capture walks again.
+   */
+  FOCUS_WALK_DEADLINE: "focus-walk-deadline",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

@@ -2086,6 +2086,108 @@ export async function focusedElementIdentity(): Promise<{ inPage: boolean | null
 }
 
 /**
+ * Page side, run on the last recorded stop's element (A11-710): how many rendered, non-inert tabbable elements follow it in tab
+ * order (positive `tabindex` first, then document order). Null when the element is not one `TABBABLE_SELECTOR` finds, so the
+ * walk is never told "nothing ahead" about a page this read cannot see into (shadow roots, cross-origin frames).
+ */
+export const TABBABLE_AFTER_FUNCTION = `function (selector) {
+  const el = this;
+  const rendered = (e) => {
+    if (e.closest("[inert]")) return false;
+    const style = getComputedStyle(e);
+    return style.visibility !== "hidden" && style.display !== "none" && e.getClientRects().length > 0;
+  };
+  const index = (e) => { const n = parseInt(e.getAttribute("tabindex"), 10); return Number.isNaN(n) ? 0 : n; };
+  const all = Array.prototype.filter.call(el.ownerDocument.querySelectorAll(selector), rendered);
+  const positive = all.filter((e) => index(e) > 0).sort((a, b) => index(a) - index(b));
+  const order = positive.concat(all.filter((e) => index(e) <= 0));
+  const at = order.indexOf(el);
+  return at < 0 ? null : order.length - 1 - at;
+}`;
+
+/** Page side, run on an element: focus it with the F55 focus-event listeners detached, as `FOCUS_RESET_EXPRESSION` does. */
+export const FOCUS_ELEMENT_QUIETLY_FUNCTION = `function () {
+  const onIn = window.__a11yFocusIn;
+  const onOut = window.__a11yFocusOut;
+  if (onIn) document.removeEventListener("focusin", onIn, true);
+  if (onOut) document.removeEventListener("focusout", onOut, true);
+  try { this.focus({ preventScroll: true }); } finally {
+    if (onIn) document.addEventListener("focusin", onIn, true);
+    if (onOut) document.addEventListener("focusout", onOut, true);
+  }
+  return document.activeElement === this;
+}`;
+
+const LEFT_PAGE_FOCUS_EXPRESSION = `(() => {
+  const el = document.activeElement;
+  const name = el && el.getAttribute ? (el.getAttribute("aria-label") || el.getAttribute("title") || (el.textContent || "").trim().slice(0, 60)) : null;
+  return {
+    tag: el && el.tagName ? el.tagName.toLowerCase() : null,
+    role: el && el.getAttribute ? el.getAttribute("role") : null,
+    name: name || null,
+    visibility: document.visibilityState,
+  };
+})()`;
+
+/** The element a recorded stop's identity (`<frame path>|<backendNodeId>`) names, when it is in the top document. */
+function topDocumentNodeId(identity: string | null): number | null {
+  const match = identity === null ? null : /^\|(\d+)$/.exec(identity);
+  return match ? Number(match[1]) : null;
+}
+
+/** One short-lived CDP socket on the page target, for the two walk reads below. Never throws: `null` when it could not be used. */
+async function withPageSocket<T>(use: (send: (method: string, params: object) => Promise<any>) => Promise<T>): Promise<T | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
+  try {
+    const target = await pageTarget();
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    try {
+      await once(socket, "open", CDP_READY_TIMEOUT_MS);
+      let id = 0;
+      return await use((method, params) => {
+        id += 1;
+        const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
+        socket.send(JSON.stringify({ id, method, params }));
+        return reply;
+      });
+    } finally {
+      try { socket.close(); } catch (error) { void error; }
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** What the page says when its document has lost focus (A11-710): where focus sits, and how many tabbable elements follow the last stop. */
+export async function readLeftPageEvidence(lastIdentity: string | null) {
+  const read = await withPageSocket(async (send) => {
+    const focus = (await send("Runtime.evaluate", { expression: LEFT_PAGE_FOCUS_EXPRESSION, returnByValue: true }))?.result?.value ?? null;
+    const nodeId = topDocumentNodeId(lastIdentity);
+    if (nodeId === null) return { focus, tabbableAfter: null };
+    const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
+    if (!objectId) return { focus, tabbableAfter: null };
+    const counted = await send("Runtime.callFunctionOn", {
+      objectId, functionDeclaration: TABBABLE_AFTER_FUNCTION, arguments: [{ value: TABBABLE_SELECTOR }], returnByValue: true,
+    });
+    const value = counted?.result?.value;
+    return { focus, tabbableAfter: typeof value === "number" ? value : null };
+  });
+  return read ?? { focus: null, tabbableAfter: null };
+}
+
+/** Put DOM focus back on the last recorded stop, out of the F55 focus-event log (A11-710). True when the element took focus. */
+export async function refocusStop(identity: string | null): Promise<boolean> {
+  const nodeId = topDocumentNodeId(identity);
+  if (nodeId === null) return false;
+  const took = await withPageSocket(async (send) => {
+    const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
+    if (!objectId) return false;
+    const done = await send("Runtime.callFunctionOn", { objectId, functionDeclaration: FOCUS_ELEMENT_QUIETLY_FUNCTION, returnByValue: true });
+    return done?.result?.value === true;
+  });
+  return took === true;
+}
+
+/**
  * What URL is the browser showing RIGHT NOW?
  *
  * Needed because a form probe on a real site can NAVIGATE. Submitting Wikipedia's search moved the browser

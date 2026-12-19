@@ -1602,6 +1602,20 @@ export const DEFAULT_BUDGET_MS = 420_000;
  */
 export const POST_READ_RESERVE_MS = 60_000;
 
+/**
+ * Time held back from the structure sweeps for the Tab walk (A11-710). The sweeps used to spend the whole budget
+ * (18112's link sweep alone ran to 448 s of 420), so the walk began at 477 s and got no stops at all. 150 stops at the measured
+ * p90 pace of about 1.04 s take 156 s; the reserve is that, less what the walk's own safety limit (`FOCUS_WALK_OVERRUN_MS`) allows past the deadline.
+ * Like `POST_READ_RESERVE_MS`, the trade is deliberate: a sweep that stops early reports it (`prevStop`/`nextStop`), a walk that
+ * never ran records nothing about the page's tab order.
+ */
+export const FOCUS_WALK_RESERVE_MS = 150_000;
+
+/** Where the structure sweeps must stop: the capture's deadline less the walk's reserve, or the deadline itself when no walk will run. */
+export function sweepDeadline(captureDeadline: number, walkWillRun: boolean): number {
+  return walkWillRun ? captureDeadline - FOCUS_WALK_RESERVE_MS : captureDeadline;
+}
+
 /** What the worker abandons a capture at. The default only; `server.ts` keeps its env override. */
 export const CAPTURE_HARD_TIMEOUT_DEFAULT_MS = 520_000;
 
@@ -1974,7 +1988,7 @@ export function focusOrderCycled(stops: string[]) {
  *   `cycled`    the ring returned to its start -- a COMPLETE observation of the tab ring
  *   `stalled`   the same control announced `TRAP_REPEATS` times -- Tab stopped moving
  *   `silent`    a Tab produced NO announcement, so the walk could not continue
- *   `deadline`  the budget expired
+ *   (`deadline` is gone, A11-710: the clock fails the capture, it never ends a recorded walk)
  *   `cap`       `MAX_TAB_STOPS` presses without any of the above
  *
  * **`silent` at zero stops is the one that was unreadable.** All five IKEA captures report
@@ -1985,10 +1999,10 @@ export function focusOrderCycled(stops: string[]) {
  * probe over.
  *
  * `left-page` (A11-666): focus moved into the browser's own UI, so every page stop was seen -- a complete walk.
- * @param {"cycled"|"stalled"|"silent"|"deadline"|"cap"|"left-page"} stop
+ * @param {"cycled"|"stalled"|"silent"|"cap"|"left-page"} stop
  * @param {number} stopCount
  */
-export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page", stopCount: number) {
+export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "cap" | "left-page", stopCount: number) {
   // DERIVED, so `truncated` cannot drift from the reason it is derived from. Apart from `left-page` (A11-666,
   // always complete), this reproduces the expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
   // test drives both formulas over every combination to pin that. `truncated` deliberately keeps its old
