@@ -20,7 +20,9 @@ function scriptedPage(opts: {
   let pos = -1;
   let recovered = false;
   const calls = { confirm: 0, retry: 0, restart: 0, start: 0 };
+  const events: string[] = [];
   const press = async (state: WalkState) => {
+    events.push("press");
     clock += opts.msPerStep;
     pos += 1;
     const at = pos % opts.total;
@@ -31,7 +33,7 @@ function scriptedPage(opts: {
   };
   const seams: WalkSeams = {
     press, now: () => clock,
-    startAtDocument: async () => { calls.start += 1; return { reset: null, heldBefore: null, heldAfter: null }; },
+    startAtDocument: async () => { calls.start += 1; events.push("start"); return { reset: { scope: "document" }, heldBefore: "button #accept", heldAfter: null }; },
     restartAtDocumentStart: async () => { calls.restart += 1; },
     firstStopRead: async () => null,
     confirmLeftPage: async (): Promise<LeftPageEvidence> => { calls.confirm += 1; return { tabbableAfter: opts.tabbableAfter ?? null, focus: null }; },
@@ -42,7 +44,7 @@ function scriptedPage(opts: {
       return press(state);
     },
   };
-  return { seams, calls, clock: () => clock };
+  return { seams, calls, events, clock: () => clock };
 }
 
 const NO_LIMIT = Number.POSITIVE_INFINITY;
@@ -211,4 +213,19 @@ test("a sweep the reserve cut records it: the sweep mark carries cutByReserve an
     "the sweep mark must say a deadline stop happened under a reserve");
   assert.match(probes, /diag\.mark\("sweepReserve", \{\s+reservedMs: deadline - sweepEnds/, "the reserve must be marked, with how much it held back");
   assert.match(probes, /deadline: sweepEnds, reservedMs: deadline - sweepEnds/, "the sweeps must be given the reserved deadline and the amount");
+});
+
+test("the walk's start is set once, immediately before the first Tab, and the walk records what that reset found (A11-724)", async () => {
+  const page = scriptedPage({ total: 5, msPerStep: 100 });
+  const walk = await runTabWalk(page.seams, NO_LIMIT);
+  assert.equal(page.calls.start, 1, "one reset per walk, not one per press");
+  assert.deepEqual(page.events.slice(0, 2), ["start", "press"], "the reset is the call right before the first press");
+  assert.deepEqual(walk.documentStart, { reset: { scope: "document" }, heldBefore: "button #accept", heldAfter: null });
+});
+
+test("a first Tab that leaves the page restarts at the document and presses again; the walk's own start still came first (A11-724)", async () => {
+  const page = scriptedPage({ total: 5, msPerStep: 100, leaveAt: 0 });
+  await runTabWalk(page.seams, NO_LIMIT);
+  assert.equal(page.calls.restart, 1);
+  assert.deepEqual(page.events.slice(0, 2), ["start", "press"]);
 });
