@@ -206,7 +206,7 @@ test("the one deadline is wired once and handed to every probe before the walk, 
 test("a sweep the reserve cut records it: the sweep mark carries cutByReserve and the reserve has its own mark (the Owner's 00:30 decision)", async () => {
   const { readFileSync } = await import("node:fs");
   const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  assert.match(probes, /cutByReserve: cutByReserve\(ctx\.reservedMs, prevOutcome\?\.stop, nextOutcome\?\.stop\),/,
+  assert.match(probes, /cutByReserve: cutByReserve\(ctx\.reservedMs, ctx\.deadline, ctx\.budgetEnd, prevOutcome\?\.stop, nextOutcome\?\.stop\),/,
     "the sweep mark must say a deadline stop happened under a reserve");
   assert.match(probes, /diag\.mark\("sweepReserve", \{\s+reservedMs: deadline - sweepEnds/, "the reserve must be marked, with how much it held back");
   assert.match(probes, /deadline: sweepEnds, reservedMs: deadline - sweepEnds/, "the sweeps must be given the reserved deadline and the amount");

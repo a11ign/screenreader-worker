@@ -67,7 +67,7 @@ test("EVERY channel a capture fills must be able to report an observation", () =
   // `sweepExtraTypes`'s call site (`sweepEveryStructuralType`) moved to `capture-probes.ts` in the
   // 2026-09-05 capture-core.ts split.
   const source = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  const call = /sweepExtraTypes\(\{[^}]*\}\)/.exec(source);
+  const call = /sweepExtraTypes\(\{[^}]*\}/.exec(source);
   assert.ok(call, "sweepExtraTypes is no longer called the way this guard reads it");
   assert.match(call[0], /\bobserved\b/,
     "the extra sweeps fill links, lists and graphics; without `observed` those three channels can never "

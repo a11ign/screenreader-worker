@@ -137,26 +137,26 @@ async function walkStart(url: string) {
   }
 }
 
-test("an aria-modal sign-up dialog with a script trap: open, and the first Tab lands inside it, on both runs", { skip: SKIP, timeout: 120_000 }, async () => {
+test("an aria-modal sign-up dialog with a script trap: open, and the walk still starts at the document (the skip link), on both runs (A11-724)", { skip: SKIP, timeout: 120_000 }, async () => {
   const site = await fixtureServer();
   try {
     for (const run of [1, 2]) {
       const start = await walkStart(`${site.base}shop.html`);
       assert.deepEqual(start.dialogAtStart, { open: true, name: "Sign up" }, `run ${run}`);
-      assert.equal(start.scope, "dialog", `run ${run}`);
-      assert.equal(start.firstTab, "email", `run ${run}: the walk begins at the dialog's first control, not the skip link`);
-      assert.equal(start.walkBeganInside, true, `run ${run}`);
+      assert.equal(start.scope, "document", `run ${run}`);
+      assert.equal(start.firstTab, "skip", `run ${run}: the walk begins at the document's first control, not the dialog's`);
+      assert.equal(start.walkBeganInside, false, `run ${run}`);
     }
   } finally { await site.close(); }
 });
 
-test("a native showModal() dialog: open, and the first Tab lands inside it", { skip: SKIP, timeout: 120_000 }, async () => {
+test("a native showModal() dialog: open, the reset is at the document and the browser itself keeps Tab inside (the page is inert)", { skip: SKIP, timeout: 120_000 }, async () => {
   const site = await fixtureServer();
   try {
     const start = await walkStart(`${site.base}native.html`);
     assert.deepEqual(start.dialogAtStart, { open: true, name: "Sign up" });
-    assert.equal(start.scope, "dialog");
-    assert.equal(start.firstTab, "email");
+    assert.equal(start.scope, "document");
+    assert.ok(["email", "close"].includes(String(start.firstTab)), `the page behind a native modal is inert, so Tab can only land in the dialog (landed on ${start.firstTab})`);
     assert.equal(start.walkBeganInside, true);
   } finally { await site.close(); }
 });

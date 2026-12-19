@@ -1887,7 +1887,7 @@ export async function collectSubmitEventLog(): Promise<{
  * Both focus listeners of the event log are detached around the blur and the temporary focus, inside this one
  * script, and reattached in a finally: this is capture bookkeeping and must not read as the page's F55.
  */
-export const FOCUS_RESET_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
+export const FOCUS_RESET_EXPRESSION = `(() => {
   const el = document.activeElement;
   const hadFocus = !!el && el !== document.body;
   const onIn = window.__a11yFocusIn;
@@ -1895,22 +1895,17 @@ export const FOCUS_RESET_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
   if (onIn) document.removeEventListener("focusin", onIn, true);
   if (onOut) document.removeEventListener("focusout", onOut, true);
   let startMoved = false;
-  let scope = "document";
+  // ALWAYS the document (A11-724, the Owner's 04:45 decision). A11-698 started the walk at the top of an open modal; on 18112 a cookie banner then
+  // decided where each pass began: inside it on the pass where it was still open, at the document on the pass where it had closed, so the two
+  // walked 5 and 150 stops. The walk starts where the page starts on every pass, and \`dialogAtStart\` still records whether a modal was open.
+  const scope = "document";
   try {
     if (hadFocus) el.blur();
     // A frameset, SVG or XML document has no body to put the anchor in: the blur above is all it gets.
     if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope };
-    // A11-698: an open MODAL dialog holds Tab, so the walk starts at the top of IT, as a keyboard user's does.
-    // Anchored at body's first child, the first Tab would land outside the dialog.
-    // A read that throws is NOT "no modal": falling back to the document would start the walk outside a dialog
-    // that may be open. The reset refuses (no anchor moved) and says so.
-    let modal = null;
-    try { modal = findOpenModal(); } catch (error) { return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope: "unreadable" }; }
-    const host = modal || document.body;
-    if (modal) scope = "dialog";
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
-    host.insertBefore(anchor, host.firstChild);
+    document.body.insertBefore(anchor, document.body.firstChild);
     try {
       anchor.focus({ preventScroll: true });
       startMoved = document.activeElement === anchor;
