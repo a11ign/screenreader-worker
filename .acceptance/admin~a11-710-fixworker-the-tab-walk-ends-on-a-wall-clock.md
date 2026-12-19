@@ -1,10 +1,10 @@
-Refs A11-710
-
-The structure sweeps now leave the walk's reserve plus 75 s for the two probes that run between them and the walk, and those probes get the walk's reserve as their deadline, so the walk begins with its time. Budgets and `MAX_TAB_STOPS` are unchanged.
+The Tab walk ends on the page or at its cap, never on the clock (A11-710, step 2 of 2): `runTabWalk` ends at cycle, cap, stall, a confirmed left-page, silence or a lost browser; reaching its safety limit throws `focus-walk-deadline`; the walk's time is reserved from the structure sweeps; an early CDP left-page is retried once.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/tab-walk-run.test.ts
+pnpm install --frozen-lockfile
+pnpm exec rstest run src/tab-walk-run.test.ts src/tab-walk.test.ts src/focus-walk-document.test.ts src/worker-recovery.test.ts src/clean-capture.test.ts src/tab-probe-start-position.test.ts
 pnpm run typecheck
+pnpm run lint
 ```
