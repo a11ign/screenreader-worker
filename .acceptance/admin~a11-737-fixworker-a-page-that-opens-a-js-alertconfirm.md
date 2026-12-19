@@ -5,8 +5,10 @@ A page that opens a JavaScript dialog (`alert`, `confirm`, `prompt`, `beforeunlo
 Acceptance:
 
 ```bash
-# unit, wiring and abandonment tests
-node --test src/js-dialog-watch.test.ts src/js-dialog-watch-is-wired.test.ts src/abandoned-capture.test.ts
+# unit, abandonment and seam-order tests (node --test runs them directly)
+node --test src/js-dialog-watch.test.ts src/abandoned-capture.test.ts
+# the real openPage / openFrozenPage / captureWithNvda / runCapture wiring (module mocks need rstest)
+npx rstest run src/js-dialog-watch-openers.test.ts src/js-dialog-watch-capture-core.test.ts src/js-dialog-watch-run-capture.test.ts
 # a real Chromium on a page that calls confirm() on load: the race fails in under 30 s, naming the dialog, nothing accepted
 node --test src/js-dialog-watch-cdp.test.ts
 ```
