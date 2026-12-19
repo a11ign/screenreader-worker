@@ -37,6 +37,7 @@ import {
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
+import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
@@ -3365,7 +3366,7 @@ const NOTHING_FURTHER_RE = /\bno (next|previous) \w+/i;
  *
  * @param {string} label @param {Diag} diag
  */
-async function restoreBrowseMode(label: string, diag: Diag) {
+async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => Promise<boolean>) {
   // `anchorToTop`, NOT the `BROWSE_MODE_REMEDIES` ladder, and getting that wrong cost a capture round.
   //
   // That ladder is an ESCALATION the sweep applies ONE AT A TIME, testing between -- its own comment says
@@ -3382,7 +3383,7 @@ async function restoreBrowseMode(label: string, diag: Diag) {
   // A mode that restored and a buffer with nothing in it look identical from the sweep's side; measured
   // 2026-09-01, in `docs/capture-probe-incidents.md`.
   await refreshBrowseBuffer(diag);
-  await anchorToTop();
+  await anchorToTop(holdEscape);
   // MARKED WHENEVER IT RUNS, so "did not need to restore" and "never ran" can never be the same silence --
   // the `refreshBrowseBuffer` rule, which sat inert through three green runs for want of exactly this.
   diag.mark(label + "BrowseRestored", { via: "anchorToTop" });
@@ -3841,9 +3842,10 @@ async function currentTitle(diag: Diag) {
  */
 async function probeFocusContext({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusContext", fields);
+  const escape = escapeHoldFor(diag.entries, readOpenDialog, (fields) => diag.mark("focusContextEscapeHeld", fields));
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    await anchorToTop();
+    await anchorToTop(escape.shouldHold);
     // WHERE DID THIS WALK START FROM? — the same §43 exposure `probeFocusOrder` and `probeFocusReveal`
     // share, and `probe-side-effects.md`'s finding that this probe never had the fix either. `anchorToTop`
     // resets the caret and NVDA's mode, never DOM focus, so the first Tab below moves relative to
@@ -3896,7 +3898,7 @@ async function probeFocusContext({ interaction, deadline, diag }: { interaction:
     interaction.sweepLog.push(`focusContext ERROR ${errMsg(e)}`);
     return null;
   } finally {
-    await restoreBrowseMode("focusContext", diag);
+    await restoreBrowseMode("focusContext", diag, escape.shouldHold);
   }
 }
 
@@ -4243,9 +4245,10 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
  */
 async function probeFocusReveal({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusReveal", fields);
+  const escape = escapeHoldFor(diag.entries, readOpenDialog, (fields) => diag.mark("focusRevealEscapeHeld", fields));
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    await anchorToTop();
+    await anchorToTop(escape.shouldHold);
     // WHERE DID THE WALK START FROM, AND WAS THAT CHOSEN OR INHERITED? — architecture-audit.md §43.
     //
     // `anchorToTop` resets NVDA's own quick-navigation CARET, which is a completely separate piece of
@@ -4282,9 +4285,11 @@ async function probeFocusReveal({ interaction, deadline, diag }: { interaction: 
     // compared as strings, the U+FFFC and U+E604 lesson a third time. Reading BETWEEN the Escapes puts
     // both in browse mode and leaves the second Escape, the one the page actually sees, as the only thing
     // between them. The 2026-09-05 measurement is in `docs/capture-probe-incidents.md`.
-    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal").catch(() => undefined);
+    // A11-724: held back while the modal the capture began in is still open, so this probe cannot close it (check B's banner).
+    const pressEscape = () => escape.pressUnlessHeld(() => withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal").catch(() => undefined));
+    await pressEscape();
     const focusBefore = await reportFocusedControlWithRetry(interaction);
-    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal").catch(() => undefined);
+    await pressEscape();
     const afterEscape = await structuralCensus();
     const focusAfter = await reportFocusedControlWithRetry(interaction);
     // `focusReset.applied` is the record that a control held focus when this probe started -- so the
@@ -4316,7 +4321,7 @@ async function probeFocusReveal({ interaction, deadline, diag }: { interaction: 
     // IT NOW PRESSES TAB UP TO EIGHT TIMES AND LANDS ON EDITABLES, where NVDA switches to focus mode --
     // after which single letters are TYPED INTO THE PAGE instead of navigating. The one-Tab version could
     // mostly get away with omitting this; a walk cannot. Same remedy `probeFocusContext` ends with.
-    await restoreBrowseMode("focusReveal", diag);
+    await restoreBrowseMode("focusReveal", diag, escape.shouldHold);
   }
 }
 

@@ -1772,9 +1772,12 @@ export async function waitForSpeechQuiet(label: string, budgetMs: number = SPEEC
 // browse mode passes through (not an NVDA command) to move to the document top.
 // Moving the caret also cancels NVDA's "Automatic say all on page load" (on by
 // default), so its auto-read can't race our line-stepping.
-export async function anchorToTop() {
+//
+// `holdEscape` (A11-724): the probes before the Tab walk pass it so the Escape does not close a modal the capture began in; the caret
+// still goes to the top.
+export async function anchorToTop(holdEscape?: () => Promise<boolean>) {
   await ensureGuidepup();
-  await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "esc").catch(() => undefined);
+  if (!(await holdEscape?.())) await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "esc").catch(() => undefined);
   await withTimeout(nvda.press("Control+Home"), NAV_TIMEOUT_MS, "ctrlHome").catch(() => undefined);
   await waitForSpeechQuiet("anchorSettle");
 }
