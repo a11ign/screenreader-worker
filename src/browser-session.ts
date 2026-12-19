@@ -41,6 +41,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
+import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
@@ -68,7 +69,6 @@ const CDP_HOST = "127.0.0.1";
  */
 export const CDP_READY_TIMEOUT_MS = 60_000;
 const CDP_POLL_MS = 200;
-const NAVIGATE_TIMEOUT_MS = 30_000;
 
 const endpoint = (path: string) => `http://${CDP_HOST}:${CDP_PORT}${path}`;
 
@@ -447,11 +447,28 @@ export async function navigateExisting(url: string) {
     // The reset that used to be here is now the first statement of this function -- see the comment
     // there. `resolvedNavigationUrl` returns the REQUESTED url when nothing redirected, so this value
     // never becomes null on its own: after a capture of page A it holds A until something clears it.
-    const loaded = waitForMethod(socket, "Page.loadEventFired", NAVIGATE_TIMEOUT_MS);
+    // A11-726: `Page.loadEventFired` alone never comes for a page whose blocked navigation cancelled it; see navigation-load.ts.
+    let frameId: (id: string | null) => void = () => undefined;
+    const navigatedFrameId = new Promise<string | null>((resolve) => { frameId = resolve; });
+    const loaded = waitForNavigationLoaded({
+      socket: { onMessage: (listener) => socket.addEventListener("message", (event) => {
+        try { listener(JSON.parse(String(event.data))); } catch (error) { void error; /* not a frame we can read */ }
+      }) },
+      navigatedFrameId,
+      readDocument: async () => {
+        const read = await evaluateOn(socket, 3, "({ readyState: document.readyState, href: location.href })");
+        return { readyState: read?.readyState ?? null, href: read?.href ?? null };
+      },
+      requested: url,
+      timeoutMs: NAVIGATE_TIMEOUT_MS,
+    });
+    loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
     socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
-    await loaded;
+    waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
+    const { loadedBy } = await loaded;
     captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
+    return { loadedBy };
   } finally {
     try {
       socket.close();
@@ -2220,8 +2237,15 @@ export async function currentPageUrl() {
   }
 }
 
-/** Resolve the reply whose `id` matches, as opposed to waitForMethod which waits for an EVENT. */
+/** `Runtime.evaluate` of a by-value expression on an open socket, answering null when it fails (A11-726: a failed read keeps the load wait going). */
+async function evaluateOn(socket: WebSocket, id: number, expression: string): Promise<Untyped> {
+  const reply = waitForResult(socket, id, 5_000);
+  socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+  try { return (await reply)?.result?.value ?? null; } catch { return null; }
+}
+
 /**
+ * Resolve the reply whose `id` matches, as opposed to an EVENT (navigation-load.ts).
  * @param {WebSocket} socket @param {number} id @param {number} timeoutMs
  * @returns {Promise<any>}
  */
@@ -2247,25 +2271,6 @@ function once(socket: WebSocket, event: string, timeoutMs: number): Promise<void
     const timer = setTimeout(() => reject(new Error(`CDP: no '${event}' within ${timeoutMs}ms`)), timeoutMs);
     socket.addEventListener(event, () => { clearTimeout(timer); resolve(); }, { once: true });
     socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("CDP socket error")); }, { once: true });
-  });
-}
-
-/**
- * @param {WebSocket} socket @param {string} method @param {number} timeoutMs
- * @returns {Promise<void>}
- */
-function waitForMethod(socket: WebSocket, method: string, timeoutMs: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`CDP: no ${method} within ${timeoutMs}ms`)), timeoutMs);
-    socket.addEventListener("message", (event) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(String(event.data));
-      } catch {
-        return; // not our frame
-      }
-      if (parsed.method === method) { clearTimeout(timer); resolve(); }
-    });
   });
 }
 

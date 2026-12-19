@@ -30,6 +30,10 @@ export const WORKER_FILES = [
   "sweep-walk-plan.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
   "tab-walk.ts",
+  // A11-726: a focus read that degrades to "unread", and a navigation load that does not need the load event. `capture-probes.ts` and
+  // `browser-session.ts` import them, so the guest runs them. Guidepup-free.
+  "focus-read.ts",
+  "navigation-load.ts",
   // The structure self-check (A11-711): a page with structure whose sweeps found none of it fails the capture.
   // `capture-core.ts` imports it, so the guest runs it. Guidepup-free.
   "structure-self-check.ts",

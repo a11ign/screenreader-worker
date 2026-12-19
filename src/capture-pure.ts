@@ -2030,7 +2030,7 @@ export function focusOrderCycled(stops: string[]) {
  * @param {"cycled"|"stalled"|"silent"|"cap"|"left-page"} stop
  * @param {number} stopCount
  */
-export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "cap" | "left-page", stopCount: number) {
+export function focusWalkTruncated(stop: "cycled" | "stalled" | "silent" | "cap" | "left-page" | "unanswered", stopCount: number) {
   // DERIVED, so `truncated` cannot drift from the reason it is derived from. Apart from `left-page` (A11-666,
   // always complete), this reproduces the expression it replaces EXACTLY -- `!cycled && repeats < TRAP_REPEATS && stops.length > 0` -- and a
   // test drives both formulas over every combination to pin that. `truncated` deliberately keeps its old

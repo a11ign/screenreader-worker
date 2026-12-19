@@ -56,11 +56,19 @@ export function browserUiControl(phrase: string): string | null {
   return BROWSER_UI_PATTERNS.find(({ pattern }) => pattern.test(phrase))?.name ?? null;
 }
 
-export type WalkStop = "cycled" | "stalled" | "silent" | "cap" | "left-page" | "browser-lost";
+/** Unread stops in a row that end the walk: NVDA has stopped answering, and each wait costs a full read timeout (A11-726). */
+export const UNREAD_RUN_LIMIT = 3;
+
+export type WalkStop = "cycled" | "stalled" | "silent" | "cap" | "left-page" | "browser-lost" | "unanswered";
 
 /** What one Tab showed: the phrase, whether the page's document still holds focus, and the element's identity. */
 export interface WalkObservation {
   phrase: string;
+  /**
+   * Why NVDA's read of this stop failed (A11-726); null when it was read. An unread stop is never a phrase: `""` would say the control
+   * announces nothing, a finding against the page from a measurement not made.
+   */
+  unread?: string | null;
   /** `document.hasFocus()` on the page target; null when the CDP read failed. */
   inPage: boolean | null;
   /** `<frame path>|<backendNodeId>`; null when focus is inside a cross-origin frame or the read failed. */
@@ -72,8 +80,15 @@ export interface WalkObservation {
   pageAnswered: boolean;
 }
 
+/** A stop whose read failed: how many read stops came before it, which element it was, and why it is unread. */
+export interface UnreadStop { after: number; identity: string | null; reason: string }
+
 export interface WalkState {
   stops: string[];
+  /** Stops NVDA did not answer, in walk order; never part of `stops`. */
+  unread: UnreadStop[];
+  /** Unread stops in a row at this moment; a read stop resets it. */
+  unreadRun: number;
   /** One entry per recorded stop, null where no exact identity could be read. */
   identities: (string | null)[];
   repeats: number;
@@ -95,21 +110,22 @@ function returnedToFirst(state: WalkState, identity: string | null): boolean {
 }
 
 export function newWalkState(): WalkState {
-  return { stops: [], identities: [], repeats: 0 };
+  return { stops: [], unread: [], unreadRun: 0, identities: [], repeats: 0 };
 }
 
 /**
  * Decide what one Tab means, and fold a recorded stop into `state`.
  *
  * Order matters: a browser that stopped answering first, then the page boundary (a browser-UI stop is never recorded, whatever else it looks like),
- * then silence, then a stall, then the cycle.
+ * then a stop NVDA did not answer (A11-726: noted with its reason, never a phrase), then silence, then a stall, then the cycle.
  */
-export function nextWalkStep(state: WalkState, { phrase, inPage, identity, pageAnswered }: WalkObservation): WalkStep {
+export function nextWalkStep(state: WalkState, { phrase, unread, inPage, identity, pageAnswered }: WalkObservation): WalkStep {
   // A browser that does not answer has no page to be in: whatever NVDA read is another window (A11-692).
   if (!pageAnswered) return { record: false, end: "browser-lost" };
   if (inPage === false) return { record: false, end: "left-page", leftPageBy: "cdp" };
   if (browserUiControl(phrase)) return { record: false, end: "left-page", leftPageBy: "phrase" };
-  if (!phrase) return { record: false, end: "silent" };
+  const unanswered = answeredStep(state, { phrase, unread, identity });
+  if (unanswered) return unanswered;
 
   const sameElementAgain = identity !== null && identity === state.identities[state.identities.length - 1];
   if (!sameElementAgain && returnedToFirst(state, identity)) {
@@ -134,7 +150,27 @@ export function nextWalkStep(state: WalkState, { phrase, inPage, identity, pageA
   return { record: true, end: null };
 }
 
-export type EmptyReason = "no-tabbable" | "left-page-at-once" | "silent";
+/** A stop NVDA did not answer: listed apart from the read ones, ending the walk when it is the first element again (still listed) or the third in a row. */
+function unreadStep(state: WalkState, identity: string | null, reason: string): WalkStep {
+  // Listed first, whatever ends the walk: the cycle may end it, but never erases the measurement we failed to make.
+  state.unread.push({ after: state.stops.length, identity, reason });
+  if (returnedToFirst(state, identity)) return { record: false, end: "cycled" };
+  state.unreadRun += 1;
+  return { record: false, end: state.unreadRun >= UNREAD_RUN_LIMIT ? "unanswered" : null };
+}
+
+/** What NVDA's answer alone decides: an unread stop (A11-726), or silence. Null when the stop goes on to the cycle and stall decisions. */
+function answeredStep(state: WalkState, { phrase, unread, identity }: Pick<WalkObservation, "phrase" | "unread" | "identity">): WalkStep | null {
+  return typeof unread === "string" ? unreadStep(state, identity, unread) : readStep(state, phrase);
+}
+
+/** A stop that was read resets the unread run; silence ends the walk. Null when the stop goes on to the cycle and stall decisions. */
+function readStep(state: WalkState, phrase: string): WalkStep | null {
+  state.unreadRun = 0;
+  return phrase ? null : { record: false, end: "silent" };
+}
+
+export type EmptyReason = "no-tabbable" | "left-page-at-once" | "silent" | "unanswered";
 
 /** Why a walk of 0 stops is empty. Null when the walk was not empty. */
 export function emptyWalkReason(
@@ -143,6 +179,7 @@ export function emptyWalkReason(
   if (stopCount > 0) return null;
   if (tabbableCount === 0) return "no-tabbable";
   if (end === "left-page") return "left-page-at-once";
+  if (end === "unanswered") return "unanswered";
   return "silent";
 }
 
@@ -180,7 +217,7 @@ export interface LeftPageEvidence {
   focus: { tag: string | null; role: string | null; name: string | null; visibility: string | null } | null;
 }
 
-export type WalkPress = WalkStep & { phrase: string };
+export type WalkPress = WalkStep & { phrase: string; unread?: boolean };
 
 /** Everything the walk does to the world. A test scripts these; `walkTabOrder` (capture-probes.ts) wires the live ones. */
 export interface WalkSeams {
@@ -255,7 +292,7 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
         result.leftPage.recovered = step.end ? 0 : 1;
       }
     }
-    result.lastPhrase = step.phrase;
+    if (!step.unread) result.lastPhrase = step.phrase;
     if (step.end) { result.stop = step.end; result.leftPageBy = step.leftPageBy; break; }
   }
   // The limit is also read AFTER the last press: a walk whose final press crossed it took longer than the limit allows, whatever ended it.

@@ -447,7 +447,7 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   }
   if (reusableBrowser && await browserAlive()) {
     try {
-      await navigateExisting(url);
+      const { loadedBy } = await navigateExisting(url);
       browserCaptures += 1;
       // NVDA's virtual buffer belongs to the window, not the navigation: re-pointing an existing window
       // over CDP does not rebuild it, so the buffer can still hold the PREVIOUS page while the document
@@ -455,7 +455,7 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
       // and this assignment is the only thing that tells it. It was missing once, which made the whole
       // remedy dead code that no test and no type-check could see -- the mark it emits is the proof.
       navigatedExistingWindow = true;
-      diag.mark("browserReused", { url, captures: browserCaptures });
+      diag.mark("browserReused", { url, captures: browserCaptures, loadedBy });
       return reusableBrowser;
     } catch (error) {
       // A reusable browser that will not navigate is worse than none: fall back to a clean one-shot
@@ -499,7 +499,9 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   let guard: FrozenGuard | null = null;
   try {
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, diag });
-    await navigateExisting(url);
+    // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
+    const { loadedBy } = await navigateExisting(url);
+    diag.mark("pageLoaded", { loadedBy });
     navigatedExistingWindow = true;
   } catch (error) {
     await guard?.close();
