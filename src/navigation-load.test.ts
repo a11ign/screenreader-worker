@@ -18,6 +18,7 @@ function run(messages: Message[], read: DocumentRead, { frame = "main", timeoutM
 }
 
 const COMPLETE: DocumentRead = { readyState: "complete", href: URL_ASKED };
+const STARTED: Message = { method: "Page.frameStartedLoading", params: { frameId: "main" } };
 const NO_LOAD = "CDP: no Page.loadEventFired within 60ms";
 
 test("a load event resolves `load-event`", async () => {
@@ -25,7 +26,7 @@ test("a load event resolves `load-event`", async () => {
 });
 
 test("the main frame stopping on a complete document at the requested URL, with no load event, resolves `stopped-complete`", async () => {
-  assert.deepEqual(await run([{ method: "Page.frameStoppedLoading", params: { frameId: "main" } }], COMPLETE).wait, { loadedBy: "stopped-complete" });
+  assert.deepEqual(await run([STARTED, { method: "Page.frameStoppedLoading", params: { frameId: "main" } }], COMPLETE).wait, { loadedBy: "stopped-complete" });
 });
 
 test("a subframe's stop keeps waiting, and never reads the document", async () => {
@@ -34,14 +35,20 @@ test("a subframe's stop keeps waiting, and never reads the document", async () =
   assert.equal(reads(), 0);
 });
 
+test("a stop with no start of this navigation (a late stop of the old document) keeps waiting", async () => {
+  const { wait, reads } = run([{ method: "Page.frameStoppedLoading", params: { frameId: "main" } }], COMPLETE);
+  await assert.rejects(wait, { message: NO_LOAD });
+  assert.equal(reads(), 0);
+});
+
 test("`interactive` keeps waiting", async () => {
-  await assert.rejects(run([{ method: "Page.frameStoppedLoading", params: { frameId: "main" } }], { readyState: "interactive", href: URL_ASKED }).wait, { message: NO_LOAD });
+  await assert.rejects(run([STARTED, { method: "Page.frameStoppedLoading", params: { frameId: "main" } }], { readyState: "interactive", href: URL_ASKED }).wait, { message: NO_LOAD });
 });
 
 test("a different URL keeps waiting", async () => {
-  await assert.rejects(run([{ method: "Page.frameStoppedLoading", params: { frameId: "main" } }], { readyState: "complete", href: "https://example.org/" }).wait, { message: NO_LOAD });
+  await assert.rejects(run([STARTED, { method: "Page.frameStoppedLoading", params: { frameId: "main" } }], { readyState: "complete", href: "https://example.org/" }).wait, { message: NO_LOAD });
 });
 
 test("a navigate reply with no frame id keeps waiting", async () => {
-  await assert.rejects(run([{ method: "Page.frameStoppedLoading", params: { frameId: "main" } }], COMPLETE, { frame: null }).wait, { message: NO_LOAD });
+  await assert.rejects(run([STARTED, { method: "Page.frameStoppedLoading", params: { frameId: "main" } }], COMPLETE, { frame: null }).wait, { message: NO_LOAD });
 });
