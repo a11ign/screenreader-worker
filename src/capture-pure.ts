@@ -1612,32 +1612,36 @@ export const POST_READ_RESERVE_MS = 60_000;
 export const FOCUS_WALK_RESERVE_MS = 150_000;
 
 /**
- * Where the structure sweeps must stop: the capture's deadline less the walk's reserve, or the deadline itself when no walk will
- * run after them. Like `readThroughDeadline`, the reserve is at most half of what remains, so a small `maxMs` never puts it in the past.
- */
-export function sweepDeadline(captureDeadline: number, walkRunsAfter: boolean, now: number = Date.now()): number {
-  if (!walkRunsAfter) return captureDeadline;
-  const remaining = captureDeadline - now;
-  if (remaining <= 0) return captureDeadline;
-  return captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS + PRE_WALK_PROBES_RESERVE_MS, Math.floor(remaining / 2));
-}
-
-/**
- * Time held back from the structure sweeps for the two probes that run between the sweeps and the Tab walk (`focusContext`, `focusReveal`).
- * Check B (fj-20261219T012441Z-38fa47) measured them at 63 s and 65 s on 18112, after a sweep that ended on its cut-off exactly: the
- * reserve covered the walk but not these, so the walk began at 382 s and ended at 503 s of a 420 s budget (A11-710).
+ * Time held back from the structure sweeps for the two probes that run between the sweeps and the Tab walk (`focusContext`, `focusReveal`)
+ * and for the form re-read after a submit. Check B (fj-20261219T012441Z-38fa47) measured the first two at 63 s and 65 s on 18112, after a
+ * sweep that ended on its cut-off exactly: the reserve covered the walk but not these, so the walk began at 382 s and ended at 503 s of a
+ * 420 s budget (A11-710).
  */
 export const PRE_WALK_PROBES_RESERVE_MS = 75_000;
 
 /**
- * Where the probes between the sweeps and the walk must stop: the walk's own reserve before the capture's deadline. A probe that reaches it
- * stops and says so (its own `deadline` handling), so the walk always begins with its reserve intact.
+ * The two absolute times the walk's reserve fixes, both read from ONE `now` so they cannot drift apart (A11-724):
+ *  - `probesEnd`: where the probes between the sweeps and the walk must stop, the walk's own reserve before the capture's deadline;
+ *  - `sweepEnds`: where the structure sweeps must stop, that and the probes' own reserve before it.
+ * Like `readThroughDeadline`, each reserve is at most half of what remains, so a small `maxMs` never puts a deadline in the past.
+ * The pull request that first did this recomputed the probes' deadline per probe, and its half-remaining fallback then moved with the clock
+ * (315 s after a sweep that ended at 210 s, 347 s after a first probe of 65 s) and let two probes eat the walk's reserve.
+ *
+ * `walkRuns` is whether a Tab walk follows the probes at all; `walkFollowsSweeps` is whether it also follows the sweeps (not under `focus-first`,
+ * where the sweeps run last and keep the whole budget).
  */
-export function preWalkProbesDeadline(captureDeadline: number, walkRunsAfter: boolean, now: number = Date.now()): number {
-  if (!walkRunsAfter) return captureDeadline;
+export function preWalkDeadlines(
+  captureDeadline: number,
+  { walkRuns, walkFollowsSweeps }: { walkRuns: boolean; walkFollowsSweeps: boolean },
+  now: number = Date.now(),
+): { sweepEnds: number; probesEnd: number } {
   const remaining = captureDeadline - now;
-  if (remaining <= 0) return captureDeadline;
-  return captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS, Math.floor(remaining / 2));
+  if (remaining <= 0) return { sweepEnds: captureDeadline, probesEnd: captureDeadline };
+  const half = Math.floor(remaining / 2);
+  return {
+    sweepEnds: walkRuns && walkFollowsSweeps ? captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS + PRE_WALK_PROBES_RESERVE_MS, half) : captureDeadline,
+    probesEnd: walkRuns ? captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS, half) : captureDeadline,
+  };
 }
 
 /** What the worker abandons a capture at. The default only; `server.ts` keeps its env override. */

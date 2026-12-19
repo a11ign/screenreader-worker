@@ -133,25 +133,74 @@ test("an unreadable tabbable count is not 'tabbable ahead': the walk ends left-p
   assert.equal(walk.leftPage?.early, false);
 });
 
+const BOTH = { walkRuns: true, walkFollowsSweeps: true };
+
 test("the sweeps stop early enough for the walk: 150 stops at the p90 pace fit in what the sweeps leave", async () => {
-  const { sweepDeadline, preWalkProbesDeadline, FOCUS_WALK_RESERVE_MS, PRE_WALK_PROBES_RESERVE_MS } = await import("./capture-pure.ts");
-  assert.equal(sweepDeadline(1_000_000, true, 0), 1_000_000 - FOCUS_WALK_RESERVE_MS - PRE_WALK_PROBES_RESERVE_MS, "the sweeps also leave the probes that run before the walk their time");
-  assert.equal(sweepDeadline(420_000, true, 0), 210_000, "on the 420 s budget the reserve is capped at half of it");
-  assert.equal(preWalkProbesDeadline(420_000, true, 0), 420_000 - FOCUS_WALK_RESERVE_MS, "the probes before the walk stop where the walk's reserve begins");
-  assert.equal(preWalkProbesDeadline(420_000, false, 0), 420_000, "no walk follows");
-  assert.equal(preWalkProbesDeadline(100_000, true, 0), 50_000, "half of a small budget");
-  assert.equal(sweepDeadline(420_000, false, 0), 420_000, "no walk is asked for, so the sweeps keep the whole budget");
-  // A walk that starts when the sweeps must stop reaches its cap at the p90 pace (1.04 s a stop) before the safety limit.
+  const { preWalkDeadlines, FOCUS_WALK_RESERVE_MS, PRE_WALK_PROBES_RESERVE_MS } = await import("./capture-pure.ts");
+  assert.equal(preWalkDeadlines(1_000_000, BOTH, 0).sweepEnds, 1_000_000 - FOCUS_WALK_RESERVE_MS - PRE_WALK_PROBES_RESERVE_MS, "the sweeps also leave the probes that run before the walk their time");
+  assert.equal(preWalkDeadlines(1_000_000, BOTH, 0).probesEnd, 1_000_000 - FOCUS_WALK_RESERVE_MS, "the probes stop where the walk's reserve begins");
+  assert.deepEqual(preWalkDeadlines(420_000, BOTH, 0), { sweepEnds: 210_000, probesEnd: 270_000 }, "on the 420 s budget the sweeps are capped at half of it and the probes end at a fixed 270 s");
+  assert.deepEqual(preWalkDeadlines(420_000, { walkRuns: false, walkFollowsSweeps: false }, 0), { sweepEnds: 420_000, probesEnd: 420_000 }, "no walk is asked for, so nothing is held back");
+  assert.deepEqual(preWalkDeadlines(420_000, { walkRuns: true, walkFollowsSweeps: false }, 0), { sweepEnds: 420_000, probesEnd: 270_000 }, "focus-first: the sweeps keep the whole budget, the probes before the walk still stop at the reserve");
+  // A walk that starts when the probes must stop reaches its cap at the p90 pace (1.04 s a stop) before the safety limit.
   const page = scriptedPage({ total: 400, msPerStep: 1040 });
   const walk = await runTabWalk(page.seams, walkLimitAt(0, FOCUS_WALK_RESERVE_MS));
   assert.equal(walk.stop, "cap");
 });
 
-test("the sweep reserve never reaches into the past on a small budget, and is not taken when no walk follows", async () => {
-  const { sweepDeadline } = await import("./capture-pure.ts");
-  assert.equal(sweepDeadline(100_000, true, 0), 50_000, "half of a 100 s budget, not 225 s");
-  assert.equal(sweepDeadline(100_000, false, 0), 100_000, "focus-first or no focus probe: the sweeps keep the whole budget");
-  assert.equal(sweepDeadline(1_000, true, 5_000), 1_000, "a deadline already past stays the deadline");
+test("the reserve never reaches into the past on a small budget", async () => {
+  const { preWalkDeadlines } = await import("./capture-pure.ts");
+  assert.deepEqual(preWalkDeadlines(100_000, BOTH, 0), { sweepEnds: 50_000, probesEnd: 50_000 }, "half of a 100 s budget, not 225 s or 150 s");
+  assert.deepEqual(preWalkDeadlines(1_000, BOTH, 5_000), { sweepEnds: 1_000, probesEnd: 1_000 }, "a deadline already past stays the deadline");
+});
+
+/** Probes that run one after another on one fake clock: each works for `wantMs`, but stops at its deadline, or overruns it by `overrunMs`. */
+function runProbesFrom(startMs: number, deadline: number, probes: { wantMs: number; overrunMs?: number }[]) {
+  let clock = startMs;
+  const log: { startedAt: number; endedAt: number }[] = [];
+  for (const probe of probes) {
+    const startedAt = clock;
+    const room = Math.max(0, deadline - clock);
+    clock += room === 0 ? 0 : Math.min(probe.wantMs, room + (probe.overrunMs ?? 0));
+    log.push({ startedAt, endedAt: clock });
+  }
+  return { walkBeginsAt: clock, log };
+}
+
+test("two probes together cannot cross the walk's reserve: they share one deadline (A11-724, #145's review)", async () => {
+  const { preWalkDeadlines, FOCUS_WALK_RESERVE_MS } = await import("./capture-pure.ts");
+  const captureEnds = 420_000;
+  const { sweepEnds, probesEnd } = preWalkDeadlines(captureEnds, BOTH, 0);
+  // focusContext 65 s past the sweep's end, then focusReveal that runs for as long as it is given.
+  const ran = runProbesFrom(sweepEnds, probesEnd, [{ wantMs: 65_000 }, { wantMs: Number.MAX_SAFE_INTEGER }]);
+  assert.ok(captureEnds - ran.walkBeginsAt >= FOCUS_WALK_RESERVE_MS, `the walk began with ${captureEnds - ran.walkBeginsAt} ms left`);
+  assert.equal(ran.walkBeginsAt, probesEnd);
+  // The failure this replaces: a deadline recomputed per probe from half of what remains moves with the clock.
+  const perProbe = (now: number) => captureEnds - Math.min(FOCUS_WALK_RESERVE_MS, Math.floor((captureEnds - now) / 2));
+  let clock = sweepEnds;
+  clock = Math.min(clock + 65_000, perProbe(clock));
+  clock = perProbe(clock);
+  assert.ok(captureEnds - clock < FOCUS_WALK_RESERVE_MS, "recomputing per probe does eat the reserve, so the one-deadline assertion above can fail");
+});
+
+test("a first probe that overruns its deadline leaves the second no time and the walk its reserve less the overrun", async () => {
+  const { preWalkDeadlines, FOCUS_WALK_RESERVE_MS } = await import("./capture-pure.ts");
+  const { sweepEnds, probesEnd } = preWalkDeadlines(420_000, BOTH, 0);
+  const ran = runProbesFrom(sweepEnds, probesEnd, [{ wantMs: 200_000, overrunMs: 10_000 }, { wantMs: 30_000 }]);
+  assert.equal(ran.log[1]?.endedAt, ran.log[1]?.startedAt, "the second probe got no time");
+  assert.equal(420_000 - ran.walkBeginsAt, FOCUS_WALK_RESERVE_MS - 10_000);
+});
+
+test("the one deadline is wired once and handed to every probe before the walk, as a binding and not a call", async () => {
+  const { readFileSync } = await import("node:fs");
+  const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
+  assert.ok(probes.includes("results.focusReveal = probeFocusReveal_") && probes.includes("rescanFormFieldsAfterSubmit({"), "anti-vacuity: the call sites this test reads are gone, so find where they are now");
+  assert.equal(probes.match(/preWalkDeadlines\(/g)?.length, 1, "probePasses computes the deadlines once");
+  assert.match(probes, /const \{ sweepEnds, probesEnd \} = preWalkDeadlines\(/);
+  assert.match(probes, /probeFocusContext\(\{ interaction, deadline: probesEnd, diag \}\)/);
+  assert.match(probes, /probeFocusReveal\(\{ interaction, deadline: probesEnd, diag \}\)/);
+  assert.match(probes, /rescanFormFieldsAfterSubmit\(\{ interaction, deadline: probesEnd, diag, trips \}\);\n {2}\};/);
+  assert.match(probes, /probesEndInMs: probesEnd - Date\.now\(\)/, "the sweepReserve mark says where the probes had to stop");
 });
 
 test("a sweep the reserve cut records it: the sweep mark carries cutByReserve and the reserve has its own mark (the Owner's 00:30 decision)", async () => {
@@ -159,6 +208,6 @@ test("a sweep the reserve cut records it: the sweep mark carries cutByReserve an
   const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
   assert.match(probes, /cutByReserve: cutByReserve\(ctx\.reservedMs, prevOutcome\?\.stop, nextOutcome\?\.stop\),/,
     "the sweep mark must say a deadline stop happened under a reserve");
-  assert.match(probes, /diag\.mark\("sweepReserve", \{ reservedMs: deadline - sweepEnds/, "the reserve must be marked, with how much it held back");
+  assert.match(probes, /diag\.mark\("sweepReserve", \{\s+reservedMs: deadline - sweepEnds/, "the reserve must be marked, with how much it held back");
   assert.match(probes, /deadline: sweepEnds, reservedMs: deadline - sweepEnds/, "the sweeps must be given the reserved deadline and the amount");
 });

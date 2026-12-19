@@ -26,8 +26,7 @@ import {
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
-  sweepDeadline,
-  preWalkProbesDeadline,
+  preWalkDeadlines,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -585,11 +584,16 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   // walk and reaches `observed`, never `interaction`. Under `focus-first` nothing ran before the walk.
   const walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined } = {};
   let swept = false;
+  // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
+  // them and the walk (`focusContext`, `focusReveal`, the post-submit re-read) stops at the same `probesEnd`, a fixed time, so two probes
+  // together cannot cross the walk's reserve. Never recompute it per probe: its half-remaining cap moves with the clock.
+  const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
     swept = true;
     // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
-    const sweepEnds = sweepDeadline(deadline, Boolean(probeFocus) && ctx.walkFollowsSweep !== false);
-    diag.mark("sweepReserve", { reservedMs: deadline - sweepEnds, sweepEndsInMs: sweepEnds - Date.now(), captureEndsInMs: deadline - Date.now() });
+    diag.mark("sweepReserve", {
+      reservedMs: deadline - sweepEnds, sweepEndsInMs: sweepEnds - Date.now(), probesEndInMs: probesEnd - Date.now(), captureEndsInMs: deadline - Date.now(),
+    });
     // A11-661: the page's extent either side of the sweep, because NVDA's caret scrolls the page and one that loads more
     // as it is scrolled grows under the sweep. READINGS on one mark; the measure decides what growth means.
     await sweepWithPageExtent({
@@ -599,7 +603,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
-    results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips });
+    results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline: probesEnd, diag, trips });
   };
   // THE DIALOG PROBE RIDES WITH THE FOCUS PROBE, and it took a capture to find out why.
   //
@@ -612,8 +616,6 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   // `probeFocusOrder` is the only probe here that moves real focus, so it is the only one that can put the
   // caret inside a dialog for Escape to leave. Riding with it also means the pair stays together under
   // `focus-first`, where the sweep has not run at all.
-  // A11-710: the probes before the walk end where the walk's own reserve begins, so the walk starts with its time (check B: they ran to 382 s).
-  const preWalkEnds = () => preWalkProbesDeadline(deadline, Boolean(probeFocus));
   const runFocus = async () => {
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
     // FIRST, BEFORE `probeFocusOrder`, and this ordering is the whole correctness of the probe.
@@ -629,7 +631,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // dialog probe are already here for. `probeFocusOrder` anchors to the top itself, so it is unaffected
     // by running second.
     results.focusContext = probeFocusContext_ && probeFocus
-      ? await probeFocusContext({ interaction, deadline: preWalkEnds(), diag })
+      ? await probeFocusContext({ interaction, deadline: probesEnd, diag })
       : null;
     // 1.4.13, and BEFORE `probeFocusOrder` for the identical reason `focusContext` above is: the reveal
     // baseline must be a census of a page nothing has focused yet. It ran after, and every one of its 18
@@ -642,7 +644,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // `capture-real-pages` enables neither, so this is recorded rather than solved -- but turning both on
     // for one capture makes the second one's answer unreliable, and nothing downstream would say so.
     results.focusReveal = probeFocusReveal_ && probeFocus
-      ? await probeFocusReveal({ interaction, deadline: preWalkEnds(), diag })
+      ? await probeFocusReveal({ interaction, deadline: probesEnd, diag })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason } = await probeFocusOrderWithEventLog({
@@ -2306,7 +2308,7 @@ async function enterFirstTable(K: Record<string, Untyped>) {
 
 // The probe must not eat the capture, and the capture must not eat the probe (A11-710). The walk's length is decided by the page and by
 // `MAX_TAB_STOPS`; the clock is only a safety limit (`walkLimitAt`) that fails the capture. The time the walk needs is held back from the
-// structure sweeps (`FOCUS_WALK_RESERVE_MS`, `sweepDeadline`), so it starts with time to spare.
+// structure sweeps (`FOCUS_WALK_RESERVE_MS`, `preWalkDeadlines`), so it starts with time to spare.
 
 /**
  * The order the two position-dependent probes run in, so a gate can permute them.
