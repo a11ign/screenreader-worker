@@ -1,0 +1,56 @@
+{
+  "structure": {
+    "headings": [],
+    "landmarks": [],
+    "formFields": [],
+    "graphics": [],
+    "links": [],
+    "lists": [],
+    "tableCells": [],
+    "frames": []
+  },
+  "diagnostics": [
+    {
+      "event": "pageState",
+      "beforeProbe": "sweep",
+      "heading": 3,
+      "link": 12
+    },
+    {
+      "event": "sweep",
+      "type": "heading",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    },
+    {
+      "event": "sweep",
+      "type": "landmark",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    },
+    {
+      "event": "sweep",
+      "type": "link",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    },
+    {
+      "event": "sweep",
+      "type": "heading",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    },
+    {
+      "event": "sweep",
+      "type": "landmark",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    },
+    {
+      "event": "sweep",
+      "type": "link",
+      "found": 0,
+      "prevStop": "browseModeNotEstablished"
+    }
+  ]
+}

@@ -103,6 +103,14 @@ export const FAULT = {
    * fresh capture walks again.
    */
   FOCUS_WALK_DEADLINE: "focus-walk-deadline",
+  /**
+   * The page has headings or links (its DOM census) and the capture found none of its structure: every sweep ended
+   * `browseModeNotEstablished`, or the structure came back empty (A11-711; the v0.22.5 gate, 126 of 130 captures).
+   * Refused rather than recorded: an empty structure agrees with any other empty one, and agreement is not correctness.
+   *
+   * NOT in `RECOVERABLE`: a fresh NVDA is not known to restore browse mode, and the capture is to FAIL, not be retried.
+   */
+  STRUCTURE_SWEEPS_SKIPPED: "structure-sweeps-skipped",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

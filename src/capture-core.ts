@@ -62,6 +62,7 @@ import {
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-setup.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
+import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import type { FrozenGuard, FrozenPage } from "./frozen-page.ts";
 
@@ -483,6 +484,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     task: opts.task,
   });
 
+  // A11-711: a page with structure whose sweeps found none of it is a failed capture, never a saved empty one.
+  failIfStructureSweepsSkipped(structure, diag);
   diag.mark("done", { transcript: transcript.length });
   return {
     url,
