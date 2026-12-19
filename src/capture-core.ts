@@ -188,6 +188,8 @@ export async function captureWithNvda(url: string, opts: {
     browser?: string;
     /** A11-697: capture a frozen copy: block outside requests, fix the clock and randomness, prepare lazy content. */
     frozenPage?: FrozenPage;
+    /** A11-737: fails the capture when the page opens a JavaScript dialog; attached as soon as the browser exists. */
+    jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch;
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const reuseBrowser = reuseBrowserFor(opts);
@@ -201,8 +203,8 @@ export async function captureWithNvda(url: string, opts: {
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
   let guard: FrozenGuard | null = null;
   let browser;
-  if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage }));
-  else browser = await openPage(url, diag, { reuse: reuseBrowser, app });
+  if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage, jsDialogWatch: opts.jsDialogWatch }));
+  else browser = await openPage(url, diag, { reuse: reuseBrowser, app, jsDialogWatch: opts.jsDialogWatch });
   // ADR 0038: an authenticated capture signs in HERE, in the window just launched and before anything reads the
   // page, so the transcript cannot begin during the login. `null` for every capture that asked for none, which
   // leaves everything below byte-for-byte what it was.

@@ -41,6 +41,7 @@ import { closeSurplusTabs } from "./browser-session.ts";
 import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_RENDERER_LIMIT_MB,
   DEFAULT_FREE_MEMORY_FLOOR_MB } from "./browser-memory.ts";
 import { createBrowserGuard } from "./browser-guard.ts";
+import { createJsDialogWatch, raceWithDialogWatch } from "./js-dialog-watch.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 import { failureAnswer, withHardTimeout } from "./hard-timeout.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
@@ -1620,6 +1621,13 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
   // than done silently, because a remedy that leaves no trace is how a recurring fault stays invisible.
   // The watchdog runs for exactly this capture: it samples the browser's processes while the capture drives them.
   const watchdog = browserGuard.beginCapture();
+  // A11-737: a page that opens a JavaScript dialog blocks the renderer; the watch fails the capture at once, naming it.
+  const dialogWatch = createJsDialogWatch({
+    mark: (event, info) => {
+      marks.push({ event, atMs: Date.now() - Date.parse(startedAt), ...info });
+      log(`  ${event} ${JSON.stringify(info ?? {})}`);
+    },
+  });
   const watchTimer = setInterval(() => { void browserGuard.watchTick().catch((e) => log("  memory watchdog: " + e?.message)); }, RENDERER_WATCH_MS);
   watchTimer.unref?.();
   let failure: unknown = null;
@@ -1628,7 +1636,8 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     await prepareDesktopBounded(marks);
     // Raced with the watchdog so a browser it ended fails the capture NOW, as `renderer-over-limit`, instead of
     // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
-    const result = await Promise.race([captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks }, orphan.signal), watchdog.failure]);
+    const result = await raceWithDialogWatch(dialogWatch,
+      (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks, jsDialogWatch }, orphan.signal), watchdog.failure);
     const environment = currentEnvironment();
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
@@ -1672,6 +1681,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
   } finally {
     clearInterval(watchTimer);
     watchdog.end();
+    dialogWatch.end(); // a throw before the race (the desktop prepare) must not leave the watch armed
     // Whatever the outcome (success, failure, a recovered retry, an abandonment) the capture's tabs are closed
     // and an over-limit browser is ended, BEFORE `busy` is released: the next request must find a clean box.
     // For a capture that was not abandoned the cleanup is started here, awaited by the NEXT request, and `busy` is

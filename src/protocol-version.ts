@@ -250,4 +250,10 @@
  *
  * A bump: a long page's sweeps record fewer rows than a v31 capture did, and its walk now records the stops a v31 capture lost.
  */
-export const CAPTURE_PROTOCOL_VERSION = 32;
+/**
+ * 32 -> 33 on 2026-12-19, A11-737: a page that opens a JavaScript dialog fails the capture at once (`page-js-dialog`, with a
+ * `jsDialog` mark naming the type and message) instead of recording NVDA reading the dialog or running to the hard timeout.
+ *
+ * A bump: a v32 `done` capture of such a page is a capture of the dialog, and the host must not reuse it.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 33;
