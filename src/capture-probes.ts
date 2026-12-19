@@ -220,7 +220,9 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             onItem?: ((phrase: string) => Promise<unknown> | unknown) | null,
             deadline: number, diag: Diag, label: string, trips: Trips,
             observed?: Record<string, Observation>, observedAs?: string,
-            trace?: string[], ended?: () => boolean };
+            trace?: string[], ended?: () => boolean,
+            /** A11-710: how much of the capture's budget was held back from this sweep for the Tab walk; 0 when none was. */
+            reservedMs?: number };
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -584,12 +586,15 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   let swept = false;
   const runSweep = async () => {
     swept = true;
+    // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
+    const sweepEnds = sweepDeadline(deadline, Boolean(probeFocus) && ctx.walkFollowsSweep !== false);
+    diag.mark("sweepReserve", { reservedMs: deadline - sweepEnds, sweepEndsInMs: sweepEnds - Date.now(), captureEndsInMs: deadline - Date.now() });
     // A11-661: the page's extent either side of the sweep, because NVDA's caret scrolls the page and one that loads more
     // as it is scrolled grows under the sweep. READINGS on one mark; the measure decides what growth means.
     await sweepWithPageExtent({
       read: pageExtent, now: () => diag.sinceStart(), ended: site.ended,
       mark: (event, detail) => diag.mark(event, detail),
-      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline: sweepDeadline(deadline, Boolean(probeFocus)), diag, trips, observed, ended: site.ended }),
+      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
     });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
@@ -941,6 +946,7 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
   const { runSweep, runFocus, results, walk } = probePasses({
     structure, interaction, observed, onFormField: activation.onFormField, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site,
+    walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep",
   });
   await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed });
   activation.markInto(diag);
@@ -1131,9 +1137,9 @@ export async function runConfiguredForm({ formState, interaction, results, deadl
  *           probeTables?: boolean, deadline: number, diag: Diag, trips: { count: number },
  *           observed: Record<string, Observation>, ended?: () => boolean }} ctx
  */
-async function sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, diag, trips, observed, ended = () => false }: {
+async function sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
         structure: CapturedStructure; onFormField: (phrase: string) => Promise<unknown>;
-        probeTables?: boolean; deadline: number; diag: Diag; trips: Trips;
+        probeTables?: boolean; deadline: number; reservedMs?: number; diag: Diag; trips: Trips;
         observed: Record<string, Observation>; ended?: () => boolean;
     }) {
   const K = nvda.keyboardCommands;
@@ -1153,7 +1159,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
   // read-through ended somewhere awkward -- capture-check asserts those counts on all 7 pages.
   try {
     structure.headings = await collectByType(
-      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline, diag, trips, observed });
+      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline, reservedMs, diag, trips, observed });
     // INCOMPLETE BY CONSTRUCTION, and that is not fixable here. Quick navigation cannot reach a
     // landmark containing the caret -- NVDA searches by start position and needs a separate "up"
     // direction for enclosing items -- so a `<main>` wrapping the page is invisible to this sweep.
@@ -1163,7 +1169,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     //
     // An empty result therefore means "nothing reachable by quick-nav", NOT "the page exposes none".
     structure.landmarks = await collectByType(
-      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline, diag, trips, observed });
+      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline, reservedMs, diag, trips, observed });
     // Enumerate interactive controls with the form-field command ("F"), which
     // covers buttons, edits, checkboxes, combos and radios in one pass. (The NVDA
     // guide lists "F" and "B" as distinct co-equal commands; in our testing the
@@ -1171,7 +1177,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // reached, but that's a build-specific observation, not documented behaviour.)
     // This sweep also drives the disclosure and (opt-in) form-submit probes in place.
     structure.formFields = await collectByType(
-      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", onItem: onFormField, deadline, diag, trips, observed, ended });
+      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", onItem: onFormField, deadline, reservedMs, diag, trips, observed, ended });
     diag.mark("structural", { headings: structure.headings.length, landmarks: structure.landmarks.length, formFields: structure.formFields.length, roundTrips: trips.count });
     // #1363: once an activation took the browser off the page's site, every sweep after this one would walk the
     // other site -- rehearsal 2's link sweep read youtube.com's. They are not run; `navigateByStructure` marks them.
@@ -1182,7 +1188,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // three channels with no observation at all -- and an absent observation reads exactly like an
     // unasked one, so the omission was invisible in the field built to make omissions visible. Found by
     // READING a real capture rather than by a green pipeline, which is this file's own rule.
-    Object.assign(structure, await sweepExtraTypes({ deadline, diag, trips, label: "extra", observed }));
+    Object.assign(structure, await sweepExtraTypes({ deadline, reservedMs, diag, trips, label: "extra", observed }));
     // Table cells are OPT-IN, unlike the sweeps above, because they are not yet deterministic.
     //
     // Measured over 18 captures of one unchanged page across three workers: 4, 2, 4, 4, 1, 4, 4
@@ -1334,6 +1340,11 @@ async function crossCheckAgainstElementsList({ structure, deadline, diag }: { st
  */
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
+/** A11-710: did a direction stop at a deadline that the Tab walk's reserve had moved earlier? */
+function cutByReserve(reservedMs: number | undefined, ...stops: (string | undefined)[]): boolean {
+  return (reservedMs ?? 0) > 0 && stops.includes("deadline");
+}
+
 // Collect every element of one type, sweeping both directions (Guidepup has no
 // "move to top") so every element is reached regardless of cursor position. An
 // empty list means the page exposes none of that type, even if it looks like it
@@ -1420,6 +1431,8 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
     // out of elements, went silent, or hit the step cap.
     prevStop: prevOutcome?.stop, nextStop: nextOutcome?.stop,
+    // A11-710: this sweep stopped at the deadline the Tab walk's reserve moved earlier, so it is incomplete BECAUSE of the reserve.
+    cutByReserve: cutByReserve(ctx.reservedMs, prevOutcome?.stop, nextOutcome?.stop),
     prevStopPhrase: prevOutcome?.stopPhrase, nextStopPhrase: nextOutcome?.stopPhrase,
     prevCount,
     // A11-695: which forward walk ran (`tail`: one to three steps from the end; `fromTop`: a capped sweep's first
@@ -2556,7 +2569,10 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // Inline, so `stop` narrows: a lost walk never reaches the marks below.
   if (stop === "browser-lost") {
     // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
-    diag.mark("focusOrder", { stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset, dialogAtStart });
+    diag.mark("focusOrder", {
+      stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset, dialogAtStart,
+      tabbableAtStart, walkMs: Date.now() - walkStartedAt, ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
+    });
     throw captureFault(lost!.code, lost!.message);
   }
   const walkMs = Date.now() - walkStartedAt;

@@ -217,7 +217,8 @@ export interface WalkResult {
  *
  * A CDP `left-page` (`document.hasFocus()` false) is not always the page's end: on 18114 one pass lost focus after 17
  * stops where the other went on for 129. So it is confirmed before it ends the walk. No tabbable element ahead is a real
- * end. Otherwise the last stop is focused again and Tab pressed once more, once per walk; a second early leave ends it.
+ * end, and so is a count that cannot be read (the last stop is in a frame or shadow root: a retry from there would start from
+ * an unknown place). Otherwise the last stop is focused again and Tab pressed once more, once per walk; a second early leave ends it.
  * A browser-UI phrase (Edge's own toolbar spoke) is the page's real end and ends it at once.
  */
 export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
@@ -232,7 +233,7 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
     if (i === 0 && !step.end) result.walkBeganInside = await seams.firstStopRead();
     if (endedByCdpLeftPage(step, state)) {
       const evidence = await seams.confirmLeftPage(state);
-      const early = evidence.tabbableAfter !== 0;
+      const early = evidence.tabbableAfter !== null && evidence.tabbableAfter > 0;
       result.leftPage = { ...evidence, recovered, early };
       if (early && recovered === 0) {
         recovered = 1;

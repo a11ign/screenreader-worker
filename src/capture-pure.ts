@@ -1611,9 +1611,15 @@ export const POST_READ_RESERVE_MS = 60_000;
  */
 export const FOCUS_WALK_RESERVE_MS = 150_000;
 
-/** Where the structure sweeps must stop: the capture's deadline less the walk's reserve, or the deadline itself when no walk will run. */
-export function sweepDeadline(captureDeadline: number, walkWillRun: boolean): number {
-  return walkWillRun ? captureDeadline - FOCUS_WALK_RESERVE_MS : captureDeadline;
+/**
+ * Where the structure sweeps must stop: the capture's deadline less the walk's reserve, or the deadline itself when no walk will
+ * run after them. Like `readThroughDeadline`, the reserve is at most half of what remains, so a small `maxMs` never puts it in the past.
+ */
+export function sweepDeadline(captureDeadline: number, walkRunsAfter: boolean, now: number = Date.now()): number {
+  if (!walkRunsAfter) return captureDeadline;
+  const remaining = captureDeadline - now;
+  if (remaining <= 0) return captureDeadline;
+  return captureDeadline - Math.min(FOCUS_WALK_RESERVE_MS, Math.floor(remaining / 2));
 }
 
 /** What the worker abandons a capture at. The default only; `server.ts` keeps its env override. */

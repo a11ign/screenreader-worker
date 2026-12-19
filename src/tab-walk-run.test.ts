@@ -114,19 +114,36 @@ test("the browser-UI phrase ends the walk at once, without the confirm step", as
   assert.equal(page.calls.confirm, 0);
 });
 
-test("an unreadable tabbable count is not 'nothing ahead': the walk retries once rather than ending", async () => {
+test("an unreadable tabbable count is not 'tabbable ahead': the walk ends left-page without a retry from an unknown place", async () => {
   const page = scriptedPage({ total: 400, msPerStep: 800, leaveAt: 17, tabbableAfter: null });
   const walk = await runTabWalk(page.seams, NO_LIMIT);
-  assert.equal(page.calls.retry, 1);
-  assert.equal(walk.stop, "cap");
+  assert.equal(page.calls.retry, 0);
+  assert.equal(walk.stop, "left-page");
+  assert.equal(walk.leftPage?.early, false);
 });
 
 test("the sweeps stop early enough for the walk: 150 stops at the p90 pace fit in what the sweeps leave", async () => {
   const { sweepDeadline, FOCUS_WALK_RESERVE_MS } = await import("./capture-pure.ts");
-  assert.equal(sweepDeadline(420_000, true), 420_000 - FOCUS_WALK_RESERVE_MS);
-  assert.equal(sweepDeadline(420_000, false), 420_000, "no walk is asked for, so the sweeps keep the whole budget");
+  assert.equal(sweepDeadline(420_000, true, 0), 420_000 - FOCUS_WALK_RESERVE_MS);
+  assert.equal(sweepDeadline(420_000, false, 0), 420_000, "no walk is asked for, so the sweeps keep the whole budget");
   // A walk that starts when the sweeps must stop reaches its cap at the p90 pace (1.04 s a stop) before the safety limit.
   const page = scriptedPage({ total: 400, msPerStep: 1040 });
   const walk = await runTabWalk(page.seams, walkLimitAt(0, FOCUS_WALK_RESERVE_MS));
   assert.equal(walk.stop, "cap");
+});
+
+test("the sweep reserve never reaches into the past on a small budget, and is not taken when no walk follows", async () => {
+  const { sweepDeadline } = await import("./capture-pure.ts");
+  assert.equal(sweepDeadline(100_000, true, 0), 50_000, "half of a 100 s budget, not 150 s");
+  assert.equal(sweepDeadline(100_000, false, 0), 100_000, "focus-first or no focus probe: the sweeps keep the whole budget");
+  assert.equal(sweepDeadline(1_000, true, 5_000), 1_000, "a deadline already past stays the deadline");
+});
+
+test("a sweep the reserve cut records it: the sweep mark carries cutByReserve and the reserve has its own mark (the Owner's 00:30 decision)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
+  assert.match(probes, /cutByReserve: cutByReserve\(ctx\.reservedMs, prevOutcome\?\.stop, nextOutcome\?\.stop\),/,
+    "the sweep mark must say a deadline stop happened under a reserve");
+  assert.match(probes, /diag\.mark\("sweepReserve", \{ reservedMs: deadline - sweepEnds/, "the reserve must be marked, with how much it held back");
+  assert.match(probes, /deadline: sweepEnds, reservedMs: deadline - sweepEnds/, "the sweeps must be given the reserved deadline and the amount");
 });
