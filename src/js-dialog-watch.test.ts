@@ -3,7 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { faultCode } from "./capture-faults.ts";
-import { createJsDialogWatch, DIALOG_MESSAGE_LIMIT, type DialogSession } from "./js-dialog-watch.ts";
+import {
+  createJsDialogWatch, DIALOG_MESSAGE_LIMIT, launchWatched, navigateWatched, raceWithDialogWatch, type DialogSession,
+} from "./js-dialog-watch.ts";
 
 type Marked = { event: string; info?: Record<string, unknown> };
 type Sent = { method: string; params?: object; sessionId?: string };
@@ -126,4 +128,49 @@ test("attaching again closes the earlier socket first (a local-recovery retry la
   await h.watch.attach(9222);
   await h.watch.attach(9222);
   assert.deepEqual(h.closed, [1]);
+});
+
+// The seams the capture meets the watch through (`server.ts`, `capture-setup.ts`), run for real with a fake watch.
+const fakeWatch = (log: string[]) => ({
+  failure: new Promise<never>(() => undefined), attach: async () => { log.push("attach"); }, end: () => { log.push("end"); },
+}) as unknown as import("./js-dialog-watch.ts").JsDialogWatch;
+
+test("navigateWatched attaches to the port BEFORE it navigates, and a missing watch just navigates", async () => {
+  const order: string[] = [];
+  const watch = { attach: async (port: number) => { order.push(`attach:${port}`); } } as unknown as import("./js-dialog-watch.ts").JsDialogWatch;
+  assert.equal(await navigateWatched(watch, 9222, async () => { order.push("navigate"); return "loaded"; }), "loaded");
+  assert.deepEqual(order, ["attach:9222", "navigate"]);
+  assert.equal(await navigateWatched(undefined, 9222, async () => "plain"), "plain");
+});
+
+test("launchWatched launches first, attaches after, and returns what the launch returned", async () => {
+  const order: string[] = [];
+  const watch = { attach: async () => { order.push("attach"); } } as unknown as import("./js-dialog-watch.ts").JsDialogWatch;
+  const launched = await launchWatched(watch, 9222, () => { order.push("launch"); return { pid: 7 }; });
+  assert.deepEqual(order, ["launch", "attach"]);
+  assert.deepEqual(launched, { pid: 7 });
+});
+
+test("raceWithDialogWatch hands the watch to the capture, fails with the dialog while the capture never ends, and ends the watch", async () => {
+  const h = harness();
+  await h.watch.attach(9222);
+  let handed: unknown = null;
+  const race = raceWithDialogWatch(h.watch, (watch) => { handed = watch; return new Promise<never>(() => undefined); });
+  h.dialog({ type: "confirm", message: "ads?", url: "u" });
+  const error = await rejection(race);
+  assert.equal(handed, h.watch);
+  assert.equal(faultCode(error), "page-js-dialog");
+  assert.deepEqual(h.closed, [1], "the watch ended: its socket is closed");
+});
+
+test("raceWithDialogWatch returns the capture's result and ends the watch; another failure wins the race and also ends it", async () => {
+  const log: string[] = [];
+  assert.equal(await raceWithDialogWatch(fakeWatch(log), async () => "captured"), "captured");
+  assert.deepEqual(log, ["end"]);
+  const other = Promise.reject<never>(new Error("renderer over limit"));
+  other.catch(() => undefined);
+  const lost: string[] = [];
+  const error = await rejection(raceWithDialogWatch(fakeWatch(lost), () => new Promise<never>(() => undefined), other));
+  assert.equal(error?.message, "renderer over limit");
+  assert.deepEqual(lost, ["end"]);
 });

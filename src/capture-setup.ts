@@ -19,7 +19,7 @@ import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { clearPageState } from "./browser-profile.ts";
 import { startCleanCapture } from "./clean-capture.ts";
-import type { JsDialogWatch } from "./js-dialog-watch.ts";
+import { attachIfWatched, launchWatched, navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
 import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, type FrozenPage } from "./frozen-page.ts";
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
@@ -429,19 +429,14 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   navigatedExistingWindow = false;
   // A11-737: a cold launch has the URL on its command line, so the dialog may already be open when the watch attaches
   // (Chromium does NOT re-report one already open: a known gap, see js-dialog-watch-cdp.test.ts); a reused window is watched BEFORE it navigates.
-  const watch = async () => { await jsDialogWatch?.attach(CDP_PORT); };
-  const launchWatched = async (...args: Parameters<typeof launchBrowser>) => {
-    const launched = launchBrowser(...args);
-    await watch();
-    return launched;
-  };
+  const launchWatchedBrowser = (...args: Parameters<typeof launchBrowser>) => launchWatched(jsDialogWatch, CDP_PORT, () => launchBrowser(...args));
   // The ONE chokepoint every capture navigates through, reuse or fresh launch alike -- see
   // `setExpectedPageUrl`'s own comment for why this cannot be inferred inside browser-session.ts on the
   // fresh-launch path (the URL is a command-line flag there, never a `Page.navigate` this module observes).
   setExpectedPageUrl(url);
   if (!reuse) {
     await startClean(diag, app);
-    return launchWatched(url, diag, app);
+    return launchWatchedBrowser(url, diag, app);
   }
   diag.mark("browserStateCleared", { skipped: "reuse requested" });
   // A request may name a different browser than the one still running. Reusing that window would capture
@@ -456,8 +451,7 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   }
   if (reusableBrowser && await browserAlive()) {
     try {
-      await watch();
-      const { loadedBy } = await navigateExisting(url);
+      const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
       browserCaptures += 1;
       // NVDA's virtual buffer belongs to the window, not the navigation: re-pointing an existing window
       // over CDP does not rebuild it, so the buffer can still hold the PREVIOUS page while the document
@@ -475,7 +469,7 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
     }
   }
   const exe = resolveExe(app);
-  if (!exe) return launchWatched(url, diag, app);
+  if (!exe) return launchWatchedBrowser(url, diag, app);
   try {
     reusableBrowser = await launchReusable({
       exe, args: reusableArgs(url, browserArgs(app, url)),
@@ -485,11 +479,11 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
     });
     activeApp = app;
     browserCaptures = 1;
-    await watch();
+    await attachIfWatched(jsDialogWatch, CDP_PORT);
     return reusableBrowser;
   } catch (error) {
     diag.mark("browserReuseLaunchFailed", { error: errMsg(error) });
-    return launchWatched(url, diag, app);
+    return launchWatchedBrowser(url, diag, app);
   }
 }
 
@@ -511,9 +505,8 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   try {
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, diag });
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
-    await jsDialogWatch?.attach(CDP_PORT);
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
-    const { loadedBy } = await navigateExisting(url);
+    const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     diag.mark("pageLoaded", { loadedBy });
     navigatedExistingWindow = true;
   } catch (error) {

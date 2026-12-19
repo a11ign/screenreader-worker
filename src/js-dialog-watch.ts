@@ -162,3 +162,37 @@ export function createJsDialogWatch(deps: JsDialogWatchDeps) {
 }
 
 export type JsDialogWatch = ReturnType<typeof createJsDialogWatch>;
+
+/**
+ * The three places the capture meets the watch, as functions a test can run (A11-737). `server.ts` and
+ * `capture-setup.ts` cannot be imported where there is no screen reader, so the ORDER lives here and they call it.
+ */
+
+/** Attach to the browser on `port` when there is a watch. */
+export async function attachIfWatched(watch: JsDialogWatch | undefined, port: number): Promise<void> {
+  await watch?.attach(port);
+}
+
+/** Attach to the browser on `port`, THEN navigate: a dialog the page opens on load is seen. A missing watch is a plain navigate. */
+export async function navigateWatched<T>(watch: JsDialogWatch | undefined, port: number, navigate: () => Promise<T>): Promise<T> {
+  await watch?.attach(port);
+  return navigate();
+}
+
+/** Launch, THEN attach: a cold launch has no browser to attach to before it. Returns what `launch` returned. */
+export async function launchWatched<T>(watch: JsDialogWatch | undefined, port: number, launch: () => T): Promise<T> {
+  const launched = launch();
+  await watch?.attach(port);
+  return launched;
+}
+
+/** Race the capture against the watch's failure and the others', and end the watch whichever settles first. */
+export async function raceWithDialogWatch<T>(
+  watch: JsDialogWatch, run: (watch: JsDialogWatch) => Promise<T>, ...otherFailures: Promise<never>[]
+): Promise<T> {
+  try {
+    return await Promise.race([run(watch), ...otherFailures, watch.failure]);
+  } finally {
+    watch.end();
+  }
+}
