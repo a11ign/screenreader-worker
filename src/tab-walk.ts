@@ -150,10 +150,11 @@ export function nextWalkStep(state: WalkState, { phrase, unread, inPage, identit
   return { record: true, end: null };
 }
 
-/** A stop NVDA did not answer: listed apart from the read ones, ending the walk when it is the first element again or the third in a row. */
+/** A stop NVDA did not answer: listed apart from the read ones, ending the walk when it is the first element again (still listed) or the third in a row. */
 function unreadStep(state: WalkState, identity: string | null, reason: string): WalkStep {
-  if (returnedToFirst(state, identity)) return { record: false, end: "cycled" };
+  // Listed first, whatever ends the walk: the cycle may end it, but never erases the measurement we failed to make.
   state.unread.push({ after: state.stops.length, identity, reason });
+  if (returnedToFirst(state, identity)) return { record: false, end: "cycled" };
   state.unreadRun += 1;
   return { record: false, end: state.unreadRun >= UNREAD_RUN_LIMIT ? "unanswered" : null };
 }

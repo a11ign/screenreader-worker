@@ -68,13 +68,13 @@ test("a read stop resets the run: two unread, one read, two unread does not end 
   assert.equal(walk.state.unread.length, 4);
 });
 
-test("an unread stop on the first element's identity ends the walk `cycled` and is not listed", async () => {
+test("an unread stop on the first element's identity ends the walk `cycled` and is still listed with its reason", async () => {
   const state = newWalkState();
   nextWalkStep(state, { phrase: "one", inPage: true, identity: "a", pageAnswered: true });
   nextWalkStep(state, { phrase: "two", inPage: true, identity: "b", pageAnswered: true });
   const step = nextWalkStep(state, { phrase: "", unread: NEVER, inPage: true, identity: "a", pageAnswered: true });
   assert.equal(step.end, "cycled");
-  assert.deepEqual(state.unread, []);
+  assert.deepEqual(state.unread, [{ after: 2, identity: "a", reason: NEVER }]);
 });
 
 test("an unread stop leaves `repeats` as it was and is never a phrase", () => {
