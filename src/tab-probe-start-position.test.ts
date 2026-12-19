@@ -76,16 +76,18 @@ function functionBody(name: string): string {
   return bodyFrom(declarations, index);
 }
 
-test("probeFocusOrder resets DOM focus before its Tab walk, not just its own caret", () => {
-  const body = functionBody("probeFocusOrder");
-  const resetAt = body.indexOf("resetFocusToDocumentStart()");
-  const loopAt = body.indexOf("walkOrFault()");
-  assert.ok(resetAt >= 0,
-    "probeFocusOrder must call resetFocusToDocumentStart -- the §43 fix, applied to the channel " +
-    "2.1.1/2.1.2/2.4.1/2.4.3 all read");
-  assert.ok(loopAt >= 0, "the Tab-walk loop marker moved -- update this test to find the walk, not to pass");
-  assert.ok(resetAt < loopAt,
-    "the reset must run BEFORE the walk begins, or it cannot protect the walk's first stop");
+test("probeFocusOrder's walk resets DOM focus itself, immediately before the first Tab, with nothing awaited between (A11-724)", () => {
+  const walk = functionBody("walkTabOrder");
+  assert.match(walk, /startAtDocument:\s*async[\s\S]*resetFocusToDocumentStart\(\)/, "the walk's startAtDocument seam must run the reset");
+  const tabWalk = stripComments(readFileSync(resolve(import.meta.dirname, "tab-walk.ts"), "utf8"));
+  const first = tabWalk.slice(tabWalk.indexOf("async function firstTab"));
+  const call = "await seams.startAtDocument()";
+  const startAt = first.indexOf(call);
+  const pressAt = first.indexOf("await seams.press(state)");
+  assert.ok(startAt >= 0 && pressAt > startAt, "firstTab must reset before its first press");
+  assert.doesNotMatch(first.slice(startAt + call.length, pressAt), /await/, "no await between the final reset and the first press");
+  assert.doesNotMatch(first.slice(0, pressAt), /\bif\s*\(/, "the final reset is not behind a condition (a dialog, say)");
+  assert.doesNotMatch(functionBody("probeFocusOrder"), /resetFocusToDocumentStart\(\)/, "probeFocusOrder keeps no earlier reset: the walk's is the one");
 });
 
 test("probeFocusContext resets DOM focus before its Tab walk, not just its own caret", () => {

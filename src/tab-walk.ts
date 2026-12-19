@@ -187,6 +187,11 @@ export interface WalkSeams {
   /** Tab once, then say what NVDA said and where focus is, folded into `state` by `nextWalkStep`. */
   press: (state: WalkState) => Promise<WalkPress>;
   now: () => number;
+  /**
+   * The walk's start, set at the last moment: blur whatever holds focus (a dialog or not) and put the sequential focus start at the top of the
+   * document. Called once, immediately before the first Tab, with nothing awaited between the two (A11-724).
+   */
+  startAtDocument: () => Promise<DocumentStart>;
   /** After a first Tab that landed outside the page: bring the window forward, reset focus to the document start. */
   restartAtDocumentStart: () => Promise<void>;
   /** After the first recorded stop: was the walk begun inside the open modal dialog? */
@@ -195,6 +200,13 @@ export interface WalkSeams {
   confirmLeftPage: (state: WalkState) => Promise<LeftPageEvidence>;
   /** Focus the last recorded stop and press Tab once more. */
   retryFromLastStop: (state: WalkState) => Promise<WalkPress>;
+}
+
+/** What the walk's final reset found and left: who held focus when it ran (`heldBefore`) and who held it after (`heldAfter`; `null` is the document). */
+export interface DocumentStart {
+  reset: unknown;
+  heldBefore: string | null;
+  heldAfter: string | null;
 }
 
 export interface WalkResult {
@@ -206,6 +218,8 @@ export interface WalkResult {
   lastPhrase: string | null;
   startCheck: { inPage: boolean | null; retried: boolean };
   walkBeganInside: boolean | null;
+  /** The final reset before the first Tab. `null` only when the walk made no press. */
+  documentStart: DocumentStart | null;
   /** Why a CDP `left-page` ended the walk: how many tabbable elements were still ahead, and whether a retry was made. */
   leftPage?: LeftPageEvidence & { recovered: number; early: boolean };
 }
@@ -224,7 +238,7 @@ export interface WalkResult {
 export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
   const state = newWalkState();
   const result: WalkResult = {
-    state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null,
+    state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
   };
   let recovered = 0;
   for (let i = 0; i < maxStops; i += 1) {
@@ -252,6 +266,9 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
 /** The walk's first Tab, asserted to land inside the page: when it does not, bring the window forward, reset and Tab again once. */
 async function firstTab(seams: WalkSeams, state: WalkState, result: WalkResult): Promise<WalkPress> {
   const outside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
+  // The one place the walk's start is set, and the press is the very next statement: whatever a banner's timer or a focus trap did since the
+  // probes ran is undone here (A11-724). No branch on a dialog.
+  result.documentStart = await seams.startAtDocument();
   let step = await seams.press(state);
   result.startCheck.inPage = !outside(step.end);
   if (!result.startCheck.inPage) {

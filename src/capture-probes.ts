@@ -44,7 +44,7 @@ import {
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
-import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt } from "./tab-walk.ts";
+import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
@@ -2508,6 +2508,10 @@ async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
   return runTabWalk({
     press: (state) => pressTabAndObserve(state, scroll),
     now: Date.now,
+    startAtDocument: async () => {
+      const reset = await resetFocusToDocumentStart();
+      return { reset, heldBefore: reset.heldBefore ?? null, heldAfter: reset.heldAfter ?? null };
+    },
     restartAtDocumentStart: async () => { await bringPageToFront(); await resetFocusToDocumentStart(); },
     // A11-698: after the FIRST stop only, where did the walk begin: inside the open modal dialog, or not?
     firstStopRead: focusIsInsideOpenDialog,
@@ -2518,6 +2522,15 @@ async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
       return pressTabAndObserve(state, scroll);
     },
   }, limitAt);
+}
+
+/** The `focusReset` record of the walk's final reset: what it achieved and where the start was put. One shape when the walk made no press. */
+function walkStartRecord(start: DocumentStart | null) {
+  const reset = (start?.reset ?? { blurred: null, targetMatch: null, candidates: undefined }) as Parameters<typeof focusResetOutcome>[0] & { scope?: string | null };
+  return {
+    focusReset: { ...focusResetOutcome(reset), scope: reset.scope ?? null },
+    startedFromAtWalk: start?.heldAfter ?? null, heldAtWalk: start?.heldBefore ?? null,
+  };
 }
 
 /** A11-698: the `focusOrder` record of the dialog open at the walk's start; one shape whether or not the read worked. */
@@ -2549,9 +2562,6 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   // this probe's own bookkeeping cannot manufacture the F55 finding `probeFocusOrderWithEventLog` exists
   // to detect a page ACTUALLY doing.
   const startedFrom = await reportFocusedControl();
-  const reset = await resetFocusToDocumentStart();
-  // A11-698: `scope` says where the walk's starting point was put: inside an open modal dialog, or the document.
-  const focusReset = { ...focusResetOutcome(reset), scope: reset.scope ?? null };
   // WHICH DOCUMENT IS ABOUT TO BE WALKED -- #863, and it is the whole finding. Four of eight calendly
   // captures walked `accounts.google.com/v3/signin/identifier`, because the form probe activates
   // "Continue with Google" and this probe runs afterwards. Their walks read `cycled` at 14 stops; the four
@@ -2584,14 +2594,16 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
       throw error;
     }
   };
+  // The walk resets focus to the document itself, immediately before its first Tab (A11-724), so a retry needs no reset of its own.
   let walk = await walkOrFault();
   let emptyRetried = false;
   if (walk.stops.length === 0 && walk.stop !== "browser-lost") {
     emptyRetried = true;
-    await resetFocusToDocumentStart();
     walk = await walkOrFault();
   }
   const { stops, state, stop, leftPageBy, startCheck, walkBeganInside, leftPage } = walk;
+  // The reset the first Tab followed: A11-698's `scope` (the document, always), and who held focus when it ran and after it (A11-724).
+  const { focusReset, startedFromAtWalk, heldAtWalk } = walkStartRecord(walk.documentStart);
   // A11-698: whether the first Tab landed inside the dialog that was open when the walk started.
   const dialogAtStart = dialogAtStartRecord(openAtStart, walkBeganInside);
   const lost = walkRefusal({ end: stop, calmingError: null, stops: stops.length, lastPhrase: walk.lastPhrase });
@@ -2599,7 +2611,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
   if (stop === "browser-lost") {
     // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
     diag.mark("focusOrder", {
-      stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, focusReset, dialogAtStart,
+      stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
       tabbableAtStart, walkMs: Date.now() - walkStartedAt, ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     });
     throw captureFault(lost!.code, lost!.message);
@@ -2626,7 +2638,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     ...(emptyReason ? { emptyReason, emptyRetried } : {}),
     walkedUrl,
     scrollSettle,
-    startedFrom, focusReset, dialogAtStart,
+    startedFrom, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
     // A11-710: what decided the end and what the walk started from, so two passes that differ name their own cause.
     lastPhrase: walk.lastPhrase, tabbableAtStart, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
     ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
