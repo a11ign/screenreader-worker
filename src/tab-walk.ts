@@ -212,7 +212,7 @@ export interface WalkResult {
 
 /**
  * One walk of the tab order from the document start (A11-710). It ends at `cycled`, `stalled`, a confirmed `left-page`,
- * `silent`, `browser-lost` or `cap`, and never because time ran out: when the clock passes `limitAt` it THROWS
+ * `silent`, `browser-lost` or `cap`, and never because time ran out: when the clock passes `limitAt`, before a press or after the last, it THROWS
  * `FOCUS_WALK_DEADLINE` and returns nothing, so no silently short `focusOrder` can be recorded.
  *
  * A CDP `left-page` (`document.hasFocus()` false) is not always the page's end: on 18114 one pass lost focus after 17
@@ -244,6 +244,8 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
     result.lastPhrase = step.phrase;
     if (step.end) { result.stop = step.end; result.leftPageBy = step.leftPageBy; break; }
   }
+  // The limit is also read AFTER the last press: a walk whose final press crossed it took longer than the limit allows, whatever ended it.
+  if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
   return result;
 }
 

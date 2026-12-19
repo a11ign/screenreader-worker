@@ -71,6 +71,17 @@ test("deadline is a failure: the clock passing the safety limit throws FOCUS_WAL
   });
 });
 
+test("the limit is read after the last press too: 150 stops at 1,340 ms (201 s) against a 200 s limit fail instead of returning cap", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1340 });
+  await assert.rejects(runTabWalk(page.seams, 200_000), (error: Error & { code?: string }) => {
+    assert.equal(error.code, FAULT.FOCUS_WALK_DEADLINE);
+    assert.match(error.message, /after 150 stop\(s\)/);
+    return true;
+  });
+  const inside = scriptedPage({ total: 400, msPerStep: 1330 }); // 199.5 s: inside the limit
+  assert.equal((await runTabWalk(inside.seams, 200_000)).stop, "cap");
+});
+
 test("the safety limit is its own start plus 200 s, and never past the capture's deadline plus 45 s", () => {
   assert.equal(walkLimitAt(100_000, 900_000), 100_000 + FOCUS_WALK_SAFETY_MS);
   assert.equal(walkLimitAt(300_000, 420_000), 420_000 + FOCUS_WALK_OVERRUN_MS);
