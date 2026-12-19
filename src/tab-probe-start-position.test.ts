@@ -79,7 +79,7 @@ function functionBody(name: string): string {
 test("probeFocusOrder resets DOM focus before its Tab walk, not just its own caret", () => {
   const body = functionBody("probeFocusOrder");
   const resetAt = body.indexOf("resetFocusToDocumentStart()");
-  const loopAt = body.indexOf("walkTabOrder(budget, scrollSettle)");
+  const loopAt = body.indexOf("walkOrFault()");
   assert.ok(resetAt >= 0,
     "probeFocusOrder must call resetFocusToDocumentStart -- the §43 fix, applied to the channel " +
     "2.1.1/2.1.2/2.4.1/2.4.3 all read");

@@ -26,13 +26,16 @@
 // foreign window and bringing the browser forward (`retakeFromForeignWindow`), and a window still there after that fails
 // the retry too, which is the refusal that names it.
 //
+// FOCUS_WALK_DEADLINE (A11-710) is the fifth: the Tab walk reached its safety limit, so it is refused rather than recorded short.
+// A fresh capture walks again.
+//
 // The hard timeout is deliberately absent. It has already spent its full budget, so retrying locally
 // would double a request the caller has likely abandoned; the run classifies it transient and reissues
 // it, which is the right place for a fault that expensive.
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** Faults a fresh screen reader fixes. Keyed on FAULT codes, never on message text — see capture-faults.ts. */
-const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.FOREIGN_WINDOW]);
+const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.FOREIGN_WINDOW, FAULT.FOCUS_WALK_DEADLINE]);
 
 /**
  * @param {unknown} error

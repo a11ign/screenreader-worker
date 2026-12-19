@@ -79,3 +79,7 @@ test("a lost browser is retried locally; the timeout and the memory fault still 
   assert.equal(isLocallyRecoverable(captureFault(FAULT.HARD_TIMEOUT, "late")), false);
   assert.equal(isLocallyRecoverable(captureFault(FAULT.RENDERER_OVER_LIMIT, "big")), false);
 });
+
+test("a Tab walk that reached its safety limit is retried locally (A11-710)", () => {
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.FOCUS_WALK_DEADLINE, "the Tab walk reached its safety limit after 90 stop(s)")), true);
+});

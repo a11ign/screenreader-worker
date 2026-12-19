@@ -242,7 +242,7 @@ test("the page is calmed once it settles and again right before the Tab walk", (
   const probes = source("capture-probes.ts");
   const start = probes.indexOf("async function probeFocusOrder(");
   const body = probes.slice(start, probes.indexOf("\n}\n", start));
-  assert.ok(body.indexOf("calmPage()") >= 0 && body.indexOf("calmPage()") < body.indexOf("walkTabOrder(budget, scrollSettle)"),
+  assert.ok(body.indexOf("calmPage()") >= 0 && body.indexOf("calmPage()") < body.indexOf("walkOrFault()"),
     "calm before the walk");
   assert.match(body, /scrollSettle,\n/, "the focusOrder mark carries the scroll-settle tally");
 });

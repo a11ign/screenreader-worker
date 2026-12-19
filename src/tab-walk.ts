@@ -5,11 +5,23 @@
  *
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
-import { FAULT } from "./capture-faults.ts";
+import { FAULT, captureFault } from "./capture-faults.ts";
 import { FOCUS_CYCLE_CONFIRM, focusOrderCycled } from "./capture-pure.ts";
 
-/** Presses Tab at most this many times. A safety cap only; a walk normally ends by leaving or cycling. */
+/** Presses Tab at most this many times. The walk's length is decided by the page and by this cap, never by the clock (A11-710). */
 export const MAX_TAB_STOPS = 150;
+/**
+ * The walk's safety limit from its own start. 150 stops at the measured p90 pace (about 1.04 s) take 156 s, so a sound walk
+ * reaches its cap well inside it. Reaching it FAILS the capture (`FAULT.FOCUS_WALK_DEADLINE`): a walk the clock cut short is never recorded.
+ */
+export const FOCUS_WALK_SAFETY_MS = 200_000;
+/** How far past the capture's soft deadline the walk may still run: the hard timeout leaves 520 - 420 - 50 s of start-up allowance. */
+export const FOCUS_WALK_OVERRUN_MS = 45_000;
+
+/** When the walk's safety limit falls: its own start plus `FOCUS_WALK_SAFETY_MS`, and never past the capture's deadline plus `FOCUS_WALK_OVERRUN_MS`. */
+export function walkLimitAt(walkStartedAt: number, captureDeadline: number): number {
+  return Math.min(walkStartedAt + FOCUS_WALK_SAFETY_MS, captureDeadline + FOCUS_WALK_OVERRUN_MS);
+}
 /** The same control announced this many times running means Tab stopped moving. */
 export const TRAP_REPEATS = 2;
 
@@ -44,7 +56,7 @@ export function browserUiControl(phrase: string): string | null {
   return BROWSER_UI_PATTERNS.find(({ pattern }) => pattern.test(phrase))?.name ?? null;
 }
 
-export type WalkStop = "cycled" | "stalled" | "silent" | "deadline" | "cap" | "left-page" | "browser-lost";
+export type WalkStop = "cycled" | "stalled" | "silent" | "cap" | "left-page" | "browser-lost";
 
 /** What one Tab showed: the phrase, whether the page's document still holds focus, and the element's identity. */
 export interface WalkObservation {
@@ -122,7 +134,7 @@ export function nextWalkStep(state: WalkState, { phrase, inPage, identity, pageA
   return { record: true, end: null };
 }
 
-export type EmptyReason = "no-tabbable" | "left-page-at-once" | "silent" | "deadline";
+export type EmptyReason = "no-tabbable" | "left-page-at-once" | "silent";
 
 /** Why a walk of 0 stops is empty. Null when the walk was not empty. */
 export function emptyWalkReason(
@@ -131,7 +143,6 @@ export function emptyWalkReason(
   if (stopCount > 0) return null;
   if (tabbableCount === 0) return "no-tabbable";
   if (end === "left-page") return "left-page-at-once";
-  if (end === "deadline") return "deadline";
   return "silent";
 }
 
@@ -159,4 +170,105 @@ export function walkRefusal(
     };
   }
   return null;
+}
+
+/** What `confirmLeftPage` read when the page's document lost focus mid-walk. */
+export interface LeftPageEvidence {
+  /** Tabbable, rendered elements after the last recorded stop in tab order; null when it could not be read. */
+  tabbableAfter: number | null;
+  /** `document.activeElement` (tag, role, name) and `document.visibilityState` at the `false` read; null when unreadable. */
+  focus: { tag: string | null; role: string | null; name: string | null; visibility: string | null } | null;
+}
+
+export type WalkPress = WalkStep & { phrase: string };
+
+/** Everything the walk does to the world. A test scripts these; `walkTabOrder` (capture-probes.ts) wires the live ones. */
+export interface WalkSeams {
+  /** Tab once, then say what NVDA said and where focus is, folded into `state` by `nextWalkStep`. */
+  press: (state: WalkState) => Promise<WalkPress>;
+  now: () => number;
+  /** After a first Tab that landed outside the page: bring the window forward, reset focus to the document start. */
+  restartAtDocumentStart: () => Promise<void>;
+  /** After the first recorded stop: was the walk begun inside the open modal dialog? */
+  firstStopRead: () => Promise<boolean | null>;
+  /** The page's own evidence for a CDP `left-page`: are there tabbable elements still ahead? */
+  confirmLeftPage: (state: WalkState) => Promise<LeftPageEvidence>;
+  /** Focus the last recorded stop and press Tab once more. */
+  retryFromLastStop: (state: WalkState) => Promise<WalkPress>;
+}
+
+export interface WalkResult {
+  state: WalkState;
+  /** `state.stops`, the recorded phrases. */
+  stops: string[];
+  stop: WalkStop;
+  leftPageBy?: "cdp" | "phrase";
+  lastPhrase: string | null;
+  startCheck: { inPage: boolean | null; retried: boolean };
+  walkBeganInside: boolean | null;
+  /** Why a CDP `left-page` ended the walk: how many tabbable elements were still ahead, and whether a retry was made. */
+  leftPage?: LeftPageEvidence & { recovered: number; early: boolean };
+}
+
+/**
+ * One walk of the tab order from the document start (A11-710). It ends at `cycled`, `stalled`, a confirmed `left-page`,
+ * `silent`, `browser-lost` or `cap`, and never because time ran out: when the clock passes `limitAt`, before a press or after the last, it THROWS
+ * `FOCUS_WALK_DEADLINE` and returns nothing, so no silently short `focusOrder` can be recorded.
+ *
+ * A CDP `left-page` (`document.hasFocus()` false) is not always the page's end: on 18114 one pass lost focus after 17
+ * stops where the other went on for 129. So it is confirmed before it ends the walk. No tabbable element ahead is a real
+ * end, and so is a count that cannot be read (the last stop is in a frame or shadow root: a retry from there would start from
+ * an unknown place). Otherwise the last stop is focused again and Tab pressed once more, once per walk; a second early leave ends it.
+ * A browser-UI phrase (Edge's own toolbar spoke) is the page's real end and ends it at once.
+ */
+export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
+  const state = newWalkState();
+  const result: WalkResult = {
+    state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null,
+  };
+  let recovered = 0;
+  for (let i = 0; i < maxStops; i += 1) {
+    if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
+    let step = await (i === 0 ? firstTab(seams, state, result) : seams.press(state));
+    if (i === 0 && !step.end) result.walkBeganInside = await seams.firstStopRead();
+    if (endedByCdpLeftPage(step, state)) {
+      const evidence = await seams.confirmLeftPage(state);
+      const early = evidence.tabbableAfter !== null && evidence.tabbableAfter > 0;
+      result.leftPage = { ...evidence, recovered, early };
+      if (early && recovered === 0) {
+        recovered = 1;
+        step = await seams.retryFromLastStop(state);
+        result.leftPage.recovered = step.end ? 0 : 1;
+      }
+    }
+    result.lastPhrase = step.phrase;
+    if (step.end) { result.stop = step.end; result.leftPageBy = step.leftPageBy; break; }
+  }
+  // The limit is also read AFTER the last press: a walk whose final press crossed it took longer than the limit allows, whatever ended it.
+  if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
+  return result;
+}
+
+/** The walk's first Tab, asserted to land inside the page: when it does not, bring the window forward, reset and Tab again once. */
+async function firstTab(seams: WalkSeams, state: WalkState, result: WalkResult): Promise<WalkPress> {
+  const outside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
+  let step = await seams.press(state);
+  result.startCheck.inPage = !outside(step.end);
+  if (!result.startCheck.inPage) {
+    result.startCheck.retried = true;
+    await seams.restartAtDocumentStart();
+    step = await seams.press(state);
+    result.startCheck.inPage = !outside(step.end);
+  }
+  return step;
+}
+
+/** A CDP `left-page` after at least one recorded stop is the only ending that is confirmed before it ends the walk. */
+function endedByCdpLeftPage(step: WalkStep, state: WalkState): boolean {
+  return step.end === "left-page" && step.leftPageBy === "cdp" && state.stops.length > 0;
+}
+
+function walkDeadlineFault(stops: number, maxStops: number) {
+  return captureFault(FAULT.FOCUS_WALK_DEADLINE,
+    `the Tab walk reached its safety limit after ${stops} stop(s) of at most ${maxStops}; a walk the clock cut short is not recorded`);
 }

@@ -180,7 +180,8 @@ test("an empty walk says why", () => {
   assert.equal(emptyWalkReason({ stopCount: 0, end: "left-page", tabbableCount: 4 }), "left-page-at-once");
   assert.equal(emptyWalkReason({ stopCount: 0, end: "silent", tabbableCount: 4 }), "silent");
   assert.equal(emptyWalkReason({ stopCount: 0, end: "silent", tabbableCount: null }), "silent");
-  assert.equal(emptyWalkReason({ stopCount: 0, end: "deadline", tabbableCount: 4 }), "deadline");
+  // A11-710: no `deadline` ending exists; the clock fails the capture (runTabWalk).
+  assert.equal(emptyWalkReason({ stopCount: 0, end: "cap", tabbableCount: 4 }), "silent");
 });
 
 // ---- The page-side scripts, as the page receives them ----
@@ -270,5 +271,5 @@ test("walkRefusal names browser-lost for a lost walk and for an unreachable calm
   const calm = walkRefusal({ end: null, calmingError: "CDP /json/list did not answer in 3 attempts", stops: 0, lastPhrase: null });
   assert.equal(calm?.code, FAULT.BROWSER_LOST);
   assert.equal(walkRefusal({ end: null, calmingError: "the calming style could not be applied", stops: 0, lastPhrase: null }), null);
-  assert.equal(walkRefusal({ end: "deadline", calmingError: null, stops: 2, lastPhrase: CONSOLE }), null);
+  assert.equal(walkRefusal({ end: "cap", calmingError: null, stops: 2, lastPhrase: CONSOLE }), null);
 });

@@ -167,7 +167,7 @@ test("#1363 WIRING: a sweep stops where the site was left, and the probe sequenc
     /const mustStop = await stopBeforeStep\(\{ deadline, ended \}, io, label\);\s*if \(mustStop\) return \{ stop: mustStop/);
   assert.match(bodyOf("stopBeforeStep"), /sweepMustStop\(ctx\) \?\?/, "the site/deadline stops still come first (A11-702 adds the guard after them)");
   assert.match(bodyOf("sweepMustStop"), /if \(ended\?\.\(\)\) return "leftSite";/);
-  assert.match(bodyOf("sweepEveryStructuralType"), /onItem: onFormField, deadline, diag, trips, observed, ended \}/);
+  assert.match(bodyOf("sweepEveryStructuralType"), /onItem: onFormField, deadline, reservedMs, diag, trips, observed, ended \}/);
   const passes = bodyOf("probePasses");
   assert.match(passes, /if \(site\.ended\(\)\) \{ site\.skipped\.add\("postSubmit"\); return; \}/, "the post-submit re-read");
   assert.match(passes, /const runFocus = async \(\) => \{\s*if \(site\.ended\(\)\) \{ site\.skipped\.add\("focus"\); return; \}/,

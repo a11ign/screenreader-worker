@@ -241,4 +241,13 @@
  *
  * A bump: a v30 `focusOrder` of such a page starts in the wrong place. Pages with no open modal are walked as before.
  */
-export const CAPTURE_PROTOCOL_VERSION = 31;
+/**
+ * 31 -> 32 on 2026-12-19, A11-710: the Tab walk ends on the page or at its cap, never on the clock. The structure sweeps stop
+ * 150 s before the capture's deadline (or half of what remains) when a walk follows them, so the walk starts with time; a walk
+ * that reaches its safety limit fails the capture instead of recording `stop: "deadline"`; a CDP `left-page` with tabbable
+ * elements ahead is retried once from the last stop; `focusOrder` carries `lastPhrase`, `tabbableAtStart`, `walkMs`,
+ * `msPerStop` and the left-page evidence.
+ *
+ * A bump: a long page's sweeps record fewer rows than a v31 capture did, and its walk now records the stops a v31 capture lost.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 32;
