@@ -229,3 +229,18 @@ test("a first Tab that leaves the page restarts at the document and presses agai
   assert.equal(page.calls.restart, 1);
   assert.deepEqual(page.events.slice(0, 2), ["start", "press"]);
 });
+
+test("the walk records when each Tab was sent and when it ended (A11-743: a dialog seen at time t is placed at a step by this)", async () => {
+  const page = scriptedPage({ total: 4, msPerStep: 1000 });
+  const walk = await runTabWalk(page.seams, NO_LIMIT);
+  // One press per stop plus the one that returned to the first; each stamped before the clock advanced for it.
+  assert.deepEqual(walk.pressTimes, [0, 1000, 2000, 3000, 4000]);
+  assert.equal(walk.walkEndedAtMs, 5000);
+});
+
+test("the retry's press is stamped too, so `step` counts every Tab the walk sent", async () => {
+  const page = scriptedPage({ total: 12, msPerStep: 900, leaveAt: 3, tabbableAfter: 5 });
+  const walk = await runTabWalk(page.seams, NO_LIMIT);
+  assert.equal(page.calls.retry, 1);
+  assert.equal(walk.pressTimes.length, page.events.filter((event) => event === "press").length);
+});

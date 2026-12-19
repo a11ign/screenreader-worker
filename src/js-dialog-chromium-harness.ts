@@ -100,3 +100,14 @@ export async function navigate(port: number, url: string): Promise<{ close: () =
   return { close: () => socket.close(), calls };
 }
 
+
+/** A11-743: serves one fixture of `src/fixtures/<folder>/<file>` at `/`, for the tests that need a page other than the confirm-on-load one. */
+export async function fixturePage(folder: string, file: string) {
+  const html = readFileSync(join(import.meta.dirname, "fixtures", folder, file));
+  const server: Server = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}

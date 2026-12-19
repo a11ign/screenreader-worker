@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A sign-up dialog that opens two seconds after load</title>
+<h1>Shop</h1>
+<nav>
+  <a href="#one">Link one</a> <a href="#two">Link two</a> <a href="#three">Link three</a>
+  <a href="#four">Link four</a> <a href="#five">Link five</a>
+</nav>
+<script>
+  // A11-743: a modal dialog the page opens by itself, after load, and moves focus into. Tab is held inside it, as a sign-up dialog holds it.
+  addEventListener("load", () => setTimeout(() => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "signup-title");
+    dialog.innerHTML = '<h2 id="signup-title">Join our list</h2>'
+      + '<input id="email" type="email" aria-label="Email address">'
+      + '<button id="signup">Sign up</button><button id="close">Close</button>';
+    document.body.append(dialog);
+    const controls = [...dialog.querySelectorAll("input, button")];
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const at = controls.indexOf(document.activeElement);
+      const next = controls[(at + (event.shiftKey ? controls.length - 1 : 1)) % controls.length];
+      event.preventDefault();
+      next.focus();
+    });
+    dialog.querySelector("#close").addEventListener("click", () => dialog.remove());
+    dialog.querySelector("#email").focus();
+  }, 2000));
+</script>

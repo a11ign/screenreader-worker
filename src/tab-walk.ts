@@ -255,6 +255,10 @@ export interface WalkResult {
   lastPhrase: string | null;
   startCheck: { inPage: boolean | null; retried: boolean };
   walkBeganInside: boolean | null;
+  /** `seams.now()` immediately before each Tab press the walk sent (the retry press included), so a dialog seen at time t is placed at a step (A11-743). */
+  pressTimes: number[];
+  /** `seams.now()` when the walk ended; `null` when it threw. */
+  walkEndedAtMs: number | null;
   /** The final reset before the first Tab. `null` only when the walk made no press. */
   documentStart: DocumentStart | null;
   /** Why a CDP `left-page` ended the walk: how many tabbable elements were still ahead, and whether a retry was made. */
@@ -272,11 +276,13 @@ export interface WalkResult {
  * an unknown place). Otherwise the last stop is focused again and Tab pressed once more, once per walk; a second early leave ends it.
  * A browser-UI phrase (Edge's own toolbar spoke) is the page's real end and ends it at once.
  */
-export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
+export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
   const state = newWalkState();
   const result: WalkResult = {
     state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
+    pressTimes: [], walkEndedAtMs: null,
   };
+  const seams = withPressClock(rawSeams, result.pressTimes);
   let recovered = 0;
   for (let i = 0; i < maxStops; i += 1) {
     if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
@@ -297,7 +303,17 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
   }
   // The limit is also read AFTER the last press: a walk whose final press crossed it took longer than the limit allows, whatever ended it.
   if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
+  result.walkEndedAtMs = seams.now();
   return result;
+}
+
+/** The seams, with each Tab press (`press` and the retry's) stamped into `pressTimes` just before it is sent. */
+function withPressClock(seams: WalkSeams, pressTimes: number[]): WalkSeams {
+  return {
+    ...seams,
+    press: (state) => { pressTimes.push(seams.now()); return seams.press(state); },
+    retryFromLastStop: (state) => { pressTimes.push(seams.now()); return seams.retryFromLastStop(state); },
+  };
 }
 
 /** The walk's first Tab, asserted to land inside the page: when it does not, bring the window forward, reset and Tab again once. */

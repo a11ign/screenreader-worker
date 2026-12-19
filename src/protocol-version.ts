@@ -256,4 +256,11 @@
  *
  * A bump: a v32 `done` capture of such a page is a capture of the dialog, and the host must not reuse it.
  */
-export const CAPTURE_PROTOCOL_VERSION = 33;
+/**
+ * 33 -> 34 on 2026-12-19, A11-743: every capture carries `dialogEvents`, the page dialogs that opened or closed while it ran
+ * (`dialogOpened`/`dialogClosed` with `step`, `atMs`, `role`, `name`, `modal`, `focusMovedIn`, `trigger`), in the shape
+ * `@a11ign/screenreader-worker/capture-events` defines for the capture and for Foresay.
+ *
+ * A bump: a v33 capture of a page that opened a dialog mid-walk shows a trapped walk with no reason, and the host must not reuse it as if it had none.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 34;

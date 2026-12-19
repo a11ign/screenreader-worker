@@ -30,6 +30,10 @@
       "types": "./dist/capture-faults.d.ts",
       "default": "./dist/capture-faults.mjs"
     },
+    "./capture-events": {
+      "types": "./dist/capture-events.d.ts",
+      "default": "./dist/capture-events.mjs"
+    },
     "./package.json": "./package.json",
     "./error-text": {
       "types": "./dist/error-text.d.ts",

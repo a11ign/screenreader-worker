@@ -43,6 +43,7 @@ import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -1823,6 +1824,28 @@ export async function collectFocusEventLog(): Promise<{
       events: null, targetMatch: null, targetUrl: undefined, expectedUrl: null, candidates: undefined,
       error: (error as Error).message,
     };
+  }
+}
+
+/**
+ * A11-743: install the dialog watch (`dialog-watch.ts`). A failure never fails a capture: it returns `installed: false` with the error.
+ */
+export async function installDialogWatch(): Promise<{ installed: boolean; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+  try {
+    const { value, targetMatch } = await evaluateOnPageTarget(INSTALL_DIALOG_WATCH_EXPRESSION);
+    return { installed: !!value?.installed || !!value?.already, targetMatch };
+  } catch (error) {
+    return { installed: false, targetMatch: null, error: (error as Error).message };
+  }
+}
+
+/** A11-743: read the dialog watch's log and remove it, in one round trip. `entries: null`, never `[]`, when nothing was installed on this document. */
+export async function collectDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+  try {
+    const { value, targetMatch } = await evaluateOnPageTarget(COLLECT_DIALOG_WATCH_EXPRESSION);
+    return { entries: value?.entries ?? null, targetMatch, error: value?.error };
+  } catch (error) {
+    return { entries: null, targetMatch: null, error: (error as Error).message };
   }
 }
 
