@@ -230,7 +230,7 @@ export async function runTabWalk(seams: WalkSeams, limitAt: number, maxStops: nu
     if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
     let step = await (i === 0 ? firstTab(seams, state, result) : seams.press(state));
     if (i === 0 && !step.end) result.walkBeganInside = await seams.firstStopRead();
-    if (isEarlyCandidate(step, state)) {
+    if (endedByCdpLeftPage(step, state)) {
       const evidence = await seams.confirmLeftPage(state);
       const early = evidence.tabbableAfter !== 0;
       result.leftPage = { ...evidence, recovered, early };
@@ -261,7 +261,7 @@ async function firstTab(seams: WalkSeams, state: WalkState, result: WalkResult):
 }
 
 /** A CDP `left-page` after at least one recorded stop is the only ending that is confirmed before it ends the walk. */
-function isEarlyCandidate(step: WalkStep, state: WalkState): boolean {
+function endedByCdpLeftPage(step: WalkStep, state: WalkState): boolean {
   return step.end === "left-page" && step.leftPageBy === "cdp" && state.stops.length > 0;
 }
 
