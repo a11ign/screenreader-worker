@@ -1,0 +1,42 @@
+{
+  "structure": {
+    "headings": [
+      "h1 Welcome"
+    ],
+    "landmarks": [],
+    "formFields": [],
+    "graphics": [],
+    "links": [
+      "Home"
+    ],
+    "lists": [],
+    "tableCells": [],
+    "frames": []
+  },
+  "diagnostics": [
+    {
+      "event": "pageState",
+      "beforeProbe": "sweep",
+      "heading": 3,
+      "link": 12
+    },
+    {
+      "event": "sweep",
+      "type": "heading",
+      "found": 2,
+      "prevStop": "exhausted"
+    },
+    {
+      "event": "sweep",
+      "type": "landmark",
+      "found": 2,
+      "prevStop": "exhausted"
+    },
+    {
+      "event": "sweep",
+      "type": "link",
+      "found": 2,
+      "prevStop": "exhausted"
+    }
+  ]
+}

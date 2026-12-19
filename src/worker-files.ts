@@ -30,6 +30,9 @@ export const WORKER_FILES = [
   "sweep-walk-plan.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
   "tab-walk.ts",
+  // The structure self-check (A11-711): a page with structure whose sweeps found none of it fails the capture.
+  // `capture-core.ts` imports it, so the guest runs it. Guidepup-free.
+  "structure-self-check.ts",
   // Clean, calmed captures (A11-667); `browser-profile.ts`, `browsers.ts` and `browser-session.ts` import it.
   "clean-capture.ts",
   // A11-698: the modal-dialog rule the focus reset and the walk share.
