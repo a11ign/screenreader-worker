@@ -38,6 +38,7 @@ export const WORKER_FILES = [
   // A11-698: the modal-dialog rule the focus reset and the walk share.
   "dialog-at-start.ts",
   "pre-walk-dialog-state.ts",
+  "sweep-budget.ts",
   // A11-724: the hard timeout and the failure answer, run by `server.ts`.
   "hard-timeout.ts",
   // End the profile's browser before the clean-state step deletes its files (A11-679); `clean-capture.ts` and

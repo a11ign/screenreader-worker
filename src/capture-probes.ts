@@ -38,6 +38,7 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { sweepBudget } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
@@ -223,7 +224,9 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             observed?: Record<string, Observation>, observedAs?: string,
             trace?: string[], ended?: () => boolean,
             /** A11-710: how much of the capture's budget was held back from this sweep for the Tab walk; 0 when none was. */
-            reservedMs?: number };
+            reservedMs?: number,
+            /** A11-724: where the whole sweep budget ends; `deadline` is this type's own share of it, so a stop before `budgetEnd` is the share's. */
+            budgetEnd?: number };
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -1163,9 +1166,12 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
   //
   // If this regresses, the symptom is missing headings or landmarks on pages where the
   // read-through ended somewhere awkward -- capture-check asserts those counts on all 7 pages.
+  //
+  // A11-724: one budget for the seven sweeps, each taking its share of what is left when it starts (`sweep-budget.ts`).
+  const budget = sweepBudget(deadline);
   try {
     structure.headings = await collectByType(
-      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline, reservedMs, diag, trips, observed });
+      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline: budget.take("heading"), budgetEnd: deadline, reservedMs, diag, trips, observed });
     // INCOMPLETE BY CONSTRUCTION, and that is not fixable here. Quick navigation cannot reach a
     // landmark containing the caret -- NVDA searches by start position and needs a separate "up"
     // direction for enclosing items -- so a `<main>` wrapping the page is invisible to this sweep.
@@ -1175,7 +1181,10 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     //
     // An empty result therefore means "nothing reachable by quick-nav", NOT "the page exposes none".
     structure.landmarks = await collectByType(
-      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline, reservedMs, diag, trips, observed });
+      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline: budget.take("landmark"), budgetEnd: deadline, reservedMs, diag, trips, observed });
+    // A11-724: LINKS next, before the form-field sweep. It ran fourth of seven behind a form-field and a graphic sweep that spent the budget, and ended
+    // on the deadline with nothing found on every capture of v0.22.11. Its elements do not contain the headings' or the landmarks', so no anchor.
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed }, ["links"]));
     // Enumerate interactive controls with the form-field command ("F"), which
     // covers buttons, edits, checkboxes, combos and radios in one pass. (The NVDA
     // guide lists "F" and "B" as distinct co-equal commands; in our testing the
@@ -1183,7 +1192,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // reached, but that's a build-specific observation, not documented behaviour.)
     // This sweep also drives the disclosure and (opt-in) form-submit probes in place.
     structure.formFields = await collectByType(
-      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", onItem: onFormField, deadline, reservedMs, diag, trips, observed, ended });
+      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", onItem: onFormField, deadline: budget.take("formField"), budgetEnd: deadline, reservedMs, diag, trips, observed, ended });
     diag.mark("structural", { headings: structure.headings.length, landmarks: structure.landmarks.length, formFields: structure.formFields.length, roundTrips: trips.count });
     // #1363: once an activation took the browser off the page's site, every sweep after this one would walk the
     // other site -- rehearsal 2's link sweep read youtube.com's. They are not run; `navigateByStructure` marks them.
@@ -1194,7 +1203,8 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // three channels with no observation at all -- and an absent observation reads exactly like an
     // unasked one, so the omission was invisible in the field built to make omissions visible. Found by
     // READING a real capture rather than by a green pipeline, which is this file's own rule.
-    Object.assign(structure, await sweepExtraTypes({ deadline, reservedMs, diag, trips, label: "extra", observed }));
+    // A11-724: lists and frames, then graphics LAST: a page's graphics are the most numerous and the least informative, and they were what starved the rest.
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed }, ["lists", "frames", "graphics"]));
     // Table cells are OPT-IN, unlike the sweeps above, because they are not yet deterministic.
     //
     // Measured over 18 captures of one unchanged page across three workers: 4, 2, 4, 4, 1, 4, 4
@@ -1347,8 +1357,13 @@ async function crossCheckAgainstElementsList({ structure, deadline, diag }: { st
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
 /** A11-710: did a direction stop at a deadline that the Tab walk's reserve had moved earlier? */
-function cutByReserve(reservedMs: number | undefined, ...stops: (string | undefined)[]): boolean {
-  return (reservedMs ?? 0) > 0 && stops.includes("deadline");
+function cutByReserve(reservedMs: number | undefined, deadline: number, budgetEnd: number | undefined, ...stops: (string | undefined)[]): boolean {
+  return (reservedMs ?? 0) > 0 && stops.includes("deadline") && !cutByShare(deadline, budgetEnd, ...stops);
+}
+
+/** A11-724: did a direction stop at the type's OWN share of the sweep budget, with the budget's end still ahead? */
+function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (string | undefined)[]): boolean {
+  return budgetEnd !== undefined && deadline < budgetEnd && stops.includes("deadline");
 }
 
 // Collect every element of one type, sweeping both directions (Guidepup has no
@@ -1438,7 +1453,9 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
     // out of elements, went silent, or hit the step cap.
     prevStop: prevOutcome?.stop, nextStop: nextOutcome?.stop,
     // A11-710: this sweep stopped at the deadline the Tab walk's reserve moved earlier, so it is incomplete BECAUSE of the reserve.
-    cutByReserve: cutByReserve(ctx.reservedMs, prevOutcome?.stop, nextOutcome?.stop),
+    cutByReserve: cutByReserve(ctx.reservedMs, ctx.deadline, ctx.budgetEnd, prevOutcome?.stop, nextOutcome?.stop),
+    // A11-724: this sweep stopped at its own share of the sweep budget, so the types after it still had their time.
+    cutByShare: cutByShare(ctx.deadline, ctx.budgetEnd, prevOutcome?.stop, nextOutcome?.stop),
     prevStopPhrase: prevOutcome?.stopPhrase, nextStopPhrase: nextOutcome?.stopPhrase,
     prevCount,
     // A11-695: which forward walk ran (`tail`: one to three steps from the end; `fromTop`: a capped sweep's first
@@ -2098,17 +2115,23 @@ const EXTRA_SWEEPS = [
   { key: "frames", label: "frame", prev: "moveToPreviousFrame", next: "moveToNextFrame", anchorFirst: true },
 ];
 
-/** @param {Omit<SweepContext, "out" | "seenKeys">} ctx */
-async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys">) {
+/** @param keys which of `EXTRA_SWEEPS` to run, in this order; each takes its own share of the sweep budget as it starts. */
+async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "deadline" | "budgetEnd"> & { budget: ReturnType<typeof sweepBudget> }, keys: readonly string[]) {
   // Indexed by the sweep's own key names, which is what `EXTRA_SWEEPS` holds -- guidepup types
   // `keyboardCommands` as a 160-key literal, so a dynamic lookup needs to say it is one.
   const K = (nvda.keyboardCommands as Record<string, Untyped>);
+  const { budget, ...rest } = ctx;
   const found: Record<string, string[]> = {};
-  for (const { key, label, prev, next, anchorFirst } of EXTRA_SWEEPS) {
+  for (const key of keys) {
+    const sweep = EXTRA_SWEEPS.find((candidate) => candidate.key === key);
+    if (!sweep) throw new Error(`sweepExtraTypes: no sweep named ${key}`);
+    const { label, prev, next } = sweep;
+    // The share is taken BEFORE the anchor, so the ~3s an anchor costs is charged to the type that needs it.
+    const deadline = budget.take(label);
     // See EXTRA_SWEEPS: only a sweep whose elements can CONTAIN an earlier sweep's pays for the anchor.
-    if (anchorFirst) await anchorToTop();
+    if ("anchorFirst" in sweep && sweep.anchorFirst) await anchorToTop();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
-      { ...ctx, label, observedAs: key, onItem: null });
+      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null });
   }
   return found;
 }

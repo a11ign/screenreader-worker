@@ -32,7 +32,7 @@ test("captureWithNvda's source marks dialogAtStart before the capture's phases (
   assert.ok(marked < body.indexOf("runCapturePhases("), "the mark is taken before the capture's phases");
 });
 
-test("the census and the focus reset embed the one modal rule", () => {
+test("the census embeds the one modal rule, and the focus reset no longer reads it: the walk starts at the document (A11-724)", () => {
   assert.ok(DOM_CENSUS_EXPRESSION.includes(FIND_OPEN_MODAL_SOURCE), "census openDialog uses the shared rule");
-  assert.ok(FOCUS_RESET_EXPRESSION.includes(FIND_OPEN_MODAL_SOURCE), "the focus reset uses the shared rule");
+  assert.ok(!FOCUS_RESET_EXPRESSION.includes("findOpenModal"), "the focus reset does not look for a modal to start in");
 });
