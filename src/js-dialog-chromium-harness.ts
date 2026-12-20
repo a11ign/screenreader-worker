@@ -71,8 +71,8 @@ export async function launch(startUrl = "about:blank", wantedPort?: number): Pro
 const CHROMIUM = await chromiumPath();
 const PROBLEM = CHROMIUM ? await launch().then(async (b) => { await b.stop(); return null; }, (e: Error) => e.message) : null;
 export const SKIP = !CHROMIUM
-  ? "no Chromium is installed here (run `npx playwright install chromium`); the JavaScript dialog watch was NOT exercised"
-  : PROBLEM ? `Chromium is installed but cannot start here (${PROBLEM}); the JavaScript dialog watch was NOT exercised` : undefined;
+  ? "no Chromium is installed here (run `npx playwright install chromium`); the real-Chromium tests were NOT exercised"
+  : PROBLEM ? `Chromium is installed but cannot start here (${PROBLEM}); the real-Chromium tests were NOT exercised` : undefined;
 
 /** Serves the fixture, and records every path asked for so a navigation to the OK branch is visible. */
 export async function dialogPage() {
