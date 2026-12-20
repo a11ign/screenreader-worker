@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activationBudgetFor, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection } from "./capture-probes.ts";
+import { activationBudgetFor, collectByTypeVia, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
 
 const PAGE = 100;
 
@@ -132,9 +132,37 @@ test("a plan cap or a finished sweep is not an overrun, and no plan records noth
   noteOverrun({ overrun: undefined, label: "link" }, expired);
 });
 
-test("wiring (source text: collectByType needs NVDA): the sweep mark path calls noteOverrun with both outcomes before it marks", async () => {
-  const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  const at = src.indexOf("noteOverrun(ctx, prevOutcome, nextOutcome);");
-  assert.ok(at > 0 && at < src.indexOf('ctx.diag.mark("sweep", {', at - 200), "noteOverrun is called in collectByType, before its sweep mark");
+/** `collectByType`'s real path (the sweep, the overrun note, the `sweep` mark) with a scripted page and no NVDA: the real walk decision, with no-op positioning. */
+function viaScripted(io: ReturnType<typeof scripted>) {
+  const marks: Array<[string, Record<string, unknown>]> = [];
+  const diag = { mark: (event: string, detail: Record<string, unknown>) => { marks.push([event, detail]); } } as never;
+  const seams: CollectSeams = {
+    pageState: async () => null,
+    sweepIo: async () => io,
+    installLiveTextLog: async () => true,
+    walk: (trips, walks) => walkSweep(trips, { ...walks, anchorEnd: async () => {}, anchorTop: async () => {}, escape: async () => {}, tailStep: async () => {} }),
+  };
+  const trips = { count: 0, performMs: 0, logMs: 0, quietMs: 0, itemMs: 0 };
+  const run = (extra: Record<string, unknown>) => collectByTypeVia({ prev: { key: "K" }, next: { key: "K" } },
+    { label: "link", trips, deadline: Infinity, diag, ...extra } as never, seams);
+  return { run, marks };
+}
+
+test("collectByType, through its real path, names a deadline-stopped type in overrun and marks it", async () => {
+  const overrun: string[] = [];
+  const { run, marks } = viaScripted(scripted(0));
+  await run({ maxSteps: 50, deadline: Date.now() - 1, overrun });
+  assert.deepEqual(overrun, ["link"]);
+  assert.equal(marks.find(([event]) => event === "sweep")![1].prevStop, "deadline");
+});
+
+test("collectByType, through its real path, leaves overrun empty for a plan cap and for a finished sweep", async () => {
+  const capped: string[] = [];
+  const first = viaScripted(scripted(0));
+  await first.run({ maxSteps: 5, overrun: capped });
+  assert.deepEqual(capped, []);
+  assert.equal(first.marks.find(([event]) => event === "sweep")![1].prevStop, "budget");
+  const finished: string[] = [];
+  await viaScripted(scripted(0)).run({ overrun: finished });
+  assert.deepEqual(finished, []);
 });

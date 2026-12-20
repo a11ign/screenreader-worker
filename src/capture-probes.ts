@@ -1391,6 +1391,12 @@ export async function crossCheckAgainstElementsList({ structure, deadline, diag 
  */
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
+/** What `collectByType` reaches the page and NVDA through, as one seam so a test can run its real path (the sweep, the overrun, the mark) with scripted speech. */
+export type CollectSeams = {
+  pageState: typeof markPageState; sweepIo: typeof guardedSweepIo; installLiveTextLog: typeof installLiveTextLog; walk: typeof walkSweep;
+};
+const LIVE_COLLECT_SEAMS: CollectSeams = { pageState: markPageState, sweepIo: guardedSweepIo, installLiveTextLog, walk: walkSweep };
+
 /** A11-763: a sweep under a step plan that still reached the clock is named, so the plan's mark can say the backstop was hit. */
 export function noteOverrun({ overrun, label }: Pick<SweepContext, "overrun" | "label">, ...outcomes: ({ stop?: string } | undefined)[]) {
   if (overrun && outcomes.some((outcome) => outcome?.stop === "deadline")) overrun.push(label);
@@ -1421,6 +1427,11 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
  * @param {Omit<SweepContext, "out" | "seenKeys">} ctx
  */
 async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">) {
+  return collectByTypeVia(commands, ctx, LIVE_COLLECT_SEAMS);
+}
+
+/** `collectByType` with its reach into the page and NVDA passed in, so a test can run the real sweep, overrun and mark with scripted speech. */
+export async function collectByTypeVia(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">, seams: CollectSeams) {
   // WHICH DOCUMENT IS THIS SWEEP ABOUT TO WALK? — #758.
   //
   // Two fingerprints per capture (one before each probe) bracket EIGHT sweeps, so a capture that
@@ -1437,10 +1448,10 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // `sweep:<label>` rather than a new mark type: `probeStates` already groups `pageState` by
   // `beforeProbe` and compares them with `FINGERPRINT_KEYS`, so this answers per sweep with no new
   // comparator and no second spelling of the key list.
-  const scopeAt = await markPageState(`sweep:${ctx.label}`, ctx.diag);
+  const scopeAt = await seams.pageState(`sweep:${ctx.label}`, ctx.diag);
   // A11-702: browse mode with focus out of any field is checked, and marked, BEFORE this sweep's first key.
-  const sweepIo = await guardedSweepIo(`sweep:${ctx.label}`, ctx.diag);
-  await installLiveTextLog();
+  const sweepIo = await seams.sweepIo(`sweep:${ctx.label}`, ctx.diag);
+  await seams.installLiveTextLog();
   const out: string[] = [];
   const seenKeys: Set<string> = new Set();
   const sweepCtx = { ...ctx, out, seenKeys };
@@ -1463,7 +1474,7 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
   // none -- absence must not be read as "the array happens to be in order".
   // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
-  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await walkSweep(ctx.trips, {
+  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
     type: ctx.label,
     prev: () => sweepInDirection(commands.prev, sweepCtx, sweepIo),
     next: () => sweepInDirection(commands.next, sweepCtx, sweepIo),
