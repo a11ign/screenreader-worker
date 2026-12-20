@@ -44,7 +44,7 @@ test("every captureFault call site passes the code first", () => {
   // `capture-setup.ts` had every call site until #336 (2026-09-07) added one to `server.ts`, for the
   // hard timeout -- so this now scans BOTH rather than one file whose own comment claimed to be all of
   // them. `capture-core.ts` and `capture-probes.ts` still import neither FAULT nor captureFault.
-  const files = ["capture-setup.ts", "server.ts"];
+  const files = ["capture-setup.ts", "server.ts", "ended-on-error-page.ts"];
   const sources = files.map((f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8"));
   // This asserts an ABSENCE, so a moved file, an empty read, or a broken regex all produce the identical
   // "0 swapped" pass -- proving the population it is checking is real, not merely that nothing bad was

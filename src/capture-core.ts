@@ -65,6 +65,7 @@ import {
 } from "./capture-setup.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
+import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import type { FrozenGuard, FrozenPage } from "./frozen-page.ts";
 
@@ -530,6 +531,9 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     task: opts.task,
   });
 
+  // A11-750: every probe above read the document the capture ends on; if that is the browser's error page, fail. Before the
+  // structure check, so the cause is named where both fire.
+  await failIfEndedOnErrorPage(url, diag);
   // A11-711: a page with structure whose sweeps found none of it is a failed capture, never a saved empty one.
   failIfStructureSweepsSkipped(structure, diag);
   diag.mark("done", { transcript: transcript.length });
