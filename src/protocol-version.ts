@@ -272,4 +272,11 @@
  * A bump: a v34 configured capture of a form with two identically announced controls ahead of a field reports that field
  * unbound, and one with a box and a button of the submit's name records the box as its submit.
  */
-export const CAPTURE_PROTOCOL_VERSION = 35;
+/**
+ * 35 -> 36 on 2026-12-20, A11-762: the Tab walk starts from the page as it loaded. When the page's tab-stop count at the walk's start
+ * differs from the count marked at load (`tabbableAtLoad`), the page is loaded again and calmed first. The capture carries a
+ * `walkStartReload` mark (`atLoad`, `atWalk`, `afterReload`, `reloaded`, `error`), repeated on `focusOrder`.
+ *
+ * A bump: a v35 walk of a page that a probe had changed ran over the changed page, and the host must not reuse it as the walk of the loaded page.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 36;

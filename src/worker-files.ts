@@ -47,6 +47,7 @@ export const WORKER_FILES = [
   "capture-events.ts",
   "dialog-watch.ts",
   "pre-walk-dialog-state.ts",
+  "walk-start-reload.ts",
   "sweep-budget.ts",
   // A11-724: the hard timeout and the failure answer, run by `server.ts`.
   "hard-timeout.ts",

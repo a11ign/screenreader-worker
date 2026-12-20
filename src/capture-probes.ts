@@ -33,7 +33,7 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog, pageExtent,
+  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
@@ -58,8 +58,9 @@ import {
   // IMPORT where no screen reader exists, so importing it here statically crashed every consumer of this
   // file on any other host. `capture-setup.ts` already owns the one lazy-loaded binding; `nvda` is a live
   // `export let`, so it reflects whatever `ensureGuidepup()` fills in there.
-  nvda, ensureGuidepup, refuseForeignWindow,
+  nvda, ensureGuidepup, refuseForeignWindow, waitForPageToSettle,
 } from "./capture-setup.ts";
+import { reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload } from "./walk-start-reload.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -2391,9 +2392,19 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  */
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; }) {
   if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined };
+  // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
+  const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), {
+    tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), calm: calmPage,
+    installFocusListener: installFocusEventLog, installDialogWatch, refreshBuffer: () => refreshBrowseBuffer(diag),
+  });
+  diag.mark("walkStartReload", walkStartReload);
   const install = await installFocusEventLog();
   try {
-    const { stops: focusOrder, emptyReason } = await probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen });
+    const { stops: focusOrder, emptyReason } = await probeFocusOrder({
+      deadline, diag, controlsOnPage, walkStartReload,
+      // A panel a probe left open is closed by the reload, so the walk did not cover it.
+      leftOpen: walkStartReload.reloaded ? undefined : leftOpen,
+    });
     return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
@@ -2561,7 +2572,7 @@ function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
 }
 
 /** @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | undefined }} ctx */
-async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; }) {
+async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkStartReload }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; walkStartReload: WalkStartReload; }) {
   await anchorToTop();
   // WHERE DID THIS WALK START FROM? — architecture-audit.md §43, and `probe-side-effects.md`'s finding
   // that this probe has the identical exposure `probeFocusReveal` was fixed for.
@@ -2633,7 +2644,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     // The record of how far the walk got is the evidence a twice-failed capture needs: the walk's marks are not reached.
     diag.mark("focusOrder", {
       stops: stops.length, stop, startCheck, walkedUrl, scrollSettle, startedFrom, startedFromUnread, ...unreadFields, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
-      tabbableAtStart, walkMs: Date.now() - walkStartedAt, ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
+      tabbableAtStart, walkStartReload, walkMs: Date.now() - walkStartedAt, ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     });
     throw captureFault(lost!.code, lost!.message);
   }
@@ -2661,7 +2672,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     scrollSettle,
     startedFrom, startedFromUnread, ...unreadFields, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
     // A11-710: what decided the end and what the walk started from, so two passes that differ name their own cause.
-    lastPhrase: walk.lastPhrase, tabbableAtStart, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
+    lastPhrase: walk.lastPhrase, tabbableAtStart, walkStartReload, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
     ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     ...(leftOpen ? { leftOpen } : {}),
   });

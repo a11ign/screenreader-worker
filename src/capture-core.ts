@@ -51,7 +51,7 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { calmPage, collectDialogWatch, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
 import { dialogEventsFromWatch } from "./dialog-watch.ts";
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
@@ -256,6 +256,8 @@ export async function captureWithNvda(url: string, opts: {
     // A11-667: the same calming on every pass, once the page has settled and before anything reads it.
     const calmed = await calmPage();
     diag.mark("pageCalmed", { phase: "settled", ...calmed });
+    // A11-762: the page's tab-stop count as it loaded, which the walk compares with its own at the walk's start.
+    diag.mark("tabbableAtLoad", { count: await tabbableCount(), url: await currentPageUrl() });
     const notCalmed = calmingIncomplete(calmed);
     if (notCalmed) throw captureFault(FAULT.PAGE_NOT_CALMED, `${notCalmed}, so this capture would read a moving page`);
     // #1513: the CSS viewport this capture is read at, once the page has settled and before any probe can move or
