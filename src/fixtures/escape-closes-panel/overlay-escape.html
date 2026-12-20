@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>escapes:0</title></head>
+<body>
+<h1>Escape closes panel (overlay-escape)</h1>
+<button id="opener" aria-expanded="false" aria-controls="panel">Show search</button>
+<div id="panel"  hidden>
+  <form id="form">
+    <label for="q">Search the site</label> <input id="q" type="text" name="q">
+    <label><input type="checkbox" name="exact"> Exact match</label>
+    <button type="submit">Search</button>
+  </form>
+</div>
+<p role="status" id="status"></p>
+<ol id="keys"></ol>
+<script>
+var opener = document.getElementById("opener"), panel = document.getElementById("panel"), escapes = 0;
+function show(open) {
+  panel.hidden = !open; opener.setAttribute("aria-expanded", String(open));
+  
+}
+opener.addEventListener("click", function () { show(panel.hidden); });
+document.getElementById("form").addEventListener("submit", function (e) {
+  e.preventDefault(); document.getElementById("status").textContent = "submitted";
+});
+document.addEventListener("keydown", function (e) {
+  if (!e.isTrusted) return;
+  var a = document.activeElement, li = document.createElement("li");
+  li.textContent = e.key + " on " + a.tagName.toLowerCase() + " " + (a.name || a.id || "");
+  document.getElementById("keys").appendChild(li);
+  if (e.key === "Escape") { escapes += 1; document.title = "escapes:" + escapes; }
+  if (e.key === "Escape" && !panel.hidden) { show(false); }
+});
+</script>
+</body>
+</html>
