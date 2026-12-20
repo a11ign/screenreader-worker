@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_SWEEP_STEPS, sweepInDirection } from "./capture-probes.ts";
+import { activationBudgetFor, MAX_SWEEP_STEPS, sweepInDirection } from "./capture-probes.ts";
 
 const PAGE = 100;
 
@@ -65,10 +65,50 @@ test("two runs at different paces read the same rows under the same cap", async 
   assert.equal(fast.out.length, 12);
 });
 
-test("source: the plan reaches the activation budget as a count, and the deadline is the backstop (the wiring needs a live NVDA)", async () => {
+/** The real activation budget, with probes off so each offered field is counted without touching NVDA (`chooseProbe` declines). */
+function activationBudget() {
+  const marks: Array<[string, Record<string, unknown>]> = [];
+  const interaction = { leftSite: null, formChanges: [], stateChanges: [], sweepLog: [] } as never;
+  const budget = activationBudgetFor({ formState: undefined, probeForms: false, deadline: Date.now() + 1_000_000, interaction, task: undefined });
+  const diag = { mark: (event: string, detail: Record<string, unknown>) => { marks.push([event, detail]); } } as never;
+  return { budget, marks, mark: () => { budget.markInto(diag); return marks.at(-1)![1]; } };
+}
+
+test("the activation cap allows exactly plan.activations fields, skips the rest, and records the cap", async () => {
+  const { budget, mark } = activationBudget();
+  budget.capActivations({ activations: 3 });
+  for (let i = 0; i < 10; i++) await budget.onFormField(`Button ${i}, button`);
+  const m = mark();
+  assert.equal(m.allowed, 3);
+  assert.equal(m.skipped, 7);
+  assert.equal(m.cap, 3);
+  assert.equal(m.exhausted, true);
+});
+
+test("under a cap an expired clock does not skip: the count decides, so a slow pass offers the same fields", async () => {
+  const marks: Record<string, unknown>[] = [];
+  const interaction = { leftSite: null, formChanges: [], stateChanges: [], sweepLog: [] } as never;
+  const budget = activationBudgetFor({ formState: undefined, probeForms: false, deadline: Date.now() - 1_000, interaction, task: undefined });
+  budget.capActivations({ activations: 4 });
+  for (let i = 0; i < 4; i++) await budget.onFormField(`Button ${i}, button`);
+  budget.markInto({ mark: (_e: string, d: Record<string, unknown>) => { marks.push(d); } } as never);
+  assert.equal(marks[0]!.allowed, 4);
+});
+
+test("without a plan the activation budget is the clock, as before, and records no cap", async () => {
+  const marks: Record<string, unknown>[] = [];
+  const interaction = { leftSite: null, formChanges: [], stateChanges: [], sweepLog: [] } as never;
+  const budget = activationBudgetFor({ formState: undefined, probeForms: false, deadline: Date.now() - 1_000, interaction, task: undefined });
+  for (let i = 0; i < 3; i++) await budget.onFormField(`Button ${i}, button`);
+  budget.markInto({ mark: (_e: string, d: Record<string, unknown>) => { marks.push(d); } } as never);
+  assert.equal(marks[0]!.allowed, 0, "the deadline had passed");
+  assert.equal(marks[0]!.skipped, 3);
+  assert.ok(!("cap" in marks[0]!));
+});
+
+test("wiring (source text: the live sweep needs NVDA): the plan reaches the activation budget and is marked", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  assert.ok(src.includes("cap !== null ? allowed >= cap : Date.now() > stopsAt"), "the activation cap replaces the clock");
   assert.ok(src.includes("onStepPlan: activation.capActivations"), "the plan is handed to the activation budget");
   assert.ok(src.includes('diag.mark("sweepStepPlan"'), "the plan is marked");
 });

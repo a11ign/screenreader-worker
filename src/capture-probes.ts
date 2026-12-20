@@ -815,7 +815,7 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
  *           interaction: Record<string, any>, task: string | undefined, pageUrl?: string | null }} ctx
  * @returns {{ onFormField: (phrase: string) => Promise<unknown>, markInto: (diag: Diag) => void }}
  */
-function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
+export function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
         formState: unknown; probeForms: boolean | undefined; deadline: number;
         interaction: Record<string, Untyped>; task: string | undefined; pageUrl?: string | null;
     }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; markInto: (diag: Diag) => void; } {
