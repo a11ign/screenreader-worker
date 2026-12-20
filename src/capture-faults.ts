@@ -119,6 +119,17 @@ export const FAULT = {
    * NOT in `RECOVERABLE`: a fresh NVDA is not known to restore browse mode, and the capture is to FAIL, not be retried.
    */
   STRUCTURE_SWEEPS_SKIPPED: "structure-sweeps-skipped",
+  /**
+   * The page was reached and served, and the window then left it for the browser's own error page (A11-750: space.com in the
+   * A11-641 production exam, `fj-20261216T130117Z-298e9a`; its script sent the window to `/?_as_bfa_retry=1`, which failed,
+   * and the Tab walk read `Refresh, button` and a tab named `... - Network error` as if it were the page).
+   *
+   * Separate from PAGE_UNREACHABLE (the URL is not reachable from this worker: false here, it was served) and from WRONG_PAGE
+   * (the browser is on a different page, which sends a reader looking for a redirect): the page navigated itself mid-capture.
+   *
+   * NOT in `RECOVERABLE`: the page's own script caused it, so a fresh NVDA would read the same sequence.
+   */
+  ENDED_ON_ERROR_PAGE: "ended-on-error-page",
   // ADR 0038's authenticated capture (`auth-flow.ts`). The seven faults THIS worker can raise; the CLI
   // raises these and its own (`packages/cli/src/auth/auth-faults.ts`), and both lists share `FAULT_REMEDIATION`'s entries. NONE is
   // in `RECOVERABLE`: a wrong password, a missing variable or a refused peer is not cured by a fresh NVDA, and

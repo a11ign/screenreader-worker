@@ -37,6 +37,8 @@ export const WORKER_FILES = [
   // The structure self-check (A11-711): a page with structure whose sweeps found none of it fails the capture.
   // `capture-core.ts` imports it, so the guest runs it. Guidepup-free.
   "structure-self-check.ts",
+  // A11-750: a capture that ends on the browser's error page fails. `capture-core.ts` imports it. Guidepup-free.
+  "ended-on-error-page.ts",
   // Clean, calmed captures (A11-667); `browser-profile.ts`, `browsers.ts` and `browser-session.ts` import it.
   "clean-capture.ts",
   // A11-698: the modal-dialog rule the focus reset and the walk share.

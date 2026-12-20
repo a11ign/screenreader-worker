@@ -1109,6 +1109,13 @@ export async function structuralCensus() {
  * Returns null on any failure — this is a diagnostic and a capture must never fail because an oracle was
  * unavailable. Null reads as "not checked", never as "nothing there".
  */
+export type NavigationOutcome = {
+  status: number | null; type: string | null; url: string | null; unavailable?: string;
+  responseEnd?: number; readyState?: string;
+  /** Which tab was judged (A11-750): a pass against the wrong one of several page targets must not read as a real pass. */
+  targetMatch?: string; targetUrl?: string | null;
+};
+
 /**
  * WHAT THE SERVER ACTUALLY ANSWERED -- determinism-plan D6.
  *
@@ -1134,7 +1141,7 @@ export async function structuralCensus() {
  *   A null `status` means CDP could not answer, which is NOT a refusal -- see `assertPageWasServed`.
  *   `null` itself means the page has no navigation entry at all (`about:blank`), same treatment.
  */
-export async function navigationOutcome(): Promise<{ status: number | null; type: string | null; url: string | null; unavailable?: string; } | null> {
+export async function navigationOutcome(): Promise<NavigationOutcome | null> {
   try {
     const target = await pageTarget();
     const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -1147,7 +1154,8 @@ export async function navigationOutcome(): Promise<{ status: number | null; type
         params: { expression: NAVIGATION_OUTCOME_EXPRESSION, returnByValue: true },
       }));
       const value = (await result)?.result?.value;
-      return value && typeof value === "object" ? value : null;
+      return value && typeof value === "object"
+        ? { ...value, targetMatch: target.targetMatch, targetUrl: target.url ?? null } : null;
     } finally {
       try { socket.close(); } catch (error) { void error; }
     }
@@ -1167,7 +1175,7 @@ export async function navigationOutcome(): Promise<{ status: number | null; type
  * UNKNOWN instead of a misleading 0. Absence and zero are different answers here: 0 means the browser
  * tried and got no HTTP response, absence means this browser cannot say.
  */
-const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
+export const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
     const nav = performance.getEntriesByType("navigation")[0];
     if (!nav) return null;
     return {

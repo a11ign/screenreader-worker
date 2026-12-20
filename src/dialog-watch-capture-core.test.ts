@@ -43,6 +43,7 @@ rs.mock("./capture-pure.ts", () => ({
   screenReaderWasSilentAtStart: () => false,
 }));
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
+rs.mock("./ended-on-error-page.ts", () => ({ failIfEndedOnErrorPage: async () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
   navigateByStructureThenAudit: async ({ diag }: { diag: { mark: (event: string, info?: object) => void } }) => {
     if (world.failProbes) throw new Error("probes failed");
