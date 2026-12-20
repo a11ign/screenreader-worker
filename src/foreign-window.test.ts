@@ -248,7 +248,7 @@ const source = (file: string) => readFileSync(resolve(import.meta.dirname, file)
 
 test("arrival asks before accepting the title", () => {
   assert.match(source("capture-setup.ts"),
-    /if \(await retakeFromForeignWindow\(title, attempt, diag\)\) continue;\n\s+diag\.mark\("documentReady", \{ ok: true/);
+    /if \(await retakeFromForeignWindow\(title, attempt, diag\)\) continue;\n\s+await recordDocumentReady\(title, attempt, diag\)/);
 });
 
 test("the after-evidence check runs before the route change, the one probe that leaves the document", () => {

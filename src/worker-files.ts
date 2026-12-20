@@ -99,6 +99,8 @@ export const WORKER_FILES = [
   "powershell.ts",
   "window-focus.ts",
   "windows-trim.ts",
+  "window-title.ts",
+  "page-targets.ts",
   "browser-session.ts",
   "browsers.ts",
   "pointer.ts",
