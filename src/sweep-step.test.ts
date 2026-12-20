@@ -121,7 +121,7 @@ test("the sweep mark carries each direction's split", () => {
   }
   // collectByType must reach the edges through the seam the behavioural test below drives, not around it.
   // A11-695: through `walkSweep`, which takes the edges with `walkBothDirections` and decides the walks.
-  assert.ok(source.includes("walkSweep(ctx.trips, {"), "collectByType must take its splits through walkSweep");
+  assert.ok(source.includes("seams.walk(ctx.trips, {"), "collectByType must take its splits through walkSweep");
   assert.ok(source.includes("walkBothDirections(trips, {"), "walkSweep must take the edges through walkBothDirections");
 });
 

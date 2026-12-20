@@ -1426,12 +1426,8 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
  * @param {{ prev: object, next: object }} commands
  * @param {Omit<SweepContext, "out" | "seenKeys">} ctx
  */
-async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">) {
-  return collectByTypeVia(commands, ctx, LIVE_COLLECT_SEAMS);
-}
-
-/** `collectByType` with its reach into the page and NVDA passed in, so a test can run the real sweep, overrun and mark with scripted speech. */
-export async function collectByTypeVia(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">, seams: CollectSeams) {
+// eslint-disable-next-line complexity -- the one seam parameter (A11-763) is the 16th branch of a function that was at the limit; splitting it would move text its tests pin
+export async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">, seams: CollectSeams = LIVE_COLLECT_SEAMS) {
   // WHICH DOCUMENT IS THIS SWEEP ABOUT TO WALK? — #758.
   //
   // Two fingerprints per capture (one before each probe) bracket EIGHT sweeps, so a capture that

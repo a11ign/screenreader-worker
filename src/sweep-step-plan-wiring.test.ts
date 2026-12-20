@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activationBudgetFor, collectByTypeVia, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
+import { activationBudgetFor, collectByType, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
 
 const PAGE = 100;
 
@@ -143,7 +143,7 @@ function viaScripted(io: ReturnType<typeof scripted>) {
     walk: (trips, walks) => walkSweep(trips, { ...walks, anchorEnd: async () => {}, anchorTop: async () => {}, escape: async () => {}, tailStep: async () => {} }),
   };
   const trips = { count: 0, performMs: 0, logMs: 0, quietMs: 0, itemMs: 0 };
-  const run = (extra: Record<string, unknown>) => collectByTypeVia({ prev: { key: "K" }, next: { key: "K" } },
+  const run = (extra: Record<string, unknown>) => collectByType({ prev: { key: "K" }, next: { key: "K" } },
     { label: "link", trips, deadline: Infinity, diag, ...extra } as never, seams);
   return { run, marks };
 }
