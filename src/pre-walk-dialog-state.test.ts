@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { anchorWith } from "./capture-setup.ts";
-import { dialogAtStartFrom, escapeHeldForDialog, escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { dialogAtStartFrom, escapeHeldForDialog, escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
 
 const BANNER = { open: true, name: "div" };
 const NONE = { open: false, name: null };
@@ -75,4 +75,13 @@ test("anchorToTop skips its Escape while held and still goes to the top, and pre
   assert.deepEqual(await run(async () => true), ["Control+Home", "settle"]);
   assert.deepEqual(await run(async () => false), ["Escape", "Control+Home", "settle"]);
   assert.deepEqual(await run(undefined), ["Escape", "Control+Home", "settle"], "no hold given: as before");
+});
+
+test("focusReveal is held for the start dialog's name, and only for an open one (A11-760)", () => {
+  assert.equal(focusRevealHeldForDialogAtStart(startedIn({ open: true, name: "Item added to your cart" })), "Item added to your cart");
+  assert.equal(focusRevealHeldForDialogAtStart(startedIn(NONE)), null);
+  assert.equal(focusRevealHeldForDialogAtStart([{ event: "pageCalmed" }]), null, "no mark");
+  assert.equal(focusRevealHeldForDialogAtStart(startedIn({ open: null, name: null })), null, "unreadable mark");
+  assert.equal(focusRevealHeldForDialogAtStart([...startedIn(BANNER), { event: "dialogAtStart", ...NONE }]), null, "the last mark wins");
+  assert.equal(focusRevealHeldForDialogAtStart([...startedIn(NONE), { event: "dialogAtStart", ...BANNER }]), "div");
 });
