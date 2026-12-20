@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activationBudgetFor, MAX_SWEEP_STEPS, sweepInDirection } from "./capture-probes.ts";
+import { activationBudgetFor, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection } from "./capture-probes.ts";
 
 const PAGE = 100;
 
@@ -111,4 +111,30 @@ test("wiring (source text: the live sweep needs NVDA): the plan reaches the acti
   const src = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
   assert.ok(src.includes("onStepPlan: activation.capActivations"), "the plan is handed to the activation budget");
   assert.ok(src.includes('diag.mark("sweepStepPlan"'), "the plan is marked");
+});
+
+test("a sweep that reaches the clock under a plan is named in overrun, by a real deadline stop", async () => {
+  const overrun: string[] = [];
+  const { c } = ctx({ maxSteps: 50, deadline: Date.now() - 1, overrun, label: "link" });
+  const prev = await sweepInDirection({ key: "K" }, c, scripted(0));
+  const next = await sweepInDirection({ key: "K" }, ctx({ maxSteps: 5 }).c, scripted(0));
+  noteOverrun(c, prev, next);
+  assert.deepEqual(overrun, ["link"]);
+});
+
+test("a plan cap or a finished sweep is not an overrun, and no plan records nothing", async () => {
+  const overrun: string[] = [];
+  const capped = await sweepInDirection({ key: "K" }, ctx({ maxSteps: 5 }).c, scripted(0));
+  const done = await sweepInDirection({ key: "K" }, ctx({}).c, scripted(0));
+  noteOverrun({ overrun, label: "link" }, capped, done);
+  assert.deepEqual(overrun, []);
+  const expired = await sweepInDirection({ key: "K" }, ctx({ deadline: Date.now() - 1 }).c, scripted(0));
+  noteOverrun({ overrun: undefined, label: "link" }, expired);
+});
+
+test("wiring (source text: collectByType needs NVDA): the sweep mark path calls noteOverrun with both outcomes before it marks", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
+  const at = src.indexOf("noteOverrun(ctx, prevOutcome, nextOutcome);");
+  assert.ok(at > 0 && at < src.indexOf('ctx.diag.mark("sweep", {', at - 200), "noteOverrun is called in collectByType, before its sweep mark");
 });

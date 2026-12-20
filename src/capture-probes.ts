@@ -1392,7 +1392,7 @@ export async function crossCheckAgainstElementsList({ structure, deadline, diag 
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
 /** A11-763: a sweep under a step plan that still reached the clock is named, so the plan's mark can say the backstop was hit. */
-function noteOverrun({ overrun, label }: Pick<SweepContext, "overrun" | "label">, ...outcomes: ({ stop?: string } | undefined)[]) {
+export function noteOverrun({ overrun, label }: Pick<SweepContext, "overrun" | "label">, ...outcomes: ({ stop?: string } | undefined)[]) {
   if (overrun && outcomes.some((outcome) => outcome?.stop === "deadline")) overrun.push(label);
 }
 
