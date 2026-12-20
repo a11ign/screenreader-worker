@@ -124,6 +124,7 @@ test("form-field steps cost an activation each, so activations cut the form-fiel
 test("a census that could not be read returns fromCensus: false", () => {
   assert.equal(sweepStepPlan(null, MAX).fromCensus, false);
   assert.equal(sweepStepPlan(undefined, MAX).fromCensus, false);
+  assert.equal(sweepStepPlan({ error: "not counted" } as never, MAX).fromCensus, false, "a census with none of the counts is unreadable too");
 });
 
 test("the budget is a step count of the constants", () => {

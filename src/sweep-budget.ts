@@ -111,7 +111,9 @@ export function sweepStepPlan(census: SweepCensus | null | undefined, maxSteps: 
   const totalSteps = Math.floor(budgetMs / stepMs);
   const unfunded = { caps: Object.fromEntries(SWEEP_ORDER.map(({ label }) => [label, maxSteps])) as Record<SweepLabel, number>,
     activations: maxSteps * 2, demand: Object.fromEntries(SWEEP_ORDER.map(({ label }) => [label, 0])) as Record<SweepLabel, number>, totalSteps, fromCensus: false };
-  if (!census || typeof census !== "object") return unfunded;
+  // A census that carries none of the counts (an error object, a page that answered nothing) is as unreadable as no census: the time shares stay.
+  const readable = census && typeof census === "object" && SWEEP_ORDER.some(({ label }) => censusCount(label, census) !== null);
+  if (!readable) return unfunded;
 
   const cost = (label: SweepLabel) => (label === "formField" && activationsOn ? 1 + activationMs / stepMs : 1);
   const multiplier = (label: SweepLabel) => (CONTAINERS.includes(label) ? 2 : 1);
