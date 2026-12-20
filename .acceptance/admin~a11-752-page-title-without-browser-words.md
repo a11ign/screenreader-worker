@@ -3,5 +3,5 @@
 Acceptance:
 
 ```bash
-bash -c 'set -euo pipefail; pnpm exec rstest run src/window-title.test.ts src/page-targets.test.ts'
+bash -c 'set -euo pipefail; pnpm exec rstest run src/window-title.test.ts src/page-targets.test.ts src/document-ready.test.ts'
 ```

@@ -949,13 +949,24 @@ function safeProtocol(url: string) {
   }
 }
 
-/** @param {Diag} diag */
 /** `{ pageTitle }` when the spoken title ends in a browser's name, else nothing: absent says "not the window's title". */
 const pageTitleField = (spoken: string) => {
   const pageTitle = pageTitleFromWindowTitle(spoken);
   return pageTitle === null ? {} : { pageTitle };
 };
 
+/**
+ * The page is named: record the spoken title with the page's own title beside it, then the tabs open at that moment.
+ * The census is a diagnostic and never throws (`readPageTargets`), so it cannot fail or hold a capture past its bound.
+ */
+export async function recordDocumentReady(
+  title: string, attempt: number, diag: Diag, readTargets: typeof readPageTargets = readPageTargets,
+) {
+  diag.mark("documentReady", { ok: true, title, attempt, ...pageTitleField(title) });
+  diag.mark("pageTargets", { ...(await readTargets()) });
+}
+
+/** @param {Diag} diag */
 export async function waitForDocument(diag: Diag) {
   // ONE budget for all the buffer waiting this document gets, not one per attempt. Three attempts at 90 s is
   // 270 s inside a 280 s capture, so the retry loop could exhaust the whole capture before reading a word —
@@ -984,8 +995,7 @@ export async function waitForDocument(diag: Diag) {
     if (title && title.toLowerCase() !== "blank") {
       // A title is not yet THE PAGE'S title: another window's passes everything above (A11-589).
       if (await retakeFromForeignWindow(title, attempt, diag)) continue;
-      diag.mark("documentReady", { ok: true, title, attempt, ...pageTitleField(title) });
-      diag.mark("pageTargets", { ...(await readPageTargets()) });
+      await recordDocumentReady(title, attempt, diag);
       return title;
     }
     diag.mark("documentReady", { ok: false, title, attempt });
