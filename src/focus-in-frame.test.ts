@@ -142,7 +142,7 @@ test("#953 NESTED under the sweep's own observed record, at the one call site ev
   const body = probes.slice(start, probes.indexOf("\n}\n", start));
   assert.match(body, /ctx\.observed\[ctx\.observedAs \?\? ctx\.label\] = \{ \.\.\.sweepObservation\(prevOutcome, nextOutcome\), \.\.\.focusInFrameOf\(scopeAt\) \}/,
     "the sweep's observed record carries focusInFrame, derived from the census read at that sweep's start");
-  assert.equal((body.match(/domCensus\(|markPageState\(/g) ?? []).length, 1, "and from the ONE census read the sweep already takes");
+  assert.equal((body.match(/domCensus\(|seams\.pageState\(/g) ?? []).length, 1, "and from the ONE census read the sweep already takes");
   // No second home: the field lives in `observed[channel]` and nowhere at the capture's top level. The
   // worker only ever SETS it through the derivation above, never by name.
   assert.equal([...probes.matchAll(/\bfocusInFrame(?:Unknown)?\s*[:=]/g)].length, 0,

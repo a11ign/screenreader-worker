@@ -29,7 +29,7 @@ test("the scope is read BEFORE either direction walks", () => {
   // is a different answer from the one that describes what it examined. Same ordering argument as
   // `censusBeforeNavigating`, and as `walkedUrl` in the tab walk.
   const body = bodyOf("async function collectByType(");
-  const read = body.indexOf("markPageState(`sweep:${ctx.label}`");
+  const read = body.indexOf("seams.pageState(`sweep:${ctx.label}`");
   const walks = body.indexOf("sweepInDirection(commands.prev");
   assert.ok(read >= 0, "collectByType must fingerprint the document before walking it");
   assert.ok(read < walks, "the scope must be read before the first direction walks");
@@ -42,7 +42,7 @@ test("it costs NO extra round trip — the same read that already happened", () 
   assert.match(mark, /return dom;/,
     "markPageState must return what it read, so its caller needs no second census");
   const body = bodyOf("async function collectByType(");
-  assert.equal((body.match(/domCensus\(|markPageState\(/g) ?? []).length, 1,
+  assert.equal((body.match(/domCensus\(|seams\.pageState\(/g) ?? []).length, 1,
     "exactly one census read per sweep — a second would double the fingerprint's cost");
 });
 

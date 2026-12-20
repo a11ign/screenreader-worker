@@ -22,11 +22,11 @@ test("the fingerprint is taken inside collectByType, so ONE line covers every sw
   // applied at one call site when the behaviour reaches several is this repo's most expensive shape.
   const fn = SOURCE.slice(SOURCE.indexOf("async function collectByType"));
   const body = fn.slice(0, fn.indexOf("\n}\n"));
-  assert.match(body, /markPageState\(`sweep:\$\{ctx\.label\}`, ctx\.diag\)/,
+  assert.match(body, /seams\.pageState\(`sweep:\$\{ctx\.label\}`, ctx\.diag\)/,
     "collectByType must fingerprint the document before walking it");
   // BEFORE the walk, not after: a fingerprint taken afterwards describes wherever the sweep ended up,
   // which is the defect #699 fixed for the census one level up.
-  assert.ok(body.indexOf("markPageState") < body.indexOf("sweepInDirection"),
+  assert.ok(body.indexOf("seams.pageState") < body.indexOf("sweepInDirection"),
     "the fingerprint must be taken BEFORE the sweep walks, or it describes where the sweep arrived");
 });
 

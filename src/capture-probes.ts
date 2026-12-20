@@ -38,7 +38,7 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
 import { escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
-import { sweepBudget } from "./sweep-budget.ts";
+import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, sweepBudget, sweepStepPlan, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type FocusVerdict, type InputWatch,
@@ -228,7 +228,11 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             /** A11-710: how much of the capture's budget was held back from this sweep for the Tab walk; 0 when none was. */
             reservedMs?: number,
             /** A11-724: where the whole sweep budget ends; `deadline` is this type's own share of it, so a stop before `budgetEnd` is the share's. */
-            budgetEnd?: number };
+            budgetEnd?: number,
+            /** A11-763: the most steps each direction may take, from the page's step plan; absent means `MAX_SWEEP_STEPS`. A lower cap ends as `budget`, not `cap`. */
+            maxSteps?: number,
+            /** A11-763: where a sweep under a step plan that still reached the clock is named, so the plan's mark can say so. */
+            overrun?: string[] };
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -569,7 +573,7 @@ function interactionEvidence({
  *             walk: { leftOpen?: string[] } }}
  */
 function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined }; } {
-  const { structure, interaction, observed, onFormField, probeForms, probeTables, probeFocus,
+  const { structure, interaction, observed, onFormField, onStepPlan, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site } = ctx;
   // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
   // `...flags` that `recordWhatWasAsked` spreads, so `observed.focusContext` reported `asked: false` while
@@ -605,7 +609,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     await sweepWithPageExtent({
       read: pageExtent, now: () => diag.sinceStart(), ended: site.ended,
       mark: (event, detail) => diag.mark(event, detail),
-      sweep: () => sweepEveryStructuralType({ structure, onFormField, probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
+      sweep: () => sweepEveryStructuralType({ structure, onFormField, onStepPlan, activationsOn: Boolean(probeForms), probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
     });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
@@ -811,16 +815,19 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
  *           interaction: Record<string, any>, task: string | undefined, pageUrl?: string | null }} ctx
  * @returns {{ onFormField: (phrase: string) => Promise<unknown>, markInto: (diag: Diag) => void }}
  */
-function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
+export function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
         formState: unknown; probeForms: boolean | undefined; deadline: number;
         interaction: Record<string, Untyped>; task: string | undefined; pageUrl?: string | null;
-    }): { onFormField: (phrase: string) => Promise<unknown>; markInto: (diag: Diag) => void; } {
+    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; markInto: (diag: Diag) => void; } {
+  // A11-763: under a step plan the budget is a COUNT, not a clock reading, so two passes of one page offer the same fields.
+  let cap = (null as number | null);
   let stopsAt = (null as number | null);
   let startedAt = 0;
   let spentMs = 0;
   let allowed = 0;
   let skipped = 0;
   return {
+    capActivations: (plan) => { cap = plan.activations; },
     onFormField: (phrase: string) => {
       // A CONFIGURED form REPLACES the opportunistic probe rather than running beside it, so there is no
       // budget to keep: `runConfiguredForm` activates exactly the control the author named.
@@ -835,7 +842,7 @@ function activationBudgetFor({ formState, probeForms, deadline, interaction, tas
         startedAt = Date.now();
         stopsAt = activationDeadline(deadline);
       }
-      if (Date.now() > stopsAt) {
+      if (cap !== null ? allowed >= cap : Date.now() > stopsAt) {
         skipped += 1;
         return Promise.resolve();
       }
@@ -852,8 +859,8 @@ function activationBudgetFor({ formState, probeForms, deadline, interaction, tas
     },
     markInto: (diag: Diag) => {
       if (stopsAt === null) return;
-      diag.mark("activationBudget", activationBudgetMark({
-        budgetMs: stopsAt - startedAt, spentMs, allowed, skipped }));
+      diag.mark("activationBudget", { ...activationBudgetMark({
+        budgetMs: stopsAt - startedAt, spentMs, allowed, skipped }), ...(cap !== null ? { cap } : {}) });
     },
   };
 }
@@ -956,7 +963,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // never say `confined`. That is temporal coupling between two probes that are supposed to be independent
   // observations, and making it visible is the point of the option.
   const { runSweep, runFocus, results, walk } = probePasses({
-    structure, interaction, observed, onFormField: activation.onFormField, probeForms, probeTables, probeFocus,
+    structure, interaction, observed, onFormField: activation.onFormField, onStepPlan: activation.capActivations, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site,
     walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep",
   });
@@ -1153,8 +1160,10 @@ export async function runConfiguredForm({ formState, interaction, results, deadl
  *           probeTables?: boolean, deadline: number, diag: Diag, trips: { count: number },
  *           observed: Record<string, Observation>, ended?: () => boolean }} ctx
  */
-async function sweepEveryStructuralType({ structure, onFormField, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
+async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = () => {}, activationsOn = false, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
         structure: CapturedStructure; onFormField: (phrase: string) => Promise<unknown>;
+        /** A11-763: told the plan before the first sweep, so the activation budget can take its count cap. */
+        onStepPlan?: (plan: SweepStepPlan) => void; activationsOn?: boolean;
         probeTables?: boolean; deadline: number; reservedMs?: number; diag: Diag; trips: Trips;
         observed: Record<string, Observation>; ended?: () => boolean;
     }) {
@@ -1175,10 +1184,20 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
   // read-through ended somewhere awkward -- capture-check asserts those counts on all 7 pages.
   //
   // A11-724: one budget for the seven sweeps, each taking its share of what is left when it starts (`sweep-budget.ts`).
+  //
+  // A11-763: each type's LENGTH is fixed in steps from the census taken now, before the first sweep, so two passes of one page read the same rows
+  // whatever their pace; the clock is only a backstop (`useBackstopOnly`). Without a census the time shares above are what is left.
   const budget = sweepBudget(deadline);
+  const census = await markPageState("sweep", diag);
+  const plan = sweepStepPlan(census, MAX_SWEEP_STEPS, { activationsOn });
+  if (plan.fromCensus) budget.useBackstopOnly();
+  const overrun: string[] = [];
+  const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun } : {});
+  const extraPlan = plan.fromCensus ? { caps: plan.caps, overrun } : undefined;
+  if (plan.fromCensus) onStepPlan(plan);
   try {
     structure.headings = await collectByType(
-      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline: budget.take("heading"), budgetEnd: deadline, reservedMs, diag, trips, observed });
+      { prev: K.moveToPreviousHeading, next: K.moveToNextHeading }, { label: "heading", observedAs: "headings", onItem: null, deadline: budget.take("heading"), budgetEnd: deadline, reservedMs, diag, trips, observed, ...stepCtx("heading") });
     // INCOMPLETE BY CONSTRUCTION, and that is not fixable here. Quick navigation cannot reach a
     // landmark containing the caret -- NVDA searches by start position and needs a separate "up"
     // direction for enclosing items -- so a `<main>` wrapping the page is invisible to this sweep.
@@ -1188,10 +1207,10 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     //
     // An empty result therefore means "nothing reachable by quick-nav", NOT "the page exposes none".
     structure.landmarks = await collectByType(
-      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline: budget.take("landmark"), budgetEnd: deadline, reservedMs, diag, trips, observed });
+      { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline: budget.take("landmark"), budgetEnd: deadline, reservedMs, diag, trips, observed, ...stepCtx("landmark") });
     // A11-724: LINKS next, before the form-field sweep. It ran fourth of seven behind a form-field and a graphic sweep that spent the budget, and ended
     // on the deadline with nothing found on every capture of v0.22.11. Its elements do not contain the headings' or the landmarks', so no anchor.
-    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed }, ["links"]));
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: extraPlan }, ["links"]));
     // Enumerate interactive controls with the form-field command ("F"), which
     // covers buttons, edits, checkboxes, combos and radios in one pass. (The NVDA
     // guide lists "F" and "B" as distinct co-equal commands; in our testing the
@@ -1199,7 +1218,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // reached, but that's a build-specific observation, not documented behaviour.)
     // This sweep also drives the disclosure and (opt-in) form-submit probes in place.
     structure.formFields = await collectByType(
-      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", onItem: onFormField, deadline: budget.take("formField"), budgetEnd: deadline, reservedMs, diag, trips, observed, ended });
+      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", ...stepCtx("formField"), onItem: onFormField, deadline: budget.take("formField"), budgetEnd: deadline, reservedMs, diag, trips, observed, ended });
     diag.mark("structural", { headings: structure.headings.length, landmarks: structure.landmarks.length, formFields: structure.formFields.length, roundTrips: trips.count });
     // #1363: once an activation took the browser off the page's site, every sweep after this one would walk the
     // other site -- rehearsal 2's link sweep read youtube.com's. They are not run; `navigateByStructure` marks them.
@@ -1211,7 +1230,7 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     // unasked one, so the omission was invisible in the field built to make omissions visible. Found by
     // READING a real capture rather than by a green pipeline, which is this file's own rule.
     // A11-724: lists and frames, then graphics LAST: a page's graphics are the most numerous and the least informative, and they were what starved the rest.
-    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed }, ["lists", "frames", "graphics"]));
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: extraPlan }, ["lists", "frames", "graphics"]));
     // Table cells are OPT-IN, unlike the sweeps above, because they are not yet deterministic.
     //
     // Measured over 18 captures of one unchanged page across three workers: 4, 2, 4, 4, 1, 4, 4
@@ -1243,6 +1262,10 @@ async function sweepEveryStructuralType({ structure, onFormField, probeTables, d
     }
   } catch (e) {
     diag.mark("structural", { error: errMsg(e) });
+  } finally {
+    // After the sweeps, so `overrun` is complete: the types that still reached the clock under the plan, which the gate report counts.
+    diag.mark("sweepStepPlan", { fromCensus: plan.fromCensus, census, demand: plan.demand, caps: plan.caps, activations: plan.activations,
+      totalSteps: plan.totalSteps, overrun, stepMs: SWEEP_STEP_P90_MS, activationMs: ACTIVATION_P90_MS, budgetMs: SWEEP_STEP_BUDGET_MS });
   }
 }
 
@@ -1368,6 +1391,23 @@ export async function crossCheckAgainstElementsList({ structure, deadline, diag 
  */
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
+/** What `collectByType` reaches the page and NVDA through, as one seam so a test can run its real path (the sweep, the overrun, the mark) with scripted speech. */
+export type CollectSeams = {
+  pageState: typeof markPageState; sweepIo: typeof guardedSweepIo; installLiveTextLog: typeof installLiveTextLog; walk: typeof walkSweep;
+};
+const LIVE_COLLECT_SEAMS: CollectSeams = { pageState: markPageState, sweepIo: guardedSweepIo, installLiveTextLog, walk: walkSweep };
+
+/** A11-763: a sweep under a step plan that still reached the clock is named, so the plan's mark can say the backstop was hit. */
+export function noteOverrun({ overrun, label }: Pick<SweepContext, "overrun" | "label">, ...outcomes: ({ stop?: string } | undefined)[]) {
+  if (overrun && outcomes.some((outcome) => outcome?.stop === "deadline")) overrun.push(label);
+}
+
+/** A11-763: the steps one direction may take, and why it ended when it took them all: a plan's cap below the ceiling is the page's step budget, and incomplete. */
+function stepLimit(maxSteps: number | undefined) {
+  const limit = Math.min(maxSteps ?? MAX_SWEEP_STEPS, MAX_SWEEP_STEPS);
+  return { limit, endStop: limit < MAX_SWEEP_STEPS ? "budget" : "cap" };
+}
+
 /** A11-710: did a direction stop at a deadline that the Tab walk's reserve had moved earlier? */
 function cutByReserve(reservedMs: number | undefined, deadline: number, budgetEnd: number | undefined, ...stops: (string | undefined)[]): boolean {
   return (reservedMs ?? 0) > 0 && stops.includes("deadline") && !cutByShare(deadline, budgetEnd, ...stops);
@@ -1386,7 +1426,8 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
  * @param {{ prev: object, next: object }} commands
  * @param {Omit<SweepContext, "out" | "seenKeys">} ctx
  */
-async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">) {
+// eslint-disable-next-line complexity -- the one seam parameter (A11-763) is the 16th branch of a function that was at the limit; splitting it would move text its tests pin
+export async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">, seams: CollectSeams = LIVE_COLLECT_SEAMS) {
   // WHICH DOCUMENT IS THIS SWEEP ABOUT TO WALK? — #758.
   //
   // Two fingerprints per capture (one before each probe) bracket EIGHT sweeps, so a capture that
@@ -1403,10 +1444,10 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // `sweep:<label>` rather than a new mark type: `probeStates` already groups `pageState` by
   // `beforeProbe` and compares them with `FINGERPRINT_KEYS`, so this answers per sweep with no new
   // comparator and no second spelling of the key list.
-  const scopeAt = await markPageState(`sweep:${ctx.label}`, ctx.diag);
+  const scopeAt = await seams.pageState(`sweep:${ctx.label}`, ctx.diag);
   // A11-702: browse mode with focus out of any field is checked, and marked, BEFORE this sweep's first key.
-  const sweepIo = await guardedSweepIo(`sweep:${ctx.label}`, ctx.diag);
-  await installLiveTextLog();
+  const sweepIo = await seams.sweepIo(`sweep:${ctx.label}`, ctx.diag);
+  await seams.installLiveTextLog();
   const out: string[] = [];
   const seenKeys: Set<string> = new Set();
   const sweepCtx = { ...ctx, out, seenKeys };
@@ -1429,7 +1470,7 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
   // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
   // none -- absence must not be read as "the array happens to be in order".
   // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
-  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await walkSweep(ctx.trips, {
+  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
     type: ctx.label,
     prev: () => sweepInDirection(commands.prev, sweepCtx, sweepIo),
     next: () => sweepInDirection(commands.next, sweepCtx, sweepIo),
@@ -1446,6 +1487,7 @@ async function collectByType(commands: { prev: object; next: object; }, ctx: Omi
       tripsPrev = ctx.trips.count - before;
     },
   });
+  noteOverrun(ctx, prevOutcome, nextOutcome);
   ctx.diag.mark("sweep", {
     type: ctx.label,
     found: out.length,
@@ -1982,7 +2024,7 @@ async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string
  * @param {SweepContext} ctx
  * @param {SweepIo} io
  */
-export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended }: SweepContext, io: SweepIo) {
+export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps }: SweepContext, io: SweepIo) {
   // Movement is decided by "did NVDA say anything NEW?", never by "did lastSpokenPhrase change?".
   //
   // The old test was unsound in the one case that matters. When a quick-nav jump does not move and
@@ -2009,7 +2051,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
   trips.count += 1;
   let seen = ((await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))
     .catch(() => [])) || []).length;
-  for (let i = 0; i < MAX_SWEEP_STEPS; i++) {
+  const { limit, endStop } = stepLimit(maxSteps);
+  for (let i = 0; i < limit; i++) {
     // Running out of budget and finding nothing more are DIFFERENT observations, and both used to
     // fall through to `stop: "cap"` below -- so a sweep that never got to ask reported the same
     // reason as one that walked the whole page. Measured on a rescaled page (40 links, 40 list
@@ -2072,7 +2115,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     }
     await collectPhrase(phrase, { out, seenKeys, onItem, trips });
   }
-  return { stop: "cap", steps: MAX_SWEEP_STEPS };
+  // A11-763: a plan's cap below the ceiling is the page's step budget, and it is incomplete: absence among the rows not read is never a finding.
+  return { stop: endStop, steps: limit };
 }
 
 /**
@@ -2128,11 +2172,11 @@ const EXTRA_SWEEPS = [
 ];
 
 /** @param keys which of `EXTRA_SWEEPS` to run, in this order; each takes its own share of the sweep budget as it starts. */
-async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "deadline" | "budgetEnd"> & { budget: ReturnType<typeof sweepBudget> }, keys: readonly string[]) {
+async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "deadline" | "budgetEnd" | "maxSteps" | "overrun"> & { budget: ReturnType<typeof sweepBudget>; plan?: { caps: Record<SweepLabel, number>; overrun: string[] } }, keys: readonly string[]) {
   // Indexed by the sweep's own key names, which is what `EXTRA_SWEEPS` holds -- guidepup types
   // `keyboardCommands` as a 160-key literal, so a dynamic lookup needs to say it is one.
   const K = (nvda.keyboardCommands as Record<string, Untyped>);
-  const { budget, ...rest } = ctx;
+  const { budget, plan, ...rest } = ctx;
   const found: Record<string, string[]> = {};
   for (const key of keys) {
     const sweep = EXTRA_SWEEPS.find((candidate) => candidate.key === key);
@@ -2143,7 +2187,7 @@ async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "dea
     // See EXTRA_SWEEPS: only a sweep whose elements can CONTAIN an earlier sweep's pays for the anchor.
     if ("anchorFirst" in sweep && sweep.anchorFirst) await anchorToTop();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
-      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null });
+      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun } : {}) });
   }
   return found;
 }
