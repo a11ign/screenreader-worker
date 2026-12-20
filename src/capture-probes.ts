@@ -1323,6 +1323,11 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips 
  */
 /** @param {{ structure: CapturedStructure, deadline: number, diag: Diag }} ctx */
 async function crossCheckAgainstElementsList({ structure, deadline, diag }: { structure: CapturedStructure; deadline: number; diag: Diag; }) {
+  // THE CONSUMER SETS ITS OWN PRECONDITION (A11-747). NVDA+F7 opens the Elements List from browse mode. The
+  // focus pass's walk can end on an editable and leave NVDA in focus mode, and with `probeDialog`,
+  // `probeArrows` and `probeTyping` all off nothing between the walk and here gives the mode back. The walk
+  // itself must not (see its return), so this is where it is established.
+  await restoreBrowseMode("elementsList", diag);
   const authoritative = await probeElementsListCounts({ deadline, diag });
   if (!authoritative) return;
   diag.mark("structureCrossCheck", crossCheckStructure({
@@ -2656,6 +2661,10 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen }: { d
     ...(leftOpen ? { leftOpen } : {}),
   });
   markFocusConfinement({ stops, cycled, controlsOnPage, diag });
+  // NO `restoreBrowseMode` / `anchorToTop` HERE, ON PURPOSE (A11-747). `probeDialogEscape` runs next and relies
+  // on the focus mode and DOM focus this walk leaves behind: its first Escape pays NVDA's toll to leave focus
+  // mode, and an anchor here would dismiss the dialog that probe exists to observe (its header: "ORDER IS
+  // LOAD-BEARING"). `crossCheckAgainstElementsList` sets browse mode itself before it opens the list.
   return { stops, emptyReason: emptyReason ?? undefined };
 }
 
@@ -4165,8 +4174,8 @@ async function probeDialogEscape({ interaction, deadline, diag }: { interaction:
     // `runFocus` -- `probeArrowNavigation`, then `probeTypedFeedback` -- opens with `landOnControl`, which
     // anchors and so silently corrected the mode. Both are OPT-IN (`probeArrows`, `probeTyping`), so with
     // both off this probe is last in the pass and nothing resets anything; and `crossCheckAgainstElementsList`,
-    // which now runs earlier for `known-gaps.md` §40's reason, drives NVDA without anchoring first. No
-    // corruption has been MEASURED -- what is measured is that the protection was a property of which
+    // which now runs earlier for `known-gaps.md` §40's reason, sets browse mode itself before it opens the
+    // list (A11-747). No corruption has been MEASURED -- what is measured is that the protection was a property of which
     // optional flags happened to be set, which is this file's own definition of a precondition established
     // by another probe.
     //
