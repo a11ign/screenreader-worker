@@ -41,7 +41,7 @@ import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { sweepBudget } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
-  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
+  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type FocusVerdict, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
@@ -3470,7 +3470,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
   const filled = [];
   const seenPerName = new Map();
 
-  await anchorToTop();
+  await anchorForConfiguredPass("formFillStart", diag);
   let tracker: FormWalkTracker = { previous: "", repeats: 0 };
   let step = 0;
   for (; step < MAX_FILL_STOPS; step += 1) {
@@ -3498,7 +3498,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
     // Restarting is O(fields x stops) and that is the right trade: the walk is a few keystrokes per stop
     // against a capture already measured in minutes, and a fill that quietly skips a field submits a form
     // in a state the config does not describe.
-    await anchorToTop();
+    await anchorForConfiguredPass("formFillReanchor", diag);
     tracker = { previous: "", repeats: 0 };
     seenPerName.clear();
   }
@@ -3595,12 +3595,44 @@ export type OpenIo = DisclosureIo & {
   restore: (label: string, diag: Diag) => Promise<void>;
 };
 
-const LIVE_OPEN_IO: OpenIo = {
-  ...LIVE_DISCLOSURE_IO,
-  anchor: anchorToTop,
-  advance: advanceToNextField,
-  restore: restoreBrowseMode,
-};
+/**
+ * Put the cursor at the top for a step of the configured pass, pressing Escape only when focus is not `clear`
+ * (A11-748). The pass shows a panel with `open:` and then walks inside it; an Escape sent while focus is plainly
+ * in browse mode adds no mode change and can only reach the page, which closes a panel that closes on Escape.
+ * The rule is `ensureBrowseMode`'s: `types` and `unknown` still send it, because sending none while focus mode
+ * is on would type quick-navigation keys into the page. It never blurs: a blur takes focus out of the panel.
+ * MARKED EVERY TIME, so "sent none" and "never ran" cannot read the same.
+ */
+export async function anchorForConfiguredPass(
+  where: string, diag: Diag, readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor,
+  anchor: (holdEscape: () => Promise<boolean>) => Promise<void> = anchorToTop,
+): Promise<void> {
+  let verdict: FocusVerdict = "unknown";
+  let sent = true;
+  await anchor(async () => {
+    verdict = focusTypesIntoPage(await readFocus().catch(() => null));
+    sent = verdict !== "clear";
+    return !sent;
+  });
+  diag.mark("configuredEscape", { where, verdict, sent });
+}
+
+/** The restore after `open:`: the buffer is rebuilt (the shown fields must be in it), then the guarded anchor. */
+async function restoreAfterOpen(label: string, diag: Diag) {
+  await refreshBrowseBuffer(diag);
+  await anchorForConfiguredPass(label, diag);
+  diag.mark(label + "BrowseRestored", { via: "anchorForConfiguredPass" });
+}
+
+/** The configured pass's io: every anchor of it is the guarded one, so none shuts a panel that closes on Escape. */
+function liveOpenIo(diag: Diag, where: string): OpenIo {
+  return {
+    ...LIVE_DISCLOSURE_IO,
+    anchor: () => anchorForConfiguredPass(where, diag),
+    advance: advanceToNextField,
+    restore: restoreAfterOpen,
+  };
+}
 
 /**
  * Walk the form fields from the top until the cursor is on the button of that name: quick navigation reaches
@@ -3651,7 +3683,7 @@ async function findAndOpen(control: string, { interaction, deadline }: { interac
  */
 export async function openBeforeFilling(control: string, { interaction, deadline, diag }: {
         interaction: Record<string, Untyped>; deadline: number; diag: Diag;
-    }, io: OpenIo = LIVE_OPEN_IO): Promise<Opening> {
+    }, io: OpenIo = liveOpenIo(diag, "configuredOpenWalk")): Promise<Opening> {
   try {
     const opening = await findAndOpen(control, { interaction, deadline }, io);
     diag.mark("configuredFormOpen", opening.record);
@@ -3694,7 +3726,7 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
     interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
     return;
   }
-  const found = await findSubmitControl(formState, deadline, LIVE_OPEN_IO);
+  const found = await findSubmitControl(formState, deadline, liveOpenIo(diag, "configuredSubmit"));
   if ("why" in found) {
     if (found.why === "deadline") { diag.mark("configuredForm", { submitted: false, why: "deadline", ...opened }); return; }
     diag.mark("configuredForm", { submitted: false, why: "the named submit control was not found", submit: formState.submit, ...opened });
