@@ -13,3 +13,5 @@ pnpm exec rstest run src/sweep-budget.test.ts
 pnpm exec rstest run src/sweep-step-plan-wiring.test.ts src/sweep-step.test.ts
 grep -q 'CAPTURE_PROTOCOL_VERSION = 37' src/protocol-version.ts
 ```
+
+Region: besides the five plan paths, the diff touches the changeset, this file, and five test files whose source-text or protocol assertions follow the renamed call sites and protocol 37 (dialog-watch-wiring, focus-in-frame, per-sweep-fingerprint, sweep-scope, sweep-step); each has an Outside-Region line in the PR body.
