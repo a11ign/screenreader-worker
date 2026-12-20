@@ -77,13 +77,15 @@ test("focusContext leaves a modal that was open at the start open, presses no Es
   assert.equal(marksOf(run.diag, "focusContextEscapeHeld")[0]?.escapeHeldForDialogAtStart, true);
 });
 
-test("focusReveal leaves it open too, through its two deliberate Escapes and both anchors", async () => {
+test("focusReveal does not run on a capture that began with a modal open, so it presses and tabs nothing (A11-760)", async () => {
   const run = capture(BANNER);
-  await probeFocusReveal(run);
-  assert.equal(world.state.escapes, 0, `keys pressed: ${world.state.keys.join(",")}`);
+  const result = await probeFocusReveal(run);
+  assert.equal(result, null);
+  assert.deepEqual(world.state.keys.filter((key: string) => key === "Tab" || key === "Escape"), [], "no Tab and no Escape (the restore's Control+Home is the same as on a deadline skip)");
+  assert.equal(world.state.tabs, 0);
   assert.deepEqual(world.state.dialog, BANNER);
-  assert.ok(world.state.tabs > 0, "the probe walked");
-  assert.ok(marksOf(run.diag, "focusRevealEscapeHeld").length >= 3, "the anchor, the two deliberate presses and the restore asked");
+  assert.deepEqual(marksOf(run.diag, "focusReveal")[0]?.skipped, "dialogAtStart");
+  assert.equal(marksOf(run.diag, "focusReveal")[0]?.dialog, BANNER.name);
 });
 
 test("with no modal at the start, both probes press Escape as they always did", async () => {

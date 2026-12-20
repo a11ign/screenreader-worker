@@ -63,6 +63,16 @@ test("marks a pass, and does not throw", async () => {
   assert.equal(r.reads(), 1);
 });
 
+test("the mark records where the check ran, and the judge is unchanged by it (A11-760)", async () => {
+  const r = run([served()]);
+  await r.done;
+  assert.equal(r.mark().at, "beforeRouteChange");
+  const refused = run([errorPage()]);
+  await refused.done.then(() => null, () => null);
+  assert.equal(refused.mark().at, "beforeRouteChange");
+  assert.equal(refused.mark().refused, true);
+});
+
 test("marks a refusal, and throws a fault coded ended-on-error-page that is not recoverable", async () => {
   const r = run([errorPage({ targetMatch: "fallback", targetUrl: "chrome-error://chromewebdata/" })]);
   const error = await r.done.then(() => null, (e: unknown) => e);

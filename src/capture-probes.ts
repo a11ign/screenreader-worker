@@ -37,7 +37,7 @@ import {
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
-import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
 import { sweepBudget } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
@@ -384,7 +384,7 @@ function recordDomOnlyEvidence(result: Record<string, Untyped>, { mediaRead, for
  * at the point they now run.
  */
 /** @param {Record<string, any> & { diag: Diag, deadline: number }} options */
-export async function navigateByStructureThenAudit(options: Record<string, Untyped> & { diag: Diag; deadline: number; }) {
+export async function navigateByStructureThenAudit(options: Record<string, Untyped> & { diag: Diag; deadline: number; checkReadDocument: () => Promise<void>; }) {
   // Called after `capture-setup.ts`'s own `bringUpCaptureEnvironment` in the real capture flow, which
   // already resolved `nvda` -- but this is this file's ONE entry point from `capture-core.ts`, so it
   // guards itself rather than trusting call order.
@@ -897,10 +897,11 @@ async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -
  *             fields: {field: string, within?: string, nth?: number}[]},
  *           task?: string }} ctx
  */
-async function navigateByStructure({ deadline, diag, probeForms, probeFocus, probeTables, probeNavigation,
+async function navigateByStructure({ deadline, diag, checkReadDocument, probeForms, probeFocus, probeTables, probeNavigation,
   formState, probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_,
   probeElementsList, probeOrder, task }: {
-        deadline: number; diag: Diag; probeForms?: boolean; probeFocus?: boolean; probeTables?: boolean;
+        deadline: number; diag: Diag; checkReadDocument: () => Promise<void>;
+        probeForms?: boolean; probeFocus?: boolean; probeTables?: boolean;
         probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
         probeDialog?: boolean; probeArrows?: boolean; probeTyping?: boolean; probeFocusReveal?: boolean;
         probeFocusContext?: boolean;
@@ -984,6 +985,10 @@ async function navigateByStructure({ deadline, diag, probeForms, probeFocus, pro
   // window a probe BEFORE this point opened is refused like any other: NVDA has been reading it.
   await failIfPageTypedInto(diag);
   await refuseForeignWindow(diag);
+  // A11-750, moved here by A11-760: judge the document the probes READ, at the last moment it is still the requested one.
+  // The route probe below leaves it on purpose, and that is recorded by `routeChange` and `leftSite`, never refused.
+  // Runs whether or not `probeNavigation` is set, and when an earlier activation already left the site.
+  await checkReadDocument();
   // LAST of the four [probes]: `probeRouteChange` is the only one that can leave the page under
   // measurement, activating a link to test 2.4.2. #1363: skipped once the site was left, and watched itself.
   const routeChange = probeNavigation && !site.ended() ? await probeRouteChange({ interaction, deadline, diag }) : null;
@@ -4370,6 +4375,10 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
   const mark = (fields: Record<string, unknown>) => diag.mark("focusReveal", fields);
   const escape = escapeHoldFor(diag.entries, readOpenDialog, (fields) => diag.mark("focusRevealEscapeHeld", fields));
   try {
+    // A11-760: BEFORE the deadline, so the choice never depends on the clock. A capture that began with a modal open
+    // keeps it for the walk, and this probe's own Tabs can reach a control whose page script closes it.
+    const heldFor = focusRevealHeldForDialogAtStart(diag.entries);
+    if (heldFor !== null) { mark({ skipped: "dialogAtStart", dialog: heldFor }); return null; }
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THE WALK START FROM, AND WAS THAT CHOSEN OR INHERITED? — architecture-audit.md §43.

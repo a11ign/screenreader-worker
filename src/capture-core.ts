@@ -515,6 +515,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   failIfCaptureIsOnWrongWindow(transcript, diag, await requestedPageTitle());
   const { structure, interaction, media, formInputs, observed } = await navigateByStructureThenAudit({
     deadline, diag,
+    // A11-750 / A11-760: the probes call this once, before the route probe leaves the page.
+    checkReadDocument: () => failIfEndedOnErrorPage(url, diag),
     probeForms: !!opts.probeForms, probeFocus: !!opts.probeFocus, probeTables: !!opts.probeTables,
     probeNavigation: !!opts.probeNavigation,
     probeDialog: !!opts.probeDialog,
@@ -531,9 +533,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     task: opts.task,
   });
 
-  // A11-750: every probe above read the document the capture ends on; if that is the browser's error page, fail. Before the
-  // structure check, so the cause is named where both fire.
-  await failIfEndedOnErrorPage(url, diag);
+  // A11-750 moved to A11-760: the end check runs inside the probes (`checkReadDocument`), right before the route probe,
+  // because the route probe leaves the page on purpose and its 404 or blocked target is not a page the probes read.
   // A11-711: a page with structure whose sweeps found none of it is a failed capture, never a saved empty one.
   failIfStructureSweepsSkipped(structure, diag);
   diag.mark("done", { transcript: transcript.length });

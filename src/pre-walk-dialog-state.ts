@@ -10,6 +10,11 @@
  * So a probe that presses Escape asks first: is the open modal the one `dialogAtStart` recorded? If so the press is held
  * back and the probe says so. A dialog a probe opened itself is not the recorded one and is closed as before
  * (`leftOpenBeforeWalk`, `disclosureRestore`).
+ *
+ * A11-760: holding Escape back is not enough for `focusReveal`. On 18114 ("Item added to your cart") the start dialog was open
+ * on all four captures of the gate's two builds; on the one pass whose sweeps finished early enough for `focusReveal` to run,
+ * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
+ * against 150). So `focusReveal` does not run on a capture that began with a dialog open, and decides that before its deadline.
  */
 import { readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 
@@ -57,4 +62,10 @@ export function escapeHoldFor(
     },
     held: () => held,
   };
+}
+
+/** The name of the modal the capture began with, when `focusReveal` must not run because of it; `null` when it may. */
+export function focusRevealHeldForDialogAtStart(entries: readonly { event?: string; [key: string]: unknown }[]): string | null {
+  const atStart = dialogAtStartFrom(entries);
+  return atStart?.open === true ? atStart.name : null;
 }

@@ -7,7 +7,12 @@
  * `status: 200`. The start checks (`assertLandedOnRequestedPage`, `assertPageWasServed`) run once, at arrival, and the title
  * guard cannot see a title that is only the host.
  *
- * This asks the question once more, at the END: is the document the capture ended on one the server served?
+ * This asks the question once more, at the last moment the capture is still reading the requested document: right
+ * BEFORE `probeRouteChange` (A11-760), the same point A11-589 chose for `refuseForeignWindow`. Asked at the very end it
+ * refused navigations the capture made itself: the route probe activates a link on purpose, the frozen server answers
+ * 404 (or the guard blocks the origin), and 17 captures of 0.23.5 were refused after every channel had read the served
+ * page. That navigation is recorded by `routeChange` and `leftSite`, never refused. The page's own script moving the
+ * window before or during the probes (the space.com case) is still refused.
  *
  * It keys on the DOCUMENT, never on the address. A served page that changes its own query, path or hash is still the
  * page (a change of address is recorded in the mark and never refused). Only a document with no response, a non-2xx
@@ -50,7 +55,7 @@ export function uncheckedReason(requestedUrl: string, outcome: NavigationOutcome
 }
 
 /**
- * The refusal message, or `null` to proceed. `outcome` is `navigationOutcome()` for the page target at the end.
+ * The refusal message, or `null` to proceed. `outcome` is `navigationOutcome()` for the page target when the check runs (before the route probe).
  * Refuses when the document's URL is `chrome-error://`, or when its response completed (`responseEnd > 0`) and
  * `pageServedRefusal` refuses its status (0, or outside 2xx).
  */
@@ -106,6 +111,7 @@ export async function failIfEndedOnErrorPage(
     checked: unchecked === null, refused: refusal !== null, requested: url,
     url: outcome?.url ?? null, status: outcome?.status ?? null, responseEnd: outcome?.responseEnd ?? null,
     targetMatch: outcome?.targetMatch ?? null, targetUrl: outcome?.targetUrl ?? null,
+    at: "beforeRouteChange",
     ...(unchecked ? { unchecked } : {}),
   });
   if (refusal) throw captureFault(FAULT.ENDED_ON_ERROR_PAGE, refusal);
