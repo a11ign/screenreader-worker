@@ -1322,7 +1322,7 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips 
  * the rule for both.
  */
 /** @param {{ structure: CapturedStructure, deadline: number, diag: Diag }} ctx */
-async function crossCheckAgainstElementsList({ structure, deadline, diag }: { structure: CapturedStructure; deadline: number; diag: Diag; }) {
+export async function crossCheckAgainstElementsList({ structure, deadline, diag }: { structure: CapturedStructure; deadline: number; diag: Diag; }) {
   // THE CONSUMER SETS ITS OWN PRECONDITION (A11-747). NVDA+F7 opens the Elements List from browse mode. The
   // focus pass's walk can end on an editable and leave NVDA in focus mode, and with `probeDialog`,
   // `probeArrows` and `probeTyping` all off nothing between the walk and here gives the mode back. The walk
