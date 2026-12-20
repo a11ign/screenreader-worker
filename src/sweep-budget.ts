@@ -88,9 +88,6 @@ export type SweepStepPlan = {
 export type SweepStepConstants = { budgetMs: number; stepMs: number; activationMs: number; activationsOn: boolean };
 const DEFAULTS: SweepStepConstants = { budgetMs: SWEEP_STEP_BUDGET_MS, stepMs: SWEEP_STEP_P90_MS, activationMs: ACTIVATION_P90_MS, activationsOn: true };
 
-/** Per direction, for the two types the census has no count for: the gate job's largest list count was 19 (18144), and a fully funded type is not capped. */
-const UNCOUNTED_DEMAND = 20;
-
 const countOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null);
 
 /** The census count a type's demand comes from; `null` when the census has none for it (list and frame), which means "as many as the cap allows". */
@@ -118,7 +115,7 @@ export function sweepStepPlan(census: SweepCensus | null | undefined, maxSteps: 
   const cost = (label: SweepLabel) => (label === "formField" && activationsOn ? 1 + activationMs / stepMs : 1);
   const multiplier = (label: SweepLabel) => (CONTAINERS.includes(label) ? 2 : 1);
   const demand = { ...unfunded.demand };
-  for (const { label } of SWEEP_ORDER) demand[label] = Math.min(censusCount(label, census) ?? UNCOUNTED_DEMAND, maxSteps) * multiplier(label);
+  for (const { label } of SWEEP_ORDER) demand[label] = Math.min(censusCount(label, census) ?? maxSteps, maxSteps) * multiplier(label);
   const priced = (label: SweepLabel) => demand[label] * cost(label);
   const asked = SWEEP_ORDER.reduce((sum, { label }) => sum + priced(label), 0);
   if (asked <= totalSteps) return { ...unfunded, demand, fromCensus: true };

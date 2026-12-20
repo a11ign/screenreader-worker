@@ -86,7 +86,7 @@ const SMALL = { heading: 10, landmark: 3, link: 20, graphic: 5, tabbable: 30 };
 const BIG = { heading: 143, landmark: 6, link: 250, graphic: 114, tabbable: 298 };
 
 test("a demand that fits the budget leaves every type at MAX_SWEEP_STEPS", () => {
-  const plan = sweepStepPlan(SMALL, MAX, { activationsOn: false });
+  const plan = sweepStepPlan(SMALL, MAX, { activationsOn: false, budgetMs: 1_000_000 });
   assert.equal(plan.fromCensus, true);
   for (const { label } of SWEEP_ORDER) assert.equal(plan.caps[label], MAX, label);
 });
@@ -97,6 +97,12 @@ test("an over-budget census is water-filled in SWEEP_ORDER, and graphics, last, 
   assert.ok(plan.caps.link < MAX, "links are cut");
   const spent = SWEEP_ORDER.reduce((sum, { label }) => sum + (plan.caps[label] === MAX ? plan.demand[label] : plan.caps[label] * (["landmark", "list", "frame"].includes(label) ? 2 : 1)), 0);
   assert.ok(spent <= plan.totalSteps + SWEEP_ORDER.length * 3 * 2, "the caps stay within the budget (activation cost aside)");
+});
+
+test("list and frame have no census count, so their demand is MAX_SWEEP_STEPS per direction (the Owner's decision on #163), and it is not guessed lower", () => {
+  const plan = sweepStepPlan(SMALL, MAX, { activationsOn: false });
+  assert.equal(plan.demand.list, MAX * 2);
+  assert.equal(plan.demand.frame, MAX * 2);
 });
 
 test("the same census gives the same caps every time", () => {
