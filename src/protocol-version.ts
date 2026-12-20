@@ -263,4 +263,13 @@
  *
  * A bump: a v33 capture of a page that opened a dialog mid-walk shows a trapped walk with no reason, and the host must not reuse it as if it had none.
  */
-export const CAPTURE_PROTOCOL_VERSION = 34;
+/**
+ * 34 -> 35 on 2026-12-20, A11-749: the configured form's walks (the fill, the `open:` control, the `submit:` control) end on
+ * NVDA's "no next form field", on silence, or on 25 identical announcements in a row, not on the first repeated announcement.
+ * The submit presses a button of the submit's name before any other control of it. `formFill.stopped` can be `silent` or
+ * `repeat`, and the `configuredForm` mark of a submit carries `submitRole` (`button` or `not-a-button`).
+ *
+ * A bump: a v34 configured capture of a form with two identically announced controls ahead of a field reports that field
+ * unbound, and one with a box and a button of the submit's name records the box as its submit.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 35;
