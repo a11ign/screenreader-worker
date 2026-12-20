@@ -95,7 +95,7 @@ const countOf = (value: unknown): number | null => (typeof value === "number" &&
 
 /** The census count a type's demand comes from; `null` when the census has none for it (list and frame), which means "as many as the cap allows". */
 function censusCount(label: SweepLabel, census: SweepCensus): number | null {
-  const key = label === "formField" ? "tabbable" : label === "graphic" ? "graphic" : label;
+  const key = label === "formField" ? "tabbable" : label;
   return countOf((census as Record<string, unknown>)[key]);
 }
 

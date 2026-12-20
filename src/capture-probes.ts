@@ -1193,6 +1193,7 @@ async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = (
   if (plan.fromCensus) budget.useBackstopOnly();
   const overrun: string[] = [];
   const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun } : {});
+  const extraPlan = plan.fromCensus ? { caps: plan.caps, overrun } : undefined;
   if (plan.fromCensus) onStepPlan(plan);
   try {
     structure.headings = await collectByType(
@@ -1209,7 +1210,7 @@ async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = (
       { prev: K.moveToPreviousLandmark, next: K.moveToNextLandmark }, { label: "landmark", observedAs: "landmarks", onItem: null, deadline: budget.take("landmark"), budgetEnd: deadline, reservedMs, diag, trips, observed, ...stepCtx("landmark") });
     // A11-724: LINKS next, before the form-field sweep. It ran fourth of seven behind a form-field and a graphic sweep that spent the budget, and ended
     // on the deadline with nothing found on every capture of v0.22.11. Its elements do not contain the headings' or the landmarks', so no anchor.
-    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: plan.fromCensus ? { caps: plan.caps, overrun } : undefined }, ["links"]));
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: extraPlan }, ["links"]));
     // Enumerate interactive controls with the form-field command ("F"), which
     // covers buttons, edits, checkboxes, combos and radios in one pass. (The NVDA
     // guide lists "F" and "B" as distinct co-equal commands; in our testing the
@@ -1229,7 +1230,7 @@ async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = (
     // unasked one, so the omission was invisible in the field built to make omissions visible. Found by
     // READING a real capture rather than by a green pipeline, which is this file's own rule.
     // A11-724: lists and frames, then graphics LAST: a page's graphics are the most numerous and the least informative, and they were what starved the rest.
-    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: plan.fromCensus ? { caps: plan.caps, overrun } : undefined }, ["lists", "frames", "graphics"]));
+    Object.assign(structure, await sweepExtraTypes({ budget, reservedMs, diag, trips, label: "extra", observed, plan: extraPlan }, ["lists", "frames", "graphics"]));
     // Table cells are OPT-IN, unlike the sweeps above, because they are not yet deterministic.
     //
     // Measured over 18 captures of one unchanged page across three workers: 4, 2, 4, 4, 1, 4, 4
