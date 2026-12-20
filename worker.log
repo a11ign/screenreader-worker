@@ -1,26 +1,7 @@
-[2026-12-20T01:10:57.057Z] capture http://127.0.0.1:35463/ (nav=object, probeForms=undefined, probeFocus=undefined)
-  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:35463/"}
-  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at onDialog (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:112:24)
-    at onEvent (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:141:73)
-    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:55:26)
-    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
-    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
-    at fireEvent (node:internal/deps/undici/undici:14438:14)
-    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
-    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
-    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
-  reached phase 'jsDialog' at 79ms, 1 mark(s)
-abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
-  ending the capture browser: the capture was abandoned and may still be driving it
-  browserEnded {"why":"the capture was abandoned and may still be driving it"}
-  browserDiscarded {"why":"memory guard"}
-  could not end the browser: No available supported screen readers
-[2026-12-20T01:10:57.556Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+[2026-12-20T00:49:38.873Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
   capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/hard-timeout.ts:15:32)
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/hard-timeout.ts:15:32)
     at listOnTimeout (node:internal/timers:685:17)
     at processTimers (node:internal/timers:618:7)
   reached phase 'sweepReserve' at 20ms, 2 mark(s)
@@ -29,29 +10,47 @@ abandoned capture may still be driving NVDA — stopping it so the next capture 
   browserEnded {"why":"the capture was abandoned and may still be driving it"}
   browserDiscarded {"why":"memory guard"}
   could not end the browser: No available supported screen readers
-[2026-12-20T01:11:26.802Z] capture http://127.0.0.1:43165/ (nav=object, probeForms=undefined, probeFocus=undefined)
-  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:43165/"}
+[2026-12-20T00:49:39.168Z] capture http://127.0.0.1:35389/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:35389/"}
   capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at onDialog (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:112:24)
-    at onEvent (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:141:73)
-    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at onDialog (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:55:26)
     at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
     at WebSocket.dispatchEvent (node:internal/event_target:789:26)
     at fireEvent (node:internal/deps/undici/undici:14438:14)
     at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
     at Object.onMessage (node:internal/deps/undici/undici:15469:76)
     at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
-  reached phase 'jsDialog' at 65ms, 1 mark(s)
+  reached phase 'jsDialog' at 143ms, 1 mark(s)
 abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
   ending the capture browser: the capture was abandoned and may still be driving it
   browserEnded {"why":"the capture was abandoned and may still be driving it"}
   browserDiscarded {"why":"memory guard"}
   could not end the browser: No available supported screen readers
-[2026-12-20T01:11:27.431Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+[2026-12-20T00:50:33.480Z] capture http://127.0.0.1:44521/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:44521/"}
+[2026-12-20T00:50:33.678Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at onDialog (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
+    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
+    at fireEvent (node:internal/deps/undici/undici:14438:14)
+    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
+    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
+    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
+  reached phase 'jsDialog' at 177ms, 1 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
   capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/hard-timeout.ts:15:32)
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/hard-timeout.ts:15:32)
     at listOnTimeout (node:internal/timers:685:17)
     at processTimers (node:internal/timers:618:7)
   reached phase 'sweepReserve' at 20ms, 2 mark(s)
@@ -60,60 +59,31 @@ abandoned capture may still be driving NVDA — stopping it so the next capture 
   browserEnded {"why":"the capture was abandoned and may still be driving it"}
   browserDiscarded {"why":"memory guard"}
   could not end the browser: No available supported screen readers
-[2026-12-20T01:11:54.623Z] capture http://127.0.0.1:36647/ (nav=object, probeForms=undefined, probeFocus=undefined)
-  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:36647/"}
+  could not end the browser: No available supported screen readers
+  abandoned capture still running after 43 ms; refusing captures until it ends
+[2026-12-20T00:51:06.700Z] capture http://127.0.0.1:32981/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:32981/"}
   capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at onDialog (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:112:24)
-    at onEvent (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:141:73)
-    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at onDialog (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/js-dialog-watch.ts:55:26)
     at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
     at WebSocket.dispatchEvent (node:internal/event_target:789:26)
     at fireEvent (node:internal/deps/undici/undici:14438:14)
     at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
     at Object.onMessage (node:internal/deps/undici/undici:15469:76)
     at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
-  reached phase 'jsDialog' at 78ms, 1 mark(s)
+  reached phase 'jsDialog' at 184ms, 1 mark(s)
 abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
   ending the capture browser: the capture was abandoned and may still be driving it
   browserEnded {"why":"the capture was abandoned and may still be driving it"}
   browserDiscarded {"why":"memory guard"}
   could not end the browser: No available supported screen readers
-[2026-12-20T01:11:55.085Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+[2026-12-20T00:51:08.402Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
   capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/hard-timeout.ts:15:32)
-    at listOnTimeout (node:internal/timers:685:17)
-    at processTimers (node:internal/timers:618:7)
-  reached phase 'sweepReserve' at 20ms, 2 mark(s)
-abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
-  ending the capture browser: the capture was abandoned and may still be driving it
-  browserEnded {"why":"the capture was abandoned and may still be driving it"}
-  browserDiscarded {"why":"memory guard"}
-  could not end the browser: No available supported screen readers
-[2026-12-20T01:12:48.468Z] capture http://127.0.0.1:45349/ (nav=object, probeForms=undefined, probeFocus=undefined)
-  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:45349/"}
-  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at onDialog (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:112:24)
-    at onEvent (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:141:73)
-    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/js-dialog-watch.ts:55:26)
-    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
-    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
-    at fireEvent (node:internal/deps/undici/undici:14438:14)
-    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
-    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
-    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
-  reached phase 'jsDialog' at 72ms, 1 mark(s)
-abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
-  ending the capture browser: the capture was abandoned and may still be driving it
-  browserEnded {"why":"the capture was abandoned and may still be driving it"}
-  browserDiscarded {"why":"memory guard"}
-  could not end the browser: No available supported screen readers
-[2026-12-20T01:12:48.907Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
-  capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
-    at captureFault (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/capture-faults.ts:187:24)
-    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-752/screenreader-worker/src/hard-timeout.ts:15:32)
+    at captureFault (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/capture-faults.ts:176:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-747/screenreader-worker/src/hard-timeout.ts:15:32)
     at listOnTimeout (node:internal/timers:685:17)
     at processTimers (node:internal/timers:618:7)
   reached phase 'sweepReserve' at 20ms, 2 mark(s)
