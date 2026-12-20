@@ -1993,9 +1993,13 @@ function resetScope(scope: unknown): "dialog" | "document" | "unreadable" | null
  * DELIBERATELY NOT THE SAME FIX AS THE CARET'S. Moving the CARET to a known position costs an element —
  * "quick navigation can never reach the element the caret is on" — which is why the anchor is `Control+End`
  * and not `Control+Home`. DOM focus has no such defect: `document.activeElement.blur()` produces the
- * identical `focusout` a real Tab-away would, and the browser's own behaviour when NOTHING is focused
- * (`document.activeElement === document.body`) is to start the NEXT Tab at the first tabbable element in
- * the document — which is the property this probe needs and cannot get from the caret anchor.
+ * identical `focusout` a real Tab-away would. `blur()` ALONE does not give this probe what it needs, though:
+ * it puts `document.activeElement` on `<body>`, but Chromium keeps its sequential focus navigation starting
+ * point on the blurred control, so its own next Tab goes to the control AFTER it (A11-746). What moves the
+ * starting point to the top is the temporary anchor `FOCUS_RESET_EXPRESSION` focuses and removes (A11-666),
+ * and `focus-reset-mid-page-cdp.test.ts` is the proof: from b, c and e, reached by Tab, one Tab after the
+ * reset lands on the first control, and a blur-only reset from c lands on d. What NVDA does on that Tab is
+ * recorded in `docs/focus-reset-under-nvda-a11-746.md`.
  *
  * A DIAGNOSTIC ACTION, not evidence: blurring is something THIS PROBE does to establish a known starting
  * condition, the same status `anchorToTop`/`parkPointer` already have. It runs once, before the very
