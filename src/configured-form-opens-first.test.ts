@@ -23,12 +23,12 @@ const INTO_PANEL = "Search GOV.UK, combo box, focused";
 
 type Fake = { stops?: string[]; focus?: string | Error; press?: Error; control?: string; deadline?: number };
 
-/** A page whose form-field walk hears `stops` in order, then the last one again. */
+/** A page whose form-field walk hears `stops` in order, then NVDA's own end answer, as it does past the last field. */
 async function open({ stops = [CLOSED], focus = OPEN, press, control = "Show search", deadline }: Fake = {}) {
   const counts = { steps: 0, presses: 0, restores: 0 };
   const io: OpenIo = {
     anchor: async () => undefined,
-    advance: async () => stops[Math.min(counts.steps++, stops.length - 1)] ?? "",
+    advance: async () => (stops.length === 0 ? (counts.steps++, "") : (stops[counts.steps++] ?? "no next form field")),
     press: async () => {
       counts.presses += 1;
       if (press) throw press;
@@ -100,11 +100,18 @@ test("a field of the same name ahead of the button is walked past", async () => 
   assert.equal(counts.steps, 2);
 });
 
-test("a control that is not on the page ends the walk at the first repeated announcement", async () => {
+test("a control that is not on the page ends the walk at NVDA's \"no next form field\"", async () => {
   const { record, counts, interaction } = await open({ stops: ["Menu, button", "Email, edit"] });
   assert.deepEqual(record, unpressed(false, "the named control to open was not found"));
   assert.deepEqual(counts, { steps: 3, presses: 0, restores: 1 });
   assert.deepEqual(interaction.formFill, { open: record });
+});
+
+test("two identically announced buttons ahead of the opener do not end the walk", async () => {
+  const add = "Add to basket, button";
+  const { record, counts } = await open({ stops: [add, add, CLOSED] });
+  assert.deepEqual(record, pressed("expanded"));
+  assert.deepEqual(counts, { steps: 3, presses: 1, restores: 1 });
 });
 
 test("a walk that hears nothing ends there", async () => {

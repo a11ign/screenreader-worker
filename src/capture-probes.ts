@@ -25,7 +25,7 @@ import {
   activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
-  openVerdict, openRecord, notPressed, namesButton, isTheOpener, type OpenRecord, probeSequencePlan,
+  openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
   preWalkDeadlines,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
@@ -3471,17 +3471,17 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
   const seenPerName = new Map();
 
   await anchorToTop();
-  let previous = "";
+  let tracker: FormWalkTracker = { previous: "", repeats: 0 };
   let step = 0;
   for (; step < MAX_FILL_STOPS; step += 1) {
     if (Date.now() > deadline) { diag.mark("formFill", { stopped: "deadline", step }); break; }
     if (wanted.every((field) => field.done)) break;
     const announced = await advanceToNextField("formFill");
-    // NVDA announces the end of a page rather than going silent, so an unchanged phrase is the terminus.
-    // The sweep learned this the expensive way: stopping on silence guessed, and a log delta proves
-    // movement where repetition only suggests it.
-    if (!announced || announced === previous) { diag.mark("formFill", { stopped: "exhausted", step }); break; }
-    previous = announced;
+    // NVDA announces the end of a page ("no next form field") rather than going silent. An unchanged phrase
+    // is NOT the terminus: two controls announced alike would end the fill and leave every later field unbound
+    // (A11-749). `formWalkEnd` says why a walk ended, and the mark carries it.
+    const ended = formWalkEnd(announced, tracker);
+    if (ended) { diag.mark("formFill", { stopped: ended, step }); break; }
 
     const match = isTheOpener(announced, formState.open) ? null : nextMatchFor(announced, wanted, seenPerName);
     if (!match) continue;
@@ -3499,7 +3499,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
     // against a capture already measured in minutes, and a fill that quietly skips a field submits a form
     // in a state the config does not describe.
     await anchorToTop();
-    previous = "";
+    tracker = { previous: "", repeats: 0 };
     seenPerName.clear();
   }
 
@@ -3604,21 +3604,18 @@ const LIVE_OPEN_IO: OpenIo = {
 
 /**
  * Walk the form fields from the top until the cursor is on the button of that name: quick navigation reaches
- * buttons, which is how `submit:` is found too. An unchanged announcement is the end of the page, as it is for the
- * fill. A field of the same name is walked past, and reported only when no button has the name.
+ * buttons, which is how `submit:` is found too. The walk ends where the fill's does (`formWalkEnd`): an unchanged
+ * announcement alone is not the end of the page. A field of the same name is walked past, and reported only when no button has the name.
  */
 async function walkToNamedControl(name: string, deadline: number, io: OpenIo): Promise<{ announced: string } | { why: string }> {
-  await io.anchor();
-  let previous = "";
   let notAButton: string | null = null;
-  for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
-    if (Date.now() > deadline) return { why: "deadline" };
-    const announced = await io.advance("configuredOpen");
-    if (!announced || announced === previous) break;
-    if (namesButton(announced, name)) return { announced };
+  const landed = await walkFormFields("configuredOpen", deadline, io, (announced) => {
+    if (namesButton(announced, name)) return announced;
     if (matchesFieldName(announced, name)) notAButton = announced;
-    previous = announced;
-  }
+    return undefined;
+  });
+  if ("found" in landed) return { announced: landed.found };
+  if (landed.why === "deadline") return { why: "deadline" };
   return notAButton ? { announced: notAButton } : { why: "the named control to open was not found" };
 }
 
@@ -3697,22 +3694,61 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
     interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
     return;
   }
-  await anchorToTop();
-  for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
-    if (Date.now() > deadline) { diag.mark("configuredForm", { submitted: false, why: "deadline", ...opened }); return; }
-    const announced = await advanceToNextField("configuredSubmit");
-    if (!announced) break;
-    if (isTheOpener(announced, formState.open) || !matchesFieldName(announced, formState.submit)) continue;
-    // The SAME delta machinery the opportunistic probe uses, so a configured submission and an
-    // opportunistic one produce evidence of identical shape. Two spellings of "what happened after
-    // submit" is the fact-stated-twice defect, and a rule reading one would silently ignore the other.
-    await activateAndCaptureDelta(announced, interaction, "submit");
-    diag.mark("configuredForm", { submitted: true, via: formState.submit, filled: filled.length, unbound, ...opened });
-    interaction.formFill = { ...(interaction.formFill || {}), submitted: true };
+  const found = await findSubmitControl(formState, deadline, LIVE_OPEN_IO);
+  if ("why" in found) {
+    if (found.why === "deadline") { diag.mark("configuredForm", { submitted: false, why: "deadline", ...opened }); return; }
+    diag.mark("configuredForm", { submitted: false, why: "the named submit control was not found", submit: formState.submit, ...opened });
+    interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
     return;
   }
-  diag.mark("configuredForm", { submitted: false, why: "the named submit control was not found", submit: formState.submit, ...opened });
-  interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
+  // The SAME delta machinery the opportunistic probe uses, so a configured submission and an
+  // opportunistic one produce evidence of identical shape. Two spellings of "what happened after
+  // submit" is the fact-stated-twice defect, and a rule reading one would silently ignore the other.
+  await activateAndCaptureDelta(found.announced, interaction, "submit");
+  diag.mark("configuredForm", {
+    submitted: true, via: formState.submit, submitRole: found.role, filled: filled.length, unbound, ...opened,
+  });
+  interaction.formFill = { ...(interaction.formFill || {}), submitted: true };
+}
+
+/** Walk the form fields from the top once, calling `visit` on each announcement until it answers or the walk ends. */
+async function walkFormFields<T>(
+  label: string, deadline: number, io: Pick<OpenIo, "anchor" | "advance">, visit: (announced: string) => T | undefined,
+): Promise<{ found: T } | { why: "deadline" | "end" }> {
+  await io.anchor();
+  const tracker: FormWalkTracker = { previous: "", repeats: 0 };
+  for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
+    if (Date.now() > deadline) return { why: "deadline" };
+    const announced = await io.advance(label);
+    if (formWalkEnd(announced, tracker)) break;
+    const found = visit(announced);
+    if (found !== undefined) return { found };
+  }
+  return { why: "end" };
+}
+
+/**
+ * Find the control `submit:` named, and leave the cursor on it (A11-749). A BUTTON of that name wins: a search box
+ * and its button can both be called "Search", and Enter in the box is not the submit the config described. Only
+ * when no button has the name is the first other control of it taken, which is a form with no button that submits
+ * on Enter in its box. The opener is skipped in both passes, as A11-639 decided.
+ */
+export async function findSubmitControl(
+  formState: { submit: string; open?: string }, deadline: number, io: Pick<OpenIo, "anchor" | "advance">,
+): Promise<{ announced: string; role: "button" | "not-a-button" } | { why: "deadline" | "end" }> {
+  const SUBMIT_WALK = "configuredSubmit";
+  let metOtherControl = false;
+  const named = (announced: string) => !isTheOpener(announced, formState.open) && matchesFieldName(announced, formState.submit);
+  const button = await walkFormFields(SUBMIT_WALK, deadline, io, (announced) => {
+    if (!named(announced)) return undefined;
+    if (namesButton(announced, formState.submit)) return announced;
+    metOtherControl = true;
+    return undefined;
+  });
+  if ("found" in button) return { announced: button.found, role: "button" };
+  if (button.why === "deadline" || !metOtherControl) return button;
+  const other = await walkFormFields(SUBMIT_WALK, deadline, io, (announced) => (named(announced) ? announced : undefined));
+  return "found" in other ? { announced: other.found, role: "not-a-button" } : other;
 }
 
 /**

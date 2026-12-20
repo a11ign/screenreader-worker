@@ -691,6 +691,32 @@ export function sweepStepFromSpeech({ log, seen, prev, repeats = 0, liveTexts = 
   return { phrase, seen: advanced, repeats: 0 };
 }
 
+/** Why a walk of the form fields has reached its end (A11-749). */
+export type FormWalkEnd = "exhausted" | "silent" | "repeat";
+
+/** What `formWalkEnd` remembers between steps of one walk: a fresh one per walk, and per restart of a walk. */
+export type FormWalkTracker = { previous: string; repeats: number };
+
+/** NVDA's own answer at the end of a form-field walk. Narrower than the sweep's: "No more emails" is a field name. */
+const NO_FURTHER_FORM_FIELD_RE = /\bno (?:next|previous) form field\b/i;
+
+/**
+ * Has this step of a form-field walk (the fill, the `open:` walk, the `submit:` walk) reached the end of the page?
+ *
+ * An unchanged announcement is NOT the end: two controls NVDA announces alike ("Add to basket, button" twice) look
+ * exactly like a cursor that did not move, and ending there reported every later field unbound. The end is NVDA's
+ * own "no next form field" (`exhausted`), or nothing said (`silent`). The same announcement `MAX_CONSECUTIVE_REPEATS`
+ * times in a row (`repeat`) is only the fallback for a cursor that is stuck or wrapping; its cost is time, never a
+ * field skipped. Updates `tracker`.
+ */
+export function formWalkEnd(announced: string, tracker: FormWalkTracker): FormWalkEnd | null {
+  if (!announced) return "silent";
+  if (NO_FURTHER_FORM_FIELD_RE.test(announced)) return "exhausted";
+  tracker.repeats = announced === tracker.previous ? tracker.repeats + 1 : 1;
+  tracker.previous = announced;
+  return tracker.repeats >= MAX_CONSECUTIVE_REPEATS ? "repeat" : null;
+}
+
 /**
  * One iteration's verdict for `waitForSpeechQuiet`'s poll loop (capture-setup.ts), pure and injectable
  * so the rule it exists to enforce is directly testable without guidepup: #635 -- a FAILED read of the
