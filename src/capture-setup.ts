@@ -17,6 +17,8 @@ import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
+import { pageTitleFromWindowTitle } from "./window-title.ts";
+import { readPageTargets } from "./page-targets.ts";
 import { clearPageState } from "./browser-profile.ts";
 import { startCleanCapture } from "./clean-capture.ts";
 import { attachIfWatched, launchWatched, navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
@@ -948,6 +950,12 @@ function safeProtocol(url: string) {
 }
 
 /** @param {Diag} diag */
+/** `{ pageTitle }` when the spoken title ends in a browser's name, else nothing: absent says "not the window's title". */
+const pageTitleField = (spoken: string) => {
+  const pageTitle = pageTitleFromWindowTitle(spoken);
+  return pageTitle === null ? {} : { pageTitle };
+};
+
 export async function waitForDocument(diag: Diag) {
   // ONE budget for all the buffer waiting this document gets, not one per attempt. Three attempts at 90 s is
   // 270 s inside a 280 s capture, so the retry loop could exhaust the whole capture before reading a word —
@@ -976,7 +984,8 @@ export async function waitForDocument(diag: Diag) {
     if (title && title.toLowerCase() !== "blank") {
       // A title is not yet THE PAGE'S title: another window's passes everything above (A11-589).
       if (await retakeFromForeignWindow(title, attempt, diag)) continue;
-      diag.mark("documentReady", { ok: true, title, attempt });
+      diag.mark("documentReady", { ok: true, title, attempt, ...pageTitleField(title) });
+      diag.mark("pageTargets", { ...(await readPageTargets()) });
       return title;
     }
     diag.mark("documentReady", { ok: false, title, attempt });

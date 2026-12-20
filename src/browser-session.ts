@@ -72,7 +72,7 @@ const CDP_HOST = "127.0.0.1";
 export const CDP_READY_TIMEOUT_MS = 60_000;
 const CDP_POLL_MS = 200;
 
-const endpoint = (path: string) => `http://${CDP_HOST}:${CDP_PORT}${path}`;
+export const endpoint = (path: string) => `http://${CDP_HOST}:${CDP_PORT}${path}`;
 
 /**
  * Arguments for a reusable Edge.
