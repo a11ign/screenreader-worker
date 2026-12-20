@@ -279,4 +279,11 @@
  *
  * A bump: a v35 walk of a page that a probe had changed ran over the changed page, and the host must not reuse it as the walk of the loaded page.
  */
-export const CAPTURE_PROTOCOL_VERSION = 36;
+/**
+ * 36 -> 37 on 2026-12-20, A11-763: the structure sweeps end on a step plan from the page's census, not on the clock. A sweep that reaches its plan's cap
+ * stops `budget` (a new stop reason, recorded incomplete), the capture carries a `sweepStepPlan` mark (`census`, `demand`, `caps`, `activations`, `overrun`),
+ * and `activationBudget` carries `cap`. A page with no readable census keeps A11-724's time shares.
+ *
+ * A bump: a v36 capture of a page whose sweeps ended on the clock read different rows on each pass, and the host must not reuse it as the page's sweep.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 37;

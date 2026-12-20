@@ -76,3 +76,65 @@ test("sweepEveryStructuralType takes its shares in that order, with graphics las
   assert.deepEqual([...order].sort((a, b) => a - b), order, "heading, landmark, links, formField, then lists, frames and graphics");
   assert.ok(!/onItem: [a-zA-Z]+, deadline, reservedMs/.test(fn), "no sweep is given the whole sweep deadline");
 });
+
+// ---- A11-763: the step plan --------------------------------------------------------------------------------------------------------------------------
+import { sweepStepPlan, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS } from "./sweep-budget.ts";
+
+const MAX = 150;
+const SMALL = { heading: 10, landmark: 3, link: 20, graphic: 5, tabbable: 30 };
+// 18144's census in A11-760's gate job, pass 2 (fj-20261220T065659Z-1064f6): 298 tabbable, 143 headings, 114 graphics.
+const BIG = { heading: 143, landmark: 6, link: 250, graphic: 114, tabbable: 298 };
+
+test("a demand that fits the budget leaves every type at MAX_SWEEP_STEPS", () => {
+  const plan = sweepStepPlan(SMALL, MAX, { activationsOn: false });
+  assert.equal(plan.fromCensus, true);
+  for (const { label } of SWEEP_ORDER) assert.equal(plan.caps[label], MAX, label);
+});
+
+test("an over-budget census is water-filled in SWEEP_ORDER, and graphics, last, are cut first", () => {
+  const plan = sweepStepPlan(BIG, MAX);
+  assert.ok(plan.caps.graphic < plan.demand.graphic, "graphics are cut");
+  assert.ok(plan.caps.link < MAX, "links are cut");
+  const spent = SWEEP_ORDER.reduce((sum, { label }) => sum + (plan.caps[label] === MAX ? plan.demand[label] : plan.caps[label] * (["landmark", "list", "frame"].includes(label) ? 2 : 1)), 0);
+  assert.ok(spent <= plan.totalSteps + SWEEP_ORDER.length * 3 * 2, "the caps stay within the budget (activation cost aside)");
+});
+
+test("the same census gives the same caps every time", () => {
+  assert.deepEqual(sweepStepPlan(BIG, MAX), sweepStepPlan({ ...BIG }, MAX));
+});
+
+test("a type that needs less than its share gives the rest to the types after it", () => {
+  const lean = sweepStepPlan({ ...BIG, heading: 2 }, MAX);
+  const full = sweepStepPlan(BIG, MAX);
+  assert.ok(lean.caps.link >= full.caps.link);
+  assert.ok(lean.caps.graphic > full.caps.graphic, `graphic ${lean.caps.graphic} vs ${full.caps.graphic}`);
+});
+
+test("formField demand reads tabbable, not formField (the census's DOM count of 3 on 18144)", () => {
+  assert.equal(sweepStepPlan({ ...SMALL, formField: 3, tabbable: 30 } as never, MAX).demand.formField, 30);
+});
+
+test("form-field steps cost an activation each, so activations cut the form-field cap and set the activation count", () => {
+  const on = sweepStepPlan(BIG, MAX, { activationsOn: true });
+  const off = sweepStepPlan(BIG, MAX, { activationsOn: false });
+  assert.ok(on.caps.formField < off.caps.formField, `${on.caps.formField} vs ${off.caps.formField}`);
+  assert.equal(on.activations, on.caps.formField);
+});
+
+test("a census that could not be read returns fromCensus: false", () => {
+  assert.equal(sweepStepPlan(null, MAX).fromCensus, false);
+  assert.equal(sweepStepPlan(undefined, MAX).fromCensus, false);
+});
+
+test("the budget is a step count of the constants", () => {
+  assert.equal(sweepStepPlan(BIG, MAX).totalSteps, Math.floor(SWEEP_STEP_BUDGET_MS / SWEEP_STEP_P90_MS));
+});
+
+test("under a plan, take hands every type the whole end and still refuses a type taken twice", () => {
+  const budget = sweepBudget(100, () => 0);
+  assert.ok(budget.take("heading") < 100, "before the plan: the time share");
+  const planned = sweepBudget(100, () => 0);
+  planned.useBackstopOnly();
+  assert.equal(planned.take("heading"), 100);
+  assert.throws(() => planned.take("heading"));
+});
