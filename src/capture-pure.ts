@@ -1139,7 +1139,7 @@ function recordTheForm({ observed, probeForms, formState, interaction, postSubmi
   // A CONFIGURED FORM IS AN ACTIVATION, and this function did not know it.
   //
   // `capture-real-pages` sends `probeForms: false` with a `formState` -- deliberately, and that posture is
-  // right: the opportunistic probe presses whatever submit-like control the sweep walks past, on a page we
+  // right: the opportunistic probe presses whatever submit-like control the press step walks past, on a page we
   // do not own, while a `formState` is the page owner's own example recorded in the corpus (ADR 0024). But
   // `probeForms` was the only thing consulted here, so every configured capture recorded *"probeForms is
   // off for this capture, so no control was activated"* about a control it HAD activated, and

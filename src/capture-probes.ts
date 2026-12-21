@@ -914,8 +914,8 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
  * Since A11-808 the activations run in the press step, after every sweep and the Tab walk, so they starve no reading: the
  * budget is the step plan's count, and the capture's deadline behind it. The measurements below are why there is one.
  *
- * `formField` is the third of eight sweeps and the only one carrying an `onItem`, and that `onItem`
- * activates a control and waits for speech. Measured over three real captures, taking 180 ms/trip (what
+ * Before A11-808 `formField` was the third of eight sweeps and the only one carrying an `onItem`, and that `onItem`
+ * activated a control and waited for speech. Measured over three real captures, taking 180 ms/trip (what
  * every OTHER sweep type costs) as the sweep's own price and attributing the excess:
  *
  *     calendly probeForms ON    18 fields   57.2 s    49.0 s to onItem   (86%)
@@ -1090,7 +1090,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   const observed: Record<string, Observation> = {};
   // A CONFIGURED form REPLACES the opportunistic probe rather than running beside it.
   //
-  // `operateControl` activates whatever submit-like control the sweep happens to walk past. With a
+  // `operateControl` activates whatever submit-like control the press step happens to walk past. With a
   // `formState` in hand that is actively wrong: it would press submit part-way through filling, so the
   // form would be submitted in a state the config does not describe and the evidence would be attributed
   // to a state that never existed. The configured pass fills every field first and then activates the
@@ -1257,11 +1257,11 @@ function assembleAndMark({ structure, interaction, postSubmitFields, focusOrder,
 /**
  * Submit the author's declared form, then re-read the fields — in that order, which is the whole of it.
  *
- * `rescanFormFieldsAfterSubmit` sits at the end of `runSweep`, and that is correct for the OPPORTUNISTIC
- * probe: it activates DURING the sweep, so by the sweep's end there is something to re-read. A configured
+ * `rescanFormFieldsAfterSubmit` sits at the end of the press step (A11-808), and that is correct for the OPPORTUNISTIC
+ * probe: by the step's end it has activated, so there is something to re-read. A configured
  * form is deliberately later — it fills every field first and only then presses the control the author
  * named, because pressing part-way through would attribute the evidence to a state that never existed. So
- * at the moment the sweep re-read, nothing had been submitted.
+ * at the moment the opportunistic path re-reads, nothing of the configured form has been submitted.
  *
  * **Fixing the re-read's `probeForms` gate alone would not have been enough**, and that is worth stating
  * because it looks like it would: the remedy would then be correct, reachable, and applied at the wrong
@@ -1949,7 +1949,7 @@ export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, c
     if (plan[i] === "establish-browse-mode") await io.establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
     // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
-    // control the sweep activated may not have been put back.
+    // control an earlier probe activated may not have been put back.
     const state = await io.markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
     if (i === 0) restoredFrom = await io.restoreFocusBeforeSweeps(state, step, diag);
@@ -4248,7 +4248,7 @@ export async function probeFocusContext({ interaction, deadline, diag }: { inter
     // WHERE DID THIS WALK START FROM? — the same §43 exposure `probeFocusOrder` and `probeFocusReveal`
     // share, and `probe-side-effects.md`'s finding that this probe never had the fix either. `anchorToTop`
     // resets the caret and NVDA's mode, never DOM focus, so the first Tab below moves relative to
-    // whatever an earlier probe (a disclosure the sweep activated, if this runs after it) left focused.
+    // whatever an earlier probe left focused.
     // `resetFocusToDocumentStart` blurs it and brackets the resulting `focusout` out of the focus-event
     // log, exactly as `probeFocusReveal` already does.
     const startedFrom = await reportFocusedControlWithRetry(interaction);

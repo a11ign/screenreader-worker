@@ -177,7 +177,7 @@ import { navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } 
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
-export async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined) {
+async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined) {
   world.reset(page);
   const diag = createDiagnostics();
   const mark = diag.mark.bind(diag);
