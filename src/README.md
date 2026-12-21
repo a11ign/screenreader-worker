@@ -48,23 +48,12 @@ npx --yes @guidepup/setup install nvda   # run from the repo: it reads the LOCAL
 # indistinguishable. Turn it off in the installed config (see the gotcha below).
 ```
 
-> **Version pairing is not optional.** guidepup ≤0.27 reaches for the old NVDA
-> Remote *add-on* (`userConfig\addons\remote\...\server.pem`); NVDA 2026.1.x ships
-> Remote Access in core (`userConfig\remoteAccess\localRelay\NvdaRemoteRelay.pem`)
-> and has no such add-on, so an old guidepup with a new NVDA fails at
-> `NVDAClient.connect` — reported, misleadingly, as "NVDA not installed" even
-> though NVDA started fine. guidepup 0.29.2 accepts both paths. It also resolves
-> the install from `%LOCALAPPDATA%\guidepup` (override:
-> `GUIDEPUP_SCREEN_READERS_PATH`) rather than the old
-> `HKCU\Software\Guidepup\Nvda` registry pointer, which is what makes the install
-> survive temp cleanup.
->
-> The settings that shape the transcript (NVDA's "Report live regions" — on by
-> default — "Automatic say all on page load", and the element-reporting toggles)
-> come from Guidepup's bundled config. Note: "Automatic say all on page load"
-> can race the line-stepping read on long pages; today the startup settle
-> mitigates it (anchoring the read-through to cancel the auto-read is a backlog
-> item — see PLAN.md and docs/nvda-correctness-audit.md).
+> **Version pairing is not optional.** guidepup starts only the NVDA its own
+> `manifest.json` names (0.41.1: NVDA 2026.3.2, under
+> `%LOCALAPPDATA%\guidepup\nvda\all\<version>\extracted`; override the root with
+> `GUIDEPUP_SCREEN_READERS_PATH`), so upgrading guidepup needs `install nvda`
+> again. It hosts the Remote Access relay itself, on `127.0.0.1:6837`, with a new
+> key for each session, and needs Node 24 or later.
 
 ## Running a capture (in the interactive session)
 

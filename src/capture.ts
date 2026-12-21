@@ -8,10 +8,11 @@
 // `--worker` for an auth request and the server answers 403 to a non-loopback peer (ADR 0038, Constraint 1), so a run on the worker's own
 // machine is the only shape that exists. The credentials must be fakes that belong to no account; the transcript is written to <outFile>.
 import { readFileSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { authOptionsFor } from "./auth-flow.ts";
-import { captureWithNvda, loginMarkOverride } from "./capture-core.ts";
+import { captureWithNvda, loginMarkOverride, shutdownScreenReader } from "./capture-core.ts";
 
 const DEFAULT_URL = "https://example.com";
 const DEFAULT_OUT_FILE = "transcript.json";
@@ -97,7 +98,23 @@ export async function runLocalCapture({
   if (authFile !== undefined) log(headingLine(result.transcript));
 }
 
+type SignalledProcess = { on: (signal: NodeJS.Signals, handler: () => Promise<void>) => unknown, exit: (code: number) => unknown };
+
+/**
+ * A signal ends the run. guidepup listens for these while NVDA is up, to tear it down, and any listener removes
+ * Node's own exit: without this the capture would carry on with no screen reader.
+ */
+export function exitOnSignals(shutdown: () => Promise<unknown> = shutdownScreenReader, proc: SignalledProcess = process) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    proc.on(signal, async () => {
+      await shutdown();
+      proc.exit(128 + constants.signals[signal]);
+    });
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  exitOnSignals();
   runLocalCapture({ argv: process.argv.slice(2) })
     .catch((e) => { console.error("CAPTURE_ERROR", (e && e.stack) || e); process.exitCode = 1; });
 }

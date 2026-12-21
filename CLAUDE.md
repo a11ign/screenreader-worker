@@ -80,7 +80,7 @@ back to the queue; the run summary names it.
 
 The browser version is evidence: Edge 152's spec-aligned `form`→`section` role change flipped announcements repo-wide overnight, caught by `check-signals` before it reached a model. [Incident →](docs/capture-cache-incidents.md#the-browser-version-is-evidence-too-and-edge-152-proved-it-by-renaming-a-container)
 
-`guidepup` is pinned at 0.31.0, and `screenReaderSettings` (e.g. `speech.reportLanguage`) is a cache-key input alongside it. See `docs/adr/0033-guidepup-exact-pin-is-evidence-not-dependency-hygiene.md` for the decision, [the incident](docs/capture-cache-incidents.md#guidepup-is-pinned-at-0310-and-the-version-is-evidence) for detail.
+`guidepup` is pinned at 0.41.1 (NVDA 2026.3.2, [the upgrade](docs/guidepup-0-41-1-a11-813.md)), and `screenReaderSettings` (e.g. `speech.reportLanguage`) is a cache-key input alongside it. See `docs/adr/0033-guidepup-exact-pin-is-evidence-not-dependency-hygiene.md` for the decision, [the incident](docs/capture-cache-incidents.md#guidepup-is-pinned-at-0310-and-the-version-is-evidence) for detail.
 
 Quick navigation cannot reach whatever element the caret sits on — NVDA searches by start position. The default probe order works only because the read-through leaves the caret at the bottom. [Detail →](docs/nvda-behavior-incidents.md#quick-navigation-can-never-reach-the-element-the-caret-is-on)
 
@@ -104,7 +104,7 @@ A 1-in-125 contaminant slipped past `gate:stability` because `repeat-capture` ne
 
 A fixed `sleep()` expiring early once inverted a finding (a correct page read as "nothing announced"). Wait for the real condition; a remaining `sleep()` must only be a poll interval. [Detail →](docs/nvda-behavior-incidents.md#wait-for-the-condition-never-sleep-a-duration)
 
-A half-open speech socket accepts keystrokes but never speaks, and NVDA looks perfectly healthy. `ensureSpeechChannel` probes and force-reconnects before every capture. [Detail →](docs/nvda-worker-runbook.md#the-speech-channel-is-a-socket-and-a-dead-one-looks-exactly-like-a-healthy-nvda)
+A mute NVDA accepts keystrokes and looks perfectly healthy, and the relay's port (6837) is held by the worker itself, so an open port proves nothing. `ensureSpeechChannel` asks NVDA to speak before every capture and restarts it if it does not. [Detail →](docs/nvda-worker-runbook.md#the-speech-channel-is-a-socket-and-a-dead-one-looks-exactly-like-a-healthy-nvda)
 
 A guest whose NVDA is broken can produce ZERO failures — the worker's retry absorbs it. Watch `/health.vitals.recoveries`, not `failures`. [Incident →](docs/nvda-worker-runbook.md#a-guest-whose-nvda-is-broken-looks-perfectly-healthy-watch-recoveries)
 
@@ -162,7 +162,7 @@ Two captures of a FROZEN page must be identical (A11-697). A request with `froze
   available for comparison and are **never** the default.
   > It defaulted to `codex` until 2026-08-04 — a gate that does not exercise what ships is not a gate. `JUDGE_BACKEND=openai` also works against a local server (Ollama, LM Studio, vLLM). See `packages/cli/README.md` for the consumer-facing config, [the incident](docs/operational-lessons.md#judge_backend-defaulted-to-codex-until-2026-08-04) for why it mattered.
 
-- Don't manually `taskkill nvda.exe` — let Guidepup own NVDA's lifecycle, or the speech-capture channel destabilises. Killing the worker with `Stop-Process` orphans its NVDA (still holding port 6837); the next cold start recovers, but expect to see it.
+- Don't manually `taskkill nvda.exe` — let Guidepup own NVDA's lifecycle, or the speech-capture channel destabilises. Killing the worker with `Stop-Process` orphans its NVDA; guidepup quits it on the next cold start, but expect to see it.
 - The worker keeps NVDA alive between captures (recycled every 25). `A11Y_REUSE_NVDA=0` reverts to a fresh NVDA per capture — the first thing to try if captures drift as a run progresses.
 - The guest is provisioned as an **appliance**: Windows Update may install but not reboot, and Edge's background mode, startup boost and auto-updater are off. It used to reboot itself mid-run and leak Edge processes.
 Capture timing has TWO populations. On the ~12 s CORPUS capture the largest phase is `windowsActivate`, ~10 s / ~37%, and keeping Edge alive is the only real fix. On a REAL page it is ~0.3 s — one tenth of one percent — and `sweep` leads. [Both measurements →](docs/nvda-worker-runbook.md#capture-timing-and-the-windowsactivate-cost-analysis-from-environment-facts)

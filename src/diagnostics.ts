@@ -21,8 +21,40 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statfsSync, statSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { ALL_BROWSER_IMAGES } from "./browsers.ts";
+
+/**
+ * The folder of the NVDA guidepup starts: `<screen readers>/nvda/all/<the version its manifest names>/extracted`, the
+ * layout `getGuidepupNVDAInstallationPath` reads. `null` where no screen-reader cache can be located.
+ */
+export function guidepupNvdaFolder(): string | null {
+  const root = process.env.GUIDEPUP_SCREEN_READERS_PATH ||
+    (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "guidepup") : null);
+  if (!root) return null;
+  // The manifest alone: importing guidepup itself throws where no screen reader exists.
+  const manifest = createRequire(import.meta.url)("@guidepup/guidepup/manifest.json") as
+    { screenReaders: { id: string; assets: { version: string }[] }[] };
+  const { version } = manifest.screenReaders.find(({ id }) => id === "nvda")!.assets[0];
+  return join(root, "nvda", "all", version, "extracted");
+}
+
+/** The key guidepup makes for each session of its NVDA Remote relay. */
+const RELAY_KEY = /guidepup-[0-9a-f]{48}/g;
+const REDACTED = "[redacted]";
+
+/**
+ * Remove the relay's session secrets from anything about to leave the worker: `remote.controlServer.key` and
+ * `remote.trustedCertificates` as settings, and the key wherever it appears in a string (a log tail).
+ */
+export function redactRelaySecrets(value: unknown, name = "", parent = ""): unknown {
+  if (name === "trustedCertificates" || (name === "key" && parent === "controlServer")) return REDACTED;
+  if (typeof value === "string") return value.replace(RELAY_KEY, REDACTED);
+  if (Array.isArray(value)) return value.map((item) => redactRelaySecrets(item));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactRelaySecrets(entry, key, name)]));
+}
 
 /** Stop walking a runaway tree. An Edge profile is large but not unbounded. */
 const MAX_WALK_ENTRIES = 200_000;

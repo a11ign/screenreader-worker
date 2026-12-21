@@ -26,7 +26,6 @@ import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, ty
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { powershell } from "./powershell.ts";
-import { installSpeechChannelShim } from "./speech-channel.ts";
 import {
   censusShape,
   createDiagnostics,
@@ -46,7 +45,6 @@ import {
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
-import { connect } from "node:net";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -71,12 +69,6 @@ type Diag = import("./capture-pure.ts").CaptureDiagnostics;
 type BrowserPreset = { id: string, name: string, image: string, windowTitle: string, profileName: string,
             suppressedFeatures: string[], extraArgs: string[], exes: () => string[] };
 
-
-/**
- * Installed at module load, before anything calls `nvda.start()`, so the very first connection to NVDA
- * Remote is tracked. Idempotent, so importing this module twice is harmless.
- */
-const speechChannel = installSpeechChannelShim();
 
 /**
  * `@guidepup/guidepup`'s own `index.js` constructs a module-level `ScreenReader` singleton at IMPORT
@@ -105,13 +97,6 @@ export async function ensureGuidepup() {
 
 const NVDA_SPEECH_BUDGET_MS = 10_000; // how long a fresh NVDA gets to SPEAK before silence is a fault
 
-// After destroying the speech socket, how long guidepup needs to reconnect and re-join the channel.
-// Its handler runs synchronously on the socket 'error' event and the connection is to localhost, so
-// this is a settle rather than a wait -- against ~23s for the NVDA restart it replaces.
-// How long to keep asking whether the rebuilt channel speaks before giving up and restarting NVDA.
-// Generous on purpose: restarting NVDA is the harmful remedy, so the bar for reaching it must be high.
-const SPEECH_RECONNECT_BUDGET_MS = 6_000;
-
 const WINDOW_POLL_MS = 400; // between attempts to activate the Edge window
 
 const READY_ATTEMPTS = 3; // re-activate + re-anchor tries before reading anyway
@@ -122,14 +107,6 @@ const EDGE_EXIT_TIMEOUT_MS = 8_000; // wait for Edge to actually exit during cle
 // capture, but a screen reader held open indefinitely is exactly the long-running-state
 // risk the correctness audit warns about, so bound it rather than trusting it forever.
 const MAX_CAPTURES_PER_NVDA = 25;
-
-// NVDA's Remote Access channel, which is how guidepup talks to it. Hardcoded in guidepup too
-// (lib/windows/NVDA/constants.js), so there is nothing to configure on either side.
-const NVDA_REMOTE_PORT = 6837;
-
-const REUSE_PROBE_MS = 2_000;
-
-const NVDA_EXIT_TIMEOUT_MS = 15_000; // for an old NVDA to release port 6837
 
 export const STATE_POLL_MS = 100;
 
@@ -197,7 +174,9 @@ const BUFFER_READY_BUDGET_MS = 90_000;
 
 const BUFFER_POLL_MS = 500;
 
-const NVDA_STOP_TIMEOUT_MS = 20_000;
+// Above guidepup's own 30 s limit on `nvda --quit`, so its error surfaces before this bound does. That quit is a
+// `spawnSync`: the event loop is blocked while it runs, so no timer here can cut it short.
+const NVDA_STOP_TIMEOUT_MS = 35_000;
 
 const BROWSER_QUIT_TIMEOUT_MS = 20_000;
 
@@ -1045,9 +1024,6 @@ export type ForegroundIo = {
   restartScreenReader: (diag: Diag) => Promise<void>;
 };
 
-/** How long a cold NVDA gets to answer at all. */
-export const NVDA_READY_BUDGET_MS = 3_000;
-
 const LIVE_FOREGROUND_IO: ForegroundIo = {
   documentTitle,
   spokenTitle: (diag) => reportedTitle(diag),
@@ -1060,8 +1036,9 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
     await anchorToTop();
   },
   restartScreenReader: async (diag) => {
-    if (await startScreenReader(diag, { reuse: false })) await waitForScreenReader(NVDA_READY_BUDGET_MS, diag);
-    else diag.mark("staleScreenReaderKept", { reason: "the stop did not take: the running NVDA was adopted" });
+    if (!await startScreenReader(diag, { reuse: false })) {
+      diag.mark("staleScreenReaderKept", { reason: "the stop did not take: the running NVDA was adopted" });
+    }
     await ensureSpeechChannel(diag);
     await resetSpeechLogs(diag);
   },
@@ -1166,66 +1143,21 @@ let screenReader = { running: false, captures: 0 };
 // long-running screen reader cannot accumulate silently across a whole run.
 // Returns true when NVDA was actually started, so the caller can skip the settle it only
 // needs on a cold start.
-// Is the NVDA we think we own actually there? `screenReader.running` is a belief, and
-// anything else on the machine can invalidate it: NVDA is a single machine-wide resource, so
-// another process running a capture (capture-check, a stray CLI run) stops the same NVDA this
-// one is reusing. Trusting the flag cost a worker outage -- the reuse path connected to a
-// dead NVDA and guidepup's socket error arrived asynchronously, outside any request handler.
-//
-// Probe the SOCKET, not the API. `lastSpokenPhrase()` reads guidepup's own local log of
-// phrases it has already received, so it answers happily while NVDA is dead -- measured: after
-// killing NVDA it still returned, the capture was reused, and the transcript came back empty.
-// A liveness check that cannot detect death is worse than none, because it launders a broken
-// state into a confident one.
-//
-// Connecting to NVDA's Remote Access port is the real question, and it is what guidepup's own
-// isRunning() does (lib/windows/NVDA/isRunning.js). Done with node:net rather than importing
-// that, since it is not part of the public surface.
-function screenReaderResponds() {
-  return new Promise((resolve) => {
-    const socket = connect(NVDA_REMOTE_PORT, "127.0.0.1");
-    const settle = (alive: boolean) => { socket.destroy(); resolve(alive); };
-    socket.setTimeout(REUSE_PROBE_MS, () => settle(false));
-    socket.on("connect", () => settle(true));
-    socket.on("error", () => settle(false));
-  });
-}
-
 /**
- * Poll until NVDA's Remote port answers, up to a deadline.
+ * Did the last start or spoken probe find NVDA answering? This is `/health.screenReader`.
  *
- * Same probe `startScreenReader` uses to decide whether a reused NVDA is still alive, so this adds no
- * new failure mode -- it just stops guessing how long a cold start takes.
+ * NOT whether NVDA's Remote port is open. Since guidepup 0.41.1 this process hosts that relay itself, so the port
+ * stays open with NVDA dead. Only speech shows that it is alive, and `ensureSpeechChannel` asks for it before
+ * every capture, which is why a kept NVDA is reused here without a check of its own.
  */
-/** @param {number} deadlineMs @param {Diag} diag */
-export async function waitForScreenReader(deadlineMs: number, diag: Diag) {
-  const deadline = Date.now() + deadlineMs;
-  const startedAt = Date.now();
-  while (Date.now() < deadline) {
-    if (await screenReaderResponds()) {
-      diag.mark("nvdaReady", { waitedMs: Date.now() - startedAt });
-      return true;
-    }
-    await sleep(STATE_POLL_MS);
-  }
-  // Not fatal: ensureSpeechChannel is the real gate and runs next. Recorded so a guest that is
-  // consistently slow to start is visible rather than merely slow.
-  diag.mark("nvdaReady", { waitedMs: Date.now() - startedAt, timedOut: true });
-  return false;
-}
+let screenReaderAnswered = false;
 
 /** @param {Diag} diag @param {{ reuse?: boolean }} options */
 export async function startScreenReader(diag: Diag, { reuse }: { reuse?: boolean; }) {
   if (reuse && screenReader.running && screenReader.captures < MAX_CAPTURES_PER_NVDA) {
-    if (await screenReaderResponds()) {
-      screenReader.captures += 1;
-      diag.mark("nvdaStart", { ok: true, reused: true, captures: screenReader.captures });
-      return false;
-    }
-    // Something outside this process stopped it. Fall through to a cold start rather than
-    // failing the capture.
-    diag.mark("nvdaGone", { after: screenReader.captures });
-    screenReader = { running: false, captures: 0 };
+    screenReader.captures += 1;
+    diag.mark("nvdaStart", { ok: true, reused: true, captures: screenReader.captures });
+    return false;
   }
   if (screenReader.running) {
     diag.mark("nvdaRecycle", { after: screenReader.captures });
@@ -1234,32 +1166,38 @@ export async function startScreenReader(diag: Diag, { reuse }: { reuse?: boolean
   try {
     await startFreshWithRetry(diag);
     screenReader = { running: true, captures: 1 };
+    screenReaderAnswered = true;
     return true;
   } catch (e) {
-    // **"Already running" is success, not failure.**
+    // **"Already running" on a session that answers is success, not failure.**
     //
-    // guidepup 0.31 throws when `start()` is called on a live NVDA; 0.29 tolerated it silently. That
-    // tolerance was hiding a real drift: this module's `screenReader` state can legitimately disagree
-    // with reality -- the worker warms NVDA at boot, `screenReaderResponds()` can miss the Remote port
-    // for an instant and conclude it died, and anything outside this process can start or stop it. On
-    // 0.29 the redundant start was absorbed; on 0.31 it failed the capture outright.
+    // guidepup throws it when its own client still holds a session, which this module's `screenReader` state can
+    // disagree with. (An NVDA started by anything else is quit by guidepup's `start()` itself.) NVDA being up is
+    // the wanted end state, and `ensureSpeechChannel` runs next and catches one that is up and mute.
     //
-    // Adopting the running instance is the correct resolution because NVDA being up IS the desired end
-    // state, and because `ensureSpeechChannel` runs immediately afterwards and is the real gate -- an
-    // adopted-but-broken screen reader is caught there, one probe later.
+    // Only if the session answers: a quit that fails leaves guidepup "running" with its client gone and its relay
+    // closed, and adopting that would hand every later command an immediate rejection.
     //
-    // Matched on message text, reluctantly: guidepup attaches no code to this error, and there is no
-    // public API to ask whether NVDA is running (its own isRunning() is not exported). If a future
-    // release reworded it, the symptom is the pre-0.31 behaviour returning -- a failed capture rather
-    // than silent bad evidence -- which is the safe direction for this to break in.
-    if (/already running/i.test(errMsg(e))) {
+    // Matched on message text, reluctantly: guidepup attaches no code to this error. A reworded one is a failed
+    // capture rather than silent bad evidence, which is the safe direction for this to break in.
+    if (/already running/i.test(errMsg(e)) && await sessionAnswers()) {
       screenReader = { running: true, captures: 1 };
       diag.mark("nvdaStart", { ok: true, adopted: true, reason: "already running" });
       return false;
     }
-    screenReader = { running: false, captures: 0 };
+    forgetScreenReader();
     diag.mark("nvdaStart", { ok: false, error: errMsg(e) });
     throw captureFault(FAULT.SCREEN_READER_START_FAILED, "nvda.start failed: " + errMsg(e), { cause: e });
+  }
+}
+
+/** Can guidepup's session be used at all? Says nothing about speech: `ensureSpeechChannel` asks for that next. */
+async function sessionAnswers() {
+  try {
+    await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "adoptedSession");
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -1290,32 +1228,25 @@ async function startFreshWithRetry(diag: Diag) {
   throw lastError;
 }
 
-// Start NVDA, clearing a leftover instance out of the way if one is blocking us.
-//
-// "NVDA is already running" is a dead end otherwise: something outside this process left an
-// NVDA behind — a crashed capture, a stray CLI run, a kill that did not fully take — and every
-// subsequent capture fails with it while the worker keeps answering /health. Measured: the
-// socket probe correctly spotted the dead screen reader, the cold start then refused, and the
-// worker was stuck until a human intervened.
-//
-// This is still Guidepup owning the lifecycle (nvda.stop(), never taskkill), just recovering
-// from a state it did not create.
-// EXPERIMENT: does `{capture: true}` produce complete announcements?
-// Deliberately the guidepup default, `"initial"`, after measuring the alternative.
-//
-// `{capture: true}` makes every keystroke wait guidepup's full 1s speech debounce, which guarantees a
-// COMPLETE announcement -- with `"initial"` a log entry holds only the phrases that arrived before the
-// first one resolved the promise, so a fragment can be recorded as the whole thing. That is the
-// mechanism behind a button announced as `"o, button"` instead of `"Open account search, button"`,
-// seen once in 48 captures.
-//
-// But it costs 3x: measured 19-20s per capture on `"initial"` against 58-60s on `true`, which is ~12
-// hours for a corpus run instead of ~2. Preventing a 2% risk by tripling every capture is the wrong
-// trade when the same defect can be DETECTED for nothing: Chromium's accessibility tree already gives
-// the real accessible names on a socket this capture holds open, so `structureCrossCheck` flags a
-// truncated announcement instead. Detect cheaply, do not prevent expensively.
-const CAPTURE_OPTIONS = undefined;
+/**
+ * The capture mode stays guidepup's default, `"initial"`: an action is recorded from the first phrase it hears.
+ * `capture: true` waits out a 1 s debounce on every keystroke and was measured at 58-60 s a capture against 19-20 s;
+ * the truncation it prevents is flagged by `structureCrossCheck` instead.
+ *
+ * `initialTimeout` is how long an action waits for that FIRST phrase (guidepup's default: 1000 ms). 500 ms is the
+ * smallest of 250, 300, 400, 500 and 750 that loses no Tab, Enter, arrow or letter phrase 1000 ms would have kept
+ * (`docs/guidepup-0-41-1-a11-813.md`).
+ *
+ * `restoreUserScreenReader: false`: an NVDA installed on the machine is quit and never started again.
+ */
+const CAPTURE_OPTIONS = { restoreUserScreenReader: false, captureOptions: { initialTimeout: 500 } };
 
+// Start NVDA, clearing guidepup's own leftover session out of the way if it is blocking us.
+//
+// "NVDA is already running" is a dead end otherwise: every later capture fails with it while the worker
+// keeps answering /health. An NVDA left by another process (a killed worker) is quit by guidepup's `start()`.
+//
+// This is still Guidepup owning the lifecycle (nvda.stop(), never taskkill).
 /** @param {Diag} diag */
 async function startFreshScreenReader(diag: Diag) {
   await ensureGuidepup();
@@ -1329,7 +1260,6 @@ async function startFreshScreenReader(diag: Diag) {
   }
   await withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop")
       .catch((e) => diag.mark("nvdaStopLeftover", { error: errMsg(e) }));
-  await waitForScreenReaderGone(diag);
   await withTimeout(nvda.start(CAPTURE_OPTIONS), NVDA_START_TIMEOUT_MS, "nvda.start");
   diag.mark("nvdaStart", { ok: true, reused: false, afterClearingLeftover: true });
 }
@@ -1350,22 +1280,14 @@ async function startFreshScreenReader(diag: Diag) {
 // Run unconditionally, not only when reusing: a reused capture should begin in exactly the
 // state a cold one does, or the dataset quietly depends on which it got.
 /**
- * Is the SPEECH CHANNEL alive, as opposed to NVDA merely being alive?
- *
- * These are different questions and the difference is this pipeline's most expensive fault. Guidepup
- * reaches NVDA over a TLS socket to NVDA Remote on 127.0.0.1:6837, and speech is **pushed** back over
- * that socket. Keystrokes are writes; speech is a read. So when the socket goes half-open, every
- * `nvda.next()` still succeeds — the write is accepted — while nothing is ever spoken back. NVDA looks
- * perfectly healthy and says nothing.
- *
- * Guidepup cannot notice: it only reconnects on a socket `error` event, and a half-open TCP connection
- * raises none. There is no keepalive, no read timeout and no heartbeat in its client (checked in
- * 0.29.2), and no `reconnect()` on its public API — so the only way to rebuild the channel is to restart
- * NVDA entirely.
- *
- * Hence probing, cheaply, BEFORE committing a capture to it. One round trip against ~86 s for a capture
- * that was never going to produce evidence.
+ * Does NVDA speak? A different question from "is it running", and the difference is this pipeline's most expensive
+ * fault: speech is pushed back over guidepup's relay, so a keystroke into a dead or mute session still succeeds
+ * while nothing comes back. One round trip BEFORE committing a capture to it, against ~86 s for a capture that was
+ * never going to produce evidence.
  */
+/** guidepup's own default for the first phrase, kept for the one command whose silence restarts NVDA. */
+const LIVENESS_OPTIONS = { captureOptions: { initialTimeout: 1_000 } };
+
 /** @param {Diag} diag */
 async function screenReaderIsSpeaking(diag: Diag) {
   await ensureGuidepup();
@@ -1373,16 +1295,18 @@ async function screenReaderIsSpeaking(diag: Diag) {
     await withTimeout(nvda.clearSpokenPhraseLog(), QUERY_TIMEOUT_MS, "livenessClear");
     // Reading the current line is the cheapest command that MUST produce speech: no navigation, no
     // side effects on the page, and it works wherever the cursor happens to be.
-    await withTimeout(nvda.perform(nvda.keyboardCommands.readLine), NAV_TIMEOUT_MS, "livenessRead");
+    // Its own, longer wait for the first phrase: a slow answer read as silence here costs an NVDA restart.
+    await withTimeout(nvda.perform(nvda.keyboardCommands.readLine, LIVENESS_OPTIONS), NAV_TIMEOUT_MS, "livenessRead");
     await waitForSpeechQuiet("anchorSettle");
     const heard = ((await withTimeout(nvda.lastSpokenPhrase(), QUERY_TIMEOUT_MS, "livenessHeard")) || "").trim();
-    diag.mark("speechChannel", { alive: !!heard, heard: heard.slice(0, 60) });
-    return !!heard;
+    screenReaderAnswered = !!heard;
+    diag.mark("speechChannel", { alive: screenReaderAnswered, heard: heard.slice(0, 60) });
   } catch (e) {
     // A throwing probe means the channel is not usable either, which is the same answer.
+    screenReaderAnswered = false;
     diag.mark("speechChannel", { alive: false, error: errMsg(e) });
-    return false;
   }
+  return screenReaderAnswered;
 }
 
 /**
@@ -1397,47 +1321,7 @@ async function screenReaderIsSpeaking(diag: Diag) {
 export async function ensureSpeechChannel(diag: Diag) {
   if (await screenReaderIsSpeaking(diag)) return;
 
-  // Cheapest remedy first: rebuild the SOCKET, not the screen reader.
-  //
-  // A dead channel is a dead TLS connection to NVDA Remote far more often than it is a dead NVDA --
-  // NVDA's own log records nothing at all when this happens, 7 lines and zero errors, identical to a
-  // healthy session. Restarting NVDA costs ~23 s and, done repeatedly, is itself what produces the
-  // `nvdaHelperRemote (injection_terminate)` modal that wedges a guest. So the expensive remedy was
-  // feeding the fault. See speech-channel.ts for why guidepup cannot do this itself.
-  // WHETHER A REBUILD WAS EVEN ATTEMPTED. `reset` returns false when there is no socket to destroy --
-  // which is what an INERT shim looks like, and the mark below would still say "a socket rebuild did not
-  // fix it". That is the `refreshBrowseBuffer` fault exactly: a remedy whose trigger was never set,
-  // confirmed by a message it had no part in producing. Measured on the corpus: 1 `speechChannelReconnected`
-  // with `resets: 1`, so the shim DOES adopt a real socket -- but the two `speechChannelRestart` marks
-  // cannot say which of the two happened, and that is the question worth asking when one appears.
-  const rebuildAttempted = speechChannel.reset("probe heard nothing before a capture");
-  if (rebuildAttempted) {
-    // POLL the condition; do not sleep a guess and probe once.
-    //
-    // The failure mode of guessing short here is not a slow capture, it is an unnecessary NVDA restart --
-    // and repeated restarts are what produce the `nvdaHelperRemote (injection_terminate)` modal that
-    // wedges a guest, i.e. the expensive remedy feeding the fault it treats. Guidepup's reconnect takes
-    // as long as it takes; a fixed 750ms wait declared it failed whenever it took 751.
-    const deadline = Date.now() + SPEECH_RECONNECT_BUDGET_MS;
-    while (Date.now() < deadline) {
-      if (await screenReaderIsSpeaking(diag)) {
-        diag.mark("speechChannelReconnected", {
-          resets: speechChannel.state.resets,
-          waitedMs: Date.now() - (deadline - SPEECH_RECONNECT_BUDGET_MS),
-        });
-        return;
-      }
-    }
-  }
-
-  diag.mark("speechChannelRestart", {
-    rebuildAttempted,
-    connects: speechChannel.state.connects,
-    reason: rebuildAttempted
-      ? "no speech, and a socket rebuild did not fix it"
-      : "no speech, and there was NO SOCKET to rebuild -- the shim never adopted one, so guidepup's "
-        + "reconnect cannot be triggered and this restart is the only remedy left",
-  });
+  diag.mark("speechChannelRestart", { reason: "no speech" });
   // Through `startScreenReader`, NOT `stopScreenReader` + `startFreshWithRetry` directly.
   //
   // Those two lines bypassed the "already running" adoption that `startScreenReader`'s catch performs,
@@ -1459,11 +1343,12 @@ export async function ensureSpeechChannel(diag: Diag) {
   const freshDeadline = Date.now() + NVDA_SPEECH_BUDGET_MS;
   while (Date.now() < freshDeadline) {
     if (await screenReaderIsSpeaking(diag)) return;
+    // A probe that is refused outright returns at once: without a pause the loop never lets a timer run.
+    await sleep(STATE_POLL_MS);
   }
   throw captureFault(FAULT.SCREEN_READER_MUTE,
     "NVDA is running but not speaking: the speech channel produced nothing before this capture, and " +
-    "neither a socket rebuild nor a fresh screen reader fixed it. Failing now rather than capturing " +
-    "an empty page.");
+    "a fresh screen reader did not fix it. Failing now rather than capturing an empty page.");
 }
 
 /** @param {Diag} diag */
@@ -1478,33 +1363,13 @@ export async function resetSpeechLogs(diag: Diag) {
   }
 }
 
-// Wait for the old NVDA to actually let go of the port before starting a new one.
-//
-// A fixed settle was not enough. Restarting the worker leaves an orphaned NVDA (killing the
-// node process skips the clean shutdown), and the next cold start would race its teardown:
-// `nvda.start()` proceeded while the port was still in flux and the client hit
-// `Cannot connect to NVDA / ECONNREFUSED 127.0.0.1:6837` -- asynchronously, so it arrived as
-// an unhandled rejection and took the worker down. Recoverable, since the scheduled task
-// restarts it, but it cost a capture and a restart every time.
-//
-// Same probe as the reuse check, inverted: ask the socket rather than guess a duration.
-/** @param {Diag} diag */
-async function waitForScreenReaderGone(diag: Diag) {
-  const deadline = Date.now() + NVDA_EXIT_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (!(await screenReaderResponds())) return;
-    await sleep(REUSE_PROBE_MS);
-  }
-  diag.mark("nvdaStillListening", { afterMs: NVDA_EXIT_TIMEOUT_MS });
-}
-
 /** @param {Diag} diag */
 async function stopScreenReader(diag: Diag) {
   if (!screenReader.running) return;
   await ensureGuidepup();
   try { await withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop"); }
   catch (e) { diag.mark("nvdaStop", { error: errMsg(e) }); }
-  screenReader = { running: false, captures: 0 };
+  forgetScreenReader();
 }
 
 /** Stop the shared screen reader. The HTTP worker calls this on shutdown; without it a
@@ -1526,16 +1391,12 @@ async function stopScreenReader(diag: Diag) {
 // this pool hid: a worker answered health while NVDA could not start, so the dispatcher handed it
 // the first case and the capture died on `nvda.start`.
 //
-// Readiness is deliberately NOT a bag of proxies for "Windows looks settled". NVDA is normally
-// started BY a capture, so probing port 6837 on a fresh worker would report not-ready forever.
-// Instead the worker starts NVDA once at boot and readiness means the real thing: NVDA is up and
-// answering. That makes the signal truthful, moves the cold start off the first capture's critical
-// path, and turns "Windows is still settling" from a failed case into a worker that has simply not
-// said ready yet.
+// The worker starts NVDA once at boot, which moves the cold start off the first capture's critical path.
+// Neither that warm-up nor `screenReader` gates `/health.ready`: see `readiness()` in `server.ts`.
 
-/** Is the screen reader up and answering on its speech channel? */
-export function screenReaderReady() {
-  return screenReaderResponds();
+/** `/health.screenReader`: did the last start or spoken probe find NVDA answering? */
+export async function screenReaderReady() {
+  return screenReaderAnswered;
 }
 
 /**
@@ -1598,6 +1459,7 @@ export function screenReaderSettings() {
 
 export function forgetScreenReader() {
   screenReader = { running: false, captures: 0 };
+  screenReaderAnswered = false;
 }
 
 export async function shutdownScreenReader() {

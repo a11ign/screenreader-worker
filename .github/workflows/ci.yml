@@ -47,7 +47,7 @@ jobs:
       # shells out to it.
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # ADR 0043, Decision 7: one package at the root, no workspace file. The check fails on a workspace of one package, a directory not named for
       # its package, a second README for one package and a leftover `lerna.json`, and prints which. Run through `node` because 0.1.5's `bin` has no
@@ -79,9 +79,9 @@ jobs:
   # `success` here, never a skip, and `gate` keeps accepting `success` alone. The paths are judged against the first parent of the checked-out commit: the merge ref of a pull request
   # or a merge-queue entry.
   #
-  # THE TOOLS ARE THE RELEASE'S, AS `release.yml` CALLS IT: that call sets no `pnpm-version`, `changesets-version` or `node-version`, so the release reads pnpm from `package.json`'s
-  # `packageManager` (which `pnpm/action-setup` does here too, given no `version`), and takes the called workflow's defaults for the rest: Node `22` and changesets `3.0.3`
-  # (`release-per-merge.yml`'s `node-version` and `changesets-version` inputs at the sha `release.yml` pins). `CHANGESETS_VERSION` below is used only on the no-lockfile path, as there.
+  # THE TOOLS ARE THE RELEASE'S, AS `release.yml` CALLS IT: that call sets `node-version: 24` and no `pnpm-version` or `changesets-version`, so the release reads pnpm from `package.json`'s
+  # `packageManager` (which `pnpm/action-setup` does here too, given no `version`), and takes the called workflow's default for changesets, `3.0.3`
+  # (`release-per-merge.yml`'s `changesets-version` input at the sha `release.yml` pins). `CHANGESETS_VERSION` below is used only on the no-lockfile path, as there.
   # A bump of that pin in `release.yml` is a change to these two lines in the same pull request. It versions EVERY changeset in the tree, where the release versions only those no tag
   # has consumed: a superset, so a failure the release would meet is met here.
   #
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/setup-node@v7
         if: steps.touched.outputs.touched == 'true'
         with:
-          node-version: 22
+          node-version: 24
       - name: The release's version step, dry-run on a scratch clone -- install, changeset version, lockfile refresh
         if: steps.touched.outputs.touched == 'true'
         run: |
