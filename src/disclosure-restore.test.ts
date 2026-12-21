@@ -244,5 +244,5 @@ test("the walk is told what the SWEEP left open, only when the sweep ran first, 
   assert.match(PROBES, /walk\.leftOpen = swept && probeFocus \? leftOpenBeforeWalk\(interaction\.stateChanges\) : undefined;/);
   const walk = PROBES.slice(PROBES.indexOf("async function probeFocusOrder("));
   assert.match(walk.slice(0, walk.indexOf("\n}\n")), /\.\.\.\(leftOpen \? \{ leftOpen \} : \{\}\),/);
-  assert.match(PROBES, /formState,\n\s+leftOpen: walk\.leftOpen, emptyReason: walk\.emptyReason,\n\s+\}\);/, "and `observed` gets the same list");
+  assert.match(PROBES, /formState,\n\s+leftOpen: walk\.leftOpen, emptyReason: walk\.emptyReason,\n/, "and `observed` gets the same list");
 });

@@ -9,6 +9,9 @@
  * counter. When they differ, a probe changed the page, so the page is loaded again and calmed before the walk. When they match,
  * nothing is done: a reload on every capture would add a load to captures that are already alike.
  *
+ * The press step (A11-808) runs the same sequence before it presses, and `force`s it after a probe that can change the
+ * page without changing the count.
+ *
  * A frozen-page capture (A11-697) prepares the page after it settles, and a feed loads more in that scroll pass (18135: 10 results
  * become 20). The reload prepares the page the same way (A11-782), in the order the first load used: settle, prepare, calm.
  */
@@ -86,11 +89,11 @@ async function reloadAndCalm(url: string, seams: WalkStartReloadSeams) {
  * Compare the page's tab-stop count now with the count at load and, when they differ, load the page again before the walk.
  * Never throws and never fails a capture: a reload that could not be done leaves the walk as it was and says why in `error`.
  */
-export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: WalkStartReloadSeams): Promise<WalkStartReload> {
+export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: WalkStartReloadSeams, { force = false } = {}): Promise<WalkStartReload> {
   const atWalk = await seams.tabbableCount();
   const counts = { atLoad: atLoad?.count ?? null, atWalk };
   if (!atLoad) return reloadRecord({ ...counts, error: "the capture marked no tabbableAtLoad, so there is nothing to compare" });
-  if (!walkStartReloadNeeded(counts)) return reloadRecord(counts);
+  if (!force && !walkStartReloadNeeded(counts)) return reloadRecord(counts);
   if (!atLoad.url) return reloadRecord({ ...counts, error: "the capture recorded no URL at load to load again" });
   let prepareError: string | null;
   try {
