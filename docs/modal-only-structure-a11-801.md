@@ -27,4 +27,18 @@ Yes: quick navigation works inside a modal dialog when focus is in it.
 
 **Measured** (`src/dom-census-expression.test.ts`): the census records `behindModal: { heading, link }`, what a modal seals off: everything outside a native `showModal()` dialog, or what a script made `inert` behind an `aria-modal` one. It is `null` when nothing is sealed. `failIfStructureSweepsSkipped` names the counts in its message and mark. On a box, 0.23.15 reported `behindModal: null` for 18605 (job `fj-20261221T203240Z-373185`), because it looked at native modals only; the `inert` case is added after that run and is tested, not captured.
 
-**18605 still fails**, and should: the dialog has a heading and a link, and none was found. This change does not move focus into the dialog, so it does not fix that. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree.
+**18605 still fails**, and should: the dialog has a heading and a link, and none was found. From focus outside it, nothing of the page or the dialog was reached. This change does not move focus into the dialog. By the Owner's decision of 2026-12-21 21:20 (ticket A11-801, Decisions) entering a modal that seals the page, `aria-modal` included, is a new ticket with its own box time. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree.
+
+## How many pages this costs
+
+Counted on 2026-12-21 from the saved records of each job: every record whose capture failed "the structure is empty", by page.
+
+| set | jobs | pages captured | pages that fail this way |
+|---|---|---|---|
+| exam 4, with its first attempt and recapture | `fj-20261219T192233Z-254cb1`, `fj-20261219T192326Z-1e08ae`, `fj-20261220T171106Z-1fb46e` | 27 | **0** |
+| exam 5, with its recapture | `fj-20261221T163448Z-2f909f`, `fj-20261221T174520Z-395876` | 48 | **1** (18605: both passes and the recapture) |
+| development set | `fj-20261219T140052Z-2de9c3`, `fj-20261219T155918Z-15e086`, `fj-20261221T112039Z-0aaef9` | 65 | **0** |
+
+- **Set aside:** 18605 is the one page set aside for this, one of exam 5's two empty places.
+- Other pages opened with a dialog (7 more in exam 5, 4 in exam 4's main job, 4 in each development run). Each of their captures read 42 or more links, so none is counted. Whether what they read is the right page state is not judged here.
+- Pages dropped before any fleet capture (by the gate or the page checks) have no capture record and are not in this count.
