@@ -96,7 +96,8 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     const worker = await startWorker();
     try {
       worker.child.kill(signal);
-      const [code] = await worker.exited;
+      // Bounded: a worker that ignores the signal must fail here, not hang the run.
+      const [code] = await Promise.race([worker.exited, sleep(10_000, ["still running"], { ref: false })]);
       assert.equal(code, 0);
       assert.deepEqual(worker.events().sort(), ["start", "stop", "teardown"], "stopped once, beside guidepup's own");
     } finally {
