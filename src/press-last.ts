@@ -26,6 +26,15 @@ export function mustReloadBeforePressing(ran: { dialogEscape: unknown; arrowNavi
   return Boolean(ran.dialogEscape || ran.arrowNavigation || ran.typedFeedback);
 }
 
+/**
+ * After the presses: a submit, task or toggle may have left another page under the end-of-capture checks, and a
+ * disclosure not shown closed would be under the route-change probe.
+ */
+export function mustLoadAfterPressing(pressed: { formChanges: unknown[]; stateChanges: { restored?: boolean | null }[] }, probeNavigation: boolean | undefined): boolean {
+  if (pressed.formChanges.length > 0) return true;
+  return Boolean(probeNavigation) && pressed.stateChanges.some((change) => change.restored !== true);
+}
+
 /** Why nothing may be pressed: the page wanted a reload and did not get a clean one, so it is not known. `null` when it may. */
 export function pressRefusal(reload: WalkStartReload, forced: boolean): string | null {
   return forced || walkStartReloadNeeded(reload) ? reload.error : null;

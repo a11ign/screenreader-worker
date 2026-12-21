@@ -17,6 +17,9 @@ Considered:
 Consequences:
 
 - When a capture runs out of time, it loses presses rather than readings. `activationBudget.skipped` says how many.
+  The one reading after the presses is the route change, and `observed.routeChange` says when it was not run.
+- A press that leaves the site ends the presses. `leftSite.phase: "press"` says so; the fields not pressed are not
+  counted in `activationBudget.skipped`, as before.
 - The contents of a panel only a press opens are no longer in the structure lists or the Tab walk.
   `stateChanges[].after` still says what the press exposed.
 - Captures from before and after this protocol are not comparable on pages with a disclosure, so a corpus has to be
@@ -45,7 +48,7 @@ fleet and `open` for the passive browser.
 | | (a) Press last (built) | (b) Fresh load between presses and readings | (c) Better proof, same order |
 |---|---|---|---|
 | Evidence | Every sweep and the Tab walk are of a page nobody has pressed | Good after the load. It needs one inside the sweeps too | The sweeps after the form fields are still read between presses |
-| Time per capture | One more form-field walk, and one reload when a probe changed the page. **Estimate** 10 to 20 s on pages with something to press, 0 s on the rest | One or two loads on each page with a press | A browser read for each press: about nothing |
+| Time per capture | One more form-field walk, and one reload when a probe changed the page. **Estimate** 10 to 20 s on pages with something to press, plus a second load after a submit (or with `probeNavigation`, a control left open); 0 s on the rest | One or two loads on each page with a press | A browser read for each press: about nothing |
 | Coverage, of the 16 pages | 13 **expected** to be compared in full. 18628, 18660 and 18663 keep their banner reason | The same 13 | At most 18602, 18676, 18678, 18688, and perhaps 18626 and 18653 |
 | A menu the page never closes | No reading is affected | No reading is affected | Set aside, as before |
 | Probes that rely on something being open | `dialogEscape`, `arrowNavigation` and `typedFeedback` act where the Tab walk left focus, not on a pressed panel. The post-submit re-read moves with the presses | The same, if the load is placed after them | Unchanged |
@@ -60,7 +63,12 @@ fleet and `open` for the passive browser.
 3. `press` (`src/press-last.ts`): load the page again if a probe may have changed it (`pressStartReload`), put NVDA in
    browse mode, walk the form fields again and offer each to the guarded callback, then re-read the fields after a
    submit. `probeOrder` reads `sweep,focus,press`. A capture with a `formState` has no such step.
-4. The configured form, the end-of-capture checks and the route-change probe.
+4. The configured form and the end-of-capture checks. The page is loaded again first (`afterPressReload`) when a
+   press submitted or toggled something, or left a control open with `probeNavigation` on.
+5. The route-change probe.
+
+Each load keeps the dialog log the document before it had collected (`dialogWatchCarried`), so `dialogEvents` still
+covers the sweeps and the Tab walk. The press walk marks `pressWalk`, not `sweep`: it is no reading of the page.
 
 `restored` keeps its meaning. `leftOpenBeforeWalk` is unchanged: it reads `[]` because nothing was pressed, and
 `observed.postSubmitFields.leftOpen` carries the same list for the one reading that follows a press.

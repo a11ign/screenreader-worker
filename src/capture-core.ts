@@ -52,7 +52,7 @@ import {
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
-import { dialogEventsFromWatch } from "./dialog-watch.ts";
+import { dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
@@ -176,8 +176,10 @@ export async function finishDialogWatch(
   diag: Pick<Diag, "mark" | "entries">, captureStartEpochMs: number, collect: typeof collectDialogWatch = collectDialogWatch,
 ): Promise<DialogEvent[] | null> {
   const collected = await collect().catch((error: Error) => ({ entries: null, targetMatch: null, error: error.message }));
-  const { events, dropped } = dialogEventsFromWatch(collected.entries, walkClockFrom(diag.entries), captureStartEpochMs);
-  diag.mark("dialogWatch", { entryCount: collected.entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null });
+  const carried = (diag.entries as { event?: string; entries?: DialogWatchEntry[] | null }[]).filter((mark) => mark.event === "dialogWatchCarried");
+  const entries = joinDialogLogs(carried.map((mark) => mark.entries ?? null), collected.entries);
+  const { events, dropped } = dialogEventsFromWatch(entries, walkClockFrom(diag.entries), captureStartEpochMs);
+  diag.mark("dialogWatch", { entryCount: entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null });
   return events;
 }
 

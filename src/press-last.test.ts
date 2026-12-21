@@ -19,6 +19,8 @@ const world = rs.hoisted(() => {
     log: [] as string[], opensAfterTheRead: false,
     /** A submit button after the menu, or none. */
     submit: false,
+    /** NVDA answers no form-field key once `mute` is set; `goesMute` asks the test to set it after the readings. */
+    goesMute: false, mute: false, focusRestores: 0,
   };
   const elements = (): Element[] => [
     { type: "heading", say: () => "Title, heading, level 1" },
@@ -71,6 +73,7 @@ const world = rs.hoisted(() => {
         if (state.opensAfterTheRead) state.open = true;
         return;
       }
+      if (state.mute && command.endsWith(":formField")) return;
       if (command !== "leave") move(command.replace(/:(Heading|Landmark|Link|Graphic|List|Frame)$/, (m) => m.toLowerCase()));
     },
     act: async () => {
@@ -97,7 +100,7 @@ const world = rs.hoisted(() => {
   const reset = (over: Partial<typeof state>) => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
-      navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, ...over,
+      navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, ...over,
     });
   };
   const load = async () => {
@@ -133,7 +136,13 @@ rs.mock("./browser-session.ts", () => {
     structuralCensus: async () => ({ ...counts(), names: [] }),
     domCensus: async () => counts(),
     truncatedAnnouncements: () => [],
-    restoreTopDocumentFocus: async () => ({ blurred: true }),
+    restoreTopDocumentFocus: async () => { world.state.focusRestores += 1; return { blurred: true }; },
+    // Each document logs one dialog open at its load, and the first also one the walk opened.
+    collectDialogWatch: async () => ({
+      entries: [{ kind: "opened", id: 0, role: "dialog", name: "Banner", modal: false, atEpochMs: Date.now(), trigger: "load", focusMovedIn: false },
+        ...(world.state.navigations ? [] : [{ kind: "opened", id: 1, role: "dialog", name: "Tip", modal: false, atEpochMs: Date.now(), trigger: "focus", focusMovedIn: false }])],
+      targetMatch: "matched",
+    }),
     installFocusEventLog: async () => ({ installed: true, ...matched }),
     collectFocusEventLog: async () => ({ events: [], ...matched }),
     resetFocusToDocumentStart: async () => { world.state.focus = -1; return { blurred: true, ...matched }; },
@@ -163,6 +172,7 @@ rs.mock("./browser-session.ts", () => {
 });
 
 import { createDiagnostics } from "./capture-pure.ts";
+import { finishDialogWatch } from "./capture-core.ts";
 import { navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
@@ -250,7 +260,7 @@ test("nothing to press: no key after the readings, no reload, and the fields are
   const result = await capture({ menu: "none" });
   assert.equal(result.acts, 0);
   assert.equal(result.marks("pressStartReload").length, 0);
-  assert.equal(result.marks("sweep").some((m) => m.type === "press"), false);
+  assert.equal(result.marks("pressWalk").length, 0);
 });
 
 test("a probe that types forces the reload before the presses; a page the probes left alone is not loaded again", async () => {
@@ -286,6 +296,58 @@ test("time gone before the press step: nothing is pressed, every field is skippe
   } finally {
     Date.now = clock;
   }
+});
+
+test("the press walk is no sweep of the page, and starts with focus back in the top document", async () => {
+  let restoresBeforeThePresses = 0;
+  const result = await capture({}, {}, (event) => { if (event === "focusOrder") restoresBeforeThePresses = world.state.focusRestores; });
+  assert.equal(result.marks("pressWalk").length, 1);
+  assert.equal(result.marks("sweep").some((m) => m.type === "press"), false, "a `sweep` mark would read as a truncated channel");
+  assert.equal(world.state.focusRestores, restoresBeforeThePresses + 1);
+});
+
+test("a press walk NVDA answers nothing in is recovered once, and then counts the fields as skipped", async () => {
+  const result = await capture({ submit: true, goesMute: true }, {}, (event) => { if (event === "focusOrder") world.state.mute = true; });
+  assert.equal(result.acts, 0);
+  assert.deepEqual(result.marks("pressWalk")[0]!.silentRecovery, { tried: true, recovered: false });
+  assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, result.structure.formFields.length);
+});
+
+test("dialogs logged before the press step's reload are still in the capture's `dialogEvents`, and the load is not reported twice", async () => {
+  const result = await capture({}, { probeTyping: true });
+  const [carried] = result.marks("dialogWatchCarried");
+  const diag = createDiagnostics();
+  diag.mark("dialogWatchCarried", carried);
+  // The reloaded document's log, read at the end of the capture: its banner is the same one, open at load again.
+  const reloaded = async () => ({
+    entries: [{ kind: "opened" as const, id: 0, role: "dialog" as const, name: "Banner", modal: false, atEpochMs: 1, trigger: "load" as const, focusMovedIn: false }],
+    targetMatch: "matched" as const,
+  });
+  const events = await finishDialogWatch(diag, 0, reloaded);
+  assert.deepEqual(events!.map((e) => e.name), ["Banner", "Tip"]);
+});
+
+test("after a submit the page is loaded again, so the route-change probe is not of the submitted page", async () => {
+  const result = await capture({ submit: true }, { probeNavigation: true });
+  assert.equal(result.marks("afterPressReload")[0]!.reloaded, true);
+  assert.equal(world.state.submitted, false);
+  assert.ok(result.interaction.postSubmitFields.includes("Name, edit, invalid entry"), "read before the load");
+});
+
+test("a route-change probe the presses left no time for is recorded as not run", async () => {
+  const clock = Date.now;
+  try {
+    const result = await capture({ submit: true }, { probeNavigation: true }, (event) => { if (event === "pressWalk") Date.now = () => clock() + 600_000; });
+    assert.equal(result.observed.routeChange!.asked, false);
+    assert.match(result.observed.routeChange!.why!, /ran out of time/);
+  } finally {
+    Date.now = clock;
+  }
+});
+
+test("a configured form still marks `formProbe`", async () => {
+  const result = await capture({}, { formState: { state: "error", submit: "Search", fields: [] } });
+  assert.equal(result.marks("formProbe").length, 1);
 });
 
 // --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------

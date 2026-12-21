@@ -187,7 +187,7 @@ test("#1365 WIRING: the route-change probe does not run once the site was left, 
   // the youtube.com tab while `navigatedOnSubmit` still read w3.org. #1376 gated it; this pins the gate itself, which
   // the WIRING test above reads only by its ternary's tail.
   assert.match(bodyOf("navigateByStructure"),
-    /const routeChange = probeNavigation && !site\.ended\(\) \? await probeRouteChange\(\{ interaction, deadline, diag \}\) : null;/,
+    /const routeChange = probeNavigation && !site\.ended\(\) && !reloadFailed \? await probeRouteChange\(\{ interaction, deadline, diag \}\) : null;/,
     "the route-change probe runs only while the capture is still on the page's site");
   assert.match(bodyOf("watchTheRouteChange"),
     /if \(probeNavigation && !routeChange && site\.ended\(\)\) site\.skipped\.add\("routeChange"\);/,

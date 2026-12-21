@@ -127,6 +127,17 @@ export function stepAt(t: number, walk: WalkClock | null): number | null {
 }
 
 /** Page entries to `DialogEvent`s: capture-relative `atMs`, `step` from the walk's clock, at most `DIALOG_EVENT_LIMIT`. `events: null` when the log could not be read. */
+/**
+ * One log from the logs of the documents a capture watched: `earlier` are those a reload replaced (A11-808). A later
+ * document is the same page loaded again, so what it holds at load was already reported. `null` when the last document
+ * could not be read, as with one.
+ */
+export function joinDialogLogs(earlier: readonly (readonly DialogWatchEntry[] | null)[], last: DialogWatchEntry[] | null): DialogWatchEntry[] | null {
+  if (!last) return null;
+  const logs = [...earlier.filter((log) => log !== null), last];
+  return logs.flatMap((log, index) => log.filter((entry) => index === 0 || entry.trigger !== "load"));
+}
+
 export function dialogEventsFromWatch(
   entries: readonly DialogWatchEntry[] | null, walk: WalkClock | null, captureStartEpochMs: number,
 ): { events: DialogEvent[] | null; dropped: number } {
