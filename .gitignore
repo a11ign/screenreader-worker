@@ -6,3 +6,5 @@ dist/
 src/nvda-speech/reference/
 __pycache__/
 *.pyc
+/worker.log
+/worker.log.1
