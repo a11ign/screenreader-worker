@@ -1,7 +1,7 @@
 /** The walk starts from the page as it loaded (A11-762). Scripted seams: no browser, no NVDA. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 
 const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
 
@@ -14,6 +14,7 @@ function seams(counts: (number | null)[], over: Partial<WalkStartReloadSeams> = 
     currentPageUrl: async () => URL_AT_LOAD,
     navigate: async (url) => { calls.push(`navigate ${url}`); },
     settle: async () => { calls.push("settle"); },
+    prepare: async () => { calls.push("prepare"); },
     calm: async () => { calls.push("calm"); return { error: null }; },
     installFocusListener: async () => { calls.push("focus-listener"); return { installed: true }; },
     installDialogWatch: async () => { calls.push("dialog-watch"); return { installed: true }; },
@@ -33,7 +34,7 @@ test("the decision: equal counts, different counts and an unreadable count", () 
 test("a changed page is loaded again, calmed, and given its listeners back before the walk", async () => {
   const { s, calls } = seams([217, 278]);
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: null });
 });
 
@@ -78,4 +79,25 @@ test("tabbableAtLoad is read from the last mark, and a malformed one reads as nu
   assert.deepEqual(tabbableAtLoadFrom({ entries }), { count: 2, url: "b" });
   assert.deepEqual(tabbableAtLoadFrom({ entries: [{ event: "tabbableAtLoad", count: "x" }] }), { count: null, url: null });
   assert.equal(tabbableAtLoadFrom({ entries: [] }), null);
+});
+
+test("a prepare that throws is recorded and the reloaded page still gets calmed and its listeners back", async () => {
+  const { s, calls } = seams([217, 278], { prepare: async () => { throw new Error("network never idled"); } });
+  const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
+  assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: "the reloaded page could not be prepared: network never idled" });
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
+});
+
+test("equal counts never prepare", async () => {
+  const { s, calls } = seams([278]);
+  await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
+  assert.ok(!calls.includes("prepare"));
+});
+
+test("a frozen capture's guard preparation reaches the walk's reload; a plain capture's is a no-op", async () => {
+  let prepared = 0;
+  await preparationFor({ prepare: async () => { prepared += 1; } })();
+  assert.equal(prepared, 1);
+  assert.equal(await preparationFor(null)(), undefined);
+  assert.equal(prepared, 1);
 });

@@ -34,8 +34,8 @@ test("a page with no dialog is [] and a collect that throws is null with the err
   assert.deepEqual(broken.marks, [{ event: "dialogWatch", entryCount: null, dropped: 0, targetMatch: null, error: "socket closed" }]);
 });
 
-test("protocol 37, and the guest gets both files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
-  assert.equal(CAPTURE_PROTOCOL_VERSION, 37);
+test("protocol 38, and the guest gets both files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 38);
   assert.ok(WORKER_FILES.includes("capture-events.ts") && WORKER_FILES.includes("dialog-watch.ts"));
 });
 
