@@ -48,6 +48,8 @@ export const WORKER_FILES = [
   "dialog-watch.ts",
   "pre-walk-dialog-state.ts",
   "walk-start-reload.ts",
+  // A11-782: names the sweep that changed the page; `capture-probes.ts` imports it.
+  "sweep-growth.ts",
   "sweep-budget.ts",
   // A11-724: the hard timeout and the failure answer, run by `server.ts`.
   "hard-timeout.ts",

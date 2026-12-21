@@ -61,7 +61,8 @@ import {
   // `export let`, so it reflects whatever `ensureGuidepup()` fills in there.
   nvda, ensureGuidepup, refuseForeignWindow, waitForPageToSettle,
 } from "./capture-setup.ts";
-import { reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload } from "./walk-start-reload.ts";
+import { sweepGrowth } from "./sweep-growth.ts";
+import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload } from "./walk-start-reload.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -601,6 +602,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
     swept = true;
+    const marksBefore = diag.entries.length;
     // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
     diag.mark("sweepReserve", {
       reservedMs: deadline - sweepEnds, sweepEndsInMs: sweepEnds - Date.now(), probesEndInMs: probesEnd - Date.now(), captureEndsInMs: deadline - Date.now(),
@@ -612,6 +614,8 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       mark: (event, detail) => diag.mark(event, detail),
       sweep: () => sweepEveryStructuralType({ structure, onFormField, onStepPlan, activationsOn: Boolean(probeForms), probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
     });
+    // A11-782: which sweep changed the page. Counts only; `[]` is "checked, nothing changed".
+    diag.mark("sweepGrowth", { sweeps: sweepGrowth(diag.entries.slice(marksBefore), site.ended() ? null : await censusWithin(SWEEP_GROWTH_READ_MS)) });
     if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
     if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
     results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline: probesEnd, diag, trips });
@@ -660,6 +664,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason } = await probeFocusOrderWithEventLog({
       deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
+      prepare: ctx.prepare ?? preparationFor(null),
     });
     results.focusOrder = focusOrder;
     walk.emptyReason = emptyReason;
@@ -908,7 +913,8 @@ async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -
  */
 async function navigateByStructure({ deadline, diag, checkReadDocument, probeForms, probeFocus, probeTables, probeNavigation,
   formState, probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_,
-  probeElementsList, probeOrder, task }: {
+  probeElementsList, probeOrder, task, prepare }: {
+        prepare?: () => Promise<unknown>;
         deadline: number; diag: Diag; checkReadDocument: () => Promise<void>;
         probeForms?: boolean; probeFocus?: boolean; probeTables?: boolean;
         probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
@@ -966,7 +972,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   const { runSweep, runFocus, results, walk } = probePasses({
     structure, interaction, observed, onFormField: activation.onFormField, onStepPlan: activation.capActivations, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site,
-    walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep",
+    walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep", prepare,
   });
   await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed });
   activation.markInto(diag);
@@ -1719,6 +1725,11 @@ async function markPageState(beforeProbe: string, diag: Diag) {
   return dom;
 }
 
+/** The most the census after the sweeps may take: the walk's reserved time is not spent on a diagnostic. */
+const SWEEP_GROWTH_READ_MS = 3_000;
+/** `domCensus`, or `null` when it fails or is not back in `ms`. */
+const censusWithin = (ms: number) => Promise.race([domCensus().catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms).unref())]);
+
 /** What `runProbeSequence` does to NVDA and the page, as one seam, so a test can record the order without a screen reader. */
 export type ProbeSequenceIo = {
   establishBrowseMode: (diag: Diag) => Promise<void>;
@@ -2436,11 +2447,11 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean,
  *           leftOpen: string[] | undefined }} ctx
  */
-async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; }) {
+async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
   if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined };
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
   const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), {
-    tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), calm: calmPage,
+    tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), prepare, calm: calmPage,
     installFocusListener: installFocusEventLog, installDialogWatch, refreshBuffer: () => refreshBrowseBuffer(diag),
   });
   diag.mark("walkStartReload", walkStartReload);

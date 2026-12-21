@@ -8,6 +8,9 @@
  * The census at load (`tabbableAtLoad`, marked once the page has settled) and the count at the walk's start are the same
  * counter. When they differ, a probe changed the page, so the page is loaded again and calmed before the walk. When they match,
  * nothing is done: a reload on every capture would add a load to captures that are already alike.
+ *
+ * A frozen-page capture (A11-697) prepares the page after it settles, and a feed loads more in that scroll pass (18135: 10 results
+ * become 20). The reload prepares the page the same way (A11-782), in the order the first load used: settle, prepare, calm.
  */
 import { lastMark, type CaptureDiagnostics } from "./capture-pure.ts";
 
@@ -30,6 +33,8 @@ export type WalkStartReloadSeams = {
   currentPageUrl: () => Promise<string | null>;
   navigate: (url: string) => Promise<unknown>;
   settle: () => Promise<unknown>;
+  /** The frozen guard's preparation (network idle, a scroll pass, idle), so the page is as the load left it; a no-op without a guard. */
+  prepare: () => Promise<unknown>;
   calm: () => Promise<{ error?: string | null }>;
   installFocusListener: () => Promise<{ installed: boolean; error?: string }>;
   installDialogWatch: () => Promise<{ installed: boolean; error?: string }>;
@@ -52,22 +57,29 @@ export function tabbableAtLoadFrom(diag: Pick<CaptureDiagnostics, "entries">): T
   };
 }
 
+/** The reload's `prepare` seam for a capture: the open frozen guard's own preparation, or a no-op when the capture is not frozen. */
+export const preparationFor = (guard: { prepare: () => Promise<unknown> } | null): (() => Promise<unknown>) =>
+  guard ? () => guard.prepare() : async () => {};
+
 const reloadRecord = (fields: Partial<WalkStartReload> & Pick<WalkStartReload, "atLoad" | "atWalk">): WalkStartReload =>
   ({ afterReload: null, reloaded: false, error: null, ...fields });
 
 /** The message of a thrown value. */
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Loads `url` again, settles and calms the page, and puts back the two page-side listeners a load removes. Throws what failed. */
+/** Loads `url` again, settles, prepares and calms the page, and puts back the two page-side listeners a load removes. Returns why the preparation failed, or `null`; throws what else failed. */
 async function reloadAndCalm(url: string, seams: WalkStartReloadSeams) {
   await seams.navigate(url);
   await seams.settle();
+  // A preparation that fails is recorded, not fatal: the page is still loaded, and the listeners below must go back on it.
+  const prepareError = await seams.prepare().then(() => null, (error: unknown) => `the reloaded page could not be prepared: ${messageOf(error)}`);
   const calmed = await seams.calm();
   if (calmed.error) throw new Error(`the reloaded page could not be calmed: ${calmed.error}`);
   const listener = await seams.installFocusListener();
   if (!listener.installed) throw new Error(`the focus-event listener was not reinstalled${listener.error ? `: ${listener.error}` : ""}`);
   await seams.installDialogWatch();
   await seams.refreshBuffer();
+  return prepareError;
 }
 
 /**
@@ -80,8 +92,9 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
   if (!atLoad) return reloadRecord({ ...counts, error: "the capture marked no tabbableAtLoad, so there is nothing to compare" });
   if (!walkStartReloadNeeded(counts)) return reloadRecord(counts);
   if (!atLoad.url) return reloadRecord({ ...counts, error: "the capture recorded no URL at load to load again" });
+  let prepareError: string | null;
   try {
-    await reloadAndCalm(atLoad.url, seams);
+    prepareError = await reloadAndCalm(atLoad.url, seams);
   } catch (error) {
     return reloadRecord({ ...counts, error: messageOf(error) });
   }
@@ -90,5 +103,5 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
   if (landed !== atLoad.url) {
     return reloadRecord({ ...counts, afterReload, reloaded: true, error: `the page landed on ${landed ?? "no readable URL"}, not on ${atLoad.url}` });
   }
-  return reloadRecord({ ...counts, afterReload, reloaded: true });
+  return reloadRecord({ ...counts, afterReload, reloaded: true, error: prepareError });
 }

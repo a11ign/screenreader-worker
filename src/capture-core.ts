@@ -64,6 +64,7 @@ import {
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-setup.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
+import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
 import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
 import { beginAuthentication } from "./capture-auth.ts";
@@ -278,7 +279,7 @@ export async function captureWithNvda(url: string, opts: {
   let succeeded = false;
   let dialogWatchRead = false;
   try {
-    const result = await runCapturePhases(url, opts, diag);
+    const result = await runCapturePhases(url, opts, diag, preparationFor(guard));
     // A11-743: the page dialogs that opened or closed while the capture ran, from the DOM; read once, here, and the watch removed.
     dialogWatchRead = true;
     const dialogEvents = await finishDialogWatch(diag, captureStartedAtMs);
@@ -465,7 +466,7 @@ async function installFocusEventListenerBeforeFirstFocus(opts: Record<string, Un
 }
 
 /** @param {string} url @param {Record<string, any>} opts @param {Diag} diag */
-async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag: Diag) {
+async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag: Diag, prepare: () => Promise<unknown>) {
   const steps = Number(opts.steps || DEFAULT_STEPS);
   const browserWaitMs = Number(opts.browserWaitMs || DEFAULT_BROWSER_WAIT_MS);
   const navStrategy = opts.nav === "object" ? "object" : "line";
@@ -517,6 +518,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   failIfCaptureIsOnWrongWindow(transcript, diag, await requestedPageTitle());
   const { structure, interaction, media, formInputs, observed } = await navigateByStructureThenAudit({
     deadline, diag,
+    // A11-782: the frozen guard's preparation, so the walk's reload prepares the page as the load did. Absent without `frozenPage`.
+    prepare,
     // A11-750 / A11-760: the probes call this once, before the route probe leaves the page.
     checkReadDocument: () => failIfEndedOnErrorPage(url, diag),
     probeForms: !!opts.probeForms, probeFocus: !!opts.probeFocus, probeTables: !!opts.probeTables,

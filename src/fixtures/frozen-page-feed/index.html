@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head><title>Feed fixture</title></head>
+<body>
+<h1>Feed</h1>
+<main id="feed"></main>
+<script>
+  // A made-up infinite feed: 10 results at load, 10 more each time a scroll leaves the page near its bottom.
+  const feed = document.getElementById("feed");
+  let shown = 0;
+  function more() {
+    for (let i = 0; i < 10; i += 1) {
+      shown += 1;
+      const item = document.createElement("article");
+      item.style.height = "200px";
+      item.innerHTML = '<a href="/result-' + shown + '">Result ' + shown + "</a>";
+      feed.appendChild(item);
+    }
+  }
+  more();
+  addEventListener("scroll", () => {
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 300) more();
+  });
+</script>
+</body>
+</html>

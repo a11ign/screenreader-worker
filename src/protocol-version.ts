@@ -286,4 +286,13 @@
  *
  * A bump: a v36 capture of a page whose sweeps ended on the clock read different rows on each pass, and the host must not reuse it as the page's sweep.
  */
-export const CAPTURE_PROTOCOL_VERSION = 37;
+/**
+ * 37 -> 38 on 2026-12-21, A11-782: the walk's reload prepares the page as the first load did. On a frozen-page capture the load runs the guard's
+ * preparation (network idle, a scroll pass, idle), which takes an infinite feed from 10 results to 20; the reload before the walk loaded and calmed
+ * but did not prepare, so the walk began at 10 (18135: `afterReload` 157 against `atLoad` 244). The capture also carries a `sweepGrowth` mark: one
+ * entry per sweep whose `link` or `tabbable` count differs before and after it (`{ sweep, link: [before, after], tabbable: [before, after] }`),
+ * `[]` when none did. A second `frozenPage` mark can follow the first when the reload prepared the page again.
+ *
+ * A bump: a v37 walk of a page that needed the reload ran over an unprepared page, and the host must not reuse it as the walk of the loaded page.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 38;
