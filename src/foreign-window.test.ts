@@ -162,6 +162,7 @@ function fakeDesktop(over: { spoken?: string; window?: typeof copilot; title?: s
     probeWindow: async () => { calls.push("probe"); return over.window ?? copilot; },
     minimise: async (handle) => { calls.push(`minimise ${handle}`); return true; },
     returnToPage: async () => { calls.push("return"); },
+    restartScreenReader: async () => { calls.push("restart NVDA"); },
   };
   return { io, calls, diag: createDiagnostics() };
 }

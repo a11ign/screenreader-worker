@@ -45,6 +45,7 @@ import {
   structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
+import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { connect } from "node:net";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -1040,7 +1041,12 @@ export type ForegroundIo = {
   minimise: (handle: string) => Promise<boolean>;
   /** Give the page's window the foreground again and put NVDA back at the top of the document. */
   returnToPage: (diag: Diag) => Promise<void>;
+  /** A cold NVDA, answering and speaking (A11-801: the one a kept, stale NVDA is replaced with). */
+  restartScreenReader: (diag: Diag) => Promise<void>;
 };
+
+/** How long a cold NVDA gets to answer at all. */
+export const NVDA_READY_BUDGET_MS = 3_000;
 
 const LIVE_FOREGROUND_IO: ForegroundIo = {
   documentTitle,
@@ -1053,19 +1059,26 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
     await waitForSpeechQuiet("reactivateSettle");
     await anchorToTop();
   },
+  restartScreenReader: async (diag) => {
+    if (await startScreenReader(diag, { reuse: false })) await waitForScreenReader(NVDA_READY_BUDGET_MS, diag);
+    await ensureSpeechChannel(diag);
+    await resetSpeechLogs(diag);
+  },
 };
 
 async function foreignWindowNow(spokenTitle: string, diag: Diag, io: ForegroundIo) {
   const document = await io.documentTitle();
-  if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null };
-  const foreign = foreignForeground({ spokenTitle, document, foreground: await io.probeWindow(diag) });
+  if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null, foreground: null, titleMoved: false };
+  const foreground: ForegroundAnswer = await io.probeWindow(diag);
+  const foreign = foreignForeground({ spokenTitle, document, foreground });
   // A title that moved while we asked (a countdown, an unread count) cannot be compared with anything: the page's
   // own window would look foreign for carrying a later one.
-  if (foreign && (await io.documentTitle()).title !== document.title) {
+  const titleMoved = (await io.documentTitle()).title !== document.title;
+  if (foreign && titleMoved) {
     diag.mark("foreignWindowTitleMoved", { before: document.title });
-    return { document, foreign: null };
+    return { document, foreign: null, foreground, titleMoved };
   }
-  return { document, foreign };
+  return { document, foreign, foreground, titleMoved: false };
 }
 
 function foreignWindowFault(foreign: ForeignWindow, documentName: string | null) {
@@ -1082,8 +1095,13 @@ function foreignWindowFault(foreign: ForeignWindow, documentName: string | null)
  * screen reader for those (#5699), which is a recovery a refusal here would take away.
  */
 export async function retakeFromForeignWindow(spokenTitle: string, attempt: number, diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
-  const { document, foreign } = await foreignWindowNow(spokenTitle, diag, io);
-  if (!foreign) return false;
+  const { document, foreign, foreground, titleMoved } = await foreignWindowNow(spokenTitle, diag, io);
+  // A11-801: no other window in front, yet NVDA names the taskbar: the kept NVDA is stale, not the foreground.
+  if (!foreign) {
+    return replaceStaleScreenReader({
+      spokenTitle, document, foreground, titleMoved, attempt, lastAttempt: READY_ATTEMPTS,
+    }, diag, io);
+  }
   diag.mark("foreignWindow", { title: foreign.title, owner: foreign.owner, attempt });
   if (attempt >= READY_ATTEMPTS) {
     if (isShellWindowTitle(spokenTitle)) return false;

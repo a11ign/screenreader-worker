@@ -23,6 +23,10 @@ export const WORKER_FILES = [
   // deployed like every other worker file, on the same rule `desktop-prepare.ts` and `field-match.ts`
   // above already record: a file missing from this list deploys invisibly.
   "capture-setup.ts",
+  // A11-801: a stale kept NVDA is replaced before it is read, and a discarded attempt is kept apart. `capture-setup.ts` and
+  // `server.ts` import them, so the guest runs them. Guidepup-free.
+  "stale-screen-reader.ts",
+  "earlier-attempts.ts",
   "capture-probes.ts",
   "capture-pure.ts",
   "sweep-page-extent.ts",
