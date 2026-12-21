@@ -82,10 +82,10 @@
   ],
   "devDependencies": {
     "@a11ign/evidence": "0.5.0",
-    "@a11ign/toolchain": "0.17.0",
-    "@changesets/cli": "3.1.0",
+    "@a11ign/toolchain": "0.17.2",
+    "@changesets/cli": "3.2.0",
     "@eslint/js": "^10.0.1",
-    "@rslib/core": "1.1.1",
+    "@rslib/core": "1.1.2",
     "@rstest/core": "0.12.6",
     "@types/node": "^26.6.4",
     "eslint": "^10.12.0",
