@@ -1093,7 +1093,7 @@ const FOCUS_DEPENDENT_PROBES = Object.freeze({
  *           formState?: {state: string, submit: string, fields: unknown[]} | null,
  *           interaction: { formChanges: {control: string, after: string}[] } }} ctx
  */
-export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, leftOpen, emptyReason, ...flags }: {
+export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState, interaction, leftOpen, emptyReason, postSubmitLeftOpen, pressNotRun, ...flags }: {
         observed: Record<string, {
             asked: boolean; why?: string; activated?: number;
             configured?: boolean; leftOpen?: string[];
@@ -1102,16 +1102,44 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
         leftOpen?: string[] | undefined;
         /** Why an empty Tab walk is empty (A11-666); absent when the walk had stops. */
         emptyReason?: string | undefined;
+        /** `leftOpenBeforeWalk` when the press step re-read the fields after a submit (A11-808). */
+        postSubmitLeftOpen?: string[] | undefined;
+        /** Why the press step could offer no field (A11-808); absent when it ran, or had nothing to press. */
+        pressNotRun?: string | undefined;
         probeForms?: boolean; probeFocus?: boolean;
         probeNavigation?: boolean; probeDialog?: boolean; probeArrows?: boolean;
         probeTyping?: boolean; probeFocusContext?: boolean; probeFocusReveal?: boolean;
         formState?: { state: string; submit: string; fields: unknown[]; } | null;
         interaction: { formChanges: { control: string; after: string; }[]; };
     }) {
+  recordTheForm({ observed, probeForms, formState, interaction, postSubmitLeftOpen, pressNotRun });
+  observed.focusOrder = probeFocus
+    // On `observed` and not only the mark: a consumer may not read diagnostics, and this says which page was walked.
+    ? { asked: true, ...(leftOpen ? { leftOpen } : {}), ...(emptyReason ? { emptyReason } : {}) }
+    : notObserved("probeFocus is opt-in -- ~8s on a ~12s capture -- and this case did not ask");
+  for (const [channel, { flag, ownReason, withoutFocus }] of Object.entries(FOCUS_DEPENDENT_PROBES)) {
+    const asked = (flags as Record<string, boolean|undefined>)[flag];
+    observed[channel] = asked && probeFocus
+      ? { asked: true }
+      : notObserved(asked ? withoutFocus : ownReason);
+  }
+  observed.routeChange = flags.probeNavigation
+    ? { asked: true }
+    // #1392 (ceo, 5655434240): navigation is ON by default in the CLI and the Action, so "opt-in" said the opposite.
+    : notObserved("probeNavigation is ON by default and this capture turned it off (`--no-probe-navigation`, or "
+      + "the Action's `probe-navigation: false`): it ACTIVATES A LINK and can leave the page under measurement");
+}
+
+/** `recordWhatWasAsked`'s two channels about a form: the activations and the re-read after a submit. */
+function recordTheForm({ observed, probeForms, formState, interaction, postSubmitLeftOpen, pressNotRun }: {
+        observed: Record<string, { asked: boolean; why?: string; activated?: number; configured?: boolean; leftOpen?: string[] }>;
+        probeForms: boolean | undefined; formState: object | null | undefined; interaction: { formChanges: unknown[] };
+        postSubmitLeftOpen: string[] | undefined; pressNotRun: string | undefined;
+    }) {
   // A CONFIGURED FORM IS AN ACTIVATION, and this function did not know it.
   //
   // `capture-real-pages` sends `probeForms: false` with a `formState` -- deliberately, and that posture is
-  // right: the opportunistic probe presses whatever submit-like control the sweep walks past, on a page we
+  // right: the opportunistic probe presses whatever submit-like control the press step walks past, on a page we
   // do not own, while a `formState` is the page owner's own example recorded in the corpus (ADR 0024). But
   // `probeForms` was the only thing consulted here, so every configured capture recorded *"probeForms is
   // off for this capture, so no control was activated"* about a control it HAD activated, and
@@ -1130,28 +1158,18 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
     ? { asked: true, activated: interaction.formChanges.length, configured: Boolean(formState) }
     : notObserved("probeForms is off and no formState was configured, so no control was activated");
   observed.postSubmitFields = activated && interaction.formChanges.length > 0
-    ? { asked: true, configured: Boolean(formState) }
+    ? { asked: true, configured: Boolean(formState), ...(postSubmitLeftOpen ? { leftOpen: postSubmitLeftOpen } : {}) }
     : notObserved(activated
       ? (formState
         ? "a formState was configured but activated nothing -- no field matched, or the submit was not "
           + "found -- so there was no submit to re-read after"
         : "probeForms ran and activated nothing, so there was no submit to re-read after")
       : "probeForms is off and no formState was configured");
-  observed.focusOrder = probeFocus
-    // On `observed` and not only the mark: a consumer may not read diagnostics, and this says which page was walked.
-    ? { asked: true, ...(leftOpen ? { leftOpen } : {}), ...(emptyReason ? { emptyReason } : {}) }
-    : notObserved("probeFocus is opt-in -- ~8s on a ~12s capture -- and this case did not ask");
-  for (const [channel, { flag, ownReason, withoutFocus }] of Object.entries(FOCUS_DEPENDENT_PROBES)) {
-    const asked = (flags as Record<string, boolean|undefined>)[flag];
-    observed[channel] = asked && probeFocus
-      ? { asked: true }
-      : notObserved(asked ? withoutFocus : ownReason);
+  // A11-808: `probeForms` asked, and the press step never got to ask the page.
+  if (probeForms && pressNotRun) {
+    observed.formChanges = notObserved(pressNotRun);
+    observed.postSubmitFields = notObserved(pressNotRun);
   }
-  observed.routeChange = flags.probeNavigation
-    ? { asked: true }
-    // #1392 (ceo, 5655434240): navigation is ON by default in the CLI and the Action, so "opt-in" said the opposite.
-    : notObserved("probeNavigation is ON by default and this capture turned it off (`--no-probe-navigation`, or "
-      + "the Action's `probe-navigation: false`): it ACTIVATES A LINK and can leave the page under measurement");
 }
 
 // CLOSING WHAT THE DISCLOSURE PROBE OPENED — A11-589. The sweep pressed "Apply filters, button, collapsed" on
@@ -1381,7 +1399,7 @@ export function leftTheOrigin(from: string | null | undefined, now: string | nul
  */
 export function activationLeftTheSite({ control, kind, after, from, now, phase }: {
         control: string; kind: string | null; after: string | null | undefined; from: string | null;
-        now: string | null; phase: "sweep" | "focus" | "configuredForm" | "routeChange";
+        now: string | null; phase: "sweep" | "focus" | "press" | "configuredForm" | "routeChange";
     }): {
     control: string; kind: string | null; phase: string; from: string; to: string | null;
     evidence: string;
@@ -1748,6 +1766,9 @@ export const ACTIVATION_SHARE_OF_REMAINING = 0.25;
  * Returns a DEADLINE rather than a duration, so the caller compares clocks and never accumulates: a
  * spent-time counter would have to be threaded through `collectPhrase` and `sweepInDirection`, and every
  * path that forgot to add to it would silently grant an unlimited budget.
+ *
+ * No probe calls this since A11-808: the presses run after every reading, so nothing is starved by them. `lab`'s
+ * budget-ladder test still imports it.
  *
  * @param {number} captureDeadline @param {number} [now]
  */

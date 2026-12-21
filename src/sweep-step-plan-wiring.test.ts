@@ -95,10 +95,11 @@ test("under a cap an expired clock does not skip: the count decides, so a slow p
   assert.equal(marks[0]!.allowed, 4);
 });
 
-test("without a plan the activation budget is the clock, as before, and records no cap", async () => {
+test("without a plan the activation budget is the clock, and records no cap", async () => {
   const marks: Record<string, unknown>[] = [];
   const interaction = { leftSite: null, formChanges: [], stateChanges: [], sweepLog: [] } as never;
-  const budget = activationBudgetFor({ formState: undefined, probeForms: false, deadline: Date.now() - 1_000, interaction, task: undefined });
+  // A11-808: the presses have the capture's deadline plus the walk's 45 s, so a minute past it is too late for any.
+  const budget = activationBudgetFor({ formState: undefined, probeForms: false, deadline: Date.now() - 60_000, interaction, task: undefined });
   for (let i = 0; i < 3; i++) await budget.onFormField(`Button ${i}, button`);
   budget.markInto({ mark: (_e: string, d: Record<string, unknown>) => { marks.push(d); } } as never);
   assert.equal(marks[0]!.allowed, 0, "the deadline had passed");
@@ -109,7 +110,7 @@ test("without a plan the activation budget is the clock, as before, and records 
 test("wiring (source text: the live sweep needs NVDA): the plan reaches the activation budget and is marked", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  assert.ok(src.includes("onStepPlan: activation.capActivations"), "the plan is handed to the activation budget");
+  assert.ok(src.includes("activation.capActivations(plan);"), "the plan is handed to the activation budget");
   assert.ok(src.includes('diag.mark("sweepStepPlan"'), "the plan is marked");
 });
 

@@ -254,5 +254,5 @@ test("arrival asks before accepting the title", () => {
 
 test("the after-evidence check runs before the route change, the one probe that leaves the document", () => {
   assert.match(source("capture-probes.ts"),
-    /await refuseForeignWindow\(diag\);[\s\S]{0,600}const routeChange = probeNavigation/);
+    /await refuseForeignWindow\(diag\);[\s\S]{0,1100}const routeChange = probeNavigation/);
 });

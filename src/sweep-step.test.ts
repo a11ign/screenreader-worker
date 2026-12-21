@@ -112,7 +112,7 @@ test("the sweep mark carries each direction's split", () => {
   // The window stops at `phrases:`, so a split moved out of the mark is caught rather than found elsewhere in the file.
   // What the splits CONTAIN is pinned by the behavioural test below, not by this one.
   const source = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
-  const at = source.indexOf('ctx.diag.mark("sweep", {');
+  const at = source.indexOf('ctx.diag.mark(ctx.markAs ?? "sweep", {');
   assert.notEqual(at, -1, "the sweep mark must exist");
   const mark = source.slice(at, source.indexOf("phrases:", at));
   for (const split of ["prevSplit", "nextSplit"]) {

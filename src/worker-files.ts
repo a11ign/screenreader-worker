@@ -54,6 +54,8 @@ export const WORKER_FILES = [
   "dialog-watch.ts",
   "pre-walk-dialog-state.ts",
   "walk-start-reload.ts",
+  // A11-808: the press step's decisions and order; `capture-probes.ts` imports it.
+  "press-last.ts",
   // A11-782: names the sweep that changed the page; `capture-probes.ts` imports it.
   "sweep-growth.ts",
   "sweep-budget.ts",
