@@ -170,6 +170,8 @@ export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
   anchorEnd: () => Promise<void>,
   /** `anchorToTop`: Escape, `Control+Home`, speech-quiet. */
   anchorTop: () => Promise<void>,
+  /** From the top: step off the first element and back onto it (A11-810). False when the walk must go to the top again first. */
+  readHead: () => Promise<boolean>,
   escape: () => Promise<void>,
   /** One backward step from the end, unrecorded: the caret then stands on the last element the backward walk read. */
   tailStep: () => Promise<void>,
@@ -202,7 +204,7 @@ export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Tri
     onPrevDone: walks.onPrevDone,
     next: async () => {
       if (forward === "tail") { await walks.anchorEnd(); await walks.tailStep(); }
-      if (forward === "fromTop") await walks.anchorTop();
+      if (forward === "fromTop") await startAtTop(walks);
       return walks.next(forward);
     },
   });
@@ -210,6 +212,16 @@ export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Tri
 }
 
 type SilentRecovery = { tried: true, recovered: boolean };
+
+/**
+ * Puts the caret where the walk from the top starts. Quick navigation never reaches the element the caret is on, so the first
+ * element is read by `readHead`. When it heard none, that step may have left the caret ON the first of the type, which the
+ * walk would then skip: back to the top. Not after the deadline, when the walk takes no step.
+ */
+async function startAtTop(walks: Pick<SweepWalks<WalkEnd, WalkEnd>, "anchorTop" | "readHead">) {
+  await walks.anchorTop();
+  if (!(await walks.readHead())) await walks.anchorTop();
+}
 
 /** The one retry of a sweep that heard nothing at its first step: Escape, the end anchor, the backward walk again. */
 async function retryAfterEscape<P extends WalkEnd>(walks: Pick<SweepWalks<P, WalkEnd>, "escape" | "anchorEnd" | "prev">): Promise<P> {
@@ -242,7 +254,9 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             /** A11-804: the page's census count of this type, which shortens the run that proves the two walks met; absent when it could not be read. */
             census?: number | null,
             /** A11-804: told every announcement a step heard (after the echo check, before de-duplication) and the row count after it was recorded; true ends the walk as `met`. */
-            onHeard?: (phrase: string, rows: number) => boolean };
+            onHeard?: (phrase: string, rows: number) => boolean,
+            /** A11-810: steps of this direction already taken, which count against its cap: the first element, read before a walk from the top. */
+            stepsTaken?: number };
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -1570,6 +1584,29 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
   return budgetEnd !== undefined && deadline < budgetEnd && stops.includes("deadline");
 }
 
+/** A11-810: what the walk from the top knows of the page's first element of the type, on the `sweep` mark. */
+type Head = { head: "read" | "notFirst" | "unknown", headStop?: string };
+
+/** One quick-navigation step, and whether it heard an element. A one-step walk ends `budget` whether it heard one or only NVDA echoing the key. */
+async function oneStep(cmd: object, ctx: SweepContext, io: SweepIo): Promise<{ heard: boolean, stop: string }> {
+  let heard = false;
+  const onHeard = (phrase: string, rows: number) => { heard = true; return ctx.onHeard?.(phrase, rows) ?? false; };
+  const { stop } = await sweepInDirection(cmd, { ...ctx, maxSteps: 1, onHeard }, io);
+  return { heard, stop: !heard && stop === "budget" ? "echo" : stop };
+}
+
+/**
+ * A11-810: with the caret at the top, one step forward and one back. The step off records nothing; the step back hears the
+ * page's first element only when that is of this type, and records it. `notFirst` only on NVDA's own "no previous".
+ */
+async function readFirstElement(commands: { prev: object, next: object }, ctx: SweepContext, io: SweepIo): Promise<Head> {
+  const off = await oneStep(commands.next, { ...ctx, out: [], seenKeys: new Set(), onItem: null, onHeard: undefined }, io);
+  if (!off.heard) return { head: "unknown", headStop: off.stop };
+  const back = await oneStep(commands.prev, ctx, io);
+  if (back.heard) return { head: "read" };
+  return back.stop === "exhausted" ? { head: "notFirst" } : { head: "unknown", headStop: back.stop };
+}
+
 // Collect every element of one type, sweeping both directions (Guidepup has no
 // "move to top") so every element is reached regardless of cursor position. An
 // empty list means the page exposes none of that type, even if it looks like it
@@ -1625,6 +1662,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   // A11-804: every announcement the backward walk heard, repeats included (the rows have lost them), for the forward walk to find its way back to.
   let heardBackward: string[] = [];
   let watch: ReturnType<typeof watchMeeting> | undefined;
+  let first: Head | undefined;
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
     type: ctx.walkAs ?? ctx.label,
     prev: () => {
@@ -1633,8 +1671,14 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     },
     next: (forwardWalk) => {
       if (forwardWalk !== "fromTop") return sweepInDirection(commands.next, sweepCtx, sweepIo);
+      return sweepInDirection(commands.next, { ...sweepCtx, onHeard: watch?.hear, stepsTaken: first?.head === "read" ? 1 : 0 }, sweepIo);
+    },
+    readHead: async () => {
+      // Before the step back: the meeting reads a forward step's index as its position on the page.
       watch = watchMeeting({ backward: heardBackward, census: ctx.census ?? null, rowsAtStart: out.length });
-      return sweepInDirection(commands.next, { ...sweepCtx, onHeard: watch.hear }, sweepIo);
+      first = await readFirstElement(commands, { ...sweepCtx, onHeard: watch.hear }, sweepIo);
+      // After the deadline the walk takes no step, so there is nothing to go back to the top for.
+      return first.head === "read" || first.headStop === "deadline";
     },
     found: () => out.length,
     // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
@@ -1685,6 +1729,9 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // indexes into `phrases` of forward rows that match a backward step, empty when `met`. When `met` is false the gap lies between the last row of the list
     // and row `prevCount - 1`. A form-field sweep keeps `fromHere` after a `budget` stop by decision.
     meeting,
+    // A11-810: `head`, and with `unknown` its `headStop`, present only when `forward` is `fromTop`. `read`: the page's first element is of this type and is in
+    // the list; `notFirst`: it is not of this type; `unknown`: the two steps could not say, so it may be missing.
+    ...first,
     // WHAT THIS SWEEP WAS SEALED INSIDE, if anything -- #897. `exhausted` is NVDA's own "no next link",
     // and inside an open modal it is true about the dialog rather than the page: on
     // `runs/781-r1-hubspot.json/capture-1` the `landmark` sweep ended on "Hub Bot, dialog" and the three
@@ -2207,7 +2254,7 @@ async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string
  * @param {SweepIo} io
  */
 // eslint-disable-next-line complexity -- A11-804's one hook (the walks have met) is the 16th branch of a walk loop that was at the limit; moving the check out would separate it from the step that heard the phrase
-export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps, onHeard }: SweepContext, io: SweepIo) {
+export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps, onHeard, stepsTaken = 0 }: SweepContext, io: SweepIo) {
   // Movement is decided by "did NVDA say anything NEW?", never by "did lastSpokenPhrase change?".
   //
   // The old test was unsound in the one case that matters. When a quick-nav jump does not move and
@@ -2235,7 +2282,7 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
   let seen = ((await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))
     .catch(() => [])) || []).length;
   const { limit, endStop } = stepLimit(maxSteps);
-  for (let i = 0; i < limit; i++) {
+  for (let i = stepsTaken; i < limit; i++) {
     // Running out of budget and finding nothing more are DIFFERENT observations, and both used to
     // fall through to `stop: "cap"` below -- so a sweep that never got to ask reported the same
     // reason as one that walked the whole page. Measured on a rescaled page (40 links, 40 list

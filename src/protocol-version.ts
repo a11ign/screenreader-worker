@@ -314,4 +314,11 @@
  * A bump: on a page with a control to press, a v39 record's lists and Tab walk could be of a page the presses had changed, and the
  * contents of a panel only a press opens are now in neither.
  */
-export const CAPTURE_PROTOCOL_VERSION = 40;
+/**
+ * 40 -> 41, A11-810: a walk from the top (`sweep` mark `forward: "fromTop"`) records the page's first element. After `Control+Home` the
+ * caret is on it and quick navigation never reaches it, so one step forward and one back read it. The mark carries `head`
+ * (`read`, `notFirst` or `unknown`) and, with `unknown`, `headStop`. The row counts as one of the forward walk's steps.
+ *
+ * A bump: a v40 `fromTop` list of a page that starts with an element of the swept type lacks that element.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 41;
