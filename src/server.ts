@@ -44,6 +44,7 @@ import { createBrowserGuard } from "./browser-guard.ts";
 import { createJsDialogWatch, raceWithDialogWatch } from "./js-dialog-watch.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 import { failureAnswer, withHardTimeout } from "./hard-timeout.ts";
+import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
@@ -942,6 +943,21 @@ const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
 /** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
 let lastAbandoned: LastAbandoned | null = null;
 
+/**
+ * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
+ * first-mark readers take as the result's own. Not before: `/progress` and an abandoned retry's answer read the live list.
+ */
+async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark: number; error: unknown; earlier: EarlierAttempt[] }) {
+  const retryStart: number = opts.diagnosticsSink?.length ?? 0;
+  try {
+    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+  } finally {
+    if (opts.diagnosticsSink) {
+      setAsideFailedAttempt(opts.diagnosticsSink, { from: failed.firstMark, to: retryStart }, failed.error, failed.earlier);
+    }
+  }
+}
+
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
 // The retry happens BEFORE the response, so a caller never sees a fault the guest could have fixed
@@ -950,7 +966,9 @@ let lastAbandoned: LastAbandoned | null = null;
 // what made the next capture succeed when this was diagnosed by hand on two guests.
 //
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
-async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal) {
+async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal, earlier: EarlierAttempt[] = []) {
+  // Where this capture's own marks start in the shared sink: what the desktop prepare wrote before stays.
+  const firstMark: number = opts.diagnosticsSink?.length ?? 0;
   try {
     const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
     consecutiveRecoveries = 0;
@@ -979,7 +997,7 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
     await recoverFromFailure(error);
     // Abandoned while NVDA was being stopped: a retry now would start after the handler has counted the orphan's attempts.
     if (abandoned?.aborted) throw error;
-    const result = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+    const result = await retryAndSetAside(url, opts, { firstMark, error, earlier });
     worked.recoveries += 1;
     consecutiveRecoveries += 1;
     log(`  retry succeeded (${worked.recoveries} recovered on this guest, ${consecutiveRecoveries} in a row)`);
@@ -1614,6 +1632,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
   // Ours, not the capture's, so an abandoned capture cannot take its own evidence down with it, and
   // `/progress` can read it WHILE the capture runs.
   const marks: Untyped[] = [];
+  const earlierAttempts: EarlierAttempt[] = [];
   inFlight = { url, startedAt, marks };
   // Clear the desktop BEFORE driving it. A modal dialog left by an earlier failure swallows every keystroke
   // this capture is about to send, so the capture would run its full budget and be abandoned with no
@@ -1637,7 +1656,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     // Raced with the watchdog so a browser it ended fails the capture NOW, as `renderer-over-limit`, instead of
     // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
     const result = await raceWithDialogWatch(dialogWatch,
-      (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks, jsDialogWatch }, orphan.signal), watchdog.failure);
+      (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks, jsDialogWatch }, orphan.signal, earlierAttempts), watchdog.failure);
     const environment = currentEnvironment();
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
@@ -1647,6 +1666,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     worked.captures += 1;
     answer(200, {
       ...result,
+      ...earlierAttemptsField(earlierAttempts),
       // The positive acknowledgement the CLI insists on (ADR 0038, clause 1): only after the sign-in ran to its end.
       ...authAcknowledgement({ auth: opts.auth, marks }),
       screenReader: environment.screenReader,
@@ -1671,7 +1691,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     // Stored like a success, and for a stronger reason: the worker is the component that knows WHY a
     // capture failed, so losing this response replaces a diagnosis with "no answer" -- which this project
     // has repeatedly misread as a dead machine.
-    answer(500, failureAnswer(e, marks));
+    answer(500, { ...failureAnswer(e, marks), ...earlierAttemptsField(earlierAttempts) });
     // A capture that died may have left NVDA unusable. Stop claiming readiness and try to get
     // back to it, rather than accepting the next case and failing that one too.
     // Deliberately NOT re-warmed here. The next capture's startScreenReader probes NVDA and

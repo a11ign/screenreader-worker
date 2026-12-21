@@ -58,7 +58,7 @@ import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
   stopAndCleanup, endCaptureProfile, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
-  focusBrowserWindow, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
+  focusBrowserWindow, NVDA_READY_BUDGET_MS, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
@@ -136,7 +136,6 @@ const DEFAULT_STEPS = 150; // read-through line count cap
 const DEFAULT_BROWSER_WAIT_MS = 12_000; // UPPER BOUND on waiting for Edge, not a fixed sleep
 // Deadlines for POLLS, not durations to sleep. Named as budgets so the distinction survives: every
 // remaining wait in this file either checks a condition or is the interval between two such checks.
-const NVDA_READY_BUDGET_MS = 3_000;   // how long a cold NVDA gets to answer at all
 
 type CapturedStructure = { headings: string[], landmarks: string[], formFields: string[], graphics: string[], links: string[], lists: string[], tableCells: string[], frames: string[] };
 
