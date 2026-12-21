@@ -14,4 +14,6 @@ Page 18605 failed in both passes of exam 5 (job `fj-20261221T163448Z-2f909f`) an
 
 **Moved to step 3.** Whether quick navigation works inside a native modal needs a real NVDA. By the Owner's decision of 2026-12-21 19:30 (ticket A11-801, Decisions), that proof moves from step 2 to step 3 and runs on a fleet box under a lease, in the same hold as the stale-NVDA check, with no temporary Windows workflow. This change keeps the failure as it is and claims nothing about NVDA. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree. Both guesses above stay guesses until step 3, and step 3 is not done without the result. Entering the dialog is a later change that cites that result.
 
+The live proof is made in step 3 on a fleet box.
+
 Not checked live: that 18605's dialog is a native modal, and the census on a real box. The step-3 box check is the place for both.
