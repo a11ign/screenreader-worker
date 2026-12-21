@@ -200,14 +200,14 @@ function modelledCollect(names: string[], { prefix = () => "", caretAt = names.l
 const names = (count: number) => Array.from({ length: count }, (_, i) => `Link ${i}`);
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `Link ${from + i}`);
 
-test("A11-804: 200 links with a cap of 48 give the last 48 and the first 48, once each, incomplete, at most 48 steps each way", async () => {
+test("A11-804: 200 links with a cap of 48 give the last 48 and the first 48, once each, incomplete, at most 49 steps each way", async () => {
   const { out, mark, observed, m } = await modelledCollect(names(200)).run({ maxSteps: 48, census: 200 });
   assert.deepEqual(out, [...range(152, 199).reverse(), ...range(0, 47)]);
   assert.equal(new Set(out).size, 96);
   assert.equal(mark.prevStop, "budget");
   assert.equal(mark.forward, "fromTop");
   assert.equal(mark.prevCount, 48);
-  assert.ok(m.steps.prev <= 48 && m.steps.next <= 48, JSON.stringify(m.steps));
+  assert.ok(m.steps.prev <= 49 && m.steps.next <= 49, JSON.stringify(m.steps));
   assert.deepEqual((mark.meeting as { met: boolean }).met, false);
   assert.equal(observed.link.complete, false);
   assert.equal(observed.link.stop.prev, "budget");
@@ -218,7 +218,7 @@ test("A11-804: 80 links with a cap of 48 give all 80 once and stop met, with con
   assert.deepEqual(out, [...range(32, 79).reverse(), ...range(0, 31).map((name) => `list, with 80 items, ${name}`)]);
   assert.equal(mark.nextStop, "met");
   assert.deepEqual(mark.meeting, { met: true, run: 4, rowsRemoved: 4, maybeRepeated: [] });
-  assert.equal(m.steps.next, 36);
+  assert.equal(m.steps.next, 37, "A11-810: one step off the first element, then 36");
   assert.equal(observed.link.complete, false, "a budget list stays incomplete even when the walks met");
   assert.equal(observed.link.stop.next, "met");
 });
@@ -250,7 +250,7 @@ test("A11-804: header and footer menus with the same 7 links are not met, nothin
   assert.deepEqual(meeting.maybeRepeated, [7, 8, 9, 10, 11, 12, 13]);
   assert.equal(out.length, 14);
   assert.equal(mark.nextStop, "budget");
-  assert.equal(m.steps.next, 7);
+  assert.equal(m.steps.next, 8, "A11-810: one step off the first element, then 7");
 });
 
 test("A11-804: a budget stop on a form-field sweep keeps the walk from here and no meeting field", async () => {

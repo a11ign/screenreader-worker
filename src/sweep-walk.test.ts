@@ -40,6 +40,7 @@ function sweepOf(page: ReturnType<typeof modelledPage>, extra: Partial<Parameter
     found: () => out.length, onPrevDone: () => undefined,
     anchorEnd: page.anchorEnd, anchorTop: page.anchorTop, escape: async () => undefined,
     tailStep: () => page.io.perform(PREV),
+    readHead: async () => false,
     ...extra,
   };
   return { out, run: () => walkSweep(trips, walks as Parameters<typeof walkSweep>[1]) };
@@ -76,7 +77,7 @@ test("200 links: the backward walk caps at 150 and the walk from the top records
     assert.equal(r.prevOutcome?.steps, MAX_SWEEP_STEPS);
     assert.equal(r.forward, "fromTop");
     assert.equal(new Set(out).size, 200, `caret ${caretAt}`);
-    assert.deepEqual(page.m.anchors.slice(0, 2), ["end", "top"]);
+    assert.deepEqual(page.m.anchors, ["end", "top", "top"], "no first element was read, so the walk starts from the top again");
   }
 });
 
