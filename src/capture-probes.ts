@@ -39,7 +39,7 @@ import {
 } from "./browser-session.ts";
 import { guardedAdvance, type GuardedAdvance, type TypedLatch } from "./configured-walk-focus.ts";
 import { escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
-import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, sweepBudget, sweepStepPlan, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
+import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type FocusVerdict, type InputWatch,
@@ -49,6 +49,7 @@ import { readFocusOrUnread } from "./focus-read.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
+import { watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -163,7 +164,7 @@ type WalkEnd = { stop?: string, steps?: number } | undefined;
  */
 export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
   type: string,
-  prev: () => Promise<P>, next: () => Promise<N>, found: () => number, onPrevDone: () => void,
+  prev: () => Promise<P>, next: (forward: ForwardWalk) => Promise<N>, found: () => number, onPrevDone: () => void,
   /** `Control+End`, then wait for the speech to settle. */
   anchorEnd: () => Promise<void>,
   /** `anchorToTop`: Escape, `Control+Home`, speech-quiet. */
@@ -201,7 +202,7 @@ export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Tri
     next: async () => {
       if (forward === "tail") { await walks.anchorEnd(); await walks.tailStep(); }
       if (forward === "fromTop") await walks.anchorTop();
-      return walks.next();
+      return walks.next(forward);
     },
   });
   return { ...walked, forward, anchored, silentRecovery };
@@ -234,7 +235,11 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             /** A11-763: the most steps each direction may take, from the page's step plan; absent means `MAX_SWEEP_STEPS`. A lower cap ends as `budget`, not `cap`. */
             maxSteps?: number,
             /** A11-763: where a sweep under a step plan that still reached the clock is named, so the plan's mark can say so. */
-            overrun?: string[] };
+            overrun?: string[],
+            /** A11-804: the page's census count of this type, which shortens the run that proves the two walks met; absent when it could not be read. */
+            census?: number | null,
+            /** A11-804: told every announcement a step heard (after the echo check, before de-duplication) and the row count after it was recorded; true ends the walk as `met`. */
+            onHeard?: (phrase: string, rows: number) => boolean };
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -1200,8 +1205,8 @@ async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = (
   const plan = sweepStepPlan(census, MAX_SWEEP_STEPS, { activationsOn });
   if (plan.fromCensus) budget.useBackstopOnly();
   const overrun: string[] = [];
-  const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun } : {});
-  const extraPlan = plan.fromCensus ? { caps: plan.caps, overrun } : undefined;
+  const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun, census: censusCountOf(label, census) } : {});
+  const extraPlan = plan.fromCensus ? { caps: plan.caps, overrun, census } : undefined;
   if (plan.fromCensus) onStepPlan(plan);
   try {
     structure.headings = await collectByType(
@@ -1478,10 +1483,20 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
   // none -- absence must not be read as "the array happens to be in order".
   // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
+  // A11-804: every announcement the backward walk heard, repeats included (the rows have lost them), for the forward walk to find its way back to.
+  let heardBackward: string[] = [];
+  let watch: ReturnType<typeof watchMeeting> | undefined;
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
     type: ctx.label,
-    prev: () => sweepInDirection(commands.prev, sweepCtx, sweepIo),
-    next: () => sweepInDirection(commands.next, sweepCtx, sweepIo),
+    prev: () => {
+      heardBackward = []; // a silence recovery walks backward again
+      return sweepInDirection(commands.prev, { ...sweepCtx, onHeard: (phrase) => { heardBackward.push(phrase); return false; } }, sweepIo);
+    },
+    next: (forwardWalk) => {
+      if (forwardWalk !== "fromTop") return sweepInDirection(commands.next, sweepCtx, sweepIo);
+      watch = watchMeeting({ backward: heardBackward, census: ctx.census ?? null, rowsAtStart: out.length });
+      return sweepInDirection(commands.next, { ...sweepCtx, onHeard: watch.hear }, sweepIo);
+    },
     found: () => out.length,
     // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
     anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
@@ -1496,6 +1511,8 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     },
   });
   noteOverrun(ctx, prevOutcome, nextOutcome);
+  // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
+  const meeting: MeetingResult | undefined = watch?.settle(out);
   ctx.diag.mark("sweep", {
     type: ctx.label,
     found: out.length,
@@ -1524,6 +1541,11 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // elements; `fromHere`: from wherever the caret was), whether the sweep started at the document's end, and, only
     // when the first step heard nothing, whether Escape and the end anchor recovered it.
     forward, anchored, silentRecovery,
+    // A11-804: present only when `forward` is `fromTop`. `met`: the forward walk reached the backward walk's rows and stopped (`nextStop: "met"`), so no gap lies
+    // between them; `run`: the steps that proved it, or 0; `rowsRemoved`: rows the run had recorded, which the backward half already holds; `maybeRepeated`:
+    // indexes into `phrases` of forward rows that match a backward step, empty when `met`. When `met` is false the gap lies between the last row of the list
+    // and row `prevCount - 1`. A form-field sweep keeps `fromHere` after a `budget` stop by decision.
+    meeting,
     // WHAT THIS SWEEP WAS SEALED INSIDE, if anything -- #897. `exhausted` is NVDA's own "no next link",
     // and inside an open modal it is true about the dialog rather than the page: on
     // `runs/781-r1-hubspot.json/capture-1` the `landmark` sweep ended on "Hub Bot, dialog" and the three
@@ -2037,7 +2059,8 @@ async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string
  * @param {SweepContext} ctx
  * @param {SweepIo} io
  */
-export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps }: SweepContext, io: SweepIo) {
+// eslint-disable-next-line complexity -- A11-804's one hook (the walks have met) is the 16th branch of a walk loop that was at the limit; moving the check out would separate it from the step that heard the phrase
+export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps, onHeard }: SweepContext, io: SweepIo) {
   // Movement is decided by "did NVDA say anything NEW?", never by "did lastSpokenPhrase change?".
   //
   // The old test was unsound in the one case that matters. When a quick-nav jump does not move and
@@ -2127,6 +2150,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
       continue;
     }
     await collectPhrase(phrase, { out, seenKeys, onItem, trips });
+    // A11-804: the walks have met; the rest of this direction would only re-read the other one.
+    if (onHeard?.(phrase, out.length)) return { stop: "met", steps: i + 1 };
   }
   // A11-763: a plan's cap below the ceiling is the page's step budget, and it is incomplete: absence among the rows not read is never a finding.
   return { stop: endStop, steps: limit };
@@ -2185,7 +2210,7 @@ const EXTRA_SWEEPS = [
 ];
 
 /** @param keys which of `EXTRA_SWEEPS` to run, in this order; each takes its own share of the sweep budget as it starts. */
-async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "deadline" | "budgetEnd" | "maxSteps" | "overrun"> & { budget: ReturnType<typeof sweepBudget>; plan?: { caps: Record<SweepLabel, number>; overrun: string[] } }, keys: readonly string[]) {
+async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "deadline" | "budgetEnd" | "maxSteps" | "overrun"> & { budget: ReturnType<typeof sweepBudget>; plan?: { caps: Record<SweepLabel, number>; overrun: string[]; census: SweepCensus | null } }, keys: readonly string[]) {
   // Indexed by the sweep's own key names, which is what `EXTRA_SWEEPS` holds -- guidepup types
   // `keyboardCommands` as a 160-key literal, so a dynamic lookup needs to say it is one.
   const K = (nvda.keyboardCommands as Record<string, Untyped>);
@@ -2200,7 +2225,7 @@ async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "dea
     // See EXTRA_SWEEPS: only a sweep whose elements can CONTAIN an earlier sweep's pays for the anchor.
     if ("anchorFirst" in sweep && sweep.anchorFirst) await anchorToTop();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
-      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun } : {}) });
+      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, census: censusCountOf(label as SweepLabel, plan.census) } : {}) });
   }
   return found;
 }

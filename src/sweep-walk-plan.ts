@@ -19,7 +19,9 @@ export function isLeafSweepType(type: string): boolean {
 
 /**
  * `tail`: the backward walk reached the top, so only the element under the caret is unread. `fromTop`: the backward walk hit
- * its cap, so the first elements are unread; start there. Anything else (a deadline, an error, a sweep that never
+ * its cap, or (A11-804) the page's step budget, so the first elements are unread; start there. A form-field sweep keeps
+ * `fromHere` after `budget` by decision (its `cap` stays `fromTop`): it is the sweep that activates controls, and the walk
+ * from where it stopped is the one its records have always had. Anything else (a deadline, an error, a sweep that never
  * anchored at the end) keeps today's walk from where the caret is.
  */
 export function forwardWalkAfter({ type, prevStop, anchoredAtEnd }: {
@@ -28,6 +30,7 @@ export function forwardWalkAfter({ type, prevStop, anchoredAtEnd }: {
   if (!anchoredAtEnd || !isLeafSweepType(type)) return "fromHere";
   if (prevStop === "exhausted") return "tail";
   if (prevStop === "cap") return "fromTop";
+  if (prevStop === "budget" && type !== "formField") return "fromTop";
   return "fromHere";
 }
 

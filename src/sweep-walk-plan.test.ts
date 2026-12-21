@@ -31,3 +31,14 @@ test("a silence is recovered only when no step was taken and no row found", () =
   assert.equal(shouldRecoverSilence({ prevStop: "silent", prevSteps: 0, found: 2 }), false);
   assert.equal(shouldRecoverSilence({ prevStop: "exhausted", prevSteps: 0, found: 0 }), false);
 });
+
+test("A11-804: a budget stop gives the walk from the top for heading, graphic and link, and fromHere for a form field", () => {
+  for (const type of ["heading", "graphic", "link"]) {
+    assert.equal(forwardWalkAfter({ type, prevStop: "budget", anchoredAtEnd: true }), "fromTop", type);
+    assert.equal(forwardWalkAfter({ type, prevStop: "budget", anchoredAtEnd: false }), "fromHere", `${type} not anchored`);
+  }
+  assert.equal(forwardWalkAfter({ type: "formField", prevStop: "budget", anchoredAtEnd: true }), "fromHere");
+  assert.equal(forwardWalkAfter({ type: "formField", prevStop: "budget", anchoredAtEnd: false }), "fromHere");
+  assert.equal(forwardWalkAfter({ type: "formField", prevStop: "cap", anchoredAtEnd: true }), "fromTop");
+  for (const type of ["landmark", "list", "frame"]) assert.equal(forwardWalkAfter({ type, prevStop: "budget", anchoredAtEnd: true }), "fromHere", type);
+});
