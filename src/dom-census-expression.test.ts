@@ -36,6 +36,11 @@ function pageExpression(): string {
 
 type El = Record<string, unknown>;
 
+/** A native modal dialog whose `contains` answers true for the given elements only (A11-801). */
+function modalHolding(inside: El[]): El {
+  return { ...element("dialog", { modal: "true", id: "consent" }), contains: (el: El) => inside.includes(el) };
+}
+
 /**
  * @param opts `rendered: false` makes `checkVisibility()` say no — a closed mega-menu, markup the page
  *   HAS that Tab cannot reach. `inert: true` puts the element inside an `[inert]` subtree, which renders
@@ -376,4 +381,29 @@ test("#1549: a browser without checkVisibility still counts its headings, rather
   const census = censusOf({ headings: [elementWithoutVisibilityApi("h2", {}), elementWithoutVisibilityApi("h3", {})] });
   assert.equal(census.heading, 2);
   assert.equal(census.headingHidden, 0);
+});
+
+test("A11-801: a native modal reports how many headings and links lie behind it (page 18605's shape)", () => {
+  const own = element("h2", {});
+  const ownLink = element("a", { href: "/privacy" });
+  const behindHeading = element("h1", {});
+  const out = censusOf({
+    headings: [own, behindHeading], tabbable: [ownLink, element("a", { href: "/a" }), element("a", { href: "/b" })],
+    dialogs: { native: [modalHolding([own, ownLink])] },
+  });
+  assert.deepEqual(out.behindModal, { heading: 1, link: 2 });
+  assert.equal(out.heading, 2, "the existing count is unchanged: it still counts the whole document");
+  assert.equal(out.link, 3);
+});
+
+test("A11-801: an aria-modal dialog does not seal the page, so nothing is reported behind it", () => {
+  const out = censusOf({
+    headings: [element("h1", {})],
+    dialogs: { aria: [element("div", { role: "dialog", "aria-modal": "true", id: "cookie" })] },
+  });
+  assert.equal(out.behindModal, null);
+});
+
+test("A11-801: no modal is null", () => {
+  assert.equal(censusOf({ headings: [element("h1", {})] }).behindModal, null);
 });

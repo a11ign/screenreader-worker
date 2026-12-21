@@ -51,10 +51,26 @@ test("every case writes the structureSelfCheck mark, pass or fail", () => {
   for (const name of [...FAILS, ...PASSES]) assert.equal(run(name).mark?.checked, true, name);
   assert.deepEqual(
     { ...run("v0225-skipped-empty").mark, event: undefined, atMs: undefined },
-    { event: undefined, atMs: undefined, checked: true, hasStructure: true, allSweepsSkipped: true, structureFound: 0 });
+    { event: undefined, atMs: undefined, checked: true, hasStructure: true, allSweepsSkipped: true, structureFound: 0, behindModal: null });
   assert.equal(run("census-not-counted").mark?.hasStructure, false);
 });
 
 test("the fault is not recoverable: a failed capture, not a retried one", () => {
   assert.equal(isLocallyRecoverable(run("v0225-skipped-empty").thrown), false);
+});
+
+test("modal-only (page 18605's shape): still fails, and says the page behind the native modal is inert", () => {
+  const { thrown, mark } = run("modal-only");
+  assert.equal(faultCode(thrown), FAULT.STRUCTURE_SWEEPS_SKIPPED, "a modal-held page is not turned into a pass");
+  const message = (thrown as Error).message;
+  assert.match(message, /the page has 1 headings and 82 links, but the structure is empty/);
+  assert.match(message, /0 of those headings and 81 of those links are behind an open native modal dialog/);
+  assert.match(message, /only its own 1 headings and 1 links are reachable/);
+  assert.deepEqual(mark?.behindModal, { heading: 0, link: 81 });
+});
+
+test("a failure with no modal keeps its message free of the modal reason", () => {
+  const { thrown, mark } = run("swept-but-empty");
+  assert.doesNotMatch((thrown as Error).message, /native modal/);
+  assert.equal(mark?.behindModal, null);
 });

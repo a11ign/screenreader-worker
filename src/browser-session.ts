@@ -1220,6 +1220,17 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
     const rendered = (el) => (typeof el.checkVisibility !== "function" || el.checkVisibility())
       && (typeof el.closest !== "function" || !el.closest("[inert]"));
     const headings = all("h1, h2, h3, h4, h5, h6, [role='heading']");
+    // A11-801: WHAT A NATIVE MODAL SEALS OFF. \`showModal()\` makes everything outside the dialog inert, so the browser's
+    // tree holds the dialog alone while this DOM census, which counts the document, still counts the page behind it. Page
+    // 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. Counted here with the same predicates as
+    // \`heading\` and \`link\` below, so a reader can subtract. \`aria-modal\` is left out on purpose: it does not make the
+    // rest of the page inert, and that path keeps its whole tree (18604 and six other pages measured).
+    const nativeModal = [...document.querySelectorAll("dialog")].find((el) => typeof el.matches === "function"
+      && el.matches(":modal") && (typeof el.checkVisibility !== "function" || el.checkVisibility())) || null;
+    const behindModal = nativeModal ? {
+      heading: headings.filter((el) => rendered(el) && !nativeModal.contains(el)).length,
+      link: all("a[href], [role='link']").filter((el) => !nativeModal.contains(el)).length,
+    } : null;
     // An image with an EMPTY alt is decorative by the author's instruction; Chromium marks it ignored and
     // the AX census does not count it, so counting it here would invent a disagreement on a correct page.
     // WHAT THIS SELECTOR DOES NOT REACH, recorded rather than widened (#1507). An svg with no role, or with role
@@ -1259,6 +1270,9 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       heading: headings.filter(rendered).length,
       headingHidden: headings.filter((el) => !rendered(el)).length,
       link: ${LINK_COUNT_SOURCE},
+      // A11-801: how many of the headings and links above sit OUTSIDE an open native modal, or null when none is open.
+      // An object, never flat numbers: readers of this mark take its top-level numeric fields as element types.
+      behindModal,
       // WHICH LANGUAGES THE PAGE DECLARES, for 3.1.2 Language of Parts.
       //
       // The screen reader alone cannot decide 3.1.2 and the reason is an asymmetry: with

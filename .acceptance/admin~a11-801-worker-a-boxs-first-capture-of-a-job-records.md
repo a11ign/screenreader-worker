@@ -1,7 +1,7 @@
-A kept, stale NVDA that names `Taskbar` or `Program Manager` while the page's window is in front is replaced once before the title is read, and a retried capture's failed attempt is kept under `earlierAttempts` instead of `diagnostics` (A11-801, step 1 of 3).
+The DOM census records how many headings and links lie behind an open native modal dialog (`behindModal`), and the structure self-check's failure for a page held by such a dialog says so, so "82 links" is no longer read as 82 reachable ones. The capture still fails (A11-801, step 2 of 3).
 
 Acceptance:
 
 ```bash
-bash -c 'set -euo pipefail; pnpm run typecheck; pnpm exec rstest run src/stale-screen-reader.test.ts src/earlier-attempts.test.ts src/earlier-attempts-wired.test.ts src/foreign-window.test.ts'
+bash -c 'set -euo pipefail; pnpm run typecheck; pnpm exec rstest run src/structure-self-check.test.ts src/dom-census-expression.test.ts'
 ```
