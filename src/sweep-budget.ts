@@ -91,6 +91,11 @@ const DEFAULTS: SweepStepConstants = { budgetMs: SWEEP_STEP_BUDGET_MS, stepMs: S
 const countOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null);
 
 /** The census count a type's demand comes from; `null` when the census has none for it (list and frame), which means "as many as the cap allows". */
+export function censusCountOf(label: SweepLabel, census: SweepCensus | null | undefined): number | null {
+  // A11-804: `tabbable` only prices the form-field sweep; quick-nav `F` also reaches buttons, so it is no count of that sweep's elements.
+  return census && label !== "formField" ? censusCount(label, census) : null;
+}
+
 function censusCount(label: SweepLabel, census: SweepCensus): number | null {
   const key = label === "formField" ? "tabbable" : label;
   return countOf((census as Record<string, unknown>)[key]);

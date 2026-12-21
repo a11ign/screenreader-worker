@@ -295,4 +295,14 @@
  *
  * A bump: a v37 walk of a page that needed the reload ran over an unprepared page, and the host must not reuse it as the walk of the loaded page.
  */
-export const CAPTURE_PROTOCOL_VERSION = 38;
+/**
+ * 38 -> 39 on 2026-12-21, A11-804: after a `budget` stop, a heading, graphic or link sweep's forward walk starts at the top (`sweep` mark `forward: "fromTop"`), as it
+ * does after `cap`, where v38 re-read the rows the backward walk had just read (`forward: "fromHere"`) and never recorded the page's first elements. Every `fromTop`
+ * walk (after `cap` too) stops where it meets the backward walk: `nextStop` can be `met`, and the mark carries `meeting` (`{ met, run, rowsRemoved, maybeRepeated }`):
+ * `run` the steps that proved the meeting or 0, `rowsRemoved` the rows the run had recorded and the list dropped, `maybeRepeated` indexes into `phrases` of forward rows that
+ * match a backward step (empty when `met`). `prevCount` is unchanged; with `fromTop` any gap lies between the last row and row `prevCount - 1`. A `budget` list stays
+ * `complete: false` even when the walks met. A form-field sweep keeps `fromHere` after `budget`, by decision.
+ *
+ * A bump: a v38 record whose backward stop is `budget` has `forward: "fromHere"` and re-read rows; a reader must not treat a 38 record as a 39 one.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 39;

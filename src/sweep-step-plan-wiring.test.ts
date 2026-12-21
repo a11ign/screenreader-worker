@@ -166,3 +166,105 @@ test("collectByType, through its real path, leaves overrun empty for a plan cap 
   await viaScripted(scripted(0)).run({ overrun: finished });
   assert.deepEqual(finished, []);
 });
+
+/** A11-804: a modelled page of `names` read through `collectByType`'s real path; a direction announces the container words `prefix(direction)` before each name. */
+function modelledCollect(names: string[], { prefix = () => "", caretAt = names.length, label = "link" }: { prefix?: (dir: string) => string; caretAt?: number; label?: string } = {}) {
+  const n = names.length;
+  const log: string[] = [];
+  const m = { caret: caretAt, steps: { prev: 0, next: 0 } };
+  const io = {
+    perform: async (cmd: object) => {
+      const dir = (cmd as { dir: string }).dir as "prev" | "next";
+      m.steps[dir] += 1;
+      const at = dir === "next" ? m.caret + 1 : m.caret - 1;
+      if (at < 0 || at >= n) log.push(dir === "next" ? "no next link" : "no previous link");
+      else { m.caret = at; log.push(`${prefix(dir)}${names[at]}`); }
+    },
+    spokenPhraseLog: async () => [...log],
+  };
+  const marks: Array<[string, Record<string, unknown>]> = [];
+  const diag = { mark: (event: string, detail: Record<string, unknown>) => { marks.push([event, detail]); } } as never;
+  const observed: Record<string, { complete: boolean; stop: { prev: string; next: string } }> = {};
+  const seams: CollectSeams = {
+    pageState: async () => null, sweepIo: async () => io, installLiveTextLog: async () => true,
+    walk: (trips, walks) => walkSweep(trips, { ...walks, anchorEnd: async () => { m.caret = n; }, anchorTop: async () => { m.caret = -1; }, escape: async () => {}, tailStep: async () => {} }),
+  };
+  const trips = { count: 0, performMs: 0, logMs: 0, quietMs: 0, itemMs: 0 };
+  const run = async (extra: Record<string, unknown>) => {
+    const out = await collectByType({ prev: { dir: "prev" }, next: { dir: "next" } }, { label, observedAs: label, observed, trips, deadline: Infinity, diag, ...extra } as never, seams);
+    return { out, mark: marks.find(([event]) => event === "sweep")![1], observed, m };
+  };
+  return { run };
+}
+const names = (count: number) => Array.from({ length: count }, (_, i) => `Link ${i}`);
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `Link ${from + i}`);
+
+test("A11-804: 200 links with a cap of 48 give the last 48 and the first 48, once each, incomplete, at most 48 steps each way", async () => {
+  const { out, mark, observed, m } = await modelledCollect(names(200)).run({ maxSteps: 48, census: 200 });
+  assert.deepEqual(out, [...range(152, 199).reverse(), ...range(0, 47)]);
+  assert.equal(new Set(out).size, 96);
+  assert.equal(mark.prevStop, "budget");
+  assert.equal(mark.forward, "fromTop");
+  assert.equal(mark.prevCount, 48);
+  assert.ok(m.steps.prev <= 48 && m.steps.next <= 48, JSON.stringify(m.steps));
+  assert.deepEqual((mark.meeting as { met: boolean }).met, false);
+  assert.equal(observed.link.complete, false);
+  assert.equal(observed.link.stop.prev, "budget");
+});
+
+test("A11-804: 80 links with a cap of 48 give all 80 once and stop met, with container words that differ by direction", async () => {
+  const { out, mark, observed, m } = await modelledCollect(names(80), { prefix: (dir) => (dir === "next" ? "list, with 80 items, " : "") }).run({ maxSteps: 48, census: 80 });
+  assert.deepEqual(out, [...range(32, 79).reverse(), ...range(0, 31).map((name) => `list, with 80 items, ${name}`)]);
+  assert.equal(mark.nextStop, "met");
+  assert.deepEqual(mark.meeting, { met: true, run: 4, rowsRemoved: 4, maybeRepeated: [] });
+  assert.equal(m.steps.next, 36);
+  assert.equal(observed.link.complete, false, "a budget list stays incomplete even when the walks met");
+  assert.equal(observed.link.stop.next, "met");
+});
+
+test("A11-804: without the census the same page meets on a run of 10 steps", async () => {
+  const { out, mark } = await modelledCollect(names(80), { prefix: (dir) => (dir === "next" ? "list, with 80 items, " : "") }).run({ maxSteps: 48 });
+  assert.equal(out.length, 80);
+  assert.equal((mark.meeting as { run: number }).run, 10);
+});
+
+test("A11-804: an overlap of 3 keeps its rows and lists them in maybeRepeated", async () => {
+  const { out, mark } = await modelledCollect(names(93), { prefix: (dir) => (dir === "next" ? "list, with 93 items, " : "") }).run({ maxSteps: 48, census: 93 });
+  const meeting = mark.meeting as { met: boolean; run: number; rowsRemoved: number; maybeRepeated: number[] };
+  assert.equal(meeting.met, false);
+  assert.equal(meeting.rowsRemoved, 0);
+  assert.deepEqual(meeting.maybeRepeated, [48 + 45, 48 + 46, 48 + 47]);
+  assert.equal(out.length, 96);
+  assert.equal(mark.nextStop, "budget");
+});
+
+test("A11-804: header and footer menus with the same 7 links are not met, nothing is removed, and all 7 header rows are marked", async () => {
+  const menu = ["Home", "About", "Pricing", "Docs", "Blog", "Jobs", "Contact"];
+  const page = [...menu, ...range(0, 99), ...menu];
+  // The backward walk's budget ends exactly at the footer menu's first link; the walk from the top reads the same 7 names first.
+  const { out, mark, m } = await modelledCollect(page, { prefix: (dir) => (dir === "next" ? "list, with 7 items, " : "") }).run({ maxSteps: 7, census: 300 });
+  const meeting = mark.meeting as { met: boolean; run: number; rowsRemoved: number; maybeRepeated: number[] };
+  assert.equal(meeting.met, false, "7 matching names are not 10, and 300 is not the page's total");
+  assert.equal(meeting.rowsRemoved, 0);
+  assert.deepEqual(meeting.maybeRepeated, [7, 8, 9, 10, 11, 12, 13]);
+  assert.equal(out.length, 14);
+  assert.equal(mark.nextStop, "budget");
+  assert.equal(m.steps.next, 7);
+});
+
+test("A11-804: a budget stop on a form-field sweep keeps the walk from here and no meeting field", async () => {
+  const { mark } = await modelledCollect(names(80), { label: "formField" }).run({ maxSteps: 48 });
+  assert.equal(mark.prevStop, "budget");
+  assert.equal(mark.forward, "fromHere");
+  assert.equal(mark.meeting, undefined);
+});
+
+test("A11-804: a page read to exhaustion has the same rows and stops as before, and no meeting field", async () => {
+  const { out, mark, m } = await modelledCollect(names(10)).run({ maxSteps: 48, census: 10 });
+  assert.deepEqual(out, [...range(0, 9).reverse()]);
+  assert.equal(mark.prevStop, "exhausted");
+  assert.equal(mark.forward, "tail");
+  assert.equal(mark.nextStop, "exhausted");
+  assert.equal(mark.meeting, undefined);
+  assert.ok(m.steps.next <= 3);
+});
