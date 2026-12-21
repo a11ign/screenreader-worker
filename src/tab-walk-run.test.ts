@@ -202,7 +202,8 @@ test("the one deadline is wired once and handed to every probe before the walk, 
   assert.match(probes, /const \{ sweepEnds, probesEnd \} = preWalkDeadlines\(/);
   assert.match(probes, /probeFocusContext\(\{ interaction, deadline: probesEnd, diag \}\)/);
   assert.match(probes, /probeFocusReveal\(\{ interaction, deadline: probesEnd, diag \}\)/);
-  assert.match(probes, /rescanFormFieldsAfterSubmit\(\{ interaction, deadline: probesEnd, diag, trips \}\);\n {2}\};/);
+  // A11-808: the post-submit re-read runs in the press step, after the walk, so it has no walk reserve to keep clear of.
+  assert.match(probes, /rescanFormFieldsAfterSubmit\(\{ interaction, deadline: rereadBy, diag, trips \}\);/);
   assert.match(probes, /probesEndInMs: probesEnd - Date\.now\(\)/, "the sweepReserve mark says where the probes had to stop");
 });
 

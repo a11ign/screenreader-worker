@@ -1,0 +1,425 @@
+/**
+ * PRESS LAST (A11-808): every sweep and the Tab walk read the page as it loaded, and the presses come after them.
+ *
+ * `navigateByStructureThenAudit` runs as in production, over a fake NVDA and a fake page with a menu. Only the screen
+ * reader and the browser reads are stubbed, so what a list or the Tab walk holds is what the real order of presses left.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rs } from "@rstest/core";
+
+// eslint-disable-next-line max-lines-per-function -- one fake page and screen reader, which `rs.hoisted` needs in one closure
+const world = rs.hoisted(() => {
+  type Element = { type: "heading" | "link" | "formField" | "list"; say: () => string; act?: () => void };
+  const URL = "http://page.example/";
+  const state = {
+    menu: "at-once" as "at-once" | "late" | "never-closes" | "none",
+    open: false, submitted: false, leavesSite: false, url: URL,
+    caret: -1, focus: -1, acts: 0, keys: [] as string[], navigations: 0, navigationFails: false,
+    log: [] as string[], opensAfterTheRead: false,
+    /** A submit button after the menu, or none. */
+    submit: false,
+    /** NVDA answers no form-field key once `mute` is set; `goesMute` asks the test to set it after the readings. */
+    goesMute: false, mute: false, focusRestores: 0,
+  };
+  const elements = (): Element[] => [
+    { type: "heading", say: () => "Title, heading, level 1" },
+    ...(state.menu === "none" ? [] : [{
+      type: "formField" as const, say: () => `Menu, button, ${state.open ? "expanded" : "collapsed"}`,
+      act: () => {
+        if (state.menu === "late") { state.opensAfterTheRead = true; return; }
+        state.open = state.menu === "never-closes" ? true : !state.open;
+      },
+    }]),
+    ...(state.open ? [
+      { type: "link" as const, say: () => "Menu item, link" },
+      // Swept AFTER the form fields, so this is what a press in the sweep left for the sweeps after it.
+      { type: "list" as const, say: () => "list, with 1 items, of the Menu item" },
+    ] : []),
+    ...(state.submit ? [{
+      type: "formField" as const, say: () => "Search, button",
+      act: () => { state.submitted = true; if (state.leavesSite) state.url = "http://elsewhere.example/"; },
+    }] : []),
+    ...(state.submitted ? [{ type: "formField" as const, say: () => "Name, edit, invalid entry" }] : []),
+    { type: "link", say: () => "Home, link" },
+  ];
+  const tabbable = () => elements().filter((e) => e.type === "link" || e.type === "formField");
+  const say = (phrase: string) => { state.log.push(phrase); };
+
+  const move = (command: string) => {
+    const [direction, type] = command.split(":");
+    const list = elements();
+    const from = Math.min(state.caret, list.length);
+    const at = direction === "next"
+      ? list.findIndex((e, i) => i > from && e.type === type)
+      : list.map((e, i) => i < from && e.type === type).lastIndexOf(true);
+    if (at < 0) { say(`no ${direction} ${type}`); return; }
+    state.caret = at;
+    say(list[at]!.say());
+  };
+
+  const quickNav = (type: string) => ({ [`moveToNext${type}`]: `next:${type}`, [`moveToPrevious${type}`]: `previous:${type}` });
+  const nvda = {
+    keyboardCommands: {
+      ...quickNav("Heading"), ...quickNav("Landmark"), ...quickNav("Link"), ...quickNav("Graphic"), ...quickNav("List"), ...quickNav("Frame"),
+      moveToNextFormField: "next:formField", moveToPreviousFormField: "previous:formField",
+      reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave",
+    } as Record<string, string>,
+    perform: async (command: string) => {
+      if (command === "focus") {
+        const focused = state.keys.at(-1) === "Tab" ? tabbable()[state.focus] : elements()[state.caret];
+        say(`${focused?.say() ?? "document"}, focused`);
+        // A menu that opens late: after the read that asked whether it had.
+        if (state.opensAfterTheRead) state.open = true;
+        return;
+      }
+      if (state.mute && command.endsWith(":formField")) return;
+      if (command !== "leave") move(command.replace(/:(Heading|Landmark|Link|Graphic|List|Frame)$/, (m) => m.toLowerCase()));
+    },
+    act: async () => {
+      state.acts += 1;
+      const element = elements()[state.caret];
+      element?.act?.();
+      say("document");
+    },
+    press: async (key: string) => {
+      state.keys.push(key);
+      if (key === "Control+End") state.caret = elements().length;
+      if (key === "Control+Home") state.caret = -1;
+      if (key === "Tab") {
+        const ring = tabbable();
+        state.focus = (state.focus + 1) % ring.length;
+        say(`${ring[state.focus]!.say()}, focused`);
+      }
+    },
+    type: async () => undefined,
+    spokenPhraseLog: async () => [...state.log],
+    lastSpokenPhrase: async () => state.log.at(-1) ?? "",
+  };
+
+  const reset = (over: Partial<typeof state>) => {
+    Object.assign(state, {
+      menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
+      navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, ...over,
+    });
+  };
+  const load = async () => {
+    if (state.navigationFails) throw new Error("navigation timed out");
+    state.navigations += 1;
+    Object.assign(state, { open: false, submitted: false, url: URL, caret: -1, focus: -1, opensAfterTheRead: false });
+  };
+  return { URL, state, nvda, elements, tabbable, reset, load };
+});
+
+rs.mock("./capture-setup.ts", () => ({
+  nvda: world.nvda,
+  ensureGuidepup: async () => undefined,
+  withTimeout: <T>(promise: Promise<T>) => promise,
+  errMsg: (error: Error) => error.message,
+  anchorToTop: async () => { await world.nvda.press("Escape"); await world.nvda.press("Control+Home"); },
+  waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
+  waitForPageToSettle: async () => undefined,
+  refreshBrowseBuffer: async () => undefined,
+  refuseForeignWindow: async () => undefined,
+  reportedTitle: async () => "A page",
+  NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
+}));
+
+rs.mock("./browser-session.ts", () => {
+  const counts = () => ({ heading: 1, landmark: 0, link: 1, graphic: 0, formControl: 1, tabbable: world.tabbable().length });
+  const button = { hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false };
+  const matched = { targetMatch: "matched" };
+  return {
+    currentPageUrl: async () => world.state.url,
+    mediaCensus: async () => ({ elements: [] }),
+    formInputCensus: async () => ({ elements: [] }),
+    structuralCensus: async () => ({ ...counts(), names: [] }),
+    domCensus: async () => counts(),
+    truncatedAnnouncements: () => [],
+    restoreTopDocumentFocus: async () => { world.state.focusRestores += 1; return { blurred: true }; },
+    // Each document logs one dialog open at its load, and the first also one the walk opened.
+    collectDialogWatch: async () => ({
+      entries: [{ kind: "opened", id: 0, role: "dialog", name: "Banner", modal: false, atEpochMs: Date.now(), trigger: "load", focusMovedIn: false },
+        ...(world.state.navigations ? [] : [{ kind: "opened", id: 1, role: "dialog", name: "Tip", modal: false, atEpochMs: Date.now(), trigger: "focus", focusMovedIn: false }])],
+      targetMatch: "matched",
+    }),
+    installFocusEventLog: async () => ({ installed: true, ...matched }),
+    collectFocusEventLog: async () => ({ events: [], ...matched }),
+    resetFocusToDocumentStart: async () => { world.state.focus = -1; return { blurred: true, ...matched }; },
+    readOpenDialog: async () => ({ open: false, name: null }),
+    focusIsInsideOpenDialog: async () => false,
+    documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
+    installSubmitEventLog: async () => ({ installed: false }),
+    collectSubmitEventLog: async () => ({ submits: null }),
+    pageExtent: async () => null,
+    navigateExisting: () => world.load(),
+    installDialogWatch: async () => ({ installed: true }),
+    focusedElementIdentity: async () => ({ inPage: true, identity: `stop ${world.state.focus}`, pageAnswered: true }),
+    tabbableCount: async () => world.tabbable().length,
+    bringPageToFront: async () => undefined,
+    calmPage: async () => ({ error: null }),
+    waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
+    installLiveTextLog: async () => undefined,
+    readLiveTexts: async () => [],
+    openPageSession: () => ({
+      evaluate: async () => button, close: () => undefined, onEvent: () => undefined,
+      send: async () => ({ result: { value: { installed: true, framesNotWatched: 0 } } }),
+    }),
+    FOCUS_RESTORE_EXPRESSION: "",
+    readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: 0 }),
+    refocusStop: async () => undefined,
+  };
+});
+
+import { createDiagnostics } from "./capture-pure.ts";
+import { finishDialogWatch } from "./capture-core.ts";
+import { navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
+import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
+import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
+
+async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined) {
+  world.reset(page);
+  const diag = createDiagnostics();
+  const mark = diag.mark.bind(diag);
+  diag.mark = (event, detail) => { mark(event, detail); onMark(event); };
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({
+    deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, ...options,
+  });
+  const marks = (event: string) => diag.entries.filter((e) => e.event === event) as unknown as Record<string, unknown>[];
+  return { ...result, marks, acts: world.state.acts };
+}
+
+const readingsOf = (result: Awaited<ReturnType<typeof capture>>) => [result.structure.links, result.structure.lists, result.structure.formFields, result.interaction.focusOrder];
+
+function assertNothingFromThePanel(result: Awaited<ReturnType<typeof capture>>) {
+  assert.ok(result.structure.links.includes("Home, link"), "positive control: the links were swept");
+  assert.ok(result.interaction.focusOrder.some((stop) => stop.startsWith("Menu, button")), `positive control: the Tab walk ran ${JSON.stringify([result.interaction.focusOrder, result.marks("focusOrder")])}`);
+  assert.equal(JSON.stringify(readingsOf(result)).includes("Menu item"), false, JSON.stringify(readingsOf(result)));
+  assert.equal(JSON.stringify(readingsOf(result)).includes("expanded"), false);
+}
+
+test("a menu that opens at once: no list and no Tab stop holds its contents, and its state change is still recorded", async () => {
+  const result = await capture({ menu: "at-once" });
+  assertNothingFromThePanel(result);
+  const [change] = result.interaction.stateChanges;
+  assert.match(change!.after, /expanded/);
+  assert.equal(change!.restored, true);
+  assert.deepEqual(result.observed.focusOrder, { asked: true, leftOpen: [] });
+  assert.equal(result.marks("probeOrder")[0]!.order, "sweep,focus,press");
+});
+
+test("a menu that opens late reads collapsed after the press: the readings hold none of it, and it is not shown closed", async () => {
+  const result = await capture({ menu: "late" });
+  assertNothingFromThePanel(result);
+  assert.match(result.interaction.stateChanges[0]!.after, /collapsed/);
+  assert.equal(result.interaction.stateChanges[0]!.restored, null);
+});
+
+test("a menu that never closes: the readings hold none of it, and the re-read after the submit says it was open", async () => {
+  const result = await capture({ menu: "never-closes", submit: true });
+  assertNothingFromThePanel(result);
+  assert.equal(result.interaction.stateChanges[0]!.restored, false);
+  assert.ok(result.interaction.postSubmitFields.includes("Name, edit, invalid entry"), "the re-read is of the page the submit left");
+  assert.deepEqual((result.observed.postSubmitFields as { leftOpen?: string[] }).leftOpen, ["Menu, button, collapsed"]);
+});
+
+test("a submit that changes the page changes no reading taken before it", async () => {
+  const result = await capture({ menu: "at-once", submit: true });
+  assert.equal(result.interaction.formChanges.length, 1);
+  assert.equal(JSON.stringify(readingsOf(result)).includes("invalid entry"), false);
+  assert.ok(result.interaction.postSubmitFields.includes("Name, edit, invalid entry"));
+  assert.deepEqual((result.observed.postSubmitFields as { leftOpen?: string[] }).leftOpen, []);
+});
+
+test("focus-first: the Tab walk, then the sweeps, then the presses", async () => {
+  const result = await capture({}, { probeOrder: "focus-first" });
+  assert.equal(result.marks("probeOrder")[0]!.order, "focus,sweep,press");
+  assertNothingFromThePanel(result);
+});
+
+test("a press that leaves the site says so in the press phase and keeps every reading", async () => {
+  const result = await capture({ submit: true, leavesSite: true });
+  const left = (result.interaction as { leftSite?: { phase: string } }).leftSite;
+  assert.equal(left?.phase, "press");
+  assert.ok(result.structure.links.includes("Home, link"));
+  assert.ok(result.interaction.focusOrder.length > 0);
+  assert.deepEqual(result.interaction.postSubmitFields, []);
+  assert.equal(result.observed.postSubmitFields!.asked, false);
+  assert.equal(result.observed.links!.asked, true, "the sweep's own record, not overwritten as never run");
+});
+
+test("a configured form has no press step", async () => {
+  const result = await capture({}, { formState: { state: "error", submit: "Search", fields: [] } });
+  assert.equal(result.marks("probeOrder")[0]!.order, "sweep,focus");
+  assert.equal(result.marks("pressStartReload").length, 0);
+  assert.equal(result.interaction.stateChanges.length, 0, "the menu was not pressed");
+});
+
+test("nothing to press: no key after the readings, no reload, and the fields are still counted as considered", async () => {
+  const result = await capture({ menu: "none" });
+  assert.equal(result.acts, 0);
+  assert.equal(result.marks("pressStartReload").length, 0);
+  assert.equal(result.marks("pressWalk").length, 0);
+});
+
+test("a probe that types forces the reload before the presses; a page the probes left alone is not loaded again", async () => {
+  const typed = await capture({}, { probeTyping: true });
+  assert.equal(typed.marks("pressStartReload")[0]!.forced, true);
+  assert.equal(typed.marks("pressStartReload")[0]!.reloaded, true);
+  const untouched = await capture({});
+  assert.equal(untouched.marks("pressStartReload")[0]!.forced, false);
+  assert.equal(untouched.marks("pressStartReload")[0]!.reloaded, false);
+  assert.equal(world.state.navigations, 0);
+});
+
+test("a forced reload that fails: nothing is pressed, every field is skipped, and `observed` says why", async () => {
+  const result = await capture({ submit: true, navigationFails: true }, { probeTyping: true });
+  assert.equal(result.acts, 0);
+  assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, 2);
+  for (const channel of ["formChanges", "postSubmitFields"] as const) {
+    assert.equal(result.observed[channel]!.asked, false);
+    assert.match(result.observed[channel]!.why!, /could not be loaded again before pressing: navigation timed out/);
+  }
+});
+
+test("time gone before the press step: nothing is pressed, every field is skipped, and `observed` says why", async () => {
+  const clock = Date.now;
+  try {
+    // The clock jumps ten minutes once the Tab walk, the last reading before the press step, has been marked.
+    const result = await capture({ submit: true }, {}, (event) => { if (event === "focusOrder") Date.now = () => clock() + 600_000; });
+    assert.equal(result.acts, 0);
+    assert.ok(result.structure.links.includes("Home, link"), "the readings were taken");
+    assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, result.structure.formFields.length);
+    assert.match(result.observed.formChanges!.why!, /ran out of time/);
+    assert.equal(result.observed.postSubmitFields!.asked, false);
+  } finally {
+    Date.now = clock;
+  }
+});
+
+test("the press walk is no sweep of the page, and starts with focus back in the top document", async () => {
+  let restoresBeforeThePresses = 0;
+  const result = await capture({}, {}, (event) => { if (event === "focusOrder") restoresBeforeThePresses = world.state.focusRestores; });
+  assert.equal(result.marks("pressWalk").length, 1);
+  assert.equal(result.marks("sweep").some((m) => m.type === "press"), false, "a `sweep` mark would read as a truncated channel");
+  assert.equal(world.state.focusRestores, restoresBeforeThePresses + 1);
+});
+
+test("a press walk NVDA answers nothing in is recovered once, and then counts the fields as skipped", async () => {
+  const result = await capture({ submit: true, goesMute: true }, {}, (event) => { if (event === "focusOrder") world.state.mute = true; });
+  assert.equal(result.acts, 0);
+  assert.deepEqual(result.marks("pressWalk")[0]!.silentRecovery, { tried: true, recovered: false });
+  assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, result.structure.formFields.length);
+});
+
+test("dialogs logged before the press step's reload are still in the capture's `dialogEvents`, and the load is not reported twice", async () => {
+  const result = await capture({}, { probeTyping: true });
+  const [carried] = result.marks("dialogWatchCarried");
+  const diag = createDiagnostics();
+  diag.mark("dialogWatchCarried", carried);
+  // The reloaded document's log, read at the end of the capture: its banner is the same one, open at load again.
+  const reloaded = async () => ({
+    entries: [{ kind: "opened" as const, id: 0, role: "dialog" as const, name: "Banner", modal: false, atEpochMs: 1, trigger: "load" as const, focusMovedIn: false }],
+    targetMatch: "matched" as const,
+  });
+  const events = await finishDialogWatch(diag, 0, reloaded);
+  assert.deepEqual(events!.map((e) => e.name), ["Banner", "Tip"]);
+});
+
+test("after a submit the page is loaded again, so the route-change probe is not of the submitted page", async () => {
+  const result = await capture({ submit: true }, { probeNavigation: true });
+  assert.equal(result.marks("afterPressReload")[0]!.reloaded, true);
+  assert.equal(world.state.submitted, false);
+  assert.ok(result.interaction.postSubmitFields.includes("Name, edit, invalid entry"), "read before the load");
+});
+
+test("a route-change probe the presses left no time for is recorded as not run", async () => {
+  const clock = Date.now;
+  try {
+    const result = await capture({ submit: true }, { probeNavigation: true }, (event) => { if (event === "pressWalk") Date.now = () => clock() + 600_000; });
+    assert.equal(result.observed.routeChange!.asked, false);
+    assert.match(result.observed.routeChange!.why!, /ran out of time/);
+  } finally {
+    Date.now = clock;
+  }
+});
+
+test("a configured form still marks `formProbe`", async () => {
+  const result = await capture({}, { formState: { state: "error", submit: "Search", fields: [] } });
+  assert.equal(result.marks("formProbe").length, 1);
+});
+
+// --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------
+
+const RELOAD: WalkStartReload = { atLoad: 3, atWalk: 3, afterReload: null, reloaded: false, error: null };
+
+function step(over: Partial<PressStepInput> = {}, io: Partial<PressStepIo> = {}) {
+  const calls: string[] = [];
+  const input: PressStepInput = {
+    fields: ["Menu, button, collapsed"], gates: {}, forceReload: false, captureDeadline: 1_000_000,
+    offer: async (phrase) => { calls.push(`offer ${phrase}`); }, skipUnoffered: () => { calls.push("skip"); }, leftSite: () => false, ...over,
+  };
+  const seams: PressStepIo = {
+    reload: async () => { calls.push("reload"); return RELOAD; },
+    walkFields: async () => { calls.push("walk"); return null; },
+    reread: async () => { calls.push("reread"); return []; },
+    ...io,
+  };
+  return { calls, run: (now = 0) => runPressStep(input, seams, () => now) };
+}
+
+test("the step loads, walks and re-reads in that order", async () => {
+  const { calls, run } = step();
+  assert.equal((await run()).notRun, null);
+  assert.deepEqual(calls, ["reload", "walk", "reread"]);
+});
+
+test("a walk cut short counts what it did not reach", async () => {
+  const { calls, run } = step({}, { walkFields: async () => "deadline" });
+  await run();
+  assert.deepEqual(calls, ["reload", "skip", "reread"]);
+});
+
+test("no press starts that could not end by the deadline plus the walk's 45 s", async () => {
+  const { calls, run } = step();
+  assert.match((await run(pressStopsAt(1_000_000) + 1)).notRun!, /ran out of time/);
+  assert.deepEqual(calls, ["skip", "reread"]);
+  assert.equal(pressStopsAt(1_000_000), 1_000_000 + 45_000 - 2_600);
+});
+
+test("what earns a reload, what forbids a press, and what there is to press", () => {
+  const none = { dialogEscape: null, arrowNavigation: null, typedFeedback: null };
+  assert.equal(mustReloadBeforePressing(none), false);
+  for (const probe of Object.keys(none)) assert.equal(mustReloadBeforePressing({ ...none, [probe]: {} }), true, probe);
+  const failed = { ...RELOAD, atWalk: 9, error: "navigation timed out" };
+  assert.equal(pressRefusal(failed, false), "navigation timed out");
+  assert.equal(pressRefusal({ ...RELOAD, error: "no mark" }, false), null, "no reload was wanted");
+  assert.equal(pressRefusal({ ...RELOAD, error: "no mark" }, true), "no mark");
+  assert.equal(hasSomethingToPress(["Name, edit"], { probeForms: true }), false);
+  assert.equal(hasSomethingToPress(["Name, edit", "Menu, button, collapsed"], {}), true);
+});
+
+test("a forced reload loads a page whose tab-stop count did not change", async () => {
+  const calls: string[] = [];
+  const seams = {
+    tabbableCount: async () => 3, currentPageUrl: async () => world.URL, navigate: async () => { calls.push("navigate"); },
+    settle: async () => undefined, prepare: async () => undefined, calm: async () => ({ error: null }),
+    installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), refreshBuffer: async () => undefined,
+  };
+  await reloadBeforeWalk({ count: 3, url: world.URL }, seams);
+  assert.deepEqual(calls, []);
+  assert.equal((await reloadBeforeWalk({ count: 3, url: world.URL }, seams, { force: true })).reloaded, true);
+  assert.deepEqual(calls, ["navigate"]);
+});
+
+test("`runProbeSequence` runs the comparison and then the presses, after both readings", async () => {
+  const calls: string[] = [];
+  const io: ProbeSequenceIo = {
+    establishBrowseMode: async () => undefined, anchorCaretAtEnd: async () => undefined,
+    markPageState: async () => null, restoreFocusBeforeSweeps: async () => null,
+  };
+  const push = (name: string) => async () => { calls.push(name); };
+  await runProbeSequence({ probeOrder: undefined, diag: createDiagnostics(), runSweep: push("sweep"), runFocus: push("focus"), compare: push("compare"), runPress: push("press") }, io);
+  assert.deepEqual(calls, ["sweep", "focus", "compare", "press"]);
+});

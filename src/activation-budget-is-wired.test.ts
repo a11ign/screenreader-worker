@@ -42,16 +42,14 @@ test("operateControl has exactly ONE call site, and it is inside the budget", ()
     "the one call site is not inside `activationBudgetFor`");
 });
 
-test("the budget is sized when the sweep begins, not when the closure is built", () => {
-  // `activationDeadline` takes a SHARE of what remains. Called where the closure is constructed, that
-  // share would include the time the heading and landmark sweeps are about to spend — so the activation
-  // would be handed a budget out of somebody else's phase. The lazy computation is what makes the
-  // function's own contract ("what is left when its sweep begins") true.
+test("the budget is sized when the press walk begins, not when the closure is built", () => {
+  // `budgetMs` on the mark is the time the presses had. Sized where the closure is constructed, it would include
+  // every sweep and the Tab walk, which run before the first press (A11-808).
   const budget = SOURCE.slice(SOURCE.indexOf("function activationBudgetFor"));
-  const call = budget.indexOf("activationDeadline(deadline)");
-  const guard = budget.indexOf("stopsAt === null");
+  const call = budget.indexOf("pressStopsAt(deadline)");
+  const guard = budget.indexOf("if (stopsAt !== null) return stopsAt;");
   assert.ok(guard !== -1 && call !== -1 && guard < call,
-    "`activationDeadline` must be called behind the `stopsAt === null` first-field guard");
+    "`pressStopsAt` must be called behind the first-field guard");
 });
 
 test("a skipped field is COUNTED, never silently dropped", () => {
@@ -59,7 +57,7 @@ test("a skipped field is COUNTED, never silently dropped", () => {
   // time and stopped asking" are the same `formChanges: []`. A `return` on the budget path that did not
   // increment `skipped` would restore exactly that conflation.
   const budget = SOURCE.slice(SOURCE.indexOf("function activationBudgetFor"));
-  const overBudget = budget.slice(budget.indexOf("Date.now() > stopsAt"));
+  const overBudget = budget.slice(budget.indexOf("|| tooLate"));
   assert.match(overBudget.slice(0, 200), /skipped \+= 1/,
     "the over-budget branch must increment `skipped` before returning");
 });

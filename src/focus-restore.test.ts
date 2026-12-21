@@ -84,5 +84,5 @@ test("#972 WIRED: once, before the FIRST probe, from the reading #953 measured; 
   assert.equal((restore.match(/diag\.mark\("focusRestore"/g) ?? []).length, 2, "marked on both branches -- 'not needed' is never silence");
   assert.match(bodyOf(probes, "async function collectByType("), /heldInFrame\(ctx\.observed\[ctx\.observedAs \?\? ctx\.label\], focusInFrameOf\(scopeAt\)\)/,
     "every sweep's record carries the backstop");
-  assert.match(probes, /await runProbeSequence\(\{ probeOrder, diag, runSweep, runFocus, observed \}\);/);
+  assert.match(probes, /await runProbeSequence\(\{ probeOrder, diag, runSweep, runFocus, observed, compare, /);
 });

@@ -167,9 +167,9 @@ test("#1363 WIRING: a sweep stops where the site was left, and the probe sequenc
     /const mustStop = await stopBeforeStep\(\{ deadline, ended \}, io, label\);\s*if \(mustStop\) return \{ stop: mustStop/);
   assert.match(bodyOf("stopBeforeStep"), /sweepMustStop\(ctx\) \?\?/, "the site/deadline stops still come first (A11-702 adds the guard after them)");
   assert.match(bodyOf("sweepMustStop"), /if \(ended\?\.\(\)\) return "leftSite";/);
-  assert.match(bodyOf("sweepEveryStructuralType"), /onItem: onFormField, deadline: budget\.take\("formField"\), budgetEnd: deadline, reservedMs, diag, trips, observed, ended \}/);
+  assert.match(bodyOf("sweepEveryStructuralType"), /onItem: null, deadline: budget\.take\("formField"\), budgetEnd: deadline, reservedMs, diag, trips, observed, ended \}/);
   const passes = bodyOf("probePasses");
-  assert.match(passes, /if \(site\.ended\(\)\) \{ site\.skipped\.add\("postSubmit"\); return; \}/, "the post-submit re-read");
+  assert.match(bodyOf("pressPass"), /if \(site\.ended\(\)\) site\.skipped\.add\("postSubmit"\);/, "the post-submit re-read, which the press step skips");
   assert.match(passes, /const runFocus = async \(\) => \{\s*if \(site\.ended\(\)\) \{ site\.skipped\.add\("focus"\); return; \}/,
     "the focus pass, at its own start -- `runProbeSequence` is left exactly as it was");
   const navigate = bodyOf("navigateByStructure");
@@ -187,7 +187,7 @@ test("#1365 WIRING: the route-change probe does not run once the site was left, 
   // the youtube.com tab while `navigatedOnSubmit` still read w3.org. #1376 gated it; this pins the gate itself, which
   // the WIRING test above reads only by its ternary's tail.
   assert.match(bodyOf("navigateByStructure"),
-    /const routeChange = probeNavigation && !site\.ended\(\) \? await probeRouteChange\(\{ interaction, deadline, diag \}\) : null;/,
+    /const routeChange = probeNavigation && !site\.ended\(\) && !reloadFailed \? await probeRouteChange\(\{ interaction, deadline, diag \}\) : null;/,
     "the route-change probe runs only while the capture is still on the page's site");
   assert.match(bodyOf("watchTheRouteChange"),
     /if \(probeNavigation && !routeChange && site\.ended\(\)\) site\.skipped\.add\("routeChange"\);/,

@@ -148,11 +148,12 @@ const runSweepBody = (() => {
   return PROBES.slice(from, PROBES.indexOf("\n  };\n", from));
 })();
 
-test("runSweep wraps the sweep in sweepWithPageExtent, before the post-submit rescan, and writes no mark itself", () => {
+test("runSweep wraps the sweep in sweepWithPageExtent, leaves the post-submit rescan to the press step, and writes no mark itself", () => {
   const wrap = runSweepBody.indexOf("sweepWithPageExtent(");
   const sweep = runSweepBody.indexOf("sweepEveryStructuralType(");
   const rescan = runSweepBody.indexOf("rescanFormFieldsAfterSubmit(");
-  assert.ok(wrap >= 0 && wrap < sweep && sweep < rescan);
+  assert.ok(wrap >= 0 && wrap < sweep);
+  assert.equal(rescan, -1, "A11-808: nothing has been pressed when the sweep ends");
   assert.match(runSweepBody, /read: pageExtent/);
   assert.match(runSweepBody, /ended: site\.ended/);
   assert.equal(PROBES.split('diag.mark("sweepPageExtent"').length - 1, 0);

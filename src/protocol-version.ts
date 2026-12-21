@@ -305,4 +305,13 @@
  *
  * A bump: a v38 record whose backward stop is `budget` has `forward: "fromHere"` and re-read rows; a reader must not treat a 38 record as a 39 one.
  */
-export const CAPTURE_PROTOCOL_VERSION = 39;
+/**
+ * 39 -> 40, A11-808: nothing is pressed until every sweep and the Tab walk have read the page. The form-field sweep only reads, and a
+ * `press` step, last in both probe orders, makes every disclosure, submit, task and toggle press and the post-submit re-read; `probeOrder`
+ * names it (`sweep,focus,press`). The step loads the page again first when a probe may have changed it (`pressStartReload`), presses
+ * nothing when that fails, and records an excursion as `leftSite.phase: "press"`. `observed.postSubmitFields.leftOpen` is new.
+ *
+ * A bump: on a page with a control to press, a v39 record's lists and Tab walk could be of a page the presses had changed, and the
+ * contents of a panel only a press opens are now in neither.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 40;

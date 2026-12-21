@@ -22,7 +22,7 @@ import {
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
-  activationDeadline, activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
+  activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
@@ -33,7 +33,7 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch,
+  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
@@ -63,7 +63,8 @@ import {
   nvda, ensureGuidepup, refuseForeignWindow, waitForPageToSettle,
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
-import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload } from "./walk-start-reload.ts";
+import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -172,7 +173,7 @@ export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
   escape: () => Promise<void>,
   /** One backward step from the end, unrecorded: the caret then stands on the last element the backward walk read. */
   tailStep: () => Promise<void>,
-  /** The sweep activates controls as it reads (`onItem`), so rows can appear below the caret mid-walk: the forward walk stays whole. */
+  /** The walk presses controls as it reads (`onItem`, the press step), so rows can appear below the caret mid-walk: the forward walk stays whole. */
   activates?: boolean,
 };
 
@@ -226,6 +227,8 @@ async function retryAfterEscape<P extends WalkEnd>(walks: Pick<SweepWalks<P, Wal
 type SweepContext = { out: string[], seenKeys: Set<string>,
             onItem?: ((phrase: string) => Promise<unknown> | unknown) | null,
             deadline: number, diag: Diag, label: string, trips: Trips,
+  /** The press step walks the form fields as their sweep does, but is no sweep of the page: its own walk type and mark (A11-808). */
+  walkAs?: string, markAs?: string,
             observed?: Record<string, Observation>, observedAs?: string,
             trace?: string[], ended?: () => boolean,
             /** A11-710: how much of the capture's budget was held back from this sweep for the Tab walk; 0 when none was. */
@@ -569,18 +572,18 @@ function interactionEvidence({
 }
 
 /**
- * The two position-dependent probe groups, built as closures over one capture's accumulators.
+ * The two position-dependent reading groups, and the press step after them, built as closures over one capture's accumulators.
  *
  * Extracted because they are one job -- deciding what each pass RUNS and in what order within itself --
  * and because `navigateByStructure` reads as a narrative of the phases, not of their contents. The
  * ordering inside each closure is load-bearing and commented where it bites.
  *
  * @param {any} ctx
- * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, results: any,
- *             walk: { leftOpen?: string[] } }}
+ * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, runPress: () => Promise<void>, results: any,
+ *             walk: { leftOpen?: string[] }, pressed: { leftOpen?: string[], notRun?: string } }}
  */
-function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined }; } {
-  const { structure, interaction, observed, onFormField, onStepPlan, probeForms, probeTables, probeFocus,
+function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined }; pressed: Pressed; } {
+  const { structure, interaction, observed, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site } = ctx;
   // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
   // `...flags` that `recordWhatWasAsked` spreads, so `observed.focusContext` reported `asked: false` while
@@ -597,12 +600,13 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     postSubmitFields: [], focusOrder: [], dialogEscape: null, focusReveal: null, arrowNavigation: null, typedFeedback: null,
     focusContext: null, focusEvents: null,
   };
+  const { runPress, onStepPlan, pressed } = pressPass(ctx, results);
   // What the Tab walk was told about the page it walked (A11-589). Beside `results` and not in it: it describes the
   // walk and reaches `observed`, never `interaction`. Under `focus-first` nothing ran before the walk.
   const walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined } = {};
   let swept = false;
   // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
-  // them and the walk (`focusContext`, `focusReveal`, the post-submit re-read) stops at the same `probesEnd`, a fixed time, so two probes
+  // them and the walk (`focusContext`, `focusReveal`) stops at the same `probesEnd`, a fixed time, so two probes
   // together cannot cross the walk's reserve. Never recompute it per probe: its half-remaining cap moves with the clock.
   const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
@@ -617,13 +621,10 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     await sweepWithPageExtent({
       read: pageExtent, now: () => diag.sinceStart(), ended: site.ended,
       mark: (event, detail) => diag.mark(event, detail),
-      sweep: () => sweepEveryStructuralType({ structure, onFormField, onStepPlan, activationsOn: Boolean(probeForms), probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
+      sweep: () => sweepEveryStructuralType({ structure, onStepPlan, activationsOn: Boolean(probeForms), probeTables, deadline: sweepEnds, reservedMs: deadline - sweepEnds, diag, trips, observed, ended: site.ended }),
     });
     // A11-782: which sweep changed the page. Counts only; `[]` is "checked, nothing changed".
     diag.mark("sweepGrowth", { sweeps: sweepGrowth(diag.entries.slice(marksBefore), site.ended() ? null : await censusWithin(SWEEP_GROWTH_READ_MS)) });
-    if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
-    if (site.ended()) { site.skipped.add("postSubmit"); return; } // #1363: the form to re-read is the other site's
-    results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline: probesEnd, diag, trips });
   };
   // THE DIALOG PROBE RIDES WITH THE FOCUS PROBE, and it took a capture to find out why.
   //
@@ -695,7 +696,127 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
   };
-  return { runSweep, runFocus, results, walk };
+  return { runSweep, runFocus, runPress, results, walk, pressed };
+}
+
+/** What the press step tells `observed`: what was open when it re-read the fields, and why it offered none. */
+type Pressed = { leftOpen?: string[]; notRun?: string };
+
+/**
+ * The press step (A11-808): LAST, after every reading, because a press changes the page. `formState` captures never run it.
+ * `onStepPlan` is the sweep's plan, which caps the presses and which the press walk reads the same rows under.
+ *
+ * @param {any} ctx `probePasses`' own, and `results`, which it fills with the post-submit re-read.
+ */
+function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown }) {
+  const { structure, interaction, activation, task, probeForms, deadline, diag, trips, site } = ctx;
+  const pressed: Pressed = {};
+  let stepPlan: SweepStepPlan | undefined;
+  const onStepPlan = (plan: SweepStepPlan) => {
+    stepPlan = plan;
+    activation.capActivations(plan);
+  };
+  const runPress = async () => {
+    const { notRun, postSubmitFields } = await runPressStep({
+      fields: structure.formFields, gates: { probeForms, task }, forceReload: mustReloadBeforePressing(results), captureDeadline: deadline,
+      offer: activation.onFormField, skipUnoffered: activation.skipUnoffered, leftSite: site.ended,
+    }, {
+      reload: (force) => reloadBeforePressing({ force, diag, prepare: ctx.prepare ?? preparationFor(null) }),
+      walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended }),
+      reread: (rereadBy) => {
+        // Read before the re-read, as `walk.leftOpen` is read before the walk: what the presses had left open by then.
+        pressed.leftOpen = leftOpenBeforeWalk(interaction.stateChanges);
+        return rescanFormFieldsAfterSubmit({ interaction, deadline: rereadBy, diag, trips });
+      },
+    });
+    if (notRun) pressed.notRun = notRun;
+    results.postSubmitFields = postSubmitFields;
+    if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
+    if (site.ended()) site.skipped.add("postSubmit"); // #1363: the form to re-read is the other site's
+  };
+  return { runPress, onStepPlan, pressed };
+}
+
+/** The walk's reload, run again before the presses (A11-808), with its own mark. */
+async function reloadBeforePressing({ force, diag, prepare }: { force: boolean; diag: Diag; prepare: () => Promise<unknown> }) {
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force });
+  diag.mark("pressStartReload", { ...reload, forced: force });
+  return reload;
+}
+
+/** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */
+function dialogKeepingSeams(diag: Diag, prepare: () => Promise<unknown>): WalkStartReloadSeams {
+  return {
+    ...walkStartReloadSeams(diag, prepare),
+    navigate: async (url) => {
+      const { entries, error } = await collectDialogWatch();
+      diag.mark("dialogWatchCarried", { entries, error: error ?? null });
+      return navigateExisting(url);
+    },
+  };
+}
+
+/**
+ * After the press step, load the page again when what it left would reach a later probe or the end-of-capture checks.
+ * Answers why the page is not known to be as loaded, or `null`.
+ */
+async function loadAgainAfterPressing({ interaction, probeNavigation, formState, site, diag, prepare }: {
+        interaction: { formChanges: unknown[]; stateChanges: AnnouncedChange[] }; probeNavigation?: boolean | undefined;
+        formState: unknown; site: { ended: () => boolean }; diag: Diag; prepare?: (() => Promise<unknown>) | undefined;
+    }) {
+  // A configured form has no press step, and a capture that left the site loads nothing more.
+  if (formState || site.ended() || !mustLoadAfterPressing(interaction, probeNavigation)) return null;
+  const seams = dialogKeepingSeams(diag, prepare ?? preparationFor(null));
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), seams, { force: true });
+  diag.mark("afterPressReload", reload);
+  return reload.error ? `the page could not be loaded again after pressing: ${reload.error}` : null;
+}
+
+function whyNoRouteChange(reloadFailed: string | null, deadline: number): string | null {
+  return reloadFailed ?? (Date.now() > deadline ? "the capture ran out of time before the route-change probe" : null);
+}
+
+/** `asked` alone would read as "the page changed no route" for a probe that never ran (A11-808). */
+function recordRouteNotRun({ observed, probeNavigation, routeChange, site, why }: {
+        observed: Record<string, Observation>; probeNavigation?: boolean | undefined; routeChange: unknown;
+        site: { ended: () => boolean }; why: string | null;
+    }) {
+  if (probeNavigation && !routeChange && !site.ended() && why) observed.routeChange = notObserved(why);
+}
+
+function walkStartReloadSeams(diag: Diag, prepare: () => Promise<unknown>): WalkStartReloadSeams {
+  return {
+    tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), prepare, calm: calmPage,
+    installFocusListener: installFocusEventLog, installDialogWatch, refreshBuffer: () => refreshBrowseBuffer(diag),
+  };
+}
+
+/** The stops that leave fields below them unread. `budget` and `cap` are not here: the sweep stopped at them too. */
+const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseModeNotEstablished", "silent"];
+
+/**
+ * The form fields, walked once more from the document's end so that each can be pressed where the cursor stands on it.
+ * Answers why the walk ended early, or `null`.
+ */
+async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended }: {
+        offer: (phrase: string) => Promise<unknown>; stopsAt: number; plan: SweepStepPlan | undefined;
+        diag: Diag; trips: Trips; ended: () => boolean;
+    }) {
+  const K = nvda.keyboardCommands;
+  const observed: Record<string, Observation> = {}; // the walk's own: it is no channel of the capture
+  try {
+    await restoreTopDocumentFocus(); // the Tab walk and the probes after it can leave focus inside a frame or a dialog
+    await establishBrowseMode(diag);
+    await collectByType({ prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, {
+      label: "press", walkAs: "formField", markAs: "pressWalk", onItem: offer, deadline: stopsAt, diag, trips, ended, observed,
+      ...(plan?.fromCensus ? { maxSteps: plan.caps.formField } : {}),
+    });
+    const stop = observed.press?.stop;
+    return [stop?.prev, stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why))) ?? null;
+  } catch (e) {
+    diag.mark("pressWalkFailed", { error: errMsg(e) });
+    return "error";
+  }
 }
 
 /**
@@ -790,8 +911,11 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
 /**
  * THE PER-FIELD ACTIVATION'S OWN BUDGET — #677 part 2.
  *
- * `formField` is the third of eight sweeps and the only one carrying an `onItem`, and that `onItem`
- * activates a control and waits for speech. Measured over three real captures, taking 180 ms/trip (what
+ * Since A11-808 the activations run in the press step, after every sweep and the Tab walk, so they starve no reading: the
+ * budget is the step plan's count, and the capture's deadline behind it. The measurements below are why there is one.
+ *
+ * Before A11-808 `formField` was the third of eight sweeps and the only one carrying an `onItem`, and that `onItem`
+ * activated a control and waited for speech. Measured over three real captures, taking 180 ms/trip (what
  * every OTHER sweep type costs) as the sweep's own price and attributing the excess:
  *
  *     calendly probeForms ON    18 fields   57.2 s    49.0 s to onItem   (86%)
@@ -829,7 +953,7 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
 export function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
         formState: unknown; probeForms: boolean | undefined; deadline: number;
         interaction: Record<string, Untyped>; task: string | undefined; pageUrl?: string | null;
-    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; markInto: (diag: Diag) => void; } {
+    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; skipUnoffered: (phrases: readonly string[]) => void; markInto: (diag: Diag) => void; } {
   // A11-763: under a step plan the budget is a COUNT, not a clock reading, so two passes of one page offer the same fields.
   let cap = (null as number | null);
   let stopsAt = (null as number | null);
@@ -837,8 +961,21 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
   let spentMs = 0;
   let allowed = 0;
   let skipped = 0;
+  const considered = new Set<string>();
+  // ON THE FIRST FIELD, not when this function is built: `budgetMs` on the mark is the time the presses had.
+  const start = () => {
+    if (stopsAt !== null) return stopsAt;
+    startedAt = Date.now();
+    stopsAt = pressStopsAt(deadline);
+    return stopsAt;
+  };
   return {
     capActivations: (plan) => { cap = plan.activations; },
+    // A11-808: the fields a press walk that was refused or cut short never reached. Said, never silent.
+    skipUnoffered: (phrases) => {
+      start();
+      skipped += phrases.filter((phrase) => !considered.has(dedupeKey(phrase))).length;
+    },
     onFormField: (phrase: string) => {
       // A CONFIGURED form REPLACES the opportunistic probe rather than running beside it, so there is no
       // budget to keep: `runConfiguredForm` activates exactly the control the author named.
@@ -846,14 +983,10 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
       // #1363: NOTHING MORE IS PRESSED once an activation left the page's site -- rehearsal 2 went on to press
       // Search, Subscribe and YouTube Home on youtube.com.
       if (interaction.leftSite) return Promise.resolve();
-      // COMPUTED ON THE FIRST FIELD, not when this function is built. The share is of what remains when
-      // the sweep BEGINS, and the heading and landmark sweeps run before it — sizing at construction
-      // would hand the activation time those two are about to spend.
-      if (stopsAt === null) {
-        startedAt = Date.now();
-        stopsAt = activationDeadline(deadline);
-      }
-      if (cap !== null ? allowed >= cap : Date.now() > stopsAt) {
+      considered.add(dedupeKey(phrase));
+      // The plan's count, so two passes offer the same fields (A11-763), and the clock behind it: no press starts too late to end.
+      const tooLate = Date.now() > start();
+      if ((cap !== null && allowed >= cap) || tooLate) {
         skipped += 1;
         return Promise.resolve();
       }
@@ -866,12 +999,12 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
       return operateControl(phrase, { probeForms, deadline, interaction, task })
         .finally(() => { spentMs += Date.now() - at; })
         // #1363: ASKED AFTER EVERY ACTIVATION, whether the browser is still on the page's site.
-        .then(() => recordIfLeftTheSite({ phrase, interaction, from: pageUrl, phase: "sweep", heard }));
+        .then(() => recordIfLeftTheSite({ phrase, interaction, from: pageUrl, phase: "press", heard }));
     },
     markInto: (diag: Diag) => {
       if (stopsAt === null) return;
       diag.mark("activationBudget", { ...activationBudgetMark({
-        budgetMs: stopsAt - startedAt, spentMs, allowed, skipped }), ...(cap !== null ? { cap } : {}) });
+        budgetMs: Math.max(0, stopsAt - startedAt), spentMs, allowed, skipped }), ...(cap !== null ? { cap } : {}) });
     },
   };
 }
@@ -885,12 +1018,12 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
  * on nothing more is pressed, the sweep stops and every later probe is skipped.
  *
  * @param {{ phrase: string, interaction: Record<string, any>, from: string | null,
- *           phase: "sweep" | "configuredForm" | "routeChange", heard?: number, kind?: string | null,
+ *           phase: "press" | "configuredForm" | "routeChange", heard?: number, kind?: string | null,
  *           announced?: string }} ctx — `announced` is for a press that records no change of its own
  */
 async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -1, kind = null, announced = "" }: {
         phrase: string; interaction: Record<string, Untyped>; from: string | null;
-        phase: "sweep" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null; announced?: string;
+        phase: "press" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null; announced?: string;
     }) {
   if (interaction.leftSite) return;
   if (interaction.formChanges.length + interaction.stateChanges.length === heard) return;
@@ -957,7 +1090,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   const observed: Record<string, Observation> = {};
   // A CONFIGURED form REPLACES the opportunistic probe rather than running beside it.
   //
-  // `operateControl` activates whatever submit-like control the sweep happens to walk past. With a
+  // `operateControl` activates whatever submit-like control the press step happens to walk past. With a
   // `formState` in hand that is actively wrong: it would press submit part-way through filling, so the
   // form would be submitted in a state the config does not describe and the evidence would be attributed
   // to a state that never existed. The configured pass fills every field first and then activates the
@@ -974,17 +1107,23 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // what permuting exposes: under `focus-first` the sweep has not run, so that count is 0 and the mark can
   // never say `confined`. That is temporal coupling between two probes that are supposed to be independent
   // observations, and making it visible is the point of the option.
-  const { runSweep, runFocus, results, walk } = probePasses({
-    structure, interaction, observed, onFormField: activation.onFormField, onStepPlan: activation.capActivations, probeForms, probeTables, probeFocus,
+  const { runSweep, runFocus, runPress, results, walk, pressed } = probePasses({
+    structure, interaction, observed, activation, task, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site,
     walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep", prepare,
   });
-  await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed });
+  // The Elements List comparison is a reading, so it goes before the presses. It compares `structure` counts populated BY the
+  // sweep against NVDA's live list, so it cannot move to the top with the census.
+  const compare = async () => {
+    if (probeElementsList && !site.ended()) await crossCheckAgainstElementsList({ structure, deadline, diag });
+  };
+  // A configured form presses only what its author named, so it has no press step.
+  await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed, compare, ...(formState ? {} : { runPress }) });
   activation.markInto(diag);
   // AFTER the sweep, because the sweep is what establishes where the fields are and reads them in browse
   // mode — and because filling changes the page, so a sweep afterwards would describe a document the
   // author's values had already altered.
-  if (formState && !site.ended()) await runConfiguredForm({ formState, interaction, results, deadline, diag, trips, pageUrl: site.pageUrl });
+  if (formState && !site.ended()) await runConfiguredForm({ formState, probeForms, interaction, results, deadline, diag, trips, pageUrl: site.pageUrl });
   // READ AFTER THE PROBES RUN, and the order is the whole of it. Destructured before `runProbeSequence`
   // -- which is where the extraction first put it -- every field binds to its INITIAL value and the
   // capture reports empty interaction evidence on every page. That is `postSubmitFields: []` on all 2,122
@@ -993,25 +1132,22 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   const { postSubmitFields, focusOrder, dialogEscape, arrowNavigation, typedFeedback,
     focusContext, focusReveal, focusEvents } = results;
 
-  // Unlike the census, this genuinely cannot move to the top: it compares `structure` counts populated BY
-  // the sweep against NVDA's live Elements List, so it must run after the sweep has filled `structure` in.
-  // Still before `probeRouteChange`, which this call site already guarantees — a sweep-time navigation
-  // reaching it too is the narrower, `probeElementsList`-only risk `docs/probe-side-effects.md`'s audit
-  // named, and not what moved the census.
-  if (probeElementsList && !site.ended()) await crossCheckAgainstElementsList({ structure, deadline, diag });
   // A11-589, and HERE rather than after the route change: this is the last moment the browser is still on the
   // requested document, so the last at which its title can be trusted against the foreground window's. It also
   // keeps a link that opens a window of its own from refusing a capture whose other evidence is already read. A
   // window a probe BEFORE this point opened is refused like any other: NVDA has been reading it.
   await failIfPageTypedInto(diag);
   await refuseForeignWindow(diag);
+  // A11-808: after the two checks on what the presses did, before what reads the page again.
+  const reloadFailed = await loadAgainAfterPressing({ interaction, probeNavigation, formState, site, diag, prepare });
   // A11-750, moved here by A11-760: judge the document the probes READ, at the last moment it is still the requested one.
   // The route probe below leaves it on purpose, and that is recorded by `routeChange` and `leftSite`, never refused.
   // Runs whether or not `probeNavigation` is set, and when an earlier activation already left the site.
   await checkReadDocument();
+  const routeNotRun = whyNoRouteChange(reloadFailed, deadline);
   // LAST of the four [probes]: `probeRouteChange` is the only one that can leave the page under
   // measurement, activating a link to test 2.4.2. #1363: skipped once the site was left, and watched itself.
-  const routeChange = probeNavigation && !site.ended() ? await probeRouteChange({ interaction, deadline, diag }) : null;
+  const routeChange = probeNavigation && !site.ended() && !reloadFailed ? await probeRouteChange({ interaction, deadline, diag }) : null;
   await watchTheRouteChange({ routeChange, probeNavigation, interaction, site });
   recordWhatWasAsked({
     // EVERY probe flag, named. This call is the one that made `observed.focusContext` say `asked: false`
@@ -1024,7 +1160,9 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
     // NOT a probe flag, and passed for exactly that reason — see `recordWhatWasAsked`.
     formState,
     leftOpen: walk.leftOpen, emptyReason: walk.emptyReason,
+    postSubmitLeftOpen: pressed.leftOpen, pressNotRun: pressed.notRun,
   });
+  recordRouteNotRun({ observed, probeNavigation, routeChange, site, why: routeNotRun });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
 
   return { structure, interaction: assembleAndMark({
@@ -1119,11 +1257,11 @@ function assembleAndMark({ structure, interaction, postSubmitFields, focusOrder,
 /**
  * Submit the author's declared form, then re-read the fields — in that order, which is the whole of it.
  *
- * `rescanFormFieldsAfterSubmit` sits at the end of `runSweep`, and that is correct for the OPPORTUNISTIC
- * probe: it activates DURING the sweep, so by the sweep's end there is something to re-read. A configured
+ * `rescanFormFieldsAfterSubmit` sits at the end of the press step (A11-808), and that is correct for the OPPORTUNISTIC
+ * probe: by the step's end it has activated, so there is something to re-read. A configured
  * form is deliberately later — it fills every field first and only then presses the control the author
  * named, because pressing part-way through would attribute the evidence to a state that never existed. So
- * at the moment the sweep re-read, nothing had been submitted.
+ * at the moment the opportunistic path re-reads, nothing of the configured form has been submitted.
  *
  * **Fixing the re-read's `probeForms` gate alone would not have been enough**, and that is worth stating
  * because it looks like it would: the remedy would then be correct, reachable, and applied at the wrong
@@ -1136,10 +1274,11 @@ function assembleAndMark({ structure, interaction, postSubmitFields, focusOrder,
  * @param {{ formState: any, interaction: any, results: { postSubmitFields: string[] }, deadline: number,
  *           diag: Diag, trips: { count: number }, pageUrl?: string | null }} ctx
  */
-export async function runConfiguredForm({ formState, interaction, results, deadline, diag, trips, pageUrl = null }: {
-        formState: Untyped; interaction: Untyped; results: { postSubmitFields: string[]; }; deadline: number;
+export async function runConfiguredForm({ formState, probeForms, interaction, results, deadline, diag, trips, pageUrl = null }: {
+        probeForms?: boolean | undefined; formState: Untyped; interaction: Untyped; results: { postSubmitFields: string[]; }; deadline: number;
         diag: Diag; trips: Trips; pageUrl?: string | null;
     }) {
+  if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
   passTypedLatch.entries = null;
   const opening = formState.open
     ? await openBeforeFilling(formState.open, { interaction, deadline, diag })
@@ -1169,12 +1308,12 @@ export async function runConfiguredForm({ formState, interaction, results, deadl
  * landmarks — so discarding the sweeps that DID work would lose real evidence to report a partial fault.
  */
 /**
- * @param {{ structure: CapturedStructure, onFormField: (phrase: string) => Promise<unknown>,
+ * @param {{ structure: CapturedStructure,
  *           probeTables?: boolean, deadline: number, diag: Diag, trips: { count: number },
  *           observed: Record<string, Observation>, ended?: () => boolean }} ctx
  */
-async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = () => {}, activationsOn = false, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
-        structure: CapturedStructure; onFormField: (phrase: string) => Promise<unknown>;
+async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, activationsOn = false, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
+        structure: CapturedStructure;
         /** A11-763: told the plan before the first sweep, so the activation budget can take its count cap. */
         onStepPlan?: (plan: SweepStepPlan) => void; activationsOn?: boolean;
         probeTables?: boolean; deadline: number; reservedMs?: number; diag: Diag; trips: Trips;
@@ -1229,9 +1368,9 @@ async function sweepEveryStructuralType({ structure, onFormField, onStepPlan = (
     // guide lists "F" and "B" as distinct co-equal commands; in our testing the
     // "B" button command under Guidepup missed some plain <button>s that "F"
     // reached, but that's a build-specific observation, not documented behaviour.)
-    // This sweep also drives the disclosure and (opt-in) form-submit probes in place.
+    // It only reads (A11-808): the disclosure and (opt-in) form-submit probes walk these fields again in the press step.
     structure.formFields = await collectByType(
-      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", ...stepCtx("formField"), onItem: onFormField, deadline: budget.take("formField"), budgetEnd: deadline, reservedMs, diag, trips, observed, ended });
+      { prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, { label: "formField", observedAs: "formFields", ...stepCtx("formField"), onItem: null, deadline: budget.take("formField"), budgetEnd: deadline, reservedMs, diag, trips, observed, ended });
     diag.mark("structural", { headings: structure.headings.length, landmarks: structure.landmarks.length, formFields: structure.formFields.length, roundTrips: trips.count });
     // #1363: once an activation took the browser off the page's site, every sweep after this one would walk the
     // other site -- rehearsal 2's link sweep read youtube.com's. They are not run; `navigateByStructure` marks them.
@@ -1298,7 +1437,7 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips 
         diag: Diag; trips: Trips;
     }) {
   const K = nvda.keyboardCommands;
-  // After a form was submitted in place during the sweep above, re-scan the
+  // After a form was submitted in place during the press step or the configured pass, re-scan the
   // form fields to capture their now-persistent state. An accessible form marks
   // the invalid field (aria-invalid + an associated error) so it announces
   // "invalid entry"/the error whenever the cursor lands on it; an inaccessible
@@ -1487,7 +1626,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   let heardBackward: string[] = [];
   let watch: ReturnType<typeof watchMeeting> | undefined;
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
-    type: ctx.label,
+    type: ctx.walkAs ?? ctx.label,
     prev: () => {
       heardBackward = []; // a silence recovery walks backward again
       return sweepInDirection(commands.prev, { ...sweepCtx, onHeard: (phrase) => { heardBackward.push(phrase); return false; } }, sweepIo);
@@ -1513,7 +1652,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   noteOverrun(ctx, prevOutcome, nextOutcome);
   // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
   const meeting: MeetingResult | undefined = watch?.settle(out);
-  ctx.diag.mark("sweep", {
+  ctx.diag.mark(ctx.markAs ?? "sweep", {
     type: ctx.label,
     found: out.length,
     prevMs: afterPrev - startedAt,
@@ -1787,24 +1926,30 @@ const LIVE_PROBE_SEQUENCE_IO: ProbeSequenceIo = {
  * vanished, because the focus walk left NVDA confined and in focus mode and the sweep could no longer
  * navigate. Three of three pages differed; the property this plan is built on was simply not true.
  *
+ * THE PRESS STEP IS LAST IN BOTH ORDERS (A11-808), after `compare`, the reading that follows the two probes. It
+ * establishes its own starting state, after the reload it may need. `probeOrder` names it, which is how the evidence
+ * reader knows that what was pressed was pressed after every reading.
+ *
  * @param {{ probeOrder: string | undefined, diag: Diag,
  *           runSweep: () => Promise<void>, runFocus: () => Promise<void>,
+ *           compare?: () => Promise<void>, runPress?: () => Promise<void>,
  *           observed?: Record<string, any> }} ctx
  */
-export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed }: {
+export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, compare, runPress, observed }: {
         probeOrder: string | undefined; diag: Diag;
         runSweep: () => Promise<void>; runFocus: () => Promise<void>;
+        compare?: () => Promise<void>; runPress?: () => Promise<void>;
         observed?: Record<string, Untyped>;
     }, io: ProbeSequenceIo = LIVE_PROBE_SEQUENCE_IO) {
   const sequence = probeSequence(probeOrder);
-  diag.mark("probeOrder", { order: sequence.join(","), requested: probeOrder ?? "default" });
+  diag.mark("probeOrder", { order: [...sequence, ...(runPress ? ["press"] : [])].join(","), requested: probeOrder ?? "default" });
   let restoredFrom: string | null = null;
   const plan = probeSequencePlan(sequence);
   for (const [i, step] of sequence.entries()) {
     if (plan[i] === "establish-browse-mode") await io.establishBrowseMode(diag);
     // BEFORE each probe, so two probes' evidence can be told apart from two probes' PAGES. D3 restores what
     // the screen reader carries between probes; this records what the PAGE carried, which D3 cannot fix: a
-    // control the sweep activated may not have been put back.
+    // control an earlier probe activated may not have been put back.
     const state = await io.markPageState(step, diag);
     // #972: THIS reading is where #953 found focus already inside the chat widget's frame, before any probe.
     if (i === 0) restoredFrom = await io.restoreFocusBeforeSweeps(state, step, diag);
@@ -1817,6 +1962,8 @@ export async function runProbeSequence({ probeOrder, diag, runSweep, runFocus, o
   if (restoredFrom !== null && observed?.headings) {
     observed.headings = { ...observed.headings, focusRestored: focusRestoredRecord(restoredFrom, observed.headings) };
   }
+  await compare?.();
+  await runPress?.();
 }
 
 /**
@@ -2475,10 +2622,7 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
   if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined };
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
-  const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), {
-    tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), prepare, calm: calmPage,
-    installFocusListener: installFocusEventLog, installDialogWatch, refreshBuffer: () => refreshBrowseBuffer(diag),
-  });
+  const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), walkStartReloadSeams(diag, prepare));
   diag.mark("walkStartReload", walkStartReload);
   const install = await installFocusEventLog();
   try {
@@ -4104,7 +4248,7 @@ export async function probeFocusContext({ interaction, deadline, diag }: { inter
     // WHERE DID THIS WALK START FROM? — the same §43 exposure `probeFocusOrder` and `probeFocusReveal`
     // share, and `probe-side-effects.md`'s finding that this probe never had the fix either. `anchorToTop`
     // resets the caret and NVDA's mode, never DOM focus, so the first Tab below moves relative to
-    // whatever an earlier probe (a disclosure the sweep activated, if this runs after it) left focused.
+    // whatever an earlier probe left focused.
     // `resetFocusToDocumentStart` blurs it and brackets the resulting `focusout` out of the focus-event
     // log, exactly as `probeFocusReveal` already does.
     const startedFrom = await reportFocusedControlWithRetry(interaction);

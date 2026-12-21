@@ -96,11 +96,11 @@ test("the sweep's form-field callback returns for a configured form before it do
     `the budget is not given the capture's formState, so its guard never fires. ${PRESSES}`);
 });
 
-test("the sweep is handed that callback as it is, with nothing wrapped around it", () => {
-  assert.deepEqual(passedAs("onFormField", "navigateByStructure"), ["onFormField: activation.onFormField"], PRESSES);
-  assert.deepEqual(passedAs("onFormField", "probePasses"), ["onFormField"], PRESSES);
+test("the sweep is handed no callback, and the press walk is handed that one as it is, with nothing wrapped around it", () => {
   const perItem = passedAs("onItem", "sweepEveryStructuralType").filter((written) => written !== "onItem: null");
-  assert.deepEqual(perItem, ["onItem: onFormField"], PRESSES);
+  assert.deepEqual(perItem, [], "A11-808: the sweep only reads; a press there is read by every sweep after it");
+  assert.deepEqual(passedAs("offer", "pressPass"), ["offer: activation.onFormField", "offer: activation.onFormField"], PRESSES);
+  assert.deepEqual(passedAs("onItem", "walkFieldsToPress"), ["onItem: offer"], PRESSES);
 });
 
 test("no probe has another way in than the guarded callback", () => {
