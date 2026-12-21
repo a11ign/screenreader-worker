@@ -1227,9 +1227,10 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
     // rest of the page inert, and that path keeps its whole tree (18604 and six other pages measured).
     const nativeModal = [...document.querySelectorAll("dialog")].find((el) => typeof el.matches === "function"
       && el.matches(":modal") && (typeof el.checkVisibility !== "function" || el.checkVisibility())) || null;
+    const outsideModal = (el) => !(typeof nativeModal.contains === "function" && nativeModal.contains(el));
     const behindModal = nativeModal ? {
-      heading: headings.filter((el) => rendered(el) && !nativeModal.contains(el)).length,
-      link: all("a[href], [role='link']").filter((el) => !nativeModal.contains(el)).length,
+      heading: headings.filter((el) => rendered(el) && outsideModal(el)).length,
+      link: all("a[href], [role='link']").filter(outsideModal).length,
     } : null;
     // An image with an EMPTY alt is decorative by the author's instruction; Chromium marks it ignored and
     // the AX census does not count it, so counting it here would invent a disagreement on a correct page.

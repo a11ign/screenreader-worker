@@ -3,5 +3,5 @@ The DOM census records how many headings and links lie behind an open native mod
 Acceptance:
 
 ```bash
-bash -c 'set -euo pipefail; pnpm run typecheck; pnpm exec rstest run src/structure-self-check.test.ts src/dom-census-expression.test.ts'
+bash -c 'set -euo pipefail; pnpm run typecheck; pnpm exec rstest run src/stale-screen-reader.test.ts src/earlier-attempts.test.ts src/earlier-attempts-wired.test.ts src/foreign-window.test.ts src/structure-self-check.test.ts src/dom-census-expression.test.ts'
 ```

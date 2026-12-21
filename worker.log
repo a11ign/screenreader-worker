@@ -92,3 +92,204 @@ abandoned capture may still be driving NVDA — stopping it so the next capture 
   browserEnded {"why":"the capture was abandoned and may still be driving it"}
   browserDiscarded {"why":"memory guard"}
   could not end the browser: No available supported screen readers
+[2026-12-21T19:07:42.225Z] capture http://127.0.0.1:34853/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:34853/"}
+  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at onDialog (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
+    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
+    at fireEvent (node:internal/deps/undici/undici:14438:14)
+    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
+    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
+    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
+  reached phase 'jsDialog' at 78ms, 1 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:07:42.400Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  retry succeeded (1 recovered on this guest, 1 in a row)
+browser-profile: could not stamp undefined\a11y-witness\edge-profile/.a11y-profile-id: ENOENT: no such file or directory, open 'undefined\a11y-witness\edge-profile/.a11y-profile-id'
+browser-profile: stamped a NEW profile: no provisioning record, and the directory did not exist
+  -> 1 phrases; afterStart.lastSpoken=undefined
+[2026-12-21T19:07:42.418Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  capture failed: Error: the retry failed too
+    at captureWithNvda (/home/agent/repos/.tickets/A11-801/screenreader-worker/dist/.rstest-temp/src_earlier-attempts-run-capture~test~ts.mjs:65:42)
+    at retryAndSetAside (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:953:64)
+    at captureWithLocalRecovery (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1000:26)
+    at raceWithDialogWatch (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:194:12)
+    at runCapture (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1658:20)
+  reached phase 'documentReady' at undefinedms, 1 mark(s)
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:07:42.706Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/hard-timeout.ts:15:32)
+    at listOnTimeout (node:internal/timers:685:17)
+    at processTimers (node:internal/timers:618:7)
+  reached phase 'sweepReserve' at 20ms, 2 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:08:15.030Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  retry succeeded (1 recovered on this guest, 1 in a row)
+browser-profile: could not stamp undefined\a11y-witness\edge-profile/.a11y-profile-id: ENOENT: no such file or directory, open 'undefined\a11y-witness\edge-profile/.a11y-profile-id'
+browser-profile: stamped a NEW profile: no provisioning record, and the directory did not exist
+  -> 1 phrases; afterStart.lastSpoken=undefined
+[2026-12-21T19:08:15.048Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  capture failed: Error: the retry failed too
+    at captureWithNvda (/home/agent/repos/.tickets/A11-801/screenreader-worker/dist/.rstest-temp/src_earlier-attempts-run-capture~test~ts.mjs:65:42)
+    at retryAndSetAside (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:953:64)
+    at captureWithLocalRecovery (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1000:26)
+    at raceWithDialogWatch (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:194:12)
+    at runCapture (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1658:20)
+  reached phase 'documentReady' at undefinedms, 1 mark(s)
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+[2026-12-21T19:08:15.125Z] capture http://127.0.0.1:34625/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  could not end the browser: No available supported screen readers
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:34625/"}
+  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at onDialog (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
+    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
+    at fireEvent (node:internal/deps/undici/undici:14438:14)
+    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
+    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
+    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
+  reached phase 'jsDialog' at 153ms, 1 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:08:15.584Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/hard-timeout.ts:15:32)
+    at listOnTimeout (node:internal/timers:685:17)
+    at processTimers (node:internal/timers:618:7)
+  reached phase 'sweepReserve' at 20ms, 2 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:08:45.563Z] capture http://127.0.0.1:37205/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  jsDialog {"type":"confirm","message":"Please allow ads on this site. Click OK to learn more.","url":"http://127.0.0.1:37205/"}
+  capture failed: Error: page opened a JavaScript confirm dialog: Please allow ads on this site. Click OK to learn more.
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at onDialog (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:112:24)
+    at onEvent (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:141:73)
+    at WebSocket.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:55:26)
+    at WebSocket.[nodejs.internal.kHybridDispatch] (node:internal/event_target:848:20)
+    at WebSocket.dispatchEvent (node:internal/event_target:789:26)
+    at fireEvent (node:internal/deps/undici/undici:14438:14)
+    at WebSocket.#onMessage (node:internal/deps/undici/undici:15762:9)
+    at Object.onMessage (node:internal/deps/undici/undici:15469:76)
+    at websocketMessageReceived (node:internal/deps/undici/undici:14442:15)
+  reached phase 'jsDialog' at 92ms, 1 mark(s)
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:08:46.072Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+[2026-12-21T19:08:46.074Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  retry succeeded (1 recovered on this guest, 1 in a row)
+browser-profile: could not stamp undefined\a11y-witness\edge-profile/.a11y-profile-id: ENOENT: no such file or directory, open 'undefined\a11y-witness\edge-profile/.a11y-profile-id'
+browser-profile: stamped a NEW profile: no provisioning record, and the directory did not exist
+  -> 1 phrases; afterStart.lastSpoken=undefined
+[2026-12-21T19:08:46.092Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  capture failed: Error: the retry failed too
+    at captureWithNvda (/home/agent/repos/.tickets/A11-801/screenreader-worker/dist/.rstest-temp/src_earlier-attempts-run-capture~test~ts.mjs:65:42)
+    at retryAndSetAside (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:953:64)
+    at captureWithLocalRecovery (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1000:26)
+    at raceWithDialogWatch (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:194:12)
+    at runCapture (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1658:20)
+  reached phase 'documentReady' at undefinedms, 1 mark(s)
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  capture failed: Error: capture exceeded the hard timeout of 40 ms and was abandoned
+    at captureFault (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/capture-faults.ts:187:24)
+    at Timeout.<anonymous> (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/hard-timeout.ts:15:32)
+    at listOnTimeout (node:internal/timers:685:17)
+    at processTimers (node:internal/timers:618:7)
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  reached phase 'sweepReserve' at 20ms, 2 mark(s)
+  browserDiscarded {"why":"memory guard"}
+abandoned capture may still be driving NVDA — stopping it so the next capture starts clean
+  ending the capture browser: the capture was abandoned and may still be driving it
+  browserEnded {"why":"the capture was abandoned and may still be driving it"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+  could not end the browser: No available supported screen readers
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+[2026-12-21T19:09:01.231Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  retry succeeded (1 recovered on this guest, 1 in a row)
+browser-profile: could not stamp undefined\a11y-witness\edge-profile/.a11y-profile-id: ENOENT: no such file or directory, open 'undefined\a11y-witness\edge-profile/.a11y-profile-id'
+browser-profile: stamped a NEW profile: no provisioning record, and the directory did not exist
+  -> 1 phrases; afterStart.lastSpoken=undefined
+[2026-12-21T19:09:01.246Z] capture http://127.0.0.1/ (nav=object, probeForms=undefined, probeFocus=undefined)
+  recoverable fault: NVDA read Taskbar
+  retrying once on a fresh screen reader rather than failing the caller's case
+  capture failed: Error: the retry failed too
+    at captureWithNvda (/home/agent/repos/.tickets/A11-801/screenreader-worker/dist/.rstest-temp/src_earlier-attempts-run-capture~test~ts.mjs:11007:42)
+    at retryAndSetAside (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:953:64)
+    at captureWithLocalRecovery (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1000:26)
+    at raceWithDialogWatch (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/js-dialog-watch.ts:194:12)
+    at runCapture (/home/agent/repos/.tickets/A11-801/screenreader-worker/src/server.ts:1658:20)
+  reached phase 'documentReady' at undefinedms, 1 mark(s)
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
+  could not close the capture's tabs: fetch failed
+  ending the capture browser: the browser's memory could not be read after the capture
+  browserEnded {"why":"the browser's memory could not be read after the capture","error":"spawn powershell.exe ENOENT"}
+  browserDiscarded {"why":"memory guard"}
+  could not end the browser: No available supported screen readers
