@@ -37,6 +37,7 @@ import {
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
+import { guardedAdvance, type GuardedAdvance, type TypedLatch } from "./configured-walk-focus.ts";
 import { escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, sweepBudget, sweepStepPlan, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
@@ -1128,6 +1129,7 @@ export async function runConfiguredForm({ formState, interaction, results, deadl
         formState: Untyped; interaction: Untyped; results: { postSubmitFields: string[]; }; deadline: number;
         diag: Diag; trips: Trips; pageUrl?: string | null;
     }) {
+  passTypedLatch.entries = null;
   const opening = formState.open
     ? await openBeforeFilling(formState.open, { interaction, deadline, diag })
     : undefined;
@@ -3531,12 +3533,14 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
   const seenPerName = new Map();
 
   await anchorForConfiguredPass("formFillStart", diag);
+  const advance = liveGuardedAdvance("formFill", diag);
   let tracker: FormWalkTracker = { previous: "", repeats: 0 };
   let step = 0;
   for (; step < MAX_FILL_STOPS; step += 1) {
     if (Date.now() > deadline) { diag.mark("formFill", { stopped: "deadline", step }); break; }
     if (wanted.every((field) => field.done)) break;
-    const announced = await advanceToNextField("formFill");
+    const announced = await advance("formFill");
+    if (advance.typedStop()) { diag.mark("formFill", { stopped: "typed", step }); break; }
     // NVDA announces the end of a page ("no next form field") rather than going silent. An unchanged phrase
     // is NOT the terminus: two controls announced alike would end the fill and leave every later field unbound
     // (A11-749). `formWalkEnd` says why a walk ended, and the mark carries it.
@@ -3651,7 +3655,7 @@ export type OpenIo = DisclosureIo & {
   /** Put the cursor at the top, in browse mode. */
   anchor: () => Promise<void>;
   /** One step of the form-field walk: what was announced where it landed. */
-  advance: (label: string) => Promise<string>;
+  advance: ((label: string) => Promise<string>) & { typedStop?: () => unknown };
   restore: (label: string, diag: Diag) => Promise<void>;
 };
 
@@ -3677,6 +3681,32 @@ export async function anchorForConfiguredPass(
   diag.mark("configuredEscape", { where, verdict, sent });
 }
 
+/** The guarded advance of a walk of the configured pass, wired to the live NVDA, page and input watch. */
+/** The typed-key latch of the configured pass in flight: reset when `runConfiguredForm` starts. */
+const passTypedLatch: TypedLatch = { entries: null };
+
+function liveGuardedAdvance(where: string, diag: Diag): GuardedAdvance {
+  return guardedAdvance(where, {
+    press: advanceToNextField,
+    readFocus: readFocusDescriptor,
+    readFocusedName,
+    escape: async () => { await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, where).catch(() => undefined); },
+    typed: () => (inputWatch ? unexpectedInput(inputWatch.entries()) : []),
+    mark: (event, fields) => diag.mark(event, fields),
+  }, passTypedLatch);
+}
+
+/** The focused element's computed accessible name, read from CDP's Accessibility domain. */
+async function readFocusedName(): Promise<string | null> {
+  guardSession ??= openPageSession();
+  const active = await guardSession.send("Runtime.evaluate", { expression: "document.activeElement" });
+  const objectId = active?.result?.objectId;
+  if (!objectId) return null;
+  const tree = await guardSession.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
+  const name = tree?.nodes?.[0]?.name?.value;
+  return typeof name === "string" && name ? name : null;
+}
+
 /** The restore after `open:`: the buffer is rebuilt (the shown fields must be in it), then the guarded anchor. */
 async function restoreAfterOpen(label: string, diag: Diag) {
   await refreshBrowseBuffer(diag);
@@ -3689,7 +3719,7 @@ function liveOpenIo(diag: Diag, where: string): OpenIo {
   return {
     ...LIVE_DISCLOSURE_IO,
     anchor: () => anchorForConfiguredPass(where, diag),
-    advance: advanceToNextField,
+    advance: liveGuardedAdvance(where, diag),
     restore: restoreAfterOpen,
   };
 }
@@ -3778,6 +3808,11 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
   // fields was never pressed (A11-639).
   const opened = open ? { open } : {};
   const { filled, unbound } = await fillFormState({ formState, interaction, deadline, diag });
+  if (passTypedLatch.entries) {
+    diag.mark("configuredForm", { submitted: false, why: "a key was typed into the page; the pass stopped", ...opened });
+    interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
+    return;
+  }
   if (filled.length === 0) {
     // Not an error, and not a submit either. It is REPORTED, because "no field the config named exists on
     // this page" is a real answer — a page that changed, a name that drifted, or a control with no
@@ -3806,12 +3841,13 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
 /** Walk the form fields from the top once, calling `visit` on each announcement until it answers or the walk ends. */
 async function walkFormFields<T>(
   label: string, deadline: number, io: Pick<OpenIo, "anchor" | "advance">, visit: (announced: string) => T | undefined,
-): Promise<{ found: T } | { why: "deadline" | "end" }> {
+): Promise<{ found: T } | { why: "deadline" | "end" | "typed" }> {
   await io.anchor();
   const tracker: FormWalkTracker = { previous: "", repeats: 0 };
   for (let step = 0; step < MAX_FILL_STOPS; step += 1) {
     if (Date.now() > deadline) return { why: "deadline" };
     const announced = await io.advance(label);
+    if (io.advance.typedStop?.()) return { why: "typed" };
     if (formWalkEnd(announced, tracker)) break;
     const found = visit(announced);
     if (found !== undefined) return { found };
@@ -3827,7 +3863,7 @@ async function walkFormFields<T>(
  */
 export async function findSubmitControl(
   formState: { submit: string; open?: string }, deadline: number, io: Pick<OpenIo, "anchor" | "advance">,
-): Promise<{ announced: string; role: "button" | "not-a-button" } | { why: "deadline" | "end" }> {
+): Promise<{ announced: string; role: "button" | "not-a-button" } | { why: "deadline" | "end" | "typed" }> {
   const SUBMIT_WALK = "configuredSubmit";
   let metOtherControl = false;
   const named = (announced: string) => !isTheOpener(announced, formState.open) && matchesFieldName(announced, formState.submit);
@@ -3838,7 +3874,7 @@ export async function findSubmitControl(
     return undefined;
   });
   if ("found" in button) return { announced: button.found, role: "button" };
-  if (button.why === "deadline" || !metOtherControl) return button;
+  if (button.why === "deadline" || button.why === "typed" || !metOtherControl) return button;
   const other = await walkFormFields(SUBMIT_WALK, deadline, io, (announced) => (named(announced) ? announced : undefined));
   return "found" in other ? { announced: other.found, role: "not-a-button" } : other;
 }

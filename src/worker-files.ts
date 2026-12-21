@@ -68,6 +68,7 @@ export const WORKER_FILES = [
   "frozen-page.ts",
   "page-memory-rule.ts",
   "browse-mode-guard.ts",
+  "configured-walk-focus.ts",
   "server.ts",
   "server-log.ts",
   "worker-recovery.ts",
