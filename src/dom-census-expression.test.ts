@@ -396,12 +396,43 @@ test("A11-801: a native modal reports how many headings and links lie behind it 
   assert.equal(out.link, 3);
 });
 
-test("A11-801: an aria-modal dialog does not seal the page, so nothing is reported behind it", () => {
+test("A11-801: an aria-modal dialog that leaves the page live reports nothing behind it", () => {
   const out = censusOf({
-    headings: [element("h1", {})],
+    headings: [element("h1", {})], tabbable: [element("a", { href: "/a" })],
     dialogs: { aria: [element("div", { role: "dialog", "aria-modal": "true", id: "cookie" })] },
   });
   assert.equal(out.behindModal, null);
+});
+
+test("A11-801: an aria-modal dialog whose script made the rest inert reports the links behind it (page 18605)", () => {
+  const own = element("h2", {});
+  const ownLink = element("a", { href: "/privacy" });
+  const dialog = { ...element("div", { role: "dialog", "aria-modal": "true", id: "cookie" }), contains: (el: El) => el === own || el === ownLink };
+  const out = censusOf({
+    headings: [own, element("h1", {}, undefined, { inert: true })],
+    tabbable: [ownLink, element("a", { href: "/a" }, undefined, { inert: true }), element("a", { href: "/b" }, undefined, { inert: true })],
+    dialogs: { aria: [dialog] },
+  });
+  assert.deepEqual(out.behindModal, { heading: 0, link: 2 });
+  assert.equal(out.heading, 1, "inert headings were already left out of the count");
+  assert.equal(out.link, 3);
+});
+
+test("A11-801: a few inert links beside an aria-modal banner do not make the page sealed", () => {
+  const out = censusOf({
+    tabbable: [element("a", { href: "/menu" }, undefined, { inert: true }), element("a", { href: "/live" })],
+    dialogs: { aria: [element("div", { role: "dialog", "aria-modal": "true", id: "cookie" })] },
+  });
+  assert.equal(out.behindModal, null);
+});
+
+test("A11-801: a native modal is counted even when another element claims aria-modal", () => {
+  const own = element("a", { href: "/privacy" });
+  const out = censusOf({
+    tabbable: [own, element("a", { href: "/a" })],
+    dialogs: { aria: [element("div", { role: "dialog", "aria-modal": "true", id: "drawer" })], native: [modalHolding([own])] },
+  });
+  assert.deepEqual(out.behindModal, { heading: 0, link: 1 });
 });
 
 test("A11-801: no modal is null", () => {

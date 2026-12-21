@@ -53,4 +53,21 @@ The `table-pages` stray title is the same kind of record: two attempts in one li
 
 **Pages dropped for a title.** Exam 3's recapture README lists drops for a provision mismatch and a JavaScript dialog, not for a title. Whether the 9 `Program Manager` pages of that job were scored with the first mark depends on the announcement-emulator rule and was not run here, so this write-up reports the records the fault touched and not their effect on a figure. Exam 5 lost 8 pages to it (A11-798). Exam 4's recapture README (`production-exam-4-a11-765`) records no page dropped for a title: its 54 records hold 52 in the archive, and the two left out are failed captures (18505, the browser showing another address; 18527, the calming style could not be applied), not titles. So the 10 records with a stray first title were kept, and whether the title entered one of that round's figures is not shown by the README (guess: it did not change a verdict, since none was dropped). Exam 4's first job README drops 17 pages at its gate, one of them for "a different title" before any fleet capture, which is unrelated. No result was changed.
 
-Whether the box reproduces and the fix holds is step 3 of the plan (two boxes, after A11-799), and is not claimed here.
+## The box check (2026-12-21, step 3)
+
+Boxes `a11y-worker-12` (stayed on worker 0.23.11) and `a11y-worker-13` (trial of 0.23.15, code `0d6652758a133dd0`), NVDA 2026.1.1, a small hand-written page. Each box took one capture, idled 15 minutes with its NVDA kept, and took one more.
+
+| | worker 0.23.11 (box 12, job `fj-20261221T204724Z-34e925`) | worker 0.23.15 (box 13, job `fj-20261221T205144Z-0e6ed9`) |
+|---|---|---|
+| NVDA | kept (`reused: true`) | kept (`reused: true`) |
+| speech channel | alive, answered `Recycle Bin` | mute (`alive: false`, three times) |
+| what followed | `documentReady` `Program Manager`, one phrase, `screenReaderMute`, then a fresh NVDA | `speechChannelRestart` and a fresh NVDA before the title was asked |
+| first `documentReady` | `Program Manager` | the page's |
+| `staleScreenReader` | (not in this release) | **not written** |
+
+- **The fault is reproduced on 0.23.11**, with exam 5's shape.
+- **The fix was not exercised on a box.** Box 13's kept NVDA came back mute, not stale, and the existing speech-channel restart replaced it. The fix is proven by its tests only. It is not claimed as proven on a box.
+- A first try on both boxes (job `fj-20261221T202221Z-1f1206`) did not count: both started a fresh NVDA (`reused: false`), so nothing was kept.
+- From the first job to the put-back took 36 minutes (20:22 to 20:58 UTC), 6 over the ticket's 30. Box 13 was read back on the manifest; box 12 was never changed.
+
+In a later capture, a `staleScreenReader` mark with the page's title as the first `documentReady` is what would show the fix working.

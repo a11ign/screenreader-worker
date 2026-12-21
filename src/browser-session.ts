@@ -1220,17 +1220,23 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
     const rendered = (el) => (typeof el.checkVisibility !== "function" || el.checkVisibility())
       && (typeof el.closest !== "function" || !el.closest("[inert]"));
     const headings = all("h1, h2, h3, h4, h5, h6, [role='heading']");
-    // A11-801: WHAT A NATIVE MODAL SEALS OFF. \`showModal()\` makes everything outside the dialog inert, so the browser's
-    // tree holds the dialog alone while this DOM census, which counts the document, still counts the page behind it. Page
-    // 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. Counted here with the same predicates as
-    // \`heading\` and \`link\` below, so a reader can subtract. \`aria-modal\` is left out on purpose: it does not make the
-    // rest of the page inert, and that path keeps its whole tree (18604 and six other pages measured).
+    // A11-801: WHAT A MODAL SEALS OFF. \`showModal()\` makes everything outside the dialog inert, and a script can do the
+    // same for an \`aria-modal\` one by setting \`inert\` on its siblings (page 18605's cookie banner does). The browser's
+    // tree then holds the dialog alone while this DOM census, which counts the document, still counts the page behind it:
+    // 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. A native modal is looked for first, since
+    // it seals whatever else claims to be modal. An \`aria-modal\` one seals only when EVERY link outside it is inert: a
+    // closed menu marked inert beside a cookie banner seals nothing. \`heading\` already leaves \`[inert]\` ones out, so
+    // only the links can be behind there. \`null\` when nothing is sealed.
     const nativeModal = [...document.querySelectorAll("dialog")].find((el) => typeof el.matches === "function"
       && el.matches(":modal") && (typeof el.checkVisibility !== "function" || el.checkVisibility())) || null;
-    const outsideModal = (el) => !(typeof nativeModal.contains === "function" && nativeModal.contains(el));
-    const behindModal = nativeModal ? {
+    const modal = nativeModal || findOpenModal();
+    const outsideModal = (el) => !(typeof modal.contains === "function" && modal.contains(el));
+    const linksOutside = modal ? all("a[href], [role='link']").filter(outsideModal) : [];
+    const scriptSealed = linksOutside.length > 0
+      && linksOutside.every((el) => typeof el.closest === "function" && !!el.closest("[inert]"));
+    const behindModal = nativeModal || scriptSealed ? {
       heading: headings.filter((el) => rendered(el) && outsideModal(el)).length,
-      link: all("a[href], [role='link']").filter(outsideModal).length,
+      link: linksOutside.length,
     } : null;
     // An image with an EMPTY alt is decorative by the author's instruction; Chromium marks it ignored and
     // the AX census does not count it, so counting it here would invent a disagreement on a correct page.
