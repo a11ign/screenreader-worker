@@ -21,7 +21,7 @@ test("adds the key when the section exists without it", () => {
 });
 
 test("adds the section when it does not exist", () => {
-  const out = withIniSetting("[general]\n\tlogLevel = INFO\n", "documentFormatting", "reportLanguage", "True");
+  const out = withIniSetting("[general]\n\tloggingLevel = INFO\n", "documentFormatting", "reportLanguage", "True");
   assert.match(out ?? "", /\[documentFormatting\]\n\treportLanguage = True/);
   assert.match(out ?? "", /\[general\]/, "the rest of the file must survive");
 });
@@ -53,9 +53,9 @@ test("THE SAME KEY IN ANOTHER SECTION IS A DIFFERENT SETTING", () => {
 });
 
 test("adds the section at the END when it is missing, without disturbing what is there", () => {
-  const out = withIniSetting("[general]\n\tlogLevel = INFO\n", "speech", "reportLanguage", "True") ?? "";
+  const out = withIniSetting("[general]\n\tloggingLevel = INFO\n", "speech", "reportLanguage", "True") ?? "";
   assert.match(out, /\[speech\]\n\treportLanguage = True/);
-  assert.match(out, /\[general\]\n\tlogLevel = INFO/, "the existing section must be untouched");
+  assert.match(out, /\[general\]\n\tloggingLevel = INFO/, "the existing section must be untouched");
 });
 
 test("returns null when it already says that — the applier must be idempotent", () => {
@@ -67,7 +67,7 @@ test("returns null when it already says that — the applier must be idempotent"
 test("the log level still works, so generalising did not break its caller", () => {
   // `withLogLevel` became a wrapper when a second setting needed writing. It has a live call site and its
   // own vocabulary check, which the generalisation must not have dropped.
-  assert.match(withLogLevel("[general]\n\tlogLevel = INFO\n", "DEBUG") ?? "", /logLevel = DEBUG/);
+  assert.match(withLogLevel("[general]\n\tloggingLevel = INFO\n", "DEBUG") ?? "", /loggingLevel = DEBUG/);
   assert.equal(withLogLevel("[general]\n", "LOUDER"), null, "an invalid level must still be refused");
 });
 
