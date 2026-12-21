@@ -61,6 +61,12 @@ jobs:
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm test
+      # A full run must leave the tree as it found it. `--ignored` matters: `worker.log` is ignored, so plain
+      # `git status` stays clean even when the tests still write it (A11-806).
+      - name: A full test run leaves the working tree clean
+        run: |
+          left=$(git status --porcelain --ignored | grep -vE '^!! (node_modules|dist|\.rstest)/$' || true)
+          if [ -n "$left" ]; then echo "The test run left files behind:"; echo "$left"; exit 1; fi
 
   # A PULL REQUEST THAT CHANGES HOW THIS TREE INSTALLS DRY-RUNS THE RELEASE'S VERSION STEP (a11ign/agent-org#885 class 3, a11ign/agent-org#888; chairman direction a11ign/a11ign#4988).
   # `release.yml` calls `hey-proxie/toolchain`'s `release-per-merge.yml`, and nothing on a pull request ran the path that workflow's `version` job takes, so a change to the install
