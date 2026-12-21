@@ -12,6 +12,18 @@ Counts only. No page speech is in this file.
 - **Form field**: also re-reads after `budget`, and still does, by the ticket's decision (that sweep activates controls as it reads).
 - **Landmark, list and frame**: walk both ways by design. Not changed.
 
+## The cause, on the two pages the ticket's table did not explain
+
+Exam 5 (`fj-20261221T163448Z-2f909f`, protocol 38), link sweep, both passes the same. Forward rows are those after `prevCount`; a
+repeat is one that matches a backward row once leading container words are removed.
+
+| page | rows from the backward walk | forward rows | of those, repeats |
+| -- | -- | -- | -- |
+| 18706 | 45 | 12 | 12 |
+| 18603 | 47 | 14 | 13 |
+
+The ticket's table counted from where the fleet's list and Foresay's part, which is a different place.
+
 ## Records under protocol 37 or 38, by job
 
 Every finished fleet job submitted from 2026-12-20T13:51Z, as `fleet job list` showed them at 2026-12-21T19:59Z. A record is counted once
@@ -73,3 +85,7 @@ no `frozenPage` body, `--steps 600 --probe typing,dialog`:
 **18706's first link is not recorded.** It is the first thing in the document, so `Control+Home` leaves the caret on it and NVDA's
 "next link" moves to the second. The read-through hears it; neither walk does, because the backward walk stopped before the top. Every
 walk that starts from the top does this, including the one after `cap`. 18710's first link is not the first thing in its document.
+
+The ticket is closed with this miss stated, and it gets its own ticket, to land with A11-808 before the fleet moves
+([A11-804](https://linear.app/a11ign/issue/A11-804/worker-after-a-budget-stop-the-forward-sweep-starts-mid-page-and-re),
+"Decisions", Owner, 2026-12-21 20:45).
