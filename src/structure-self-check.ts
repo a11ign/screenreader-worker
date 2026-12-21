@@ -28,11 +28,33 @@ type DiagEntry = { event: string; [key: string]: unknown };
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
+type BehindModal = { heading: number; link: number };
+type Census = { heading: number; link: number; behindModal: BehindModal | null };
+
+/** `behindModal` of the census (A11-801): the headings and links outside an open native modal; `null` when none is open or unread. */
+function behindModalOf(value: unknown): BehindModal | null {
+  const v = value as { heading?: unknown; link?: unknown } | null | undefined;
+  return v && isCount(v.heading) && isCount(v.link) ? { heading: v.heading, link: v.link } : null;
+}
+
 /** The census counts of the first `pageState` mark, or `null` when it is absent or failed ("unknown"). */
-function censusOf(entries: DiagEntry[]): { heading: number; link: number } | null {
+function censusOf(entries: DiagEntry[]): Census | null {
   const census = entries.find((entry) => entry.event === "pageState");
   if (!census || !isCount(census.heading) || !isCount(census.link)) return null;
-  return { heading: census.heading, link: census.link };
+  return { heading: census.heading, link: census.link, behindModal: behindModalOf(census.behindModal) };
+}
+
+/**
+ * Why a page behind a native modal has no structure to find (A11-801, page 18605): `showModal()` makes the rest of the page
+ * inert, so the browser's tree holds the dialog alone and browse mode has nothing outside it to land on. Said in the failure's
+ * own words so "82 links" is not read as 82 reachable ones. It explains the failure; it does not excuse it.
+ */
+function modalReason(census: Census): string {
+  const behind = census.behindModal;
+  if (!behind || (behind.heading === 0 && behind.link === 0)) return "";
+  return ` ${behind.heading} of those headings and ${behind.link} of those links are behind an open native modal dialog, which makes `
+    + `them inert: the page is held by the dialog, and only its own ${census.heading - behind.heading} headings and `
+    + `${census.link - behind.link} links are reachable.`;
 }
 
 const structureTotal = (structure: Record<string, unknown[]>) =>
@@ -50,12 +72,12 @@ export function failIfStructureSweepsSkipped(structure: Record<string, unknown[]
   const hasStructure = census !== null && (census.heading > 0 || census.link > 0);
   const allSweepsSkipped = sweeps.length > 0 && sweeps.every((sweep) => sweep.prevStop === SKIPPED_STOP);
   const found = structureTotal(structure);
-  diag.mark("structureSelfCheck", { checked: true, hasStructure, allSweepsSkipped, structureFound: found });
+  diag.mark("structureSelfCheck", { checked: true, hasStructure, allSweepsSkipped, structureFound: found, behindModal: census?.behindModal ?? null });
   if (!hasStructure || (!allSweepsSkipped && found > 0)) return;
   const why = allSweepsSkipped
     ? `all ${sweeps.length} structure sweeps stopped ${SKIPPED_STOP}` + (found === 0 ? " and the structure is empty" : "")
     : "the structure is empty";
   throw captureFault(FAULT.STRUCTURE_SWEEPS_SKIPPED,
     `the page has ${census.heading} headings and ${census.link} links, but ${why}. Failing the capture rather than `
-    + "saving an empty structure that would agree with any other empty one.");
+    + `saving an empty structure that would agree with any other empty one.` + modalReason(census));
 }

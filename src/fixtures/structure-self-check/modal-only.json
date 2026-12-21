@@ -1,0 +1,8 @@
+{
+  "structure": { "headings": [], "landmarks": [], "formFields": [], "graphics": [], "links": [], "lists": [], "tableCells": [], "frames": [] },
+  "diagnostics": [
+    { "event": "pageState", "beforeProbe": "sweep", "heading": 1, "link": 82, "openDialog": "content-presentation-title", "behindModal": { "heading": 0, "link": 81 } },
+    { "event": "sweep", "type": "heading", "found": 0, "prevStop": "exhausted" },
+    { "event": "sweep", "type": "link", "found": 0, "prevStop": "exhausted" }
+  ]
+}
