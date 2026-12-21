@@ -16,11 +16,12 @@ import { isShellWindowTitle, spokenTitleDisagrees, type CaptureDiagnostics as Di
 type Document = Parameters<typeof spokenTitleDisagrees>[1];
 export type ForegroundAnswer = { title: string; owner: string; handle: string; ok: boolean };
 
-/** NVDA names a shell window while the page's own title is known and differs. The caller has found no other window in front. */
-export function isStaleScreenReader({ spokenTitle, document, titleMoved }: {
-  spokenTitle: string; document: Document; titleMoved: boolean;
+/** NVDA names a shell window while the page's own title is known and differs. The caller has found no other window in front, and the probe read the page's own. */
+export function isStaleScreenReader({ spokenTitle, document, foreground }: {
+  spokenTitle: string; document: Document; foreground: ForegroundAnswer | null;
 }): boolean {
-  return !titleMoved && isShellWindowTitle(spokenTitle) && spokenTitleDisagrees(spokenTitle, document);
+  // The probe answered and named a window that is not foreign (`foreignForeground` found none): the page's own is in front.
+  return foreground !== null && foreground.ok && foreground.title !== "" && isShellWindowTitle(spokenTitle) && spokenTitleDisagrees(spokenTitle, document);
 }
 
 export type StaleRestartIo = {
@@ -33,12 +34,14 @@ export type StaleRestartIo = {
 /** True when a fresh NVDA was started and the title should be asked again. Marked with what the foreground probe said. */
 export async function replaceStaleScreenReader(
   found: { spokenTitle: string; document: Document & { title?: string | null }; foreground: ForegroundAnswer | null;
-    titleMoved: boolean; attempt: number; lastAttempt: number },
+    /** Asked last, and only when the rest holds: a title that moved while it was compared proves nothing. */
+    titleMoved: () => Promise<boolean>; attempt: number; lastAttempt: number },
   diag: Diag, io: StaleRestartIo,
 ): Promise<boolean> {
   if (found.attempt >= found.lastAttempt) return false;
   if (diag.entries.some((entry) => entry.event === "staleScreenReader")) return false;
   if (!isStaleScreenReader(found)) return false;
+  if (await found.titleMoved()) return false;
   const { foreground } = found;
   diag.mark("staleScreenReader", {
     spokenTitle: found.spokenTitle, documentTitle: found.document.title ?? null, attempt: found.attempt,

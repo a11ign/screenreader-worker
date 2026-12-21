@@ -7,8 +7,9 @@ import { WORKER_FILES } from "./worker-files.ts";
 
 const server = readFileSync(resolve(import.meta.dirname, "server.ts"), "utf8");
 
-test("the retry runs after the failed attempt's marks are moved", () => {
-  assert.match(server, /setAsideFailedAttempt\(opts\.diagnosticsSink, firstMark, error, earlier\);[\s\S]{0,300}const result = await withHardTimeout/);
+test("the failed attempt's marks are moved only once the retry has ended, success or failure", () => {
+  assert.match(server, /try \{\n\s+return await withHardTimeout[\s\S]{0,200}\} finally \{[\s\S]{0,200}setAsideFailedAttempt\(opts\.diagnosticsSink, \{ from: failed\.firstMark, to: retryStart \}/);
+  assert.match(server, /const result = await retryAndSetAside\(url, opts, \{ firstMark, error, earlier \}\)/);
 });
 test("both answers carry earlierAttempts", () => {
   assert.match(server, /\.\.\.earlierAttemptsField\(earlierAttempts\),\n\s+\.\.\.result|\.\.\.result,\n\s+\.\.\.earlierAttemptsField\(earlierAttempts\)/);

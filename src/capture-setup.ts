@@ -1061,6 +1061,7 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
   },
   restartScreenReader: async (diag) => {
     if (await startScreenReader(diag, { reuse: false })) await waitForScreenReader(NVDA_READY_BUDGET_MS, diag);
+    else diag.mark("staleScreenReaderKept", { reason: "the stop did not take: the running NVDA was adopted" });
     await ensureSpeechChannel(diag);
     await resetSpeechLogs(diag);
   },
@@ -1068,17 +1069,16 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
 
 async function foreignWindowNow(spokenTitle: string, diag: Diag, io: ForegroundIo) {
   const document = await io.documentTitle();
-  if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null, foreground: null, titleMoved: false };
+  if (!spokenTitleDisagrees(spokenTitle, document)) return { document, foreign: null, foreground: null };
   const foreground: ForegroundAnswer = await io.probeWindow(diag);
   const foreign = foreignForeground({ spokenTitle, document, foreground });
   // A title that moved while we asked (a countdown, an unread count) cannot be compared with anything: the page's
   // own window would look foreign for carrying a later one.
-  const titleMoved = (await io.documentTitle()).title !== document.title;
-  if (foreign && titleMoved) {
+  if (foreign && (await io.documentTitle()).title !== document.title) {
     diag.mark("foreignWindowTitleMoved", { before: document.title });
-    return { document, foreign: null, foreground, titleMoved };
+    return { document, foreign: null, foreground };
   }
-  return { document, foreign, foreground, titleMoved: false };
+  return { document, foreign, foreground };
 }
 
 function foreignWindowFault(foreign: ForeignWindow, documentName: string | null) {
@@ -1095,11 +1095,12 @@ function foreignWindowFault(foreign: ForeignWindow, documentName: string | null)
  * screen reader for those (#5699), which is a recovery a refusal here would take away.
  */
 export async function retakeFromForeignWindow(spokenTitle: string, attempt: number, diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
-  const { document, foreign, foreground, titleMoved } = await foreignWindowNow(spokenTitle, diag, io);
+  const { document, foreign, foreground } = await foreignWindowNow(spokenTitle, diag, io);
   // A11-801: no other window in front, yet NVDA names the taskbar: the kept NVDA is stale, not the foreground.
   if (!foreign) {
     return replaceStaleScreenReader({
-      spokenTitle, document, foreground, titleMoved, attempt, lastAttempt: READY_ATTEMPTS,
+      spokenTitle, document, foreground, attempt, lastAttempt: READY_ATTEMPTS,
+      titleMoved: async () => (await io.documentTitle().catch(() => ({ title: null }))).title !== document.title,
     }, diag, io);
   }
   diag.mark("foreignWindow", { title: foreign.title, owner: foreign.owner, attempt });

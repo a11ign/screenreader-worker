@@ -12,17 +12,22 @@ import { faultCode } from "./capture-faults.ts";
 export type EarlierAttempt = { fault: string | null; error: string; diagnostics: object[] };
 
 /** Marks a reader finds by event in the one list, so they stay where it looks (`authAcknowledgement`). */
-const STAY_IN_DIAGNOSTICS = new Set(["authApplied"]);
+const STAY_IN_DIAGNOSTICS = new Set([
+  "authApplied",
+  // Proof a guard acted (`markGuardAction`), and that this capture already replaced a stale NVDA: it is once per capture.
+  "browserEnded", "staleScreenReader",
+]);
 
 /**
- * Moves the marks from index `from` onwards out of `marks` (the same array object, which the watchdog and `/progress`
- * hold) into an entry of `earlier`. Marks made before `from` (the desktop prepare) stay.
+ * Moves the marks in `[from, to)` out of `marks` (the same array object, which the watchdog and `/progress` hold) into
+ * an entry of `earlier`. Marks before `from` (the desktop prepare) stay, and so do the retry's, from `to` on. Called once
+ * the retry has ended, so the live record never shrinks while a capture runs.
  */
 export function setAsideFailedAttempt(
-  marks: { event: string }[], from: number, error: unknown, earlier: EarlierAttempt[],
+  marks: { event: string }[], range: { from: number; to: number }, error: unknown, earlier: EarlierAttempt[],
 ): void {
-  const moved = marks.splice(from);
-  marks.push(...moved.filter((mark) => STAY_IN_DIAGNOSTICS.has(mark.event)));
+  const moved = marks.splice(range.from, range.to - range.from);
+  marks.splice(range.from, 0, ...moved.filter((mark) => STAY_IN_DIAGNOSTICS.has(mark.event)));
   earlier.push({
     fault: faultCode(error),
     error: String((error && (error as { message?: unknown }).message) || error),

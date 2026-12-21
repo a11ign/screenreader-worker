@@ -71,3 +71,27 @@ test("another window in front is still minimised, not mistaken for a stale NVDA"
   assert.equal(await retakeFromForeignWindow("Copilot", 1, diag, io), true);
   assert.deepEqual(calls, ["probe", "minimise 4242", "return"]);
 });
+
+test("a probe that could not read the foreground is not evidence of a stale NVDA", async () => {
+  for (const unread of [{ ...pageWindow, ok: false }, { ...pageWindow, title: "" }]) {
+    const { io, calls, diag } = desktop(["Taskbar"], { window: unread });
+    assert.equal(await retakeFromForeignWindow("Taskbar", 1, diag, io), false);
+    assert.equal(calls.includes("restart NVDA"), false);
+  }
+});
+
+test("no foreign window and no shell title costs no second title read, and a failing read restarts nothing", async () => {
+  const { io, calls, diag } = desktop(["No search results"]);
+  let reads = 0;
+  const read = io.documentTitle;
+  io.documentTitle = async () => { reads += 1; return read(); };
+  assert.equal(await retakeFromForeignWindow("No search results", 1, diag, io), false);
+  assert.equal(reads, 1);
+  const failing = desktop(["Taskbar"]);
+  let n = 0;
+  const first = failing.io.documentTitle;
+  failing.io.documentTitle = async () => { if (n++ > 0) throw new Error("cdp gone"); return first(); };
+  assert.equal(await retakeFromForeignWindow("Taskbar", 1, failing.diag, failing.io), false);
+  assert.equal(failing.calls.includes("restart NVDA"), false);
+  assert.equal(calls.includes("restart NVDA"), false);
+});

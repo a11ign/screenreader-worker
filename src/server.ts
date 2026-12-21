@@ -943,6 +943,21 @@ const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
 /** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
 let lastAbandoned: LastAbandoned | null = null;
 
+/**
+ * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
+ * first-mark readers take as the result's own. Not before: `/progress` and an abandoned retry's answer read the live list.
+ */
+async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark: number; error: unknown; earlier: EarlierAttempt[] }) {
+  const retryStart: number = opts.diagnosticsSink?.length ?? 0;
+  try {
+    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+  } finally {
+    if (opts.diagnosticsSink) {
+      setAsideFailedAttempt(opts.diagnosticsSink, { from: failed.firstMark, to: retryStart }, failed.error, failed.earlier);
+    }
+  }
+}
+
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
 // The retry happens BEFORE the response, so a caller never sees a fault the guest could have fixed
@@ -980,11 +995,9 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
     log(`  recoverable fault: ${(error && (error as Untyped).message) || error}`);
     log("  retrying once on a fresh screen reader rather than failing the caller's case");
     await recoverFromFailure(error);
-    // A11-801: the failed attempt's marks leave `diagnostics`, which first-mark readers take as the result's own.
-    if (opts.diagnosticsSink) setAsideFailedAttempt(opts.diagnosticsSink, firstMark, error, earlier);
     // Abandoned while NVDA was being stopped: a retry now would start after the handler has counted the orphan's attempts.
     if (abandoned?.aborted) throw error;
-    const result = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+    const result = await retryAndSetAside(url, opts, { firstMark, error, earlier });
     worked.recoveries += 1;
     consecutiveRecoveries += 1;
     log(`  retry succeeded (${worked.recoveries} recovered on this guest, ${consecutiveRecoveries} in a row)`);
