@@ -40,5 +40,5 @@ Counted on 2026-12-21 from the saved records of each job: every record whose cap
 | development set | `fj-20261219T140052Z-2de9c3`, `fj-20261219T155918Z-15e086`, `fj-20261221T112039Z-0aaef9` | 65 | **0** |
 
 - **Set aside:** 18605 is the one page set aside for this, one of exam 5's two empty places.
-- Other pages opened with a dialog (7 more in exam 5, 4 in exam 4's main job, 4 in each development run). Each of their captures read 42 or more links, so none is counted. Whether what they read is the right page state is not judged here.
+- Other pages opened with a dialog (7 more in exam 5, 4 in exam 4's main job, 4 in each development run). Each of their captures read 31 or more links, so none is counted. Whether what they read is the right page state is not judged here.
 - Pages dropped before any fleet capture (by the gate or the page checks) have no capture record and are not in this count.
