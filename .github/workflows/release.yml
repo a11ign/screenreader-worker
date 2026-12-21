@@ -45,3 +45,5 @@ jobs:
     with:
       kind: npm
       gate-check: gate
+      # guidepup 0.41.1 requires Node 24, and so does this package's `engines`; the called workflow's default is 22.
+      node-version: 24

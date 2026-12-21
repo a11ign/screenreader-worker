@@ -88,7 +88,6 @@ export const WORKER_FILES = [
   "diagnostics.ts",
   "browser-profile.ts",
   "nvda-logging.ts",
-  "speech-channel.ts",
   "desktop-dialogs.ts",
   // Split out of `server.ts` so a Linux test can import `prepareDesktop` without reaching guidepup; the
   // guest runs it (`server.ts` imports it for the real capture path), so it is hashed like every other

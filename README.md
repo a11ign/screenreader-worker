@@ -44,7 +44,7 @@ must not touch it.
 
 ## guidepup is pinned exactly, and that is deliberate
 
-`"@guidepup/guidepup": "0.31.0"` — no caret. guidepup parses NVDA's speech before this package ever sees it,
+`"@guidepup/guidepup": "0.41.1"` — no caret. guidepup parses NVDA's speech before this package ever sees it,
 so **its version is evidence**. Upgrading 0.29.2 → 0.31.0 fixed an intermittent OBJECT REPLACEMENT CHARACTER
 (U+FFFC) appended to form-field announcements: 1 in 15 captures before, 0 in 15 after. A caret range would let
 `npm update` silently change what a capture says.

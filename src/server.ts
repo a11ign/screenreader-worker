@@ -16,7 +16,7 @@ import { createVersionSampler, fileProductVersion, powershellValue } from "./fil
 // Re-exported so every existing importer of `server.ts` is unchanged by the move.
 export { fileProductVersion, powershellValue } from "./file-version.ts";
 import { readEdgeUpdaterGuard, unreadEdgeUpdaterGuard } from "./edge-updater-guard.ts";
-import { existsSync, openSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, openSync, readFileSync } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
@@ -48,7 +48,8 @@ import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
-import { edgePolicy, guestDiagnostics, processCounts, screenReaderState, screenReaderDefaults, treeSize } from "./diagnostics.ts";
+import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
+  screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
@@ -220,7 +221,6 @@ async function tidyBrowserAtBoot() {
  * | `consecutiveRecoveries` | per-process, by design | A rolling window ACROSS captures on purpose — it is the circuit breaker's memory, and resetting it per-capture would delete the thing it exists to count (a STREAK). |
  * | `environmentCache` / `environmentMeasuredAt` | per-process | A 5 s TTL cache of facts that do not change per capture (guidepup version, digest, profile, protocol) — never per-capture data. Neither the display nor the three PowerShell-read versions are in it: `displaySampler` (`display-sample.ts`) and `versionSampler` (below) hold them, and `currentEnvironment` merges each one's last sample in with its age on every call (#2673, #2684). |
  * | `bootConstants` (Map) | per-process | `windowsVersion`'s memo, read by `versionSampler` alone since #2684 — never on `/health`'s request path. Fixed until whatever would restart this process anyway (a reboot). |
- * | `foundFiles` (Map) | per-process | Resolved executable paths; same reasoning as `bootConstants`. |
  * | `fltCache` | per-process | `ForegroundLockTimeout`, applied once per session by `run-server.cmd` before this process starts; cannot change under a running worker. |
  * | `warm` / `warming` / `warmAttempts` / `lastWarmAttempt` | per-process, by design | NVDA's warm-up lifecycle spans the whole process — `warming` is a mutex against two concurrent warm attempts fighting over one screen reader, and the attempt budget/cooldown are explicitly meant to survive across captures (see the comment above `MAX_WARM_ATTEMPTS`). |
  *
@@ -320,51 +320,6 @@ const { app: BROWSER, error: BROWSER_CONFIG_ERROR } = configuredBrowser();
  * and a reboot restarts this process. See `versionSampler` for where it is read now, and why asynchronously.
  */
 const bootConstants = new Map();
-
-/**
- * Memoised, because this WALKS THE DISK and `/health` is polled.
- *
- * `currentEnvironment()` re-resolved the NVDA and Edge executables every 5 seconds, and the resolution is a
- * recursive synchronous directory walk. On a guest whose disk was busy that blocked Node's event loop, so the
- * worker stopped answering `/health` while remaining perfectly alive — the same shape as the unbounded
- * `execFileSync` above, from a different syscall. Neither executable moves under a running worker.
- */
-const foundFiles = new Map();
-
-function findFileMemo(root: Untyped, wanted: Untyped) {
-  const key = `${root}\u0000${wanted}`;
-  if (foundFiles.has(key)) return foundFiles.get(key);
-  const found = findFile(root, wanted);
-  // Only a hit is remembered: caching a miss forever would make a worker that started before NVDA was
-  // installed report "unknown" for its whole life.
-  if (found) foundFiles.set(key, found);
-  return found;
-}
-
-/**
- * @param {string} root @param {string} wanted @param {number} [depth]
- * @returns {string | null}  DECLARED because it recurses -- TypeScript refuses to infer a return type
- *   for a self-referential function, and the result silently becomes `any`.
- */
-function findFile(root: string, wanted: string, depth: number = 0): string | null {
-  if (!root || depth > 5 || !existsSync(root)) return null;
-  let entries;
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-  for (const entry of entries) {
-    const path = join(root, entry.name);
-    if (entry.isFile() && entry.name.toLowerCase() === wanted) return path;
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    const found = findFile(join(root, entry.name), wanted, depth + 1);
-    if (found) return found;
-  }
-  return null;
-}
 
 function packageVersion(name: Untyped) {
   try {
@@ -607,15 +562,15 @@ if (IS_MAIN) displaySampler.start();
 
 /**
  * The two executables `screenReaderVersion` and `browserVersion` report on -- resolved fresh on every
- * sample, since a provisioning run or a reinstall can move either. `findFileMemo` and `BROWSER.exes` are
- * cheap once warm (a Map lookup and an `existsSync`), so doing this on a 5 s timer costs nothing a request
- * would have noticed either.
+ * sample, since a provisioning run or a reinstall can move either. Each is an `existsSync` or a few, so doing
+ * this on a 5 s timer costs nothing a request would have noticed either.
  */
 function discoverExecutables() {
-  const guidepupRoot = process.env.GUIDEPUP_SCREEN_READERS_PATH ||
-    (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "guidepup") : "");
+  // The NVDA guidepup starts, not the first `nvda.exe` under its cache: an upgrade leaves the old one beside it.
+  const nvdaFolder = guidepupNvdaFolder();
+  const nvdaExe = nvdaFolder ? join(nvdaFolder, "nvda.exe") : "";
   return {
-    nvdaPath: findFileMemo(join(guidepupRoot, "nvda"), "nvda.exe"),
+    nvdaPath: existsSync(nvdaExe) ? nvdaExe : undefined,
     browserPath: BROWSER.exes().find((path) => existsSync(path)),
   };
 }
@@ -1044,8 +999,8 @@ async function warmUp(reason: Untyped) {
 // Error waiting for local thread to die"), which blocks input. That is what hung captures, which is
 // what wedged `busy`, which is what made workers look dead. One VM took QEMU down with it.
 //
-// The deeper error was treating a live NVDA as a PRECONDITION. It is not: startScreenReader already
-// probes NVDA and cold-starts a fresh one when it has gone (the `nvdaGone` path), so a capture
+// The deeper error was treating a live NVDA as a PRECONDITION. It is not: every capture asks NVDA to speak
+// (`ensureSpeechChannel`) and cold-starts a fresh one when it does not, so a capture
 // succeeds whether or not NVDA is up right now. Warming at boot only moves that cost off the first
 // capture -- a nicety, not a requirement -- so it is done once, with a bounded retry, and then the
 // worker leaves NVDA alone. Idle workers must not touch the screen reader.
@@ -1364,16 +1319,16 @@ function respondWithHealth(res: Untyped) {
  */
 async function respondWithDiagnostics(res: Untyped) {
   try {
-    return send(res, 200, {
+    // Redacted as a whole: the session's relay key is in NVDA's settings and may be in its log, and this worker
+    // has no authentication.
+    return send(res, 200, redactRelaySecrets({
       ...guestDiagnostics({ edgeProfile: browserProfileDir(BROWSER), logPath: LOG_PATH }),
       screenReaderSettings: screenReaderSettings(),
       // NVDA'S OWN DEFAULTS, which `screenReaderSettings` above structurally cannot report: guidepup reads
       // the WRITTEN ini, so a setting at its default has no key and "off" is indistinguishable from "never
       // asked". `reportLanguage` defaulting off hid WCAG 3.1.2 for months on a premise nobody had checked,
       // and this is how the next one gets found by reading rather than by remembering.
-      screenReaderDefaults: screenReaderDefaults(
-        process.env.GUIDEPUP_SCREEN_READERS_PATH
-          ?? (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "guidepup") : null)),
+      screenReaderDefaults: screenReaderDefaults(guidepupNvdaFolder()),
       // WHAT IS IN FRONT OF THE DESKTOP, and whose it is. Worth having on its own -- a capture driven
       // against a guest whose foreground is not Edge is a capture measuring something else -- and it is
       // also the only thing that EXERCISES the owner resolution `blockingDialogs` reports with. That path
@@ -1382,7 +1337,7 @@ async function respondWithDiagnostics(res: Untyped) {
       //
       // On-demand only, like the rest of this endpoint: `/health` is polled and may not shell out.
       desktopForeground: await probeWindowOwner((reason) => log(`foreground probe: ${reason}`)),
-    });
+    }));
   } catch (e) {
     return send(res, 500, { error: String((e && (e as Untyped).message) || e) });
   }
@@ -1694,7 +1649,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     answer(500, { ...failureAnswer(e, marks), ...earlierAttemptsField(earlierAttempts) });
     // A capture that died may have left NVDA unusable. Stop claiming readiness and try to get
     // back to it, rather than accepting the next case and failing that one too.
-    // Deliberately NOT re-warmed here. The next capture's startScreenReader probes NVDA and
+    // Deliberately NOT re-warmed here. The next capture's speech probe asks NVDA and
     // cold-starts a fresh one if needed, which is the same work at a safer moment; warming now
     // would restart NVDA while the guest may still have a modal dialog up from the failure.
     await recoverFromFailure(e);
@@ -1783,7 +1738,8 @@ for (const fatal of ["uncaughtException", "unhandledRejection"]) {
 // already has a screen reader running, which is how the speech channel destabilises.
 // Guarded with the listener: a process that merely IMPORTED this module must not have its SIGTERM
 // repurposed into `process.exit(0)`, and it has no reused NVDA of its own to shut down.
-for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM"] : []) {
+// SIGHUP too: guidepup listens for it while NVDA is up, and any listener removes Node's own exit.
+for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM", "SIGHUP"] : []) {
   process.on(signal, async () => {
     log(`${signal}: stopping NVDA before exit`);
     if (foregroundWatchTimer) clearInterval(foregroundWatchTimer);

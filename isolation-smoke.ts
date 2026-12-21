@@ -43,7 +43,7 @@ assert.deepEqual(shippedTests, [], `tests were shipped: ${shippedTests.join(", "
 // guidepup must be pinned EXACTLY. It parses NVDA's speech before this project sees it, so its version is
 // evidence — 0.29.2 -> 0.31.0 removed an intermittent U+FFFC from form-field announcements. A caret range
 // would let a consumer's `npm update` silently change what a capture says.
-assert.equal(manifest.dependencies["@guidepup/guidepup"], "0.31.0",
+assert.equal(manifest.dependencies["@guidepup/guidepup"], "0.41.1",
   "guidepup must be pinned exactly, not with a caret range");
 
 // Last, and only if this machine has a screen reader at all: the actual entry point. A failure here on a

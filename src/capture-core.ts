@@ -58,7 +58,7 @@ import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
   stopAndCleanup, endCaptureProfile, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
-  focusBrowserWindow, NVDA_READY_BUDGET_MS, startScreenReader, waitForScreenReader, ensureSpeechChannel, resetSpeechLogs,
+  focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
@@ -413,19 +413,7 @@ async function bringUpCaptureEnvironment({ browserWaitMs, reuse, diag }: { brows
   // hover state over whatever it rests on, and guidepup prefixes every captured action with Ctrl, which
   // Edge turns into a magnifier overlay when an image is underneath. See pointer.ts.
   await parkPointer((diag as Untyped));
-  const coldStart = await startScreenReader(diag, { reuse: !!reuse });
-  // Wait for NVDA to answer, rather than for a fixed three seconds.
-  //
-  // This was `sleep(NVDA_SETTLE_MS)` and its own comment conceded the point: "dead time when NVDA was
-  // already running... waitForDocument below is what actually establishes readiness either way." A
-  // fixed sleep is the wrong shape in both directions -- it burns the full 3s when NVDA answers in 200ms,
-  // and it still expires too early when NVDA is genuinely slow.
-  //
-  // It cannot simply be deleted, which is the trap: `ensureSpeechChannel` runs next and treats an
-  // unresponsive NVDA as a dead channel, so removing the wait would turn a slow start into a spurious
-  // ~23s screen-reader restart. Polling keeps the protection and stops paying for it when it is not
-  // needed. The constant is the deadline, which is why it is named as a budget.
-  if (coldStart) await waitForScreenReader(NVDA_READY_BUDGET_MS, diag);
+  await startScreenReader(diag, { reuse: !!reuse });
   // Before anything expensive: prove speech actually comes back. A dead channel discovered here costs one
   // round trip; discovered after the read-through it costs the whole capture and a retry.
   await ensureSpeechChannel(diag);

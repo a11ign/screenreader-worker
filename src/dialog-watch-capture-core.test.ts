@@ -23,7 +23,6 @@ rs.mock("./capture-setup.ts", () => ({
   waitForPageToSettle: async () => undefined,
   focusBrowserWindow: async () => undefined,
   startScreenReader: async () => false,
-  waitForScreenReader: async () => undefined,
   ensureSpeechChannel: async () => undefined,
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); return "Title"; },
