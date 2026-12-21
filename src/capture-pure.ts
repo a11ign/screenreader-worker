@@ -2340,6 +2340,14 @@ export function titleSourceVerdict({ domTitle, spokenTitle, targetMatch, candida
  * checked and there was nothing to do" indistinguishable from "we never checked", which is the exact
  * defect this whole file exists to keep out of every OTHER probe.
  *
+ * `startMoved` IS ANOTHER SEPARATE FACT: whether the temporary element the script focuses (and removes) at
+ * the start of the document moved Chromium's sequential-focus starting point, which decides where the
+ * first Tab lands. `false` means the walk may start from wherever an earlier probe left that point;
+ * `null` is "not reported" when `applied` is true, and always `null` when `applied` is false (nothing the
+ * script reports is trusted then). It never changes `applied`, which `focusRevealVerdict` reads as
+ * evidence. That focus also fires `focusin`/`focusout` under the same bracket, so it counts toward
+ * `logSuppressed` even when nothing was blurred.
+ *
  * `logSuppressed` IS A SEPARATE FACT FROM `blurred`, and the same discipline applies: "we suppressed our
  * own focus-event log entry" and "there was no log to suppress" must not collapse into one reading of
  * `blurred: true`. `known-gaps.md` §42 made the log watch from before this probe ever runs, which means
@@ -2349,38 +2357,39 @@ export function titleSourceVerdict({ domTitle, spokenTitle, targetMatch, candida
  * case ("nothing was watching, so nothing needed suppressing") — never a sign the bracket failed.
  *
  * @param {{ blurred: boolean | null | undefined, logSuppressed?: boolean | undefined,
- *           targetMatch: string | null | undefined, candidates: number | undefined }} outcome
+ *           startMoved?: boolean | null | undefined, targetMatch: string | null | undefined, candidates: number | undefined }} outcome
  *   the return value of `resetFocusToDocumentStart` (browser-session.ts), passed straight through.
- * @returns {{ applied: boolean, logSuppressed: boolean, why: string }}
+ * @returns {{ applied: boolean, logSuppressed: boolean, startMoved: boolean | null, why: string }}
  */
-export function focusResetOutcome({ blurred, logSuppressed, targetMatch, candidates }: {
+export function focusResetOutcome({ blurred, logSuppressed, startMoved, targetMatch, candidates }: {
         blurred: boolean | null | undefined; logSuppressed?: boolean | undefined;
+        startMoved?: boolean | null | undefined;
         targetMatch: string | null | undefined; candidates: number | undefined;
-    }): { applied: boolean; logSuppressed: boolean; why: string; } {
+    }): { applied: boolean; logSuppressed: boolean; startMoved: boolean | null; why: string; } {
   if (focusTargetIsSuspect({ targetMatch, candidates })) {
     return {
-      applied: false, logSuppressed: false,
+      applied: false, logSuppressed: false, startMoved: null,
       why: `reset attempted against an unconfirmed document target (targetMatch=${targetMatch ?? "?"}, `
         + `candidates=${candidates ?? "?"})`,
     };
   }
   if (blurred === null || blurred === undefined) {
-    return { applied: false, logSuppressed: false, why: "the reset script did not run" };
+    return { applied: false, logSuppressed: false, startMoved: null, why: "the reset script did not run" };
   }
-  if (!blurred) {
-    return { applied: true, logSuppressed: false, why: "confirmed nothing held focus already" };
+  const moved = typeof startMoved === "boolean" ? startMoved : null;
+  const focusMoved = blurred || moved === true;
+  const suppressed = focusMoved && !!logSuppressed;
+  const clauses = [
+    blurred ? "a control held focus from an earlier probe and was blurred" : "confirmed nothing held focus already",
+  ];
+  if (moved === true) clauses.push("a temporary element moved the sequential-focus starting point to the start");
+  if (moved === false) clauses.push("the sequential-focus starting point was NOT moved");
+  if (focusMoved) {
+    clauses.push(suppressed
+      ? "the resulting focus events were kept out of the focus-event log"
+      : "no focus-event log was installed to suppress");
   }
-  return logSuppressed
-    ? {
-        applied: true, logSuppressed: true,
-        why: "a control held focus from an earlier probe and was blurred; the resulting focusout was "
-          + "kept out of the focus-event log",
-      }
-    : {
-        applied: true, logSuppressed: false,
-        why: "a control held focus from an earlier probe and was blurred; no focus-event log was "
-          + "installed to suppress",
-      };
+  return { applied: true, logSuppressed: suppressed, startMoved: moved, why: clauses.join("; ") };
 }
 
 /**
