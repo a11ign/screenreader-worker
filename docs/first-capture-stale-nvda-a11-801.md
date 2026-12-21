@@ -32,17 +32,25 @@ All 86 other captures of the job have one attempt.
 
 ## Earlier figures it could touch
 
-Any reader of the first mark of a recovered capture. The same script over fetched jobs (records with more than one `browserSelected` mark, whose first `documentReady` is a shell or other window):
+Any reader of the first mark of a recovered capture. The same script ran over every job of the exams and their recaptures (the job ids come from each exam's `fleet-job.json` in announcement-emulator's `middleware/results`), the A11-793 gate job and the `table-pages-a11-574` jobs. All were fetchable. "Recovered" is a record with more than one `browserSelected` mark; the last column counts those whose first `documentReady` is a shell window or another window's title.
 
-| job | label | records | recovered | first title a shell window |
+| population | job | records | recovered | first title another window's |
 |---|---|---|---|---|
-| `fj-20261221T163448Z-2f909f` | A11-798 | 96 | 8 | 8 |
-| `fj-20261220T171106Z-1fb46e` | A11-765 | 54 | 10 | 10 (`Taskbar`) |
-| `fj-20261219T140052Z-2de9c3` | A11-669 | 130 | 10 | 9 |
-| `fj-20261219T152618Z-0af1a2` | A11-669 | 48 | 11 | 9 (`Program Manager`) |
-| `fj-20261221T112039Z-0aaef9` | A11-793 gate | 130 | 0 | 0 |
-| five other jobs of 54 to 130 records (A11-767, 769, 760, 758, 739, 763) | | | 0 to 2 | 0 |
+| exam 1 | `fj-20261216T130117Z-298e9a` | 58 | 0 | 0 |
+| exam 2 | `fj-20261216T174810Z-04a150` | 58 | 0 | 0 |
+| exam 3 | `fj-20261217T111419Z-2d3e5b` | 48 | 0 | 0 |
+| exam 3 recapture (`production-exam-3-steady`) | `fj-20261219T152618Z-0af1a2` | 48 | 11 | 9 (`Program Manager`) |
+| exam 3 recapture, retry job | `fj-20261219T155923Z-3be676` | 4 | 2 | 2 (page 18312, both passes) |
+| exam 4 | `fj-20261219T192326Z-1e08ae` | 54 | 2 | 0 |
+| exam 4 first attempt | `fj-20261219T192233Z-254cb1` | 54 | 0 | 0 |
+| exam 4 recapture (`production-exam-4-a11-765`) | `fj-20261220T171106Z-1fb46e` | 54 | 10 | 10 (`Taskbar`) |
+| exam 5 | `fj-20261221T163448Z-2f909f` | 96 | 8 | 8 (`Taskbar`) |
+| A11-793 gate | `fj-20261221T112039Z-0aaef9` | 130 | 0 | 0 |
+| `table-pages-a11-574` | `fj-20261213T204339Z-0dd6df` | 8 | 2 | 2 (`Microsoft 365 Copilot`, one page, both passes) |
+| `table-pages-a11-574` | `fj-20261213T211230Z-2f34d7` | 2 | 0 | 0 |
 
-Not checked: which of these jobs are exams 3 and 4, and `table-pages-a11-574`, because the job list does not name them by that label. No result was changed. Whether to make the scorer read the last `documentReady` for old records is a separate ticket for announcement-emulator.
+The `table-pages` stray title is the same kind of record: two attempts in one list, and the first `documentReady` is the discarded attempt's. (A second job of that README's, "Copilot on two other boxes", is the 0-recovered job above; its stray title is not in the first mark of those records, so that part of the README is not explained by this fault. Guess.)
+
+**Pages dropped for a title.** Exam 3's recapture README lists drops for a provision mismatch and a JavaScript dialog, not for a title. Whether the 9 `Program Manager` pages of that job were scored with the first mark depends on the announcement-emulator rule and was not run here, so this write-up reports the records the fault touched and not their effect on a figure. Exam 5 lost 8 pages to it (A11-798). Exam 4's recapture has the same 10 records; its README was not read for what was dropped, so that is not claimed. No result was changed.
 
 Whether the box reproduces and the fix holds is step 3 of the plan (two boxes, after A11-799), and is not claimed here.
