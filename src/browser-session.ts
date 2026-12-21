@@ -2029,7 +2029,10 @@ function resetScope(scope: unknown): "dialog" | "document" | "unreadable" | null
  * sequential-focus starting point (`FOCUS_RESET_EXPRESSION`), which DOES fire `focusin`, so both listeners are
  * bracketed now.
  *
- * @returns {Promise<{ blurred: boolean | null, logSuppressed: boolean, targetMatch: UsablePageTarget["targetMatch"] | null,
+ * `startMoved` says whether that temporary element took focus, so the starting point actually moved; it is
+ * passed on unchanged and `focusResetOutcome` (capture-pure.ts) records it on the mark with the `why`.
+ *
+ * @returns {Promise<{ blurred: boolean | null, logSuppressed: boolean, startMoved?: boolean | null, targetMatch: UsablePageTarget["targetMatch"] | null,
  *                      targetUrl: string | undefined, expectedUrl: string | null, candidates: number | undefined,
  *                      error?: string }>}
  */

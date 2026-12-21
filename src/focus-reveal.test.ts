@@ -9,6 +9,7 @@ import { test as focusRevealTest } from "node:test";
 import focusRevealAssert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { FOCUS_RESET_EXPRESSION } from "./browser-session.ts";
 import { focusRevealVerdict, censusGrowth, focusResetOutcome, namesThatAppeared } from "./capture-pure.ts";
 
 const BASE = { formControl: 2, link: 3, graphic: 0, heading: 1, landmark: 1 };
@@ -367,4 +368,54 @@ focusRevealTest("#1506: the walk reads the census BEFORE each Tab and credits on
   focusRevealAssert.ok(control !== -1 && tab !== -1 && control < tab, "the control read comes before the Tab it controls for");
   focusRevealAssert.ok(walk.includes("censusGrowth(control, onFocus)"), "growth is measured from the control read");
   focusRevealAssert.ok(!walk.includes("censusGrowth(before, onFocus)"), "not from the walk's single baseline");
+});
+
+const OK = { targetMatch: "matched", candidates: 1 } as const;
+
+focusRevealTest("a moved starting point with nothing blurred is recorded and named in why", () => {
+  const r = focusResetOutcome({ blurred: false, startMoved: true, logSuppressed: true, ...OK });
+  focusRevealAssert.equal(r.applied, true);
+  focusRevealAssert.equal(r.startMoved, true);
+  focusRevealAssert.equal(r.logSuppressed, true);
+  focusRevealAssert.match(r.why, /confirmed nothing held focus/);
+  focusRevealAssert.match(r.why, /temporary element moved the sequential-focus starting point/);
+  focusRevealAssert.doesNotMatch(r.why, /held focus.*blurred/);
+});
+
+focusRevealTest("a starting point that did not move reads false and says so", () => {
+  const r = focusResetOutcome({ blurred: true, startMoved: false, logSuppressed: true, ...OK });
+  focusRevealAssert.equal(r.startMoved, false);
+  focusRevealAssert.equal(r.applied, true);
+  focusRevealAssert.match(r.why, /was NOT moved/);
+});
+
+focusRevealTest("startMoved is null when the reset is untrusted or did not run, whatever the page reported", () => {
+  focusRevealAssert.equal(focusResetOutcome({ blurred: true, startMoved: true, targetMatch: "fallback", candidates: 3 }).startMoved, null);
+  focusRevealAssert.equal(focusResetOutcome({ blurred: null, startMoved: true, ...OK }).startMoved, null);
+});
+
+focusRevealTest("an unreported startMoved is null, not false, and leaves why and logSuppressed as before", () => {
+  const a = focusResetOutcome({ blurred: false, logSuppressed: true, ...OK });
+  focusRevealAssert.equal(a.startMoved, null);
+  focusRevealAssert.equal(a.logSuppressed, false);
+  focusRevealAssert.equal(a.why, "confirmed nothing held focus already");
+  const b = focusResetOutcome({ blurred: true, logSuppressed: true, ...OK });
+  focusRevealAssert.equal(b.why, "a control held focus from an earlier probe and was blurred; the resulting focus events were kept out of the focus-event log");
+  const c = focusResetOutcome({ blurred: true, logSuppressed: false, startMoved: null, ...OK });
+  focusRevealAssert.equal(c.why, "a control held focus from an earlier probe and was blurred; no focus-event log was installed to suppress");
+});
+
+focusRevealTest("the value the real reset script returns reaches the outcome", () => {
+  const body: Record<string, unknown> = { firstChild: null, insertBefore() {} };
+  const doc: Record<string, unknown> = { querySelectorAll: () => [], body, activeElement: body };
+  const anchor = {
+    setAttribute() {}, remove() {}, blur() { doc.activeElement = body; },
+    focus() { doc.activeElement = anchor; },
+  };
+  Object.assign(doc, { createElement: () => anchor, addEventListener() {}, removeEventListener() {} });
+  const win = { __a11yFocusIn: () => undefined, __a11yFocusOut: () => undefined };
+  const result = new Function("document", "window", `return ${FOCUS_RESET_EXPRESSION}`)(doc, win);
+  const r = focusResetOutcome({ ...result, ...OK });
+  focusRevealAssert.equal(r.startMoved, true);
+  focusRevealAssert.match(r.why, /temporary element moved/);
 });
