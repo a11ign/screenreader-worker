@@ -11,12 +11,30 @@
  *
  * **Opt-in, via `A11Y_NVDA_LOG_LEVEL`.** Debug logging is not free: NVDA writes a great deal at that
  * level, and this pipeline is sensitive enough to per-capture timing that turning it on by default
- * would change the thing being measured. Set it when diagnosing, unset it afterwards.
+ * would change the thing being measured. Set it when diagnosing.
+ *
+ * **The key is `[general] loggingLevel`.** NVDA 2026.1.1 reads that key (`configSpec.py`) and ignores
+ * `logLevel`, which this module wrote until A11-792, so the switch never worked.
+ *
+ * **It takes effect only when NVDA starts.** `core.py` calls `setLogLevelFromConfig` at start and when the
+ * configuration resets, not when the file changes, and restarting only the worker leaves a running NVDA at
+ * its old level (A11-790 saw this). The worker writes the file before its warm-up starts NVDA, so one
+ * reboot (or a stop and start of NVDA) with the variable set is enough.
+ *
+ * **Clearing the variable does not undo it.** The level stays in `nvda.ini`. To finish a diagnosis, set the
+ * variable to the level the guest had before (`OFF` on the boxes A11-790 read), reboot, then clear it.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
-/** NVDA's own vocabulary. Anything else is refused rather than written blindly into a config file. */
-const LEVELS = new Set(["DEBUG", "INFO", "WARNING", "ERROR", "OFF", "DEBUGWARNING"]);
+/**
+ * NVDA's own vocabulary: exactly what `setLogLevelFromConfig` accepts (logHandler.py, release-2026.1.1).
+ * Anything else is refused rather than written, because NVDA swaps it for `INFO` and that would be a
+ * silent no-op. `WARNING` and `ERROR` are such values.
+ */
+const LEVELS = new Set(["DEBUG", "IO", "DEBUGWARNING", "INFO", "OFF"]);
+
+/** The one place the key is named: `[general] loggingLevel` is what NVDA reads, `logLevel` it ignores. */
+const LOG_LEVEL_SETTING = { section: "general", key: "loggingLevel" } as const;
 
 /**
  * A literal, safe to splice into a `RegExp` constructor string.
@@ -44,7 +62,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 const escapeReplacement = (text: string) => text.replace(/\$/g, "$$$$");
 
 /**
- * The `nvda.ini` body with `logLevel` set, or null when nothing needs changing.
+ * The `nvda.ini` body with `loggingLevel` set, or null when nothing needs changing.
  *
  * Pure, because the risky part is editing a config file that decides whether NVDA starts at all, and a
  * malformed edit is a dead worker. Handles both "the key exists" and "there is no [general] section".
@@ -54,7 +72,7 @@ const escapeReplacement = (text: string) => text.replace(/\$/g, "$$$$");
  * @returns {string | null}
  */
 export function withLogLevel(body: string, level: string): string | null {
-  return LEVELS.has(level) ? withIniSetting(body, "general", "logLevel", level) : null;
+  return LEVELS.has(level) ? withIniSetting(body, LOG_LEVEL_SETTING.section, LOG_LEVEL_SETTING.key, level) : null;
 }
 
 /**
@@ -130,10 +148,9 @@ export function applyRequestedLogLevel(configPaths: string[], log: (line: string
   // the shape this file already fixed once at the patcher level — `withLogLevel` became a wrapper around
   // `withIniSetting` — and leaving the loop duplicated would have kept half of it.
   //
-  // `logLevel` lives under `[general]`, which is where `withLogLevel` has always put it.
   const changed = configPaths.flatMap((path) =>
-    applyOne(path, { section: "general", key: "logLevel", value: level }, log));
-  if (changed.length) log(`NVDA logLevel set to ${level} in ${changed.length} config(s); restart NVDA to apply`);
+    applyOne(path, { ...LOG_LEVEL_SETTING, value: level }, log));
+  if (changed.length) log(`NVDA loggingLevel set to ${level} in ${changed.length} config(s); NVDA reads it at start, so reboot to apply`);
   return changed;
 }
 
