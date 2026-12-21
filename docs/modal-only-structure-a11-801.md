@@ -1,19 +1,30 @@
-# Page 18605 failed with an empty structure because a native modal held the page (A11-801)
+# Page 18605 failed with an empty structure because a modal dialog held the page (A11-801)
 
 Page 18605 failed in both passes of exam 5 (job `fj-20261221T163448Z-2f909f`) and in the recapture (`fj-20261221T174520Z-395876`): "the page has 1 headings and 82 links, but the structure is empty". **Read** means seen in the saved records or the code. **Measured** means a test ran it. **Guess** means not proved. The page host is `capture-host`.
 
 ## The three whys
 
 1. *Why is the structure empty?* **Read:** every sweep ran and ended `exhausted` with 0 found, in established browse mode; the read-through got 2 entries. Browse mode worked. It had nothing to land on.
-2. *Why did NVDA find nothing?* **Read:** a modal cookie dialog was open from the start (`dialogAtStart.open`, `content-presentation-title`), focus on `body`. The browser's accessibility tree held only the dialog: 1 heading, 1 link, 1 graphic, 2 form controls. The DOM census counted 82 links because it counts the whole document, including the page behind the dialog. Seven other pages with a dialog at the start kept their whole tree (18604, 18628, 18653, 18654, 18660, 18662, 18663). **Guess:** this dialog is a native `<dialog>` opened with `showModal()`, which makes the rest of the page inert. The saved records do not say which kind it is.
-3. *Why not even the dialog's own heading?* **Guess:** NVDA's browse mode holds a dialog as one embedded object, so quick navigation in the outer document has nothing to land on until the user goes in. The Tab walk, which went round the dialog's 3 controls, is consistent with this but does not prove it.
+2. *Why was there nothing to land on outside the dialog?* **Read:** the cookie dialog is a `div` with `role="dialog"` and `aria-modal="true"`, and its script sets `inert` on every other child of `body` (the saved copy's script). The browser's accessibility tree therefore holds only the dialog: 1 heading, 1 link, 1 graphic, 2 form controls. The DOM census counts 82 links because it counts the page behind too. It is **not** a native `<dialog>`: the first write-up guessed it was, and that guess was wrong.
+3. *Why not even the dialog's own heading?* **Measured** on hand-written pages (below): with focus outside a dialog, NVDA's quick navigation does not go into it. **Guess** for 18605 itself, which was not captured with focus inside its dialog.
 
-## What this change does, and does not do
+## Does quick navigation work inside a modal dialog?
 
-**Measured** (`src/dom-census-expression.test.ts`): the census now records `behindModal: { heading, link }`, the headings and links outside an open native modal, and `null` for an `aria-modal` dialog, which does not make the page inert, and for no dialog. `failIfStructureSweepsSkipped` names those counts in its message and mark. The capture still fails: the dialog's own heading and link are structure the page has, and nothing was found.
+**Measured**, NVDA 2026.1.1, `a11y-worker-12`, job `fj-20261221T204724Z-34e925`. Each page has two headings and three links behind a dialog with one heading, one link and two buttons.
 
-**Moved to step 3.** Whether quick navigation works inside a native modal needs a real NVDA. By the Owner's decision of 2026-12-21 19:30 (ticket A11-801, Decisions), that proof moves from step 2 to step 3 and runs on a fleet box under a lease, in the same hold as the stale-NVDA check, with no temporary Windows workflow. This change keeps the failure as it is and claims nothing about NVDA. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree. Both guesses above stay guesses until step 3, and step 3 is not done without the result. Entering the dialog is a later change that cites that result.
+| dialog | focus at start | headings, links and buttons the sweeps found |
+|---|---|---|
+| `aria-modal`, page left live | on `body` | the page's 2 headings and 3 links; **none of the dialog's** |
+| `aria-modal`, page left live | on a button inside | the dialog's heading, link and 2 buttons only |
+| native `showModal()`, `closedby="none"` | inside | the dialog's heading, link and 2 buttons only |
 
-The live proof is made in step 3 on a fleet box.
+Yes: quick navigation works inside a modal dialog when focus is in it.
 
-Not checked live: that 18605's dialog is a native modal, and the census on a real box. The step-3 box check is the place for both.
+- **Read:** a native modal that Escape can close was closed during the capture (job `fj-20261221T202608Z-171ef5`: `dialogAtStart.open` true, then `openDialog` null and the page behind was read). **Guess:** the worker's own Escape closed it.
+- **Not run:** a native modal that stays open with focus outside it.
+
+## What changed
+
+**Measured** (`src/dom-census-expression.test.ts`): the census records `behindModal: { heading, link }`, what a modal seals off: everything outside a native `showModal()` dialog, or what a script made `inert` behind an `aria-modal` one. It is `null` when nothing is sealed. `failIfStructureSweepsSkipped` names the counts in its message and mark. On a box, 0.23.15 reported `behindModal: null` for 18605 (job `fj-20261221T203240Z-373185`), because it looked at native modals only; the `inert` case is added after that run and is tested, not captured.
+
+**18605 still fails**, and should: the dialog has a heading and a link, and none was found. This change does not move focus into the dialog, so it does not fix that. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree.

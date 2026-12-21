@@ -31,7 +31,7 @@ const isCount = (value: unknown): value is number => typeof value === "number" &
 type BehindModal = { heading: number; link: number };
 type Census = { heading: number; link: number; behindModal: BehindModal | null };
 
-/** `behindModal` of the census (A11-801): the headings and links outside an open native modal; `null` when none is open or unread. */
+/** `behindModal` of the census (A11-801): the headings and links an open modal seals off; `null` when none does or it is unread. */
 function behindModalOf(value: unknown): BehindModal | null {
   const v = value as { heading?: unknown; link?: unknown } | null | undefined;
   return v && isCount(v.heading) && isCount(v.link) ? { heading: v.heading, link: v.link } : null;
@@ -45,15 +45,15 @@ function censusOf(entries: DiagEntry[]): Census | null {
 }
 
 /**
- * Why a page behind a native modal has no structure to find (A11-801, page 18605): `showModal()` makes the rest of the page
- * inert, so the browser's tree holds the dialog alone and browse mode has nothing outside it to land on. Said in the failure's
- * own words so "82 links" is not read as 82 reachable ones. It explains the failure; it does not excuse it.
+ * Why a page behind a modal has no structure to find (A11-801, page 18605): the rest of the page is inert, so the browser's
+ * tree holds the dialog alone and browse mode has nothing outside it to land on. Said in the failure's own words so
+ * "82 links" is not read as 82 reachable ones. It explains the failure; it does not excuse it.
  */
 function modalReason(census: Census): string {
   const behind = census.behindModal;
   if (!behind || (behind.heading === 0 && behind.link === 0)) return "";
-  return ` ${behind.heading} of those headings and ${behind.link} of those links are behind an open native modal dialog, which makes `
-    + `them inert: the page is held by the dialog, and only its own ${census.heading - behind.heading} headings and `
+  return ` ${behind.heading} of those headings and ${behind.link} of those links are behind an open modal dialog and `
+    + `inert: the page is held by the dialog, and only its own ${census.heading - behind.heading} headings and `
     + `${census.link - behind.link} links are reachable.`;
 }
 
