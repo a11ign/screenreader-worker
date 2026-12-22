@@ -65,6 +65,7 @@ import {
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-setup.ts";
+import { forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { navigateByStructureThenAudit } from "./capture-probes.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
@@ -236,6 +237,8 @@ export async function captureWithNvda(url: string, opts: {
     frozenPage?: FrozenPage;
     /** A11-737: fails the capture when the page opens a JavaScript dialog; attached as soon as the browser exists. */
     jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch;
+    /** A11-814: which screen-reader stack reads the page; guidepup when absent. */
+    screenReaderBackend?: ScreenReaderBackend;
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
@@ -248,6 +251,7 @@ export async function captureWithNvda(url: string, opts: {
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
+  forBackend(opts.screenReaderBackend);
   let guard: FrozenGuard | null = null;
   let browser;
   if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage, jsDialogWatch: opts.jsDialogWatch }));
@@ -288,7 +292,7 @@ export async function captureWithNvda(url: string, opts: {
   let succeeded = false;
   let dialogWatchRead = false;
   try {
-    const result = await runCapturePhases(url, opts, diag, preparationFor(guard));
+    const result = await runOnScreenReader(async () => await runCapturePhases(url, opts, diag, preparationFor(guard)), diag);
     // A11-743: the page dialogs that opened or closed while the capture ran, from the DOM; read once, here, and the watch removed.
     dialogWatchRead = true;
     const dialogEvents = await finishDialogWatch(diag, captureStartedAtMs);
@@ -415,13 +419,15 @@ async function abandonAuthenticated({ authentication, diag, browser, reuseBrowse
  *
  * @param {{ browserWaitMs: number, reuse: boolean, diag: Diag }} ctx
  */
-async function bringUpCaptureEnvironment({ browserWaitMs, reuse, diag }: { browserWaitMs: number; reuse: boolean; diag: Diag; }) {
+async function bringUpCaptureEnvironment({ browserWaitMs, reuse, backend, diag }: {
+  browserWaitMs: number; reuse: boolean; backend: ScreenReaderBackend; diag: Diag;
+}) {
   await focusBrowserWindow(browserWaitMs, diag);
   // Own the pointer before anything sends a keystroke. It is a capture INPUT, not a bystander: it holds
   // hover state over whatever it rests on, and guidepup prefixes every captured action with Ctrl, which
   // Edge turns into a magnifier overlay when an image is underneath. See pointer.ts.
   await parkPointer((diag as Untyped));
-  await startScreenReader(diag, { reuse: !!reuse });
+  await startScreenReader(diag, { reuse: !!reuse, backend });
   // Before anything expensive: prove speech actually comes back. A dead channel discovered here costs one
   // round trip; discovered after the read-through it costs the whole capture and a retry.
   await ensureSpeechChannel(diag);
@@ -469,7 +475,9 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   const navStrategy = opts.nav === "object" ? "object" : "line";
   const maxMs = Number(opts.maxMs || DEFAULT_BUDGET_MS);
 
-  await bringUpCaptureEnvironment({ browserWaitMs, reuse: !!opts.reuseScreenReader, diag });
+  await bringUpCaptureEnvironment({
+    browserWaitMs, reuse: !!opts.reuseScreenReader, backend: opts.screenReaderBackend ?? "guidepup", diag,
+  });
 
   const deadline = Date.now() + maxMs;
 

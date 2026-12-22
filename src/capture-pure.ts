@@ -2714,3 +2714,12 @@ export type ProbePreparation = "anchor-caret" | "establish-browse-mode";
 export function probeSequencePlan(sequence: readonly string[]): ProbePreparation[] {
   return sequence.map((_, i) => (i === 0 ? "anchor-caret" : "establish-browse-mode"));
 }
+
+/**
+ * How long a document may take to become readable before we call it a failure.
+ *
+ * Far longer than the old 6 s title timeout, because that number was measuring the wrong thing: it bounded how
+ * long NVDA had to ANSWER, on a page where NVDA had not finished reading the document into its buffer. A real
+ * marketing page exceeded it while working correctly.
+ */
+export const BUFFER_READY_BUDGET_MS = 90_000;

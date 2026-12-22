@@ -52,6 +52,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
+import { backendEnvironment, requestedBackend } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -740,6 +741,8 @@ function captureOptions(parsed: Untyped) {
       : REUSE_NVDA,
     // Late, so an authenticated request's `reuseBrowser: false` wins over whatever the request said (ADR 0038).
     ...authOptionsFor({ parsed, env }),
+    // A11-814: which screen-reader stack reads the page. Refused when it is neither name.
+    screenReaderBackend: requestedBackend(parsed.screenReaderBackend),
     // A11-697: a frozen copy. Refuses `auth` beside it, and forces `reuseBrowser: false` so the clean start runs.
     ...frozenPageOptionsFor(parsed),
   };
@@ -1023,6 +1026,7 @@ let lastWarmAttempt = 0;
 
 function warmUpOnceIfNeeded() {
   if (warm.ok || warming) return;                                 // already warm, or in flight
+  if (busy) return;                                               // a capture has the screen reader
   if (warmAttempts >= MAX_WARM_ATTEMPTS) return;                  // gave up; say so, do not thrash
   if (Date.now() - lastWarmAttempt < WARM_RETRY_COOLDOWN_MS) return;
   lastWarmAttempt = Date.now();
@@ -1216,7 +1220,8 @@ async function readiness() {
  * the API of the package (`CAPTURE_PROTOCOL_VERSION` versions it, not semver), so keeping the surface readable
  * at a glance matters more here than anywhere else in the worker.
  */
-const server = createServer((req, res) => {
+/** Exported so a test can serve it and ask over HTTP; only the entry point listens on the worker's port. */
+export const server = createServer((req, res) => {
   if (req.method === "GET" && req.url === "/health") return respondWithHealth(res);
   if (req.method === "GET" && req.url === "/progress") return respondWithProgress(res);
   if (req.method === "GET" && req.url === "/diagnostics") return respondWithDiagnostics(res);
@@ -1624,7 +1629,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
     const result = await raceWithDialogWatch(dialogWatch,
       (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks, jsDialogWatch }, orphan.signal, earlierAttempts), watchdog.failure);
-    const environment = currentEnvironment();
+    const environment = backendEnvironment(currentEnvironment(), opts.screenReaderBackend);
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
     if (result.transcript.length === 0) {

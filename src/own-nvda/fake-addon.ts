@@ -1,0 +1,94 @@
+/** A fake add-on for the tests of `client.ts` and `session.ts`: protocol 2 over an in-memory socket. No NVDA. */
+import type { Socket } from "node:net";
+import { Duplex } from "node:stream";
+import type { AddonChannel, OwnNvda } from "./lifecycle.ts";
+
+export type Sent = { type: string; key?: string; id: number };
+
+/** An event of the reply, sent at once, or `afterMs` later. `seq`, `t`, `v` and `commandId` are filled in. */
+export type Reply = Record<string, unknown> & { type: string; afterMs?: number };
+
+export const gesture: Reply = { type: "gesture", isModifier: false };
+export const scriptDone: Reply = { type: "scriptDone", after: 0 };
+export const settled: Reply = { type: "settled", after: 0 };
+export const speech = (raw: string, trigger: "key" | "event" | "unknown" = "key"): Reply =>
+  ({ type: "speech", raw, text: "", trigger: { kind: trigger }, source: { how: "focus" } });
+export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
+export const sound = (file: string): Reply => ({ type: "sound", file });
+export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
+
+/** A key NVDA says `said` for in its script. */
+export const says = (...said: string[]): Reply[] => [gesture, ...said.map((raw) => speech(raw)), scriptDone, settled];
+
+export class FakeAddon {
+  readonly keys: string[] = [];
+  answersPings = true;
+  stopped = 0;
+  reply: (key: string) => Reply[] = () => says();
+  private seq = 0;
+  private lastCommandId = 0;
+  private socket = this.newSocket();
+  private rest = "";
+
+  private newSocket(): Duplex {
+    return new Duplex({
+      read() {},
+      write: (chunk, _encoding, done) => {
+        const lines = (this.rest + String(chunk)).split("\n");
+        this.rest = lines.pop() ?? "";
+        for (const line of lines) this.receive(JSON.parse(line) as Sent);
+        done();
+      },
+    });
+  }
+
+  channel(unread = ""): AddonChannel {
+    this.socket = this.newSocket();
+    this.socket.pause();
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello" }, unread };
+  }
+
+  /** As `startOwnNvda` would hand it over. */
+  start = async (): Promise<OwnNvda> => ({
+    pid: 1,
+    channel: this.channel(),
+    exited: new Promise(() => {}),
+    stop: async () => {
+      this.stopped += 1;
+      return "quit";
+    },
+  });
+
+  line(event: Reply): string {
+    const fields: Record<string, unknown> = { ...event };
+    delete fields.afterMs;
+    const commandId = event.type === "speech" ? undefined : this.lastCommandId;
+    if (fields.type === "speech") {
+      const trigger = fields.trigger as { kind: string };
+      if (trigger.kind === "key") fields.trigger = { commandId: this.lastCommandId, ...trigger };
+    }
+    this.seq += 1;
+    return `${JSON.stringify({ v: 2, seq: this.seq, t: this.seq * 10, commandId, ...fields })}\n`;
+  }
+
+  send(event: Reply): void {
+    if (!this.socket.destroyed) this.socket.push(this.line(event));
+  }
+
+  drop(): void {
+    this.socket.destroy();
+  }
+
+  private receive(message: Sent): void {
+    if (message.type === "ping") {
+      if (this.answersPings) setImmediate(() => this.send({ type: "pong", id: message.id }));
+      return;
+    }
+    this.keys.push(message.key as string);
+    this.lastCommandId = message.id;
+    for (const event of this.reply(message.key as string)) {
+      if (event.afterMs) setTimeout(() => this.send({ ...event }), event.afterMs);
+      else setImmediate(() => this.send({ ...event }));
+    }
+  }
+}

@@ -36,7 +36,7 @@ import {
   landedVerdict,
   pageServedRefusal,
   LANDED_BUDGET_MS,
-  speechQuietStep,
+  speechQuietStep, BUFFER_READY_BUDGET_MS,
   focusTargetIsSuspect, foreignForeground, spokenTitleDisagrees, isShellWindowTitle, type ForeignWindow,
 } from "./capture-pure.ts";
 import {
@@ -48,6 +48,8 @@ import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
+import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
+import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -87,18 +89,40 @@ type BrowserPreset = { id: string, name: string, image: string, windowTitle: str
  * than importing `@guidepup/guidepup` a second time -- a live `export let` binding, so a caller that reads
  * `nvda` AFTER awaiting `ensureGuidepup()` sees it populated.
  *
- * `nvda` is the worker's own `ScreenReaderSession` over guidepup's object (A11-814), under the same method names.
+ * `nvda` is the worker's own `ScreenReaderSession` (A11-814), under the same method names: over guidepup's object, or
+ * OUR NVDA for a capture that asked for it (`selectScreenReader`).
  */
 export let nvda: ScreenReaderSession;
+let guidepupNvda: ScreenReaderSession;
+let ownNvda: OwnSession | null = null;
+let backend: ScreenReaderBackend = "guidepup";
 let windowsActivate: (applicationPath: string, applicationWindowTitle: string) => Promise<void>;
 let windowsQuit: (application: string) => Promise<void>;
 
 /** Every function below that touches `nvda`/`windowsActivate`/`windowsQuit` calls this first. */
 export async function ensureGuidepup() {
-  if (nvda) return;
+  if (guidepupNvda) return;
   const guidepup = await import("@guidepup/guidepup");
   ({ windowsActivate, windowsQuit } = guidepup);
-  nvda = guidepupSession(guidepup.nvda);
+  guidepupNvda = guidepupSession(guidepup.nvda);
+  if (backend === "guidepup") nvda = guidepupNvda;
+}
+
+/**
+ * Point `nvda` at the backend this capture asked for. A screen reader the other backend kept running is stopped
+ * first: there is one NVDA on a desktop.
+ */
+async function selectScreenReader(wanted: ScreenReaderBackend, diag: Diag) {
+  await ensureGuidepup(); // the window functions are guidepup's for either backend
+  if (wanted !== backend) {
+    await stopScreenReader(diag);
+    backend = wanted;
+    diag.mark("screenReaderBackend", { backend: wanted });
+  }
+  if (wanted === "own") ownNvda ??= ownNvdaSession(ownNvdaInstall());
+  const own = wanted === "own" ? ownNvda : null;
+  nvda = own ?? guidepupNvda;
+  readingWith(own);
 }
 
 const NVDA_SPEECH_BUDGET_MS = 10_000; // how long a fresh NVDA gets to SPEAK before silence is a fault
@@ -168,15 +192,6 @@ const NVDA_START_TIMEOUT_MS = 60_000;
 const NVDA_LOADING_RE = /loading document/i;
 
 const NVDA_REFRESHED_RE = /\brefreshed\b/i;
-
-/**
- * How long a document may take to become readable before we call it a failure.
- *
- * Far longer than the old 6 s title timeout, because that number was measuring the wrong thing: it bounded how
- * long NVDA had to ANSWER, on a page where NVDA had not finished reading the document into its buffer. A real
- * marketing page exceeded it while working correctly.
- */
-const BUFFER_READY_BUDGET_MS = 90_000;
 
 const BUFFER_POLL_MS = 500;
 
@@ -690,7 +705,7 @@ export async function refreshBrowseBuffer(diag: Diag) {
   await ensureGuidepup();
   try {
     await withTimeout(
-      nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), NAV_TIMEOUT_MS, "refreshBrowseDocument");
+      nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), refreshBoundMs(), "refreshBrowseDocument");
     // Wait for NVDA to finish REBUILDING, not merely for speech to pause. `_loadBufferDone` announces
     // "Refreshed" and then reports the document, and on a large DOM that arrives long after any quiet window
     // would have expired — the old 5 s settle returned while the buffer was still filling, which is precisely
@@ -705,6 +720,14 @@ export async function refreshBrowseBuffer(diag: Diag) {
   } catch (error) {
     diag.mark("browseBufferRefreshFailed", { error: errMsg(error) });
   }
+}
+
+/**
+ * guidepup answers a refresh at its first phrase. Our NVDA answers when the buffer has loaded, within the page budget
+ * (A11-814), so the caller's bound holds that budget and the key's own.
+ */
+function refreshBoundMs() {
+  return backend === "own" ? BUFFER_READY_BUDGET_MS + NAV_TIMEOUT_MS : NAV_TIMEOUT_MS;
 }
 
 /**
@@ -1159,7 +1182,8 @@ let screenReader = { running: false, captures: 0 };
 let screenReaderAnswered = false;
 
 /** @param {Diag} diag @param {{ reuse?: boolean }} options */
-export async function startScreenReader(diag: Diag, { reuse }: { reuse?: boolean; }) {
+export async function startScreenReader(diag: Diag, { reuse, backend: wanted }: { reuse?: boolean; backend?: ScreenReaderBackend; }) {
+  if (wanted) await selectScreenReader(wanted, diag); // without one, the backend already selected: a restart mid-capture
   if (reuse && screenReader.running && screenReader.captures < MAX_CAPTURES_PER_NVDA) {
     screenReader.captures += 1;
     diag.mark("nvdaStart", { ok: true, reused: true, captures: screenReader.captures });
@@ -1424,6 +1448,8 @@ export function browserAvailable() {
 export async function warmUpScreenReader() {
   const diag = createDiagnostics();
   try {
+    // No backend is named: a warm-up runs beside captures (`/health` retries it), and selecting one here would stop
+    // the NVDA a capture is reading with.
     await startScreenReader(diag, { reuse: true });
     return { ok: true, error: null, diagnostics: diag.entries };
   } catch (e) {
@@ -1760,7 +1786,9 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
     diag.mark("browserQuit", { ok: false, error: errMsg(e) });
   }
   if (!exited) {
-    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore", windowsHide: true });
+    // A spawn that fails says so as an event: unheard, it is an uncaught exception and the worker exits.
+    spawn("cmd", ["/c", "taskkill", "/im", app.image, "/f"], { stdio: "ignore", windowsHide: true })
+      .on("error", (e) => diag.mark("browserQuit", { ok: false, error: errMsg(e) }));
     diag.mark("browserClosed", { owned: false });
     return;
   }
