@@ -43,7 +43,7 @@ import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
-import { DIALOG_AT_START_EXPRESSION, ENTER_SEALED_MODAL_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
+import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
@@ -2157,12 +2157,13 @@ export async function enterSealedModal(): Promise<SealedModalEntry> {
   const before = await readSealedModal();
   if (!before) return { ...unmoved, sealed: null, why: "the page could not be read" };
   if (!before.sealed) return { ...unmoved, sealed: false, focused: before.focused, why: "no modal seals the page" };
-  if (before.inside && await focusIsClear()) {
+  const clear = await focusIsClear();
+  if (before.inside && clear) {
     return { sealed: true, entered: true, moved: false, name: before.name, focused: before.focused, why: "focus was already inside" };
   }
   let moved = false;
   try {
-    moved = (await evaluateOnPageTarget(ENTER_SEALED_MODAL_EXPRESSION)).value?.moved === true;
+    moved = (await evaluateOnPageTarget(enterSealedModalExpression(!clear))).value?.moved === true;
   } catch (error) {
     void error; // the read back below says where focus is, whether or not the move answered
   }

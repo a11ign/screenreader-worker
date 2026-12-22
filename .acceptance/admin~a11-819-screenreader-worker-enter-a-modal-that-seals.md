@@ -1,9 +1,9 @@
-Step 1 of 3 of A11-819: the sealing rule in one place, the entry that puts focus inside a modal that seals the page
-(`enterSealedModal`, not yet used by a capture), and the Escape hold for a capture that entered one. Also: an inert
-`aria-modal` element is no longer read as the open modal. The Chromium tests skip, with their reason, where no Chromium starts.
+Step 3 of A11-819, first pass: the one-box check of 0.27.0 (`docs/sealed-modal-a11-819.md`) and the two defects it found,
+a link that ends a page not listed, and a silent NVDA after focus left a text field for the dialog. Capture protocol 47.
+The Chromium tests skip, with their reason, where no Chromium starts.
 
 Acceptance:
 
 ```bash
-bash -c 'set -euo pipefail; pnpm exec rstest run src/sealed-modal-chromium.test.ts src/dialog-at-start.test.ts src/pre-walk-dialog-state.test.ts src/dom-census-expression.test.ts src/focus-restore.test.ts'
+bash -c 'set -euo pipefail; pnpm exec rstest run src/sweep-walk-plan.test.ts src/sweep-walk.test.ts src/sweep-first-element.test.ts src/sealed-modal-chromium.test.ts src/dialog-watch-wiring.test.ts; grep -q "The box check did not pass" docs/sealed-modal-a11-819.md'
 ```

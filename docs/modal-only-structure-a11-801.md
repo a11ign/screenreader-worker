@@ -2,6 +2,8 @@
 
 Page 18605 failed in both passes of exam 5 (job `fj-20261221T163448Z-2f909f`) and in the recapture (`fj-20261221T174520Z-395876`): "the page has 1 headings and 82 links, but the structure is empty". **Read** means seen in the saved records or the code. **Measured** means a test ran it. **Guess** means not proved. The page host is `capture-host`.
 
+Since 2026-12-22 the worker moves focus into a modal that seals the page: [A11-819](sealed-modal-a11-819.md).
+
 ## The three whys
 
 1. *Why is the structure empty?* **Read:** every sweep ran and ended `exhausted` with 0 found, in established browse mode; the read-through got 2 entries. Browse mode worked. It had nothing to land on.

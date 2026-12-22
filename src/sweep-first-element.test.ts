@@ -24,7 +24,7 @@ type Fault = "silent" | "error" | "echo";
  * `lines` is the page: a string that starts "Link" is a link, anything else is text. Quick navigation goes to the next or
  * previous LINK from the caret's line, never the line it is on. `faults` breaks the nth key pressed after the first `Control+Home`.
  */
-function modelled(lines: string[], { faults = {}, onTop }: { faults?: Record<number, Fault>, onTop?: () => void } = {}) {
+function modelled(lines: string[], { faults = {}, onTop, endsOnLastLine = false }: { faults?: Record<number, Fault>, onTop?: () => void, endsOnLastLine?: boolean } = {}) {
   const log = speech.log;
   log.length = 0;
   const m = { caret: 0, tops: 0, keysFromTop: 0, steps: { prev: 0, next: 0 } };
@@ -53,7 +53,7 @@ function modelled(lines: string[], { faults = {}, onTop }: { faults?: Record<num
   const seams: CollectSeams = {
     pageState: async () => null, sweepIo: async () => io, installLiveTextLog: async () => true,
     walk: (trips, walks) => walkSweep(trips, {
-      ...walks, anchorEnd: async () => { m.caret = lines.length; }, anchorTop: async () => { m.tops += 1; m.caret = 0; onTop?.(); },
+      ...walks, anchorEnd: async () => { m.caret = endsOnLastLine ? lines.length - 1 : lines.length; }, anchorTop: async () => { m.tops += 1; m.caret = 0; onTop?.(); },
       escape: async () => {}, tailStep: async () => { await io.perform({ dir: "prev" }); },
     }),
   };
@@ -163,4 +163,10 @@ test("a form-field sweep that reads only and stops on cap records a first field 
   once(out, links(0, 199));
   assert.equal(mark.forward, "fromTop");
   assert.equal(mark.head, "read");
+});
+
+test("A11-819: the only link ends the page, under the caret: the census sends the sweep to the top, which records it", async () => {
+  const { out, mark } = await modelled(["Intro", "Accept", "Link 0"], { endsOnLastLine: true }).run({ census: 1 });
+  assert.equal(mark.forward, "fromTop");
+  assert.deepEqual(out, ["Link 0"]);
 });

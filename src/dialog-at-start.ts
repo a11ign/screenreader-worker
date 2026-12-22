@@ -56,12 +56,17 @@ export const SEALING_MODAL_SOURCE = `
   };`;
 
 /**
- * Declares `focusInModal(modal)`: focus on the dialog itself, else on its first button or link that accepts it (A11-820).
+ * Declares `focusInModal(modal, controlsFirst)`: focus on the dialog itself, else on its first button or link that accepts it (A11-820).
  * True when focus stayed on the one tried. Never adds a `tabindex`: nothing on the page is edited.
+ * `controlsFirst` tries the dialog LAST (A11-819): NVDA in focus mode on a text field went silent when focus moved to the
+ * dialog element, and read on when it moved to a link.
  */
 export const FOCUS_IN_MODAL_SOURCE = `
-  const focusInModal = (modal) => [modal, ...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")]
-    .some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });`;
+  const focusInModal = (modal, controlsFirst) => {
+    const controls = [...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")];
+    return (controlsFirst ? [...controls, modal] : [modal, ...controls])
+      .some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });
+  };`;
 
 /**
  * Page-side: is the page sealed, and is focus inside the modal that seals it? `{ sealed, inside, name, focused }`;
@@ -84,15 +89,15 @@ export const SEALED_MODAL_STATE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}$
 /**
  * Page-side: move focus into the sealing modal, the first that keeps it. The focus event log's two listeners are detached
  * around the move, as `FOCUS_RESET_EXPRESSION` does, so our move never reads as the page's (F55). Clicks nothing,
- * presses no key, changes no attribute. `{ moved }`: focus is on another element than before.
+ * presses no key, changes no attribute. `{ moved }`: focus is on another element than before. `controlsFirst`: focus types now.
  */
-export const ENTER_SEALED_MODAL_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}${SEALING_MODAL_SOURCE}${FOCUS_IN_MODAL_SOURCE}
+export const enterSealedModalExpression = (controlsFirst: boolean) => `(() => {${FIND_OPEN_MODAL_SOURCE}${SEALING_MODAL_SOURCE}${FOCUS_IN_MODAL_SOURCE}
   const before = document.activeElement;
   const onIn = window.__a11yFocusIn;
   const onOut = window.__a11yFocusOut;
   if (onIn) document.removeEventListener("focusin", onIn, true);
   if (onOut) document.removeEventListener("focusout", onOut, true);
-  try { findSealingModal().modals.some(focusInModal); } finally {
+  try { findSealingModal().modals.some((modal) => focusInModal(modal, ${controlsFirst})); } finally {
     if (onIn) document.addEventListener("focusin", onIn, true);
     if (onOut) document.addEventListener("focusout", onOut, true);
   }

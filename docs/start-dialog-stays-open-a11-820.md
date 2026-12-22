@@ -2,6 +2,8 @@
 
 Checked on one box, `a11y-worker-8`, on 2026-12-22. **Measured** means seen in the saved records of the jobs named below.
 
+Since 2026-12-22 a modal that seals the page is entered, the `body` case included: [A11-819](sealed-modal-a11-819.md), whose box check of the `field` page failed.
+
 ## The check
 
 Six hand-written pages. Each dialog page is a native `showModal()` dialog over a page with two headings and three links. Each job ran with `--probe dialog`, so the dialog probe presses Escape on purpose near the end.

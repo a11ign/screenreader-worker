@@ -356,4 +356,11 @@
  *
  * A bump: a v45 capture of such a page failed with an empty structure, or read it without saying where it read.
  */
-export const CAPTURE_PROTOCOL_VERSION = 46;
+/**
+ * 46 -> 47, A11-819: a heading, graphic or link sweep whose backward walk records nothing, on a page the census
+ * says holds one, walks again from the top (a link that ends the page was never recorded). On a page a modal seals, focus
+ * leaving a text field goes to a button or link before the dialog itself (NVDA went silent on the dialog).
+ *
+ * A bump: a v46 capture may lack the only element of a type, or have failed with a silent screen reader.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 47;

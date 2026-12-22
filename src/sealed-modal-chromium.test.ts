@@ -72,11 +72,27 @@ test("a native modal with nothing focused: focus goes to the dialog itself", OPT
   });
 });
 
-test("a text field focused inside: focus moves off it and stays inside", OPTIONS, async () => {
+test("a text field focused inside: focus moves to a link or button, not to the dialog", OPTIONS, async () => {
   await withPage("field", async (cdp) => {
     assert.equal((await cdp.evaluate(FOCUS)).tag, "INPUT", "the page opens with its field focused");
     const { entry, after } = await enter(cdp);
-    assert.deepEqual([entry.entered, entry.moved, after.tag, after.inside], [true, true, "DIALOG", true]);
+    assert.deepEqual([entry.entered, entry.moved, after.tag, after.text, after.inside], [true, true, "A", "privacy", true]);
+  });
+});
+
+test("a combobox that types, focused inside, is left for a button or link too", OPTIONS, async () => {
+  await withPage("field", async (cdp) => {
+    await cdp.evaluate("const box = document.getElementById('email'); box.outerHTML = '<div id=email role=combobox tabindex=0>pick</div>'; document.getElementById('email').focus()");
+    const { entry, after } = await enter(cdp);
+    assert.deepEqual([entry.entered, after.tag, after.text], [true, "A", "privacy"]);
+  });
+});
+
+test("a text field with no button or link beside it: focus goes to the dialog", OPTIONS, async () => {
+  await withPage("field", async (cdp) => {
+    await cdp.evaluate("document.querySelectorAll('#dlg a, #dlg button').forEach((el) => el.remove())");
+    const { entry, after } = await enter(cdp);
+    assert.deepEqual([entry.entered, after.tag], [true, "DIALOG"]);
   });
 });
 
