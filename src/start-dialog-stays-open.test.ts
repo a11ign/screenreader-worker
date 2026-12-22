@@ -13,7 +13,8 @@ import { rs } from "@rstest/core";
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";
 import { createDiagnostics } from "./capture-pure.ts";
-import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { DOM_CENSUS_EXPRESSION, FOCUS_RESTORE_EXPRESSION } from "./browser-session.ts" with { rstest: "importActual" };
 import { DIALOG_AT_START_EXPRESSION, readDialogAtStart } from "./dialog-at-start.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
@@ -246,6 +247,24 @@ test("in a real Chromium a trusted Escape closes a showModal() dialog, and the g
     assert.equal(hold.held(), 1);
     await anchorWith({ press, settle: async () => undefined });
     await until("the unguarded Escape to close it", 5_000, async () => !(await open()));
+  } finally {
+    cdp.close();
+    await browser.stop();
+  }
+});
+
+test("in a real Chromium the guard's blur leaves a showModal() dialog's field for the dialog itself, not body", { skip: SKIP, timeout: 60_000 }, async () => {
+  const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=signup><h2>Sign up</h2><input autofocus></dialog><script>signup.showModal()</script>")}`;
+  const browser = await launch(page);
+  const cdp = await connect(browser.port);
+  try {
+    const focused = () => cdp.evaluate("document.activeElement.id || document.activeElement.tagName") as Promise<string>;
+    await until("the field to take focus", 10_000, async () => (await focused()) === "INPUT");
+    await cdp.evaluate(FOCUS_RESTORE_EXPRESSION);
+    assert.equal(await focused(), "signup");
+    assert.equal(focusTypesIntoPage(await cdp.evaluate(FOCUS_DESCRIPTOR_EXPRESSION)), "clear");
+    const census = await cdp.evaluate(DOM_CENSUS_EXPRESSION) as { focusFrame: unknown };
+    assert.equal(census.focusFrame, null, "a focused <dialog> is not read as a shadow root that cannot be seen into");
   } finally {
     cdp.close();
     await browser.stop();
