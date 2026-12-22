@@ -1,13 +1,11 @@
-The shared PowerShell helper asks Windows PowerShell for UTF-8 output, so non-ASCII text read from a guest comes back as written (A11-860). The two callers that set the encoding themselves no longer do.
+Records the one-box smoke (A11-707) of `@a11ign/screenreader-worker@0.26.8`, which holds the UTF-8 PowerShell helper of A11-860 step 1. Documentation only.
 
-Real Windows PowerShell 5.1 is needed for the round trip: the block below skips it off Windows, and CI's `powershell-windows` job runs it. Captures on a real box are unchecked here: step 2 is the one-box smoke on the released version.
+The smoke ran on a real box before this file was written; its records live on the control plane (`fleet job fetch fj-20261222T174619Z-0e0458 --to <dir>`). The block below checks that the document records what the plan asks for.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/powershell.test.ts src/own-nvda/lifecycle.test.ts src/desktop-dialogs.test.ts
-pnpm run lint
-pnpm run typecheck
-# the setting lives in one place: fails when any other file under src/ names it
-bash -c 'set -euo pipefail; if git grep -n OutputEncoding -- src ":!src/powershell.ts" ":!src/powershell.test.ts"; then exit 1; fi'
+bash -c 'set -euo pipefail; f=docs/powershell-utf8-a11-860.md; for s in fj-20261222T174619Z-0e0458 a11y-worker-6 0.26.8 "CORRECTNESS: ok" "withStructure            2" "It does not show the encoding fix"; do grep -qF -- "$s" "$f"; done; test "$(grep -cF "Microsoft Windows 11 Pro 10.0.26300" "$f")" -eq 3'
+# the released version holds step 1's fix
+git merge-base --is-ancestor 9f2a6d8 v0.26.8
 ```
