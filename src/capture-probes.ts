@@ -37,12 +37,15 @@ import {
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
-import { guardedAdvance, type GuardedAdvance, type TypedLatch } from "./configured-walk-focus.ts";
+import {
+  guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
+  type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
+} from "./configured-walk-focus.ts";
 import { escapeHoldFor, focusRevealHeldForDialogAtStart, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
-  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type FocusVerdict, type InputWatch,
+  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
@@ -1294,6 +1297,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
     }) {
   if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
   passTypedLatch.entries = null;
+  passModeMemory.browseOn = null;
   const opening = formState.open
     ? await openBeforeFilling(formState.open, { interaction, deadline, diag })
     : undefined;
@@ -1310,7 +1314,10 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
   if (interaction.leftSite) return;
   if (results.postSubmitFields.length === 0 && interaction.formChanges.length > 0) {
-    results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips });
+    // With `open:`, the guarded anchor (A11-852): a bare Escape here closes a panel that closes on Escape, and the fields
+    // go with it. Without it the pass opened nothing, and the bare Escape still dismisses what the submit put in the way.
+    const anchor = formState.open ? () => anchorForConfiguredPass("postSubmit", diag) : anchorToTop;
+    results.postSubmitFields = await rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips, anchor });
   }
 }
 
@@ -1446,9 +1453,9 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
  * @param {{ interaction: Record<string, any>, probeForms?: boolean, deadline: number,
  *           diag: Diag, trips: { count: number } }} ctx
  */
-async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips }: {
+async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips, anchor = anchorToTop }: {
         interaction: Record<string, Untyped>; probeForms?: boolean; deadline: number;
-        diag: Diag; trips: Trips;
+        diag: Diag; trips: Trips; anchor?: () => Promise<void>;
     }) {
   const K = nvda.keyboardCommands;
   // After a form was submitted in place during the press step or the configured pass, re-scan the
@@ -1479,8 +1486,9 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips 
       // associated error), announcing "invalid entry"/the error; an inaccessible
       // one does not. Version- and mode-robust, unlike the transient live-region
       // text in formChanges.after.
-      // Not held for the start dialog (A11-820): the press step, after every reading.
-      await anchorToTop();
+      // Not held for the start dialog (A11-820): the press step, after every reading. The configured pass passes its
+      // own guarded `anchor`, which sends that Escape only when NVDA may be in focus mode (A11-852).
+      await anchor();
       // `diag` and `trips` are NOT optional, even though nothing here reads them: collectByType
       // reads `ctx.trips.count` on its first line. Omitting them threw
       // "Cannot read properties of undefined (reading 'count')" on 604 captures of one corpus --
@@ -1878,7 +1886,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo
 }
 
 /** Install the input watch before the first sweep. Marked either way: not watched is not the same as not typed. */
-async function installInputWatch(diag: Diag): Promise<void> {
+export async function installInputWatch(diag: Diag): Promise<void> {
   try {
     guardSession ??= openPageSession();
     inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent });
@@ -3789,6 +3797,8 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
         diag: Diag;
     }) {
   const wanted = (formState.fields || []).map((field, index) => ({ ...field, index, done: false }));
+  // Matched, and NVDA would not enter focus mode on it: tried once, and reported `unbound`.
+  const notEntered = new Set<object>();
   const filled = [];
   const seenPerName = new Map();
 
@@ -3811,10 +3821,11 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
     if (!match) continue;
     const fill = fillActionFor(match);
     if (!fill) { diag.mark("formFill", { skipped: "no verb", field: match.field }); continue; }
-    await withTypingWindow("formFill", () => applyFill(fill, "formFill", diag));
+    const entered = await withTypingWindow("formFill", () => applyFill(fill, "formFill", diag));
     match.done = true;
-    filled.push({ field: match.field, action: fill.action });
-    // RE-ANCHOR AND RESTART, because `applyFill` ends in `restoreBrowseMode`, which anchors — so the
+    if (entered) filled.push({ field: match.field, action: fill.action });
+    else notEntered.add(match);
+    // RE-ANCHOR AND RESTART, because `applyFill` ends by moving to the top, so the
     // caret is back at the end of the document and this walk's position is gone. Resuming from there
     // would silently re-examine the tail and miss everything before it, which is how the first version
     // filled one field of two and reported the other `unbound`.
@@ -3833,11 +3844,11 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
   // which happened is the difference between "your config names a field this page does not have" and
   // "this tool gave up", and those need opposite fixes.
   if (step >= MAX_FILL_STOPS) diag.mark("formFill", { stopped: "budget", steps: step, cap: MAX_FILL_STOPS });
-  const unbound = wanted.filter((field) => !field.done).map((field) => field.field);
+  const unbound = wanted.filter((field) => !field.done || notEntered.has(field)).map((field) => field.field);
   // SPREAD, because `openBeforeFilling` has already recorded `open` here.
   interaction.formFill = { ...(interaction.formFill || {}), state: formState.state, filled, unbound };
   diag.mark("formFill", { state: formState.state, filled: filled.length, unbound });
-  return { filled, unbound };
+  return { filled, unbound, notEntered: notEntered.size > 0 };
 }
 
 /**
@@ -3919,53 +3930,59 @@ export type OpenIo = DisclosureIo & {
   restore: (label: string, diag: Diag) => Promise<void>;
 };
 
+/** What an anchor reads and does, so a test can drive it. */
+type AnchorSeams = {
+  readFocus?: () => Promise<FocusDescriptor>;
+  readNodeId?: () => Promise<number | null>;
+  anchor?: (holdEscape: () => Promise<boolean>) => Promise<void>;
+};
+
 /**
- * Put the cursor at the top for a step of the configured pass, pressing Escape only when focus is not `clear`
- * (A11-748). The pass shows a panel with `open:` and then walks inside it; an Escape sent while focus is plainly
- * in browse mode adds no mode change and can only reach the page, which closes a panel that closes on Escape.
- * The rule is `ensureBrowseMode`'s: `types` and `unknown` still send it, because sending none while focus mode
- * is on would type quick-navigation keys into the page. It never blurs: a blur takes focus out of the panel.
+ * Put the cursor at the top for a step of the configured pass, pressing Escape only when `decideEscape` says NVDA may
+ * be in focus mode (A11-748, A11-852). The pass shows a panel with `open:` and then walks inside it; an Escape sent
+ * while NVDA is in browse mode can only reach the page, which closes a panel that closes on Escape.
+ * It never blurs: a blur takes focus out of the panel. Its Escape is not held for the start dialog (A11-820).
  * MARKED EVERY TIME, so "sent none" and "never ran" cannot read the same.
  */
 export async function anchorForConfiguredPass(
-  where: string, diag: Diag, readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor,
-  anchor: (holdEscape: () => Promise<boolean>) => Promise<void> = anchorToTop,
+  where: string, diag: Diag, {
+    readFocus = readFocusDescriptor, readNodeId = readFocusedNodeId, anchor = anchorToTop,
+  }: AnchorSeams = {},
 ): Promise<void> {
-  let verdict: FocusVerdict = "unknown";
-  let sent = true;
+  let decision: EscapeDecision = { verdict: "unknown", send: true, alreadyBrowse: false, node: null };
   await anchor(async () => {
-    verdict = focusTypesIntoPage(await readFocus().catch(() => null));
-    sent = verdict !== "clear";
-    return !sent;
+    decision = await decideEscape(readFocus, readNodeId, passModeMemory);
+    return !decision.send;
   });
-  diag.mark("configuredEscape", { where, verdict, sent });
+  // NVDA took the Escape, or was in browse mode already. Anything but a field forgets: focus has moved.
+  passModeMemory.browseOn = decision.node;
+  const { verdict, send: sent, alreadyBrowse } = decision;
+  diag.mark("configuredEscape", { where, verdict, sent, alreadyBrowse });
 }
 
-/** The guarded advance of a walk of the configured pass, wired to the live NVDA, page and input watch. */
 /** The typed-key latch of the configured pass in flight: reset when `runConfiguredForm` starts. */
 const passTypedLatch: TypedLatch = { entries: null };
+/** Where the configured pass in flight knows NVDA is in browse mode: reset when it starts, and after each activation. */
+const passModeMemory: ModeMemory = { browseOn: null };
 
-// The configured pass's Escapes keep their own focus guard (A11-748) and are not held for the start dialog (A11-820).
+/** The guarded advance of a walk of the configured pass, wired to the live NVDA, page and input watch. */
 function liveGuardedAdvance(where: string, diag: Diag): GuardedAdvance {
   return guardedAdvance(where, {
     press: advanceToNextField,
-    readFocus: readFocusDescriptor,
-    readFocusedName,
-    escape: async () => { await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, where).catch(() => undefined); },
     typed: () => (inputWatch ? unexpectedInput(inputWatch.entries()) : []),
     mark: (event, fields) => diag.mark(event, fields),
   }, passTypedLatch);
 }
 
-/** The focused element's computed accessible name, read from CDP's Accessibility domain. */
-async function readFocusedName(): Promise<string | null> {
+/** The focused element's DOM node (through shadow roots and frames), which says whether focus is where it was. */
+async function readFocusedNodeId(): Promise<number | null> {
   guardSession ??= openPageSession();
-  const active = await guardSession.send("Runtime.evaluate", { expression: "document.activeElement" });
+  const active = await guardSession.send("Runtime.evaluate", { expression: DEEP_ACTIVE_ELEMENT_EXPRESSION });
   const objectId = active?.result?.objectId;
   if (!objectId) return null;
   const tree = await guardSession.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
-  const name = tree?.nodes?.[0]?.name?.value;
-  return typeof name === "string" && name ? name : null;
+  const node = tree?.nodes?.[0]?.backendDOMNodeId;
+  return typeof node === "number" ? node : null;
 }
 
 /** The restore after `open:`: the buffer is rebuilt (the shown fields must be in it), then the guarded anchor. */
@@ -4009,6 +4026,8 @@ async function pressNamedControl(control: string, interaction: Record<string, Un
   let pressed = false;
   let announced = "";
   try {
+    // The press can move focus, and NVDA turns focus mode on when it does: forget where it was in browse mode.
+    passModeMemory.browseOn = null;
     announced = await io.press("configuredOpen");
     pressed = true;
     return { record: openRecord({ control, after: await io.readFocus(interaction) }), announced };
@@ -4068,7 +4087,7 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
   // Beside every mark: "no configured field was found" means something else when the control that shows the
   // fields was never pressed (A11-639).
   const opened = open ? { open } : {};
-  const { filled, unbound } = await fillFormState({ formState, interaction, deadline, diag });
+  const { filled, unbound, notEntered } = await fillFormState({ formState, interaction, deadline, diag });
   if (passTypedLatch.entries) {
     diag.mark("configuredForm", { submitted: false, why: "a key was typed into the page; the pass stopped", ...opened });
     interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
@@ -4078,7 +4097,8 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
     // Not an error, and not a submit either. It is REPORTED, because "no field the config named exists on
     // this page" is a real answer — a page that changed, a name that drifted, or a control with no
     // accessible name, which is the 4.1.2 finding the addressing scheme turns on.
-    diag.mark("configuredForm", { submitted: false, why: "no configured field was found on this page", unbound, ...opened });
+    const why = notEntered ? "focus mode could not be entered for a configured field" : "no configured field was found on this page";
+    diag.mark("configuredForm", { submitted: false, why, unbound, ...opened });
     interaction.formFill = { ...(interaction.formFill || {}), submitted: false };
     return;
   }
@@ -4092,6 +4112,7 @@ async function probeConfiguredForm({ formState, interaction, deadline, diag, ope
   // The SAME delta machinery the opportunistic probe uses, so a configured submission and an
   // opportunistic one produce evidence of identical shape. Two spellings of "what happened after
   // submit" is the fact-stated-twice defect, and a rule reading one would silently ignore the other.
+  passModeMemory.browseOn = null; // As after `open:`: the page may move focus on submit.
   await activateAndCaptureDelta(found.announced, interaction, "submit");
   diag.mark("configuredForm", {
     submitted: true, via: formState.submit, submitRole: found.role, filled: filled.length, unbound, ...opened,
@@ -4151,9 +4172,9 @@ const MAX_FILL_STOPS = 150;
 /**
  * Put ONE control into the state the config asked for.
  *
- * Focus mode is entered for the keystrokes and browse mode restored afterwards, every time, and that is
- * not defensive tidying: focus mode makes NVDA's single-letter quick-nav keys TYPE THEMSELVES INTO THE
- * PAGE, which ran for 2,122 captures with every check green. `restoreBrowseMode` is the proven route out.
+ * Focus mode is entered for the keystrokes and left afterwards, every time, and that is not defensive tidying: focus
+ * mode makes NVDA's single-letter quick-nav keys TYPE THEMSELVES INTO THE PAGE, which ran for 2,122 captures with every
+ * check green. Both ways are NVDA+Space (`fillInFocusMode`, A11-852): Escape does not leave a focus mode turned on by hand.
  *
  * @param {{action: string, text?: string, option?: string, to?: boolean}} fill
  */
@@ -4161,39 +4182,51 @@ const MAX_FILL_STOPS = 150;
  * @param {{action: string, text?: string, option?: string, to?: boolean}} fill
  * @param {string} label
  * @param {Diag} diag
+ * @returns false when focus mode could not be entered, so the field was not touched
  */
-async function applyFill(fill: { action: string; text?: string; option?: string; to?: boolean; }, label: string, diag: Diag) {
-  const K = nvda.keyboardCommands;
-  await withTimeout(nvda.perform(K.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, label)
-    .catch(() => undefined);
-  try {
-    if (fill.action === "type") {
-      // Select-all first, because a field may carry a value already — a browser-restored entry, or one
-      // this run typed in an earlier state. Appending to it would submit something the config does not
-      // describe, and an EMPTY value is the whole point of an error state: "clear this field" is how a
-      // validation error is produced, and it cannot be expressed by typing nothing into a full field.
-      await withTimeout(nvda.press("Control+a"), NAV_TIMEOUT_MS, label).catch(() => undefined);
-      await withTimeout(nvda.press("Delete"), NAV_TIMEOUT_MS, label).catch(() => undefined);
-      if (fill.text !== "") {
-        await withTimeout(nvda.type(String(fill.text)), NAV_TIMEOUT_MS, label).catch(() => undefined);
-      }
-    } else if (fill.action === "toggle") {
-      // Space toggles a checkbox and selects a radio. The config says which STATE it wants, and the
-      // control announces the state it is in, so `toggleIfNeeded` reads it rather than pressing blindly —
-      // pressing Space on a checkbox already checked turns it OFF, and the config would then describe the
-      // opposite of what was submitted.
-      await toggleIfNeeded(Boolean(fill.to), label, diag);
-    } else if (fill.action === "choose") {
-      // Typing the option's first characters is how a combo box is driven from the keyboard, and it is
-      // what a keyboard user does. Arrowing blindly would depend on the option ORDER, which is a fact
-      // about the page rather than about the config.
-      await withTimeout(nvda.type(String(fill.option)), NAV_TIMEOUT_MS, label).catch(() => undefined);
-      await withTimeout(nvda.press("Enter"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+async function applyFill(fill: { action: string; text?: string; option?: string; to?: boolean; }, label: string, diag: Diag): Promise<boolean> {
+  return fillInFocusMode(label, () => sendFillKeys(fill, label, diag), liveFillSeams(label, diag), passModeMemory);
+}
+
+function liveFillSeams(label: string, diag: Diag): FillSeams {
+  return {
+    toggle: async () => { await withTimeout(nvda.perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, label); },
+    readDocumentOrigin: async () => {
+      const origin = await guardEvaluate("performance.timeOrigin");
+      return typeof origin === "number" ? origin : null;
+    },
+    readNodeId: readFocusedNodeId,
+    returnToTop: async () => {
+      await refreshBrowseBuffer(diag);
+      await anchorToTop(async () => true);
+    },
+    mark: (event, fields) => diag.mark(event, fields),
+  };
+}
+
+async function sendFillKeys(fill: { action: string; text?: string; option?: string; to?: boolean; }, label: string, diag: Diag): Promise<void> {
+  if (fill.action === "type") {
+    // Select-all first, because a field may carry a value already — a browser-restored entry, or one
+    // this run typed in an earlier state. Appending to it would submit something the config does not
+    // describe, and an EMPTY value is the whole point of an error state: "clear this field" is how a
+    // validation error is produced, and it cannot be expressed by typing nothing into a full field.
+    await withTimeout(nvda.press("Control+a"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    await withTimeout(nvda.press("Delete"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    if (fill.text !== "") {
+      await withTimeout(nvda.type(String(fill.text)), NAV_TIMEOUT_MS, label).catch(() => undefined);
     }
-  } finally {
-    // ALWAYS, even when the keystrokes threw. A capture left in focus mode types its own sweep commands
-    // into the page, and that is the most expensive defect this project has had.
-    await restoreBrowseMode(label, diag);
+  } else if (fill.action === "toggle") {
+    // Space toggles a checkbox and selects a radio. The config says which STATE it wants, and the
+    // control announces the state it is in, so `toggleIfNeeded` reads it rather than pressing blindly —
+    // pressing Space on a checkbox already checked turns it OFF, and the config would then describe the
+    // opposite of what was submitted.
+    await toggleIfNeeded(Boolean(fill.to), label, diag);
+  } else if (fill.action === "choose") {
+    // Typing the option's first characters is how a combo box is driven from the keyboard, and it is
+    // what a keyboard user does. Arrowing blindly would depend on the option ORDER, which is a fact
+    // about the page rather than about the config.
+    await withTimeout(nvda.type(String(fill.option)), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    await withTimeout(nvda.press("Enter"), NAV_TIMEOUT_MS, label).catch(() => undefined);
   }
 }
 
