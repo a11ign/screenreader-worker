@@ -349,4 +349,11 @@
  * A bump: the sweep step budget is shared out by `link`, so a v44 capture of a page with hidden links may have swept
  * fewer elements of another type.
  */
-export const CAPTURE_PROTOCOL_VERSION = 45;
+/**
+ * 45 -> 46, A11-819: a page a modal SEALS (a native modal, or an `aria-modal` one with every link outside it inert) is read
+ * from inside it. Focus is moved in before the read-through and each sweep, nothing in the dialog is pressed, the steps that
+ * press are not run, and `observed` names the modal (`insideModal`, `complete: false`, `heldBy`). Every capture marks `sealedModal`.
+ *
+ * A bump: a v45 capture of such a page failed with an empty structure, or read it without saying where it read.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 46;

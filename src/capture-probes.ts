@@ -20,7 +20,7 @@
 import {
   crossCheckStructure, dedupeKey, elementsListRowName, MIN_CONTROL_NAME_LEN, probeKindFor,
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
-  focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame,
+  focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame, heldInModal, recordNotRunInModal, sealedModalReason, type ModalHold,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
@@ -35,13 +35,13 @@ import {
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch,
   focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
-  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
+  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
 import {
   guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
   type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
 } from "./configured-walk-focus.ts";
-import { escapeHoldFor, focusRevealHeldForDialogAtStart, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
+import { escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
@@ -105,7 +105,7 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
  *
  * Named once because six sites write one — the eight-call-site lesson the browser preset records.
  */
-type Observation = { asked: boolean, complete?: boolean, why?: string, activated?: number,
+type Observation = { asked: boolean, complete?: boolean, why?: string, activated?: number, insideModal?: string, heldBy?: string,
             stop?: { prev: string, next: string } };
 
 /**
@@ -599,9 +599,11 @@ function interactionEvidence({
  * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, runPress: () => Promise<void>, results: any,
  *             walk: { leftOpen?: string[] }, pressed: { leftOpen?: string[], notRun?: string } }}
  */
-function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined }; pressed: Pressed; } {
+function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: WalkRecord; pressed: Pressed; } {
   const { structure, interaction, observed, probeForms, probeTables, probeFocus,
-    probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site } = ctx;
+    probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site, sealed } = ctx;
+  // A11-819: the probes of the focus pass that press a key or a control in the dialog do not run on a sealed capture.
+  const mayPress = probeFocus && sealed === null;
   // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
   // `...flags` that `recordWhatWasAsked` spreads, so `observed.focusContext` reported `asked: false` while
   // the probe was demonstrably running — its own diagnostic mark sat in the same capture saying
@@ -620,7 +622,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   const { runPress, onStepPlan, pressed } = pressPass(ctx, results);
   // What the Tab walk was told about the page it walked (A11-589). Beside `results` and not in it: it describes the
   // walk and reaches `observed`, never `interaction`. Under `focus-first` nothing ran before the walk.
-  const walk: { leftOpen?: string[] | undefined; emptyReason?: string | undefined } = {};
+  const walk: WalkRecord = {};
   let swept = false;
   // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
   // them and the walk (`focusContext`, `focusReveal`) stops at the same `probesEnd`, a fixed time, so two probes
@@ -685,22 +687,23 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       ? await probeFocusReveal({ interaction, deadline: probesEnd, diag })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
-    const { focusOrder, focusEvents, emptyReason } = await probeFocusOrderWithEventLog({
+    const { focusOrder, focusEvents, emptyReason, beganInside } = await probeFocusOrderWithEventLog({
       deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
       prepare: ctx.prepare ?? preparationFor(null),
     });
     results.focusOrder = focusOrder;
     walk.emptyReason = emptyReason;
+    walk.beganInside = beganInside;
     results.focusEvents = focusEvents;
     // Gated on `probeFocus` as well as its own flag: Escape from wherever the browse caret happens to
     // rest measures the document, which is what the first version of this did.
-    results.dialogEscape = probeDialog && probeFocus
+    results.dialogEscape = probeDialog && mayPress
       ? await probeDialogEscape({ interaction, deadline, diag })
       : null;
     // Same gate and same reason: an arrow pressed without DOM focus inside the widget navigates the
     // DOCUMENT, because browse mode owns the arrows. AFTER the dialog probe, which may have dismissed an
     // overlay -- arrows inside a widget the page has since closed measure nothing.
-    results.arrowNavigation = probeArrows && probeFocus
+    results.arrowNavigation = probeArrows && mayPress
       ? await probeArrowNavigation({ interaction, deadline, diag })
       : null;
     // LAST of the three that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
@@ -709,12 +712,15 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // LAST of the four that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
     // CONTENT. Escape, an arrow and a Tab leave the field as they found it; six digits do not, and a later
     // probe reading a form this one has filled in is measuring our own input.
-    results.typedFeedback = probeTyping && probeFocus
+    results.typedFeedback = probeTyping && mayPress
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
   };
   return { runSweep, runFocus, runPress, results, walk, pressed };
 }
+
+/** What the Tab walk tells `observed`. `beganInside`: its first Tab landed inside the open modal. */
+type WalkRecord = { leftOpen?: string[] | undefined; emptyReason?: string | undefined; beganInside?: boolean | null | undefined };
 
 /** What the press step tells `observed`: what was open when it re-read the fields, and why it offered none. */
 type Pressed = { leftOpen?: string[]; notRun?: string };
@@ -1082,6 +1088,8 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
         task?: string;
     }) {
   const reads = await censusBeforeNavigating(diag);
+  // A11-819: the modal the entry put this capture inside, on a page it seals. Nothing in it is pressed.
+  const sealed = sealedModalName(diag.entries);
   await installInputWatch(diag);
   // BOTH ACCUMULATORS ARE DECLARED, because both are filled in by probes that run later and elsewhere.
   // An inferred type here describes only the fields present at construction -- `never[]` for each array,
@@ -1126,16 +1134,17 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // observations, and making it visible is the point of the option.
   const { runSweep, runFocus, runPress, results, walk, pressed } = probePasses({
     structure, interaction, observed, activation, task, probeForms, probeTables, probeFocus,
-    probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site,
+    probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site, sealed,
     walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep", prepare,
   });
   // The Elements List comparison is a reading, so it goes before the presses. It compares `structure` counts populated BY the
   // sweep against NVDA's live list, so it cannot move to the top with the census.
   const compare = async () => {
-    if (probeElementsList && !site.ended()) await crossCheckAgainstElementsList({ structure, deadline, diag });
+    // A11-819: the list is closed with Escape, so a sealed capture does not open it; `markReadInModal` says so.
+    if (probeElementsList && !site.ended() && sealed === null) await crossCheckAgainstElementsList({ structure, deadline, diag });
   };
   // A configured form presses only what its author named, so it has no press step.
-  await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed, compare, ...(formState ? {} : { runPress }) });
+  await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed, compare, ...(formState || sealed !== null ? {} : { runPress }) });
   activation.markInto(diag);
   // AFTER the sweep, because the sweep is what establishes where the fields are and reads them in browse
   // mode — and because filling changes the page, so a sweep afterwards would describe a document the
@@ -1181,11 +1190,61 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   });
   recordRouteNotRun({ observed, probeNavigation, routeChange, site, why: routeNotRun });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
+  markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
+    flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });
 
   return { structure, interaction: assembleAndMark({
     structure, interaction, postSubmitFields, focusOrder, routeChange, dialogEscape, arrowNavigation,
     typedFeedback, focusContext, focusReveal, focusEvents, diag,
   }), observed, ...reads };
+}
+
+/**
+ * Say in `observed`, which consumers read, where a sealed capture read (A11-819): the transcript, the Tab walk that began
+ * inside, and every step it was asked for and did not run. The sweeps say it themselves, as each one starts.
+ */
+function markReadInModal({ observed, sealed: modal, walkBeganInside, flags, diag }: {
+  observed: Record<string, Observation>; sealed: string | null; walkBeganInside: boolean | null | undefined; diag: Diag;
+  flags: { probeForms?: boolean | undefined; formState?: unknown; probeFocus?: boolean | undefined; probeDialog?: boolean | undefined;
+    probeArrows?: boolean | undefined; probeTyping?: boolean | undefined; probeNavigation?: boolean | undefined; probeElementsList?: boolean | undefined };
+}) {
+  if (modal === null) return;
+  observed.transcript = heldInModal({ asked: true }, { name: modal, inside: true });
+  if (walkBeganInside === true) observed.focusOrder = { ...observed.focusOrder, insideModal: modal };
+  const why = sealedModalReason(modal);
+  const form = Boolean(flags.probeForms || flags.formState);
+  const withFocus = (flag: boolean | undefined) => Boolean(flag && flags.probeFocus);
+  // `stateChanges`: the press step opens disclosures with every probe off, so it is asked for unless a configured form replaces it.
+  const asked: Record<string, boolean> = {
+    stateChanges: !flags.formState, formChanges: form, postSubmitFields: form, dialogEscape: withFocus(flags.probeDialog), arrowNavigation: withFocus(flags.probeArrows),
+    typedFeedback: withFocus(flags.probeTyping), routeChange: Boolean(flags.probeNavigation),
+  };
+  recordNotRunInModal(observed, asked, why);
+  if (flags.probeElementsList) diag.mark("elementsList", { opened: false, skipped: why });
+  diag.mark("sealedModalNotRun", { why, channels: Object.keys(asked).filter((channel) => asked[channel]) });
+}
+
+/**
+ * Put focus back inside the sealing modal (A11-819): the Tab walk, `focus-first` or a frame restore may have moved it out.
+ * `null` on a capture that is not sealed, or once no modal seals the page. A re-entry that failed, or a page that could not
+ * be read, still holds the reading: it is not the page's, though nothing says it started inside.
+ */
+async function stayInSealedModal(where: string, diag: Diag): Promise<ModalHold | null> {
+  const sealed = sealedModalName(diag.entries ?? []);
+  if (sealed === null) return null;
+  const entry = await enterAndMarkSealedModal(diag, "sealedModalReentry", { where });
+  return entry.sealed === false ? null : { name: entry.name ?? sealed, inside: entry.entered };
+}
+
+/**
+ * A11-819: move focus into a modal that seals the page, let NVDA finish saying so, and mark what came of it.
+ * `sealedModal` is the capture's one entry, which the Escape hold reads; a later one is marked under another name.
+ */
+export async function enterAndMarkSealedModal(diag: Pick<Diag, "mark">, event: "sealedModal" | "sealedModalReentry", fields: Record<string, unknown> = {}) {
+  const entry = await enterSealedModal();
+  if (entry.moved) await waitForSpeechQuiet(`${event}Settle`);
+  diag.mark(event, { ...fields, ...entry });
+  return entry;
 }
 
 /**
@@ -1295,6 +1354,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
         probeForms?: boolean | undefined; formState: Untyped; interaction: Untyped; results: { postSubmitFields: string[]; }; deadline: number;
         diag: Diag; trips: Trips; pageUrl?: string | null;
     }) {
+  if (sealedModalName(diag.entries ?? []) !== null) return; // A11-819: it presses controls; `markReadInModal` says why
   if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
   passTypedLatch.entries = null;
   passModeMemory.browseOn = null;
@@ -1417,6 +1477,7 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
     // precisely the contamination this project exists to avoid -- so it stays off unless asked
     // for, and `docs/screenreader-coverage.md` says not to use it as dataset evidence yet.
     if (probeTables) {
+      const modal = await stayInSealedModal("tableCells", diag);
       structure.tableCells = await probeTableCells({ deadline, diag });
       // `complete: false` AND IT IS TRUE, which is why this reverted after a moment's cleverness.
       //
@@ -1426,7 +1487,7 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
       // channel it never can: measured over 18 captures of one unchanged page across three workers, the
       // cell count read 4, 2, 4, 4, 1, 4, 4. A probe whose output varies with timing cannot support an
       // absence claim on ANY capture, so `false` is the honest permanent answer rather than a placeholder.
-      observed.tableCells = { asked: true, complete: false, stop: { prev: "n/a", next: "n/a" } };
+      observed.tableCells = heldInModal({ asked: true, complete: false, stop: { prev: "n/a", next: "n/a" } }, modal);
     } else {
       // THE 100% CASE. `tableCells` is empty on 6,095 of 6,467 corpus captures and on NOT ONE of them can
       // the tool say the page has no table -- `probeTables` is opt-in, so the emptiness is about the
@@ -1768,6 +1829,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // #972: a sweep that STARTED inside a frame walked the frame, so it is not the page's evidence however
     // cleanly NVDA ran out -- marked incomplete, naming what held it. After a restore this is the backstop.
     ctx.observed[ctx.observedAs ?? ctx.label] = heldInFrame(ctx.observed[ctx.observedAs ?? ctx.label], focusInFrameOf(scopeAt));
+    ctx.observed[ctx.observedAs ?? ctx.label] = heldInModal(ctx.observed[ctx.observedAs ?? ctx.label], sweepIo.modal);
   }
   return out;
 }
@@ -1868,10 +1930,16 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo) {
  * a later check sees focus already clear and cannot tell.
  */
 export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
+  // A11-819: before the check, so a field the page focused is left first. Not in `runBrowseModeCheck`: a re-check mid-sweep
+  // must still hold its Escape and refuse the sweep's keys, which moving focus off the field would hide.
+  const remedyHeld = sealedModalName(diag.entries ?? []) !== null;
+  const modal = await stayInSealedModal(where, diag);
   let established = await checkBrowseMode(where, diag, io);
   let rebase = false;
   return {
     ...LIVE_SWEEP_IO,
+    remedyHeld,
+    modal,
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
     beforeKey: async () => {
       if (!established) return false;
@@ -2186,8 +2254,8 @@ export async function collectPhrase(phrase: string, { out, seenKeys, onItem, tri
  * Not held for the start dialog (A11-820): it follows a heard echo, so focus mode is proven and NVDA consumes the Escape.
  */
 /** @param {number} attempt */
-async function applyBrowseModeRemedy(attempt: number) {
-  if (attempt > BROWSE_MODE_REMEDIES.length) return false;
+async function applyBrowseModeRemedy(attempt: number, held = false) {
+  if (held || attempt > BROWSE_MODE_REMEDIES.length) return false;
   await BROWSE_MODE_REMEDIES[attempt - 1]().catch(() => undefined);
   return true;
 }
@@ -2254,6 +2322,10 @@ type SweepIo = {
   beforeKey?: (label: string) => Promise<boolean>,
   /** True once after `beforeKey` spoke (a mode re-check): the sweep re-reads its speech-log baseline so that speech is not a step's. */
   consumeRebase?: () => boolean,
+  /** A11-819: a sealed capture. The browse-mode remedy is an Escape, so a sweep that echoes its key ends `focusModeStuck` without it. */
+  remedyHeld?: boolean,
+  /** A11-819: the sealing modal that held this sweep. */
+  modal?: ModalHold | null,
 };
 const LIVE_SWEEP_IO: SweepIo = {
   perform: (cmd, label) => withTimeout(nvda.perform(cmd as Untyped), NAV_TIMEOUT_MS, label),
@@ -2372,7 +2444,7 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     // page has no links" and "we could not ask".
     if (phrase.length < MIN_CONTROL_NAME_LEN) {
       recoveries += 1;
-      if (!(await applyBrowseModeRemedy(recoveries))) {
+      if (!(await applyBrowseModeRemedy(recoveries, io.remedyHeld))) {
         return { stop: "focusModeStuck", steps: i, stopPhrase: phrase };
       }
       prev = ""; // the echo is not evidence of position, so it must not count as a repeat
@@ -2702,18 +2774,18 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  *           leftOpen: string[] | undefined }} ctx
  */
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
-  if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined };
+  if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined };
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
   const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), walkStartReloadSeams(diag, prepare));
   diag.mark("walkStartReload", walkStartReload);
   const install = await installFocusEventLog();
   try {
-    const { stops: focusOrder, emptyReason } = await probeFocusOrder({
+    const { stops: focusOrder, emptyReason, beganInside } = await probeFocusOrder({
       deadline, diag, controlsOnPage, walkStartReload,
       // A panel a probe left open is closed by the reload, so the walk did not cover it.
       leftOpen: walkStartReload.reloaded ? undefined : leftOpen,
     });
-    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason };
+    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason, beganInside };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
     // listener down and report what it saw before rethrowing, for the identical reason `captureWithNvda`'s
@@ -2989,7 +3061,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkS
   // on the focus mode and DOM focus this walk leaves behind: its first Escape pays NVDA's toll to leave focus
   // mode, and an anchor here would dismiss the dialog that probe exists to observe (its header: "ORDER IS
   // LOAD-BEARING"). `crossCheckAgainstElementsList` sets browse mode itself before it opens the list.
-  return { stops, emptyReason: emptyReason ?? undefined };
+  return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside };
 }
 
 /**
@@ -4846,6 +4918,7 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
 
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
 async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
+  if (sealedModalName(diag.entries ?? []) !== null) return null; // A11-819: it activates a link; `markReadInModal` says why
   const mark = (fields: Record<string, unknown>) => diag.mark("routeChange", fields);
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }

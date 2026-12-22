@@ -51,6 +51,7 @@ rs.mock("./capture-setup.ts", () => ({
 rs.mock("./pointer.ts", () => ({ parkPointer: async () => undefined }));
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
+  enterAndMarkSealedModal: async () => ({}),
   navigateByStructureThenAudit: async ({ diag }: { diag: { mark: (event: string, info?: object) => void } }) => {
     const cdp = await connect(world.port);
     try {

@@ -44,6 +44,7 @@ rs.mock("./capture-pure.ts", () => ({
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
 rs.mock("./ended-on-error-page.ts", () => ({ failIfEndedOnErrorPage: async () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
+  enterAndMarkSealedModal: async () => ({}),
   navigateByStructureThenAudit: async ({ diag }: { diag: { mark: (event: string, info?: object) => void } }) => {
     if (world.failProbes) throw new Error("probes failed");
     // The walk pressed Tab at these times (epoch ms); the stubbed page's dialog is read back at 6 s.

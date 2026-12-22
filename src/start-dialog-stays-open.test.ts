@@ -114,6 +114,7 @@ rs.mock("./browser-session.ts", () => {
       onEvent: () => undefined,
       close: () => undefined,
     }),
+    enterSealedModal: async () => ({ sealed: false, entered: false, moved: false, name: null, focused: null, why: "no modal seals the page" }),
     readOpenDialog: async () => ({ open: world.state.dialog, name: world.state.dialog ? "consent" : null }),
     domCensus: census,
     structuralCensus: census,

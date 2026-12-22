@@ -39,13 +39,14 @@ export function dialogAtStartFrom(entries: readonly { event?: string; [key: stri
 }
 
 /**
- * The entry's answer (A11-819): the last `sealedModal` mark AFTER the last `dialogAtStart` mark, because a retried capture
- * shares the marks and an earlier attempt's entry says nothing about this one. True when it read focus inside.
+ * The modal a sealed capture reads inside (A11-819): the name in the last `sealedModal` mark AFTER the last `dialogAtStart`
+ * mark, because a retried capture shares the marks and an earlier attempt's entry says nothing about this one. `null` unless
+ * that entry read focus inside.
  */
-export function enteredSealedModal(entries: readonly { event?: string; [key: string]: unknown }[]): boolean {
+export function sealedModalName(entries: readonly { event?: string; [key: string]: unknown }[]): string | null {
   const events = entries.map((entry) => entry.event);
   const at = events.lastIndexOf("sealedModal");
-  return at > events.lastIndexOf("dialogAtStart") && entries[at]?.entered === true;
+  return at > events.lastIndexOf("dialogAtStart") && entries[at]?.entered === true ? String(entries[at].name) : null;
 }
 
 /** Is `openNow` the modal the capture started with? Both must be open and name the same dialog; an unreadable `openNow` is not a yes. */
@@ -79,7 +80,7 @@ export function escapeHoldFor(
   const shouldHold = async () => {
     // A11-819: a capture that entered a sealing modal reads inside it, so no Escape reaches it, whatever focus reads. A page
     // that cannot be read may still have the modal up.
-    if (enteredSealedModal(entries)) {
+    if (sealedModalName(entries) !== null) {
       const open = await readOpen().catch(() => null);
       return open?.open === false ? false : hold({ escapeHeldForSealedModal: true, dialog: open?.name ?? null });
     }
@@ -100,8 +101,8 @@ export function escapeHoldFor(
   };
 }
 
-/** The name of the modal the capture began with, when `focusReveal` must not run because of it; `null` when it may. */
+/** The name of the modal the capture began with, when `focusReveal` must not run because of it; `null` when it may. A sealed capture (A11-819) is one. */
 export function focusRevealHeldForDialogAtStart(entries: readonly { event?: string; [key: string]: unknown }[]): string | null {
   const atStart = dialogAtStartFrom(entries);
-  return atStart?.open === true ? atStart.name : null;
+  return atStart?.open === true ? atStart.name : sealedModalName(entries);
 }
