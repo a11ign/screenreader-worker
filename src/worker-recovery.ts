@@ -32,6 +32,9 @@
 // The hard timeout is deliberately absent. It has already spent its full budget, so retrying locally
 // would double a request the caller has likely abandoned; the run classifies it transient and reissues
 // it, which is the right place for a fault that expensive.
+//
+// The same budget covers the retry of a fault above (A11-849): a fault that comes after more than half of it
+// is not retried, and the retry that does run gets only the time left.
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** Faults a fresh screen reader fixes. Keyed on FAULT codes, never on message text — see capture-faults.ts. */

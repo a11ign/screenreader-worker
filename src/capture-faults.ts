@@ -102,13 +102,14 @@ export const FAULT = {
   PAGE_NOT_CALMED: "page-not-calmed",
   /**
    * The page's browser stopped answering during the capture, so NVDA was reading whatever window was left (the
-   * worker's console on A11-673's gate job, A11-692). Recoverable: a fresh capture launches a fresh browser and NVDA.
+   * worker's console on A11-673's gate job, A11-692). Recoverable: a fresh capture launches a fresh browser and NVDA
+   * (retried only while the hard-timeout budget allows, A11-849).
    */
   BROWSER_LOST: "browser-lost",
   /**
    * The Tab walk reached its wall-clock safety limit before it ended on the page (A11-710). Refused rather than recorded: a walk
    * the clock cut short differs in length from one that was not, and nothing downstream could tell them apart. Recoverable: a
-   * fresh capture walks again.
+   * fresh capture walks again (retried only while the hard-timeout budget allows, A11-849).
    */
   FOCUS_WALK_DEADLINE: "focus-walk-deadline",
   /**
