@@ -25,7 +25,7 @@ Yes: quick navigation works inside a modal dialog when focus is in it.
 
 ## What changed
 
-**Measured** (`src/dom-census-expression.test.ts`): the census records `behindModal: { heading, link }`, what a modal seals off: everything outside a native `showModal()` dialog, or what a script made `inert` behind an `aria-modal` one. It is `null` when nothing is sealed. `failIfStructureSweepsSkipped` names the counts in its message and mark. On a box, 0.23.15 reported `behindModal: null` for 18605 (job `fj-20261221T203240Z-373185`), because it looked at native modals only; the `inert` case is added after that run and is tested, not captured.
+**Measured** (`src/dom-census-expression.test.ts`): the census records `behindModal: { heading, link, linkCounted }`, what a modal seals off: everything outside a native `showModal()` dialog, or what a script made `inert` behind an `aria-modal` one. `linkCounted` is how many of those links the census's `link` includes (A11-848). It is `null` when nothing is sealed. `failIfStructureSweepsSkipped` names the counts in its message and mark. On a box, 0.23.15 reported `behindModal: null` for 18605 (job `fj-20261221T203240Z-373185`), because it looked at native modals only; the `inert` case is added after that run and is tested, not captured.
 
 **18605 still fails**, and should: the dialog has a heading and a link, and none was found. From focus outside it, nothing of the page or the dialog was reached. This change does not move focus into the dialog. By the Owner's decision of 2026-12-21 21:20 (ticket A11-801, Decisions) entering a modal that seals the page, `aria-modal` included, is a new ticket with its own box time. ADR 0021 and ADR 0047 forbid filling evidence from the browser's tree.
 

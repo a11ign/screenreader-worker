@@ -391,7 +391,7 @@ test("A11-801: a native modal reports how many headings and links lie behind it 
     headings: [own, behindHeading], tabbable: [ownLink, element("a", { href: "/a" }), element("a", { href: "/b" })],
     dialogs: { native: [modalHolding([own, ownLink])] },
   });
-  assert.deepEqual(out.behindModal, { heading: 1, link: 2 });
+  assert.deepEqual(out.behindModal, { heading: 1, link: 2, linkCounted: 2 });
   assert.equal(out.heading, 2, "the existing count is unchanged: it still counts the whole document");
   assert.equal(out.link, 3);
 });
@@ -413,9 +413,9 @@ test("A11-801: an aria-modal dialog whose script made the rest inert reports the
     tabbable: [ownLink, element("a", { href: "/a" }, undefined, { inert: true }), element("a", { href: "/b" }, undefined, { inert: true })],
     dialogs: { aria: [dialog] },
   });
-  assert.deepEqual(out.behindModal, { heading: 0, link: 2 });
+  assert.deepEqual(out.behindModal, { heading: 0, link: 2, linkCounted: 0 });
   assert.equal(out.heading, 1, "inert headings were already left out of the count");
-  assert.equal(out.link, 3);
+  assert.equal(out.link, 1, "A11-848: inert links are left out too, so only the dialog's own is counted");
 });
 
 test("A11-801: a few inert links beside an aria-modal banner do not make the page sealed", () => {
@@ -432,9 +432,37 @@ test("A11-801: a native modal is counted even when another element claims aria-m
     tabbable: [own, element("a", { href: "/a" })],
     dialogs: { aria: [element("div", { role: "dialog", "aria-modal": "true", id: "drawer" })], native: [modalHolding([own])] },
   });
-  assert.deepEqual(out.behindModal, { heading: 0, link: 1 });
+  assert.deepEqual(out.behindModal, { heading: 0, link: 1, linkCounted: 1 });
 });
 
 test("A11-801: no modal is null", () => {
   assert.equal(censusOf({ headings: [element("h1", {})] }).behindModal, null);
+});
+
+test("A11-848: an unrendered link and an inert one are left out of `link` and counted in `linkHidden`; aria-hidden is in neither", () => {
+  const ariaHidden = { ...element("a", { href: "/h" }), closest: (s: string) => (s === "[aria-hidden='true']" ? {} : null) };
+  const census = censusOf({ tabbable: [
+    element("a", { href: "/seen" }),
+    element("a", { href: "/menu" }, undefined, { rendered: false }),
+    element("a", { href: "/sealed" }, undefined, { inert: true }),
+    ariaHidden,
+  ] });
+  assert.equal(census.link, 1);
+  assert.equal(census.linkHidden, 2);
+});
+
+test("A11-848: a browser without checkVisibility still counts its links", () => {
+  const census = censusOf({ tabbable: [elementWithoutVisibilityApi("a", { href: "/a" })] });
+  assert.equal(census.link, 1);
+  assert.equal(census.linkHidden, 0);
+});
+
+test("A11-848: an unrendered link behind a native modal is not taken off the reachable links", () => {
+  const own = element("a", { href: "/privacy" });
+  const out = censusOf({
+    tabbable: [own, element("a", { href: "/a" }), element("a", { href: "/menu" }, undefined, { rendered: false })],
+    dialogs: { native: [modalHolding([own])] },
+  });
+  assert.deepEqual(out.behindModal, { heading: 0, link: 2, linkCounted: 1 });
+  assert.equal(out.link, 2);
 });

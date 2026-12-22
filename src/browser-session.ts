@@ -1191,6 +1191,24 @@ export const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
   })()`;
 
 /**
+ * RENDERED, as the browser answers it, stated once (#1549, A11-848): `checkVisibility` (a closed mega-menu, a heading styled
+ * `display: none` below a breakpoint) and an `[inert]` subtree, which `checkVisibility` does not consider. One predicate for
+ * every count that must mean "a visitor meets this", so the tab-stop, heading and link counts cannot drift apart. A
+ * page-side arrow function: no closure and no backtick. A browser without `checkVisibility` counts the element.
+ */
+export const RENDERED_SOURCE =
+  `(el) => (typeof el.checkVisibility !== "function" || el.checkVisibility()) && (typeof el.closest !== "function" || !el.closest("[inert]"))`;
+
+/**
+ * HOW THE PAGE COUNTS ITS LINKS, STATED ONCE (A11-661). `DOM_CENSUS_EXPRESSION`'s `link` and `PAGE_EXTENT_EXPRESSION`'s
+ * `link` embed this one source, so the count before and after the structure sweep can be compared with `domCensus.link`
+ * and `pageState.link`. It counts the links that are not `aria-hidden` and are rendered (`RENDERED_SOURCE`), as the heading
+ * count does. Self-contained page-side JS: no closure, no backtick.
+ */
+export const LINK_COUNT_SOURCE =
+  `[...document.querySelectorAll("a[href], [role='link']")].filter((el) => !el.closest("[aria-hidden='true']")).filter(${RENDERED_SOURCE}).length`;
+
+/**
  * The census PROGRAM, as the page will run it.
  *
  * Module-level rather than inside `domCensus` for two reasons. It is the only part of this file that
@@ -1199,14 +1217,6 @@ export const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
  * only check it can have. And splitting it kept `domCensus` under the line budget: the page-side program
  * and the CDP round-trip that carries it are two things, which is what the budget was telling me.
  */
-/**
- * HOW THE PAGE COUNTS ITS LINKS, STATED ONCE (A11-661). `DOM_CENSUS_EXPRESSION`'s `link` and `PAGE_EXTENT_EXPRESSION`'s
- * `link` embed this one source, so the count before and after the structure sweep can be compared with `domCensus.link`
- * and `pageState.link`. Self-contained page-side JS: no closure, no backtick.
- */
-export const LINK_COUNT_SOURCE =
-  `[...document.querySelectorAll("a[href], [role='link']")].filter((el) => !el.closest("[aria-hidden='true']")).length`;
-
 // EXPORTED (#969) so a test runs the very string the page receives: the template literal AS EVALUATED, with every
 // escape applied. The harness that read this from source and undid two escapes by hand would pass a slash-escaped
 // regex that throws on the page -- a second copy of template-literal semantics, one escape short.
@@ -1214,29 +1224,28 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
     ${FIND_OPEN_MODAL_SOURCE}
     const visible = (el) => !el.closest("[aria-hidden='true']");
     const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
-    // RENDERED, as the browser answers it: \`checkVisibility\` (a closed mega-menu, a heading styled \`display: none\` below a
-    // breakpoint) and an \`[inert]\` subtree, which \`checkVisibility\` does not consider. One predicate for every count that
-    // must mean "a visitor meets this", so the tab-stop denominator and the heading count cannot drift apart (#1549).
-    const rendered = (el) => (typeof el.checkVisibility !== "function" || el.checkVisibility())
-      && (typeof el.closest !== "function" || !el.closest("[inert]"));
+    const rendered = ${RENDERED_SOURCE};
     const headings = all("h1, h2, h3, h4, h5, h6, [role='heading']");
+    const links = all("a[href], [role='link']");
     // A11-801: WHAT A MODAL SEALS OFF. \`showModal()\` makes everything outside the dialog inert, and a script can do the
     // same for an \`aria-modal\` one by setting \`inert\` on its siblings (page 18605's cookie banner does). The browser's
     // tree then holds the dialog alone while this DOM census, which counts the document, still counts the page behind it:
     // 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. A native modal is looked for first, since
     // it seals whatever else claims to be modal. An \`aria-modal\` one seals only when EVERY link outside it is inert: a
-    // closed menu marked inert beside a cookie banner seals nothing. \`heading\` already leaves \`[inert]\` ones out, so
-    // only the links can be behind there. \`null\` when nothing is sealed.
+    // closed menu marked inert beside a cookie banner seals nothing, which is why this reads every link and not the
+    // counted ones. \`heading\` and \`link\` already leave \`[inert]\` ones out, so \`behindModal.link\` is all the links
+    // outside and \`linkCounted\` says how many of them \`link\` includes (A11-848). \`null\` when nothing is sealed.
     const nativeModal = [...document.querySelectorAll("dialog")].find((el) => typeof el.matches === "function"
       && el.matches(":modal") && (typeof el.checkVisibility !== "function" || el.checkVisibility())) || null;
     const modal = nativeModal || findOpenModal();
     const outsideModal = (el) => !(typeof modal.contains === "function" && modal.contains(el));
-    const linksOutside = modal ? all("a[href], [role='link']").filter(outsideModal) : [];
+    const linksOutside = modal ? links.filter(outsideModal) : [];
     const scriptSealed = linksOutside.length > 0
       && linksOutside.every((el) => typeof el.closest === "function" && !!el.closest("[inert]"));
     const behindModal = nativeModal || scriptSealed ? {
       heading: headings.filter((el) => rendered(el) && outsideModal(el)).length,
       link: linksOutside.length,
+      linkCounted: linksOutside.filter(rendered).length,
     } : null;
     // An image with an EMPTY alt is decorative by the author's instruction; Chromium marks it ignored and
     // the AX census does not count it, so counting it here would invent a disagreement on a correct page.
@@ -1277,7 +1286,8 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       heading: headings.filter(rendered).length,
       headingHidden: headings.filter((el) => !rendered(el)).length,
       link: ${LINK_COUNT_SOURCE},
-      // A11-801: how many of the headings and links above sit OUTSIDE an open native modal, or null when none is open.
+      linkHidden: links.filter((el) => !rendered(el)).length,
+      // A11-801: the headings counted above and the links that sit OUTSIDE a sealing modal, or null when none seals.
       // An object, never flat numbers: readers of this mark take its top-level numeric fields as element types.
       behindModal,
       // WHICH LANGUAGES THE PAGE DECLARES, for 3.1.2 Language of Parts.

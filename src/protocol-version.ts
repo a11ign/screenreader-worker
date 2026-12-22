@@ -341,4 +341,12 @@
  *
  * A bump: a v43 capture of a dialog that opens with a field focused swept from outside it and failed with an empty structure.
  */
-export const CAPTURE_PROTOCOL_VERSION = 44;
+/**
+ * 44 -> 45, A11-848: the census's `link` (and the page extent's) leaves out links the browser does not render or that are
+ * `[inert]`, as `heading` does; `linkHidden` says how many, and `behindModal.linkCounted` how many of the links behind a
+ * modal `link` includes.
+ *
+ * A bump: the sweep step budget is shared out by `link`, so a v44 capture of a page with hidden links may have swept
+ * fewer elements of another type.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 45;
