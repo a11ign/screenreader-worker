@@ -180,6 +180,8 @@ export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
   tailStep: () => Promise<void>,
   /** The walk presses controls as it reads (`onItem`, the press step), so rows can appear below the caret mid-walk: the forward walk stays whole. */
   activates?: boolean,
+  /** The page's census count of this type; absent when it could not be read. */
+  census?: number | null,
 };
 
 /**
@@ -201,7 +203,8 @@ export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Tri
         outcome = await retryAfterEscape(walks);
         silentRecovery = { tried: true, recovered: outcome?.stop !== "silent" || walks.found() > 0 };
       }
-      forward = forwardWalkAfter({ type: walks.type, prevStop: outcome?.stop, anchoredAtEnd: anchored && !walks.activates });
+      forward = forwardWalkAfter({ type: walks.type, prevStop: outcome?.stop, anchoredAtEnd: anchored && !walks.activates,
+        found: walks.found(), census: walks.census });
       return outcome;
     },
     onPrevDone: walks.onPrevDone,
@@ -1757,7 +1760,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
     escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
     tailStep: () => spendTrip(ctx.trips, "performMs", () => stepTowardsStart(commands.prev)),
-    activates: Boolean(ctx.onItem),
+    activates: Boolean(ctx.onItem), census: ctx.census,
     onPrevDone: () => {
       prevCount = out.length;
       afterPrev = Date.now();

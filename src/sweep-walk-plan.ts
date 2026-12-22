@@ -23,12 +23,16 @@ export function isLeafSweepType(type: string): boolean {
  * `fromHere` after `budget` by decision (its `cap` stays `fromTop`): the walk from where it stopped is the one its records
  * have always had. Anything else (a deadline, an error, a sweep that never
  * anchored at the end) keeps today's walk from where the caret is.
+ *
+ * The tail check steps back and then forward, so it needs a second element to step back to. When the backward walk
+ * recorded NOTHING and the census says the page has one, the only one may be under the caret (a link that ends the page,
+ * A11-819): walk from the top. The census only decides whether to ask NVDA again; it adds no row.
  */
-export function forwardWalkAfter({ type, prevStop, anchoredAtEnd }: {
-  type: string; prevStop: string | undefined; anchoredAtEnd: boolean;
+export function forwardWalkAfter({ type, prevStop, anchoredAtEnd, found, census }: {
+  type: string; prevStop: string | undefined; anchoredAtEnd: boolean; found?: number; census?: number | null;
 }): ForwardWalk {
   if (!anchoredAtEnd || !isLeafSweepType(type)) return "fromHere";
-  if (prevStop === "exhausted") return "tail";
+  if (prevStop === "exhausted") return found === 0 && (census ?? 0) > 0 ? "fromTop" : "tail";
   if (prevStop === "cap") return "fromTop";
   if (prevStop === "budget" && type !== "formField") return "fromTop";
   return "fromHere";

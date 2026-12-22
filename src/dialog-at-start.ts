@@ -58,10 +58,15 @@ export const SEALING_MODAL_SOURCE = `
 /**
  * Declares `focusInModal(modal)`: focus on the dialog itself, else on its first button or link that accepts it (A11-820).
  * True when focus stayed on the one tried. Never adds a `tabindex`: nothing on the page is edited.
+ * `controlsFirst` tries the dialog LAST (A11-819): NVDA in focus mode on a text field went silent when focus moved to the
+ * dialog element, and read on when it moved to a link.
  */
 export const FOCUS_IN_MODAL_SOURCE = `
-  const focusInModal = (modal) => [modal, ...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")]
-    .some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });`;
+  const focusInModal = (modal, controlsFirst) => {
+    const controls = [...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")];
+    return (controlsFirst ? [...controls, modal] : [modal, ...controls])
+      .some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });
+  };`;
 
 /**
  * Page-side: is the page sealed, and is focus inside the modal that seals it? `{ sealed, inside, name, focused }`;
@@ -88,11 +93,13 @@ export const SEALED_MODAL_STATE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}$
  */
 export const ENTER_SEALED_MODAL_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}${SEALING_MODAL_SOURCE}${FOCUS_IN_MODAL_SOURCE}
   const before = document.activeElement;
+  const fromField = !!before && (before.isContentEditable || (typeof before.matches === "function"
+    && before.matches("textarea, select, input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio])")));
   const onIn = window.__a11yFocusIn;
   const onOut = window.__a11yFocusOut;
   if (onIn) document.removeEventListener("focusin", onIn, true);
   if (onOut) document.removeEventListener("focusout", onOut, true);
-  try { findSealingModal().modals.some(focusInModal); } finally {
+  try { findSealingModal().modals.some((modal) => focusInModal(modal, fromField)); } finally {
     if (onIn) document.addEventListener("focusin", onIn, true);
     if (onOut) document.addEventListener("focusout", onOut, true);
   }

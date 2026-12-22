@@ -144,3 +144,20 @@ test("a container sweep that hears nothing at its first step is not retried", as
   assert.equal(prevCalls, 1);
   assert.equal(r.silentRecovery, undefined);
 });
+
+test("A11-819: the only link is under the caret at the end and the census says there is one: the walk from the top records it", async () => {
+  const page = modelledPage(1, { underCaret: true });
+  const { out, run } = sweepOf(page, { census: 1 });
+  const r = await run();
+  assert.equal(r.forward, "fromTop");
+  assert.deepEqual(out, ["link 0"]);
+});
+
+test("A11-819: an empty sweep the census agrees with, or could not count, keeps the tail check", async () => {
+  for (const census of [0, null]) {
+    const page = modelledPage(0);
+    const r = await sweepOf(page, { census }).run();
+    assert.equal(r.forward, "tail", `census ${census}`);
+    assert.deepEqual(page.m.anchors, ["end", "end"], `census ${census}: never goes to the top`);
+  }
+});
