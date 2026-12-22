@@ -92,8 +92,7 @@ export function windowsSystem(run: typeof powershell = powershell): System {
     spawn: (executable, args) => spawn(executable, args, { shell: false, stdio: "ignore", cwd: dirname(executable) }),
     async processPath(pid) {
       // `exit 0`: a PID that runs nothing leaves `$?` false, which would otherwise read as a failed enquiry.
-      // UTF-8 out, or a path such as `C:\\Users\\José` comes back in the console's code page and never matches.
-      const result = await run(`[Console]::OutputEncoding = [Text.Encoding]::UTF8; $p = Get-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue; if ($p) { $p.Path }; exit 0`);
+      const result = await run(`$p = Get-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue; if ($p) { $p.Path }; exit 0`);
       if (!result.ok) throw new OwnNvdaError(`cannot tell what PID ${pid} runs: ${result.reason}`);
       return result.stdout.trim() || null;
     },

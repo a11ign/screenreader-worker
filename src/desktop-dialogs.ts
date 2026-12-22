@@ -120,8 +120,6 @@ $out -join "\`n"
 // it just identified, rather than probing a second time and risking a different window by then.
 const OWNER_PROBE_SCRIPT = `
 ${USER32}
-# The title is compared with the page's own (A11-589), and Windows PowerShell writes the OEM code page by default.
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $h = [A11yUser32]::GetForegroundWindow()
 $owner = 'unknown'
 try {

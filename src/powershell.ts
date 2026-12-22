@@ -26,6 +26,13 @@ const run = promisify(execFile);
 export const DEFAULT_PS_TIMEOUT_MS = 8_000;
 
 /**
+ * Windows PowerShell 5.1 writes redirected output in the console's code page, which Node would read as UTF-8 (A11-860).
+ * Set inside PowerShell because a character the code page lacks is already lost before Node sees a byte. No byte order
+ * mark: callers parse stdout. A refusal is swallowed, so the command still runs.
+ */
+const UTF8_OUTPUT = "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }";
+
+/**
  * Run a PowerShell command, bounded, and report rather than throw.
  *
  * @param {string} command
@@ -34,7 +41,7 @@ export const DEFAULT_PS_TIMEOUT_MS = 8_000;
  */
 export async function powershell(command: string, { timeoutMs = DEFAULT_PS_TIMEOUT_MS }: { timeoutMs?: number; } = {}): Promise<{ ok: true; stdout: string; } | { ok: false; reason: string; stdout: ""; }> {
   try {
-    const { stdout } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+    const { stdout } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `${UTF8_OUTPUT}\n${command}`], {
       encoding: "utf8", timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024,
     });
     return { ok: true, stdout };
@@ -49,7 +56,8 @@ export async function powershell(command: string, { timeoutMs = DEFAULT_PS_TIMEO
     const stderr = String(failure.stderr ?? "").replace(/\s+/g, " ").trim();
     const killed = failure.killed || failure.signal ? `timed out after ${timeoutMs}ms` : "";
     const reason = [killed, stderr].filter(Boolean).join(": ").slice(0, 400)
-      || errorText(error).slice(0, 200);
+      // With nothing on stderr the message is the command line: keep the room for the caller's part of it.
+      || errorText(error).replace(`${UTF8_OUTPUT}\n`, "").slice(0, 200);
     return { ok: false, reason, stdout: "" };
   }
 }
