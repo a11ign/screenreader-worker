@@ -5,6 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { rs } from "@rstest/core";
 
 import { readWithRetry, refuseForeignWindow, waitForDocument } from "./capture-setup.ts";
@@ -28,7 +29,18 @@ const world = rs.hoisted(() => {
   return { state, nvda };
 });
 
-rs.mock("@guidepup/guidepup", () => ({ nvda: world.nvda, windowsActivate: async () => undefined, windowsQuit: async () => undefined }));
+// guidepup is REDIRECTED, not `rs.mock`ed: `rs.mock` of a package still evaluates the real one, which throws on a host
+// whose install finds no screen reader, and this file must load there.
+/** The package by name, or as the file URL rstest hands Node for it. */
+const GUIDEPUP = /^@guidepup\/guidepup$|\/node_modules\/@guidepup\/guidepup\/(lib\/)?index\.js$/;
+Object.assign(globalThis, { recoveryFakeNvda: world.nvda });
+registerHooks({
+  resolve: (specifier, context, nextResolve) => !GUIDEPUP.test(specifier) ? nextResolve(specifier, context) : {
+    shortCircuit: true,
+    url: "data:text/javascript,export const nvda = globalThis.recoveryFakeNvda;"
+      + "export const windowsActivate = async () => {}; export const windowsQuit = async () => {};",
+  },
+});
 rs.mock("./window-focus.ts", () => ({
   activateVerified: async () => ({ ok: true, via: "fake", error: "", fastReason: "" }),
   focusExistingBrowserWindow: async () => ({ found: true, foreground: true }),
