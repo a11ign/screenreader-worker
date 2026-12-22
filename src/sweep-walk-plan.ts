@@ -29,7 +29,7 @@ export function isLeafSweepType(type: string): boolean {
  * A11-819): walk from the top. The census only decides whether to ask NVDA again; it adds no row.
  */
 export function forwardWalkAfter({ type, prevStop, anchoredAtEnd, found, census }: {
-  type: string; prevStop: string | undefined; anchoredAtEnd: boolean; found?: number; census?: number | null;
+  type: string; prevStop: string | undefined; anchoredAtEnd: boolean; found: number; census?: number | null;
 }): ForwardWalk {
   if (!anchoredAtEnd || !isLeafSweepType(type)) return "fromHere";
   if (prevStop === "exhausted") return found === 0 && (census ?? 0) > 0 ? "fromTop" : "tail";

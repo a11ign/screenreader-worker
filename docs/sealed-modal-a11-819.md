@@ -6,7 +6,7 @@ Checked on one box, `a11y-worker-8`, on 2026-12-22: release 0.27.0 (trial, captu
 
 A modal seals the page when it is a native `showModal()` dialog, or an `aria-modal` one with every link outside it `inert`. Before the read-through and before each sweep the worker moves focus into it: the dialog itself, else its first button or link. It presses nothing, and the steps that press do not run. `observed` says where it read: `insideModal`, `complete: false` and `heldBy` on the sweeps and the transcript, `insideModal` on `focusOrder`, and `asked: false` with a reason on each step not run. Every capture marks `sealedModal`.
 
-Since protocol 47, when focus is on a text field the order is turned round: a button or link first, the dialog last.
+Since protocol 47, when the entry finds focus where keys type (a field, or a role such as `combobox`), the order is turned round: a button or link first, the dialog last.
 
 ## The check
 
@@ -28,7 +28,9 @@ The box was put back to the manifest's release (worker code `5936b67530156a24`) 
 
 **Measured:** 18605's read-through and Tab walk had the link; its link sweep ended `exhausted` both ways with 0. The same on `link-last.html` (`fj-20261222T200539Z-0f841e`, a dialog that ends in its only link) and on `link-end.html` (`fj-20261222T200548Z-1d1179`, **no dialog**, a page that ends in its only link). So it is not about modals.
 
-The sweep starts at the end of the document, with the caret on the last element, which quick navigation does not reach. The tail check steps back and then forward, and with only one link there is nothing to step back to. Protocol 47: when the backward walk records nothing and the census says the page has that type, the sweep walks from the top, as after a cap. The census only decides whether to ask NVDA again.
+The sweep starts at the end of the document, with the caret on the last element, which quick navigation does not reach. The tail check steps back and then forward, and with only one link there is nothing to step back to. Protocol 47: when the backward walk of a heading, graphic or link sweep records nothing and the census says the page has that type, the sweep walks from the top, as after a cap. The census only decides whether to ask NVDA again. It can count more than NVDA reaches (an unrendered image, or what is behind a native modal), and then the sweep pays for a walk that finds nothing.
+
+**Not covered:** a form field. A button that is the only form field and ends the page is still missed, because the census has no count of what quick navigation calls a form field.
 
 ## Defect 2: NVDA went silent after focus left a text field for the dialog
 
@@ -44,5 +46,6 @@ Pages 5 and 6 of the table, `link-end.html` (its link listed), and page 1.
 - An `aria-modal` dialog with no link outside it is not counted as sealing.
 - An `aria-modal` dialog that cannot take focus and has no button or link inside is not entered.
 - A dialog that has a text field and no button or link is still focused itself, the case that went silent.
+- The new order is the entry's alone. When a sweep's own check blurs a field in an open dialog, A11-820's restore still focuses the dialog first (not measured under NVDA since).
 - Before the entry, A11-820's rule alone holds Escape.
 - What the page itself does on `focus` still happens, as it does for a visitor.

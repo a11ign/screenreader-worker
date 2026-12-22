@@ -80,6 +80,14 @@ test("a text field focused inside: focus moves to a link or button, not to the d
   });
 });
 
+test("a combobox that types, focused inside, is left for a button or link too", OPTIONS, async () => {
+  await withPage("field", async (cdp) => {
+    await cdp.evaluate("const box = document.getElementById('email'); box.outerHTML = '<div id=email role=combobox tabindex=0>pick</div>'; document.getElementById('email').focus()");
+    const { entry, after } = await enter(cdp);
+    assert.deepEqual([entry.entered, after.tag, after.text], [true, "A", "privacy"]);
+  });
+});
+
 test("a text field with no button or link beside it: focus goes to the dialog", OPTIONS, async () => {
   await withPage("field", async (cdp) => {
     await cdp.evaluate("document.querySelectorAll('#dlg a, #dlg button').forEach((el) => el.remove())");

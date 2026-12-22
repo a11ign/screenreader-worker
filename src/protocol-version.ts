@@ -357,7 +357,7 @@
  * A bump: a v45 capture of such a page failed with an empty structure, or read it without saying where it read.
  */
 /**
- * 46 -> 47, A11-819: a heading, form-field, graphic or link sweep whose backward walk records nothing, on a page the census
+ * 46 -> 47, A11-819: a heading, graphic or link sweep whose backward walk records nothing, on a page the census
  * says holds one, walks again from the top (a link that ends the page was never recorded). On a page a modal seals, focus
  * leaving a text field goes to a button or link before the dialog itself (NVDA went silent on the dialog).
  *
