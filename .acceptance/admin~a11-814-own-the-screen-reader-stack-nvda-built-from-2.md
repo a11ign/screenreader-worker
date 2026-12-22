@@ -5,8 +5,7 @@ Step 6 of 13: our own backend in the worker. A capture that asks for `screenRead
 Acceptance:
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm exec rstest src/own-nvda src/screen-reader-backend.test.ts src/screen-reader-selection.test.ts src/screen-reader-session.test.ts
+pnpm exec rstest src/own-nvda src/screen-reader-backend.test.ts src/screen-reader-backend-request.test.ts src/screen-reader-selection.test.ts src/screen-reader-session.test.ts
 pnpm run typecheck
 pnpm exec eslint .
 ```
