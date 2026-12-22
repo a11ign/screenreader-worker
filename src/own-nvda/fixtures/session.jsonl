@@ -2,8 +2,8 @@
 {"v":2,"seq":2,"t":1100.5,"type":"gesture","key":"tab","isModifier":false,"commandId":7}
 {"v":2,"seq":3,"t":1112.25,"type":"cancel"}
 {"v":2,"seq":4,"t":1113.0,"type":"scriptDone","commandId":7,"after":2}
-{"v":2,"seq":5,"t":1230.0,"type":"speech","raw":"['navigation landmark', 'Main menu']","text":"navigation landmark Main menu","commands":[],"priority":"NORMAL","trigger":{"kind":"event","name":"gainFocus"},"source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.4}}
-{"v":2,"seq":6,"t":1232.0,"type":"speech","raw":"['Home', 'link']","text":"Home link","commands":[{"command":"PitchCommand","multiplier":1.5}],"priority":"NORMAL","trigger":{"kind":"event","name":"gainFocus"},"source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.3}}
+{"v":2,"seq":5,"t":1230.0,"type":"speech","raw":"['navigation landmark', 'Main menu']","strings":["navigation landmark","Main menu"],"text":"navigation landmark Main menu","commands":[],"priority":"NORMAL","trigger":{"kind":"event","name":"gainFocus"},"source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.4}}
+{"v":2,"seq":6,"t":1232.0,"type":"speech","raw":"['Home', 'link']","strings":["Home","link"],"text":"Home link","commands":[{"command":"PitchCommand","multiplier":1.5}],"priority":"NORMAL","trigger":{"kind":"event","name":"gainFocus"},"source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.3}}
 {"v":2,"seq":7,"t":1232.5,"type":"event","name":"gainFocus","source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.2}}
 {"v":2,"seq":8,"t":1232.6,"type":"buffer","state":"ready","document":1}
 {"v":2,"seq":9,"t":1232.8,"type":"sound","file":"browseMode.wav"}
