@@ -1,16 +1,14 @@
 Refs A11-814
 
-Step 2 of 13: the seam. `capture-setup.ts`'s exported `nvda` is now a `ScreenReaderSession` (the worker's own interface, 13 operations and `keyboardCommands`) with guidepup behind it, under the same method names. The call sites are unchanged. No box was used and no NVDA ran.
+Step 4 of 13: our start and stop. `src/own-nvda/lifecycle.ts` starts our NVDA build by absolute path with no shell and a new configuration folder, is ready only on the add-on's `hello` for that session, and stops with a bounded quit and then a kill of the PID it started. Nothing imports it yet, so the worker's behaviour is unchanged. No box was used and no NVDA ran: the tests use a fake process and a fake add-on on a real loopback socket.
 
 Acceptance:
 
 ```bash
 pnpm install --frozen-lockfile
-# the six scenarios, the three faulty adapters, the 13 operations, and the exported binding
-pnpm exec rstest src/screen-reader-session.test.ts
-# the call sites did not change, and guidepup is still loaded only on first use
-git diff --quiet origin/main...HEAD -- src/capture-probes.ts
-! grep -q "@guidepup/guidepup['\"]" src/guidepup-session.ts src/screen-reader-session.ts
-pnpm exec rstest src/pure-graph.test.ts src/guidepup-lifecycle.test.ts src/code-version.test.ts
+pnpm exec rstest src/own-nvda
+# nothing that runs on a guest imports it yet, and guidepup is untouched
+! grep -rn "own-nvda" src --include='*.ts' --exclude-dir=own-nvda
 pnpm run typecheck
+pnpm exec eslint src/own-nvda
 ```
