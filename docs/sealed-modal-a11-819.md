@@ -38,7 +38,7 @@ The sweep starts at the end of the document, with the caret on the last element,
 
 ## Still to check on a box, on the release with protocol 47
 
-Pages 5 and 6 of the table, `link-end.html` (its link listed), and page 1.
+By [the ticket's decision](https://linear.app/a11ign/issue/A11-819/screenreader-worker-enter-a-modal-that-seals-the-page-before-reading) of 2026-12-22 this runs after the merge and before the ticket closes, on one box, by a trial: `field.html` (no longer silent), `field-aria.html` (its dialog still read), 18605's saved copy (its link listed) and `link-end.html` (its link listed). The capture's `sealedModal` mark says which element the entry focused. **The fleet's pin does not move to that release or a later one until the check has passed.** A failure is fixed forward.
 
 ## Limits
 
