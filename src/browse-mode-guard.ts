@@ -6,7 +6,7 @@
 // test drives them without NVDA or a browser:
 //
 //   1. `focusTypesIntoPage`  where focus is, and would a key sent now reach the page as text?
-//   2. `ensureBrowseMode`    blur and Escape when focus types, then re-read focus. FOCUS decides: established when
+//   2. `ensureBrowseMode`    blur and Escape (unless held) when focus types, then re-read focus. FOCUS decides: established when
 //                            focus no longer types. NVDA's spoken mode can only VETO ("focus mode" said since the check
 //                            began); silence does not block, because NVDA's default gives the mode as a sound
 //                            (`virtualBuffers.passThroughAudioIndication` is true), and the check never presses NVDA+Space
@@ -78,6 +78,8 @@ export type BrowseModeIo = {
   /** Blur the active element and take focus back to the window (`FOCUS_RESTORE_EXPRESSION`). */
   blur: () => Promise<void>;
   escape: () => Promise<void>;
+  /** True when that Escape must not reach the page (A11-820: the dialog the capture began in). Asked after the blur. */
+  holdEscape?: () => Promise<boolean>;
   /** The mode NVDA announced in speech since the check began, or `null` when it said none. Presses nothing. */
   spokenMode?: () => Promise<"browse" | "focus" | null>;
 };
@@ -103,7 +105,7 @@ export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseMo
     // `unknown` blurs too: the blur is what takes focus back to the top document.
     if (check.before !== "clear") {
       await io.blur(); check.blurred = true;
-      await io.escape(); check.escaped = true;
+      if (!(await io.holdEscape?.())) { await io.escape(); check.escaped = true; }
     }
     check.focusAfter = focusTypesIntoPage(await io.readFocus().catch(() => null));
     const said = io.spokenMode ? await io.spokenMode().catch(() => null) : null;

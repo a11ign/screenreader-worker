@@ -55,6 +55,14 @@ function world({ startFocus, said = null, blurClearsFocus = true }: {
   return { state, io };
 }
 
+test("a held Escape is not sent and not recorded as sent (A11-820)", async () => {
+  const { state, io } = world({ startFocus: focus({ tag: "input", type: "search" }) });
+  const check = await ensureBrowseMode({ ...io, holdEscape: async () => true });
+  assert.equal(check.escaped, false);
+  assert.equal(check.established, true);
+  assert.deepEqual(state.calls.filter((c) => c !== "read"), ["blur"]);
+});
+
 test("a silent NVDA with focus clear: established by focus, and nothing is pressed", async () => {
   const { state, io } = world({ startFocus: focus({}) });
   const check = await ensureBrowseMode(io);
