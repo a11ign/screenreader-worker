@@ -1,6 +1,6 @@
 # A page that a modal seals is read from inside it (A11-819)
 
-Checked on one box, `a11y-worker-8`, on 2026-12-22: release 0.27.0 (trial, capture protocol 46), NVDA 2026.3.2, Edge 156.0.4314.42. **The box check did not pass: two of its seven pages failed.** Their causes are changed here (capture protocol 47) and are not yet checked on a box. **Measured** means seen in the saved records of the jobs named below. **Guess** means not proved.
+Checked on one box, `a11y-worker-8`, on 2026-12-22: release 0.27.0 (trial, capture protocol 46), NVDA 2026.3.2, Edge 156.0.4314.42. **That box check did not pass: two of its seven pages failed.** Their causes were changed (capture protocol 47), and [release 0.28.0 passed the four-page check](#the-check-of-protocol-47) the same day. **Measured** means seen in the saved records of the jobs named below. **Guess** means not proved.
 
 ## The rule
 
@@ -34,11 +34,24 @@ The sweep starts at the end of the document, with the caret on the last element,
 
 ## Defect 2: NVDA went silent after focus left a text field for the dialog
 
-**Measured:** on `field.html` focus was moved from the field to the `<dialog>` element, then NVDA read one `U+FFFC` and nothing else. On `field-aria.html` (`fj-20261222T200539Z-0f841e`: an `aria-modal` dialog, sealed, with the same field) focus went from the field to the link, and NVDA read the dialog. On `held.html` and `index.html` focus went from `body` to the dialog, and NVDA read it. **Guess:** NVDA stays in focus mode when focus moves from a field to the dialog element. The two pages that differ also differ in the kind of dialog, so only the next box check shows that the new order is enough.
+**Measured:** on `field.html` focus was moved from the field to the `<dialog>` element, then NVDA read one `U+FFFC` and nothing else. On `field-aria.html` (`fj-20261222T200539Z-0f841e`: an `aria-modal` dialog, sealed, with the same field) focus went from the field to the link, and NVDA read the dialog. On `held.html` and `index.html` focus went from `body` to the dialog, and NVDA read it. **Guess:** NVDA stays in focus mode when focus moves from a field to the dialog element. The two pages that differ also differ in the kind of dialog. With the new order NVDA read both (the check of protocol 47, below), so the order is enough for these pages; why NVDA went silent is still a guess.
 
-## Still to check on a box, on the release with protocol 47
+## The check of protocol 47
 
-By [the ticket's decision](https://linear.app/a11ign/issue/A11-819/screenreader-worker-enter-a-modal-that-seals-the-page-before-reading) of 2026-12-22 this runs after the merge and before the ticket closes, on one box, by a trial: `field.html` (no longer silent), `field-aria.html` (its dialog still read), 18605's saved copy (its link listed) and `link-end.html` (its link listed). The capture's `sealedModal` mark says which element the entry focused. **The fleet's pin does not move to that release or a later one until the check has passed.** A failure is fixed forward.
+By [the ticket's decision](https://linear.app/a11ign/issue/A11-819/screenreader-worker-enter-a-modal-that-seals-the-page-before-reading) of 2026-12-22 this ran after the merge and before the ticket closed. `a11y-worker-8`, release 0.28.0 (trial, worker code `b44b119c7d7a2f36`), NVDA 2026.3.2, Edge 156.0.4314.42, job `fj-20261222T231231Z-2d27cd`, one pass, `--probe typing,dialog`. **All four pages passed.**
+
+| # | page | result |
+|---|---|---|
+| 1 | `field.html` (native, `autofocus` e-mail field) | **pass**: NVDA spoke; entered, focus on the link "Read the privacy notice"; the dialog's heading, link and button; no typing step ran and the field reads blank; no `dialogClosed` |
+| 2 | `field-aria.html` (the same, `aria-modal`) | **pass**: entered on the link; the dialog's heading, link and button, nothing from behind |
+| 3 | 18605's saved copy | **pass**: entered on the button "Kun nødvendige"; its heading and two buttons, and **its link is listed**; every sweep `insideModal` and `complete: false` |
+| 4 | `link-end.html` (no dialog) | **pass**: not sealed; **the link "Cookie settings" is listed**; no `insideModal` |
+
+In pages 3 and 4 the link sweep's forward walk took 11 trips, where the tail check on pages 1 and 2 took 3. The saved copy of 18605 was made again from the production exam's snapshot.
+
+The box was put back to the manifest's release (worker code `5936b67530156a24`) by 23:27Z, 19 minutes after the deploy started; `fleet status` then listed it on the manifest. The first put-back stopped at the step that moves the box's checkout; the same command run again succeeded. The cause was not read.
+
+The fleet's pin was not moved.
 
 ## Limits
 

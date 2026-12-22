@@ -2,7 +2,7 @@
 
 Checked on one box, `a11y-worker-8`, on 2026-12-22. **Measured** means seen in the saved records of the jobs named below.
 
-Since 2026-12-22 a modal that seals the page is entered, the `body` case included: [A11-819](sealed-modal-a11-819.md), whose box check of the `field` page failed.
+Since 2026-12-22 a modal that seals the page is entered, the `body` case included: [A11-819](sealed-modal-a11-819.md), whose box check of the `field` page failed on 0.27.0 and passed on 0.28.0.
 
 ## The check
 
