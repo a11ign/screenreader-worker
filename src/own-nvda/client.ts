@@ -28,7 +28,7 @@ export interface StreamEvent {
   after?: number | null;
   id?: number;
   raw?: string;
-  /** A speech event's strings as queued; `parseEvent` refuses a speech event without them. */
+  /** A speech event's strings as queued; an add-on from before A11-814 step 8 sends none. */
   strings?: string[];
   text?: string;
   trigger?: { kind: string; name?: string; key?: string; commandId?: number | null };
@@ -53,10 +53,6 @@ export function parseEvent(line: string): StreamEvent {
   }
   if (event?.v !== PROTOCOL_VERSION || typeof event.type !== "string" || typeof event.seq !== "number") {
     throw new AddonClientError(`not a protocol ${PROTOCOL_VERSION} event: ${line.slice(0, 80)}`);
-  }
-  // An add-on from before A11-814 step 8 sends only what was asked to be said, which is not what guidepup logs.
-  if (event.type === "speech" && !Array.isArray(event.strings)) {
-    throw new AddonClientError(`the add-on's speech event has no strings: our NVDA's build is older than this worker`);
   }
   return event as StreamEvent;
 }

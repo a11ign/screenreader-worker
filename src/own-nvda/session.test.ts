@@ -53,6 +53,14 @@ describe("what is logged is what NVDA queued", () => {
   });
 });
 
+describe("an add-on older than the worker", () => {
+  test("speech with no queued strings fails the capture by name, and is not logged as what was asked to be said", async () => {
+    const { addon, session } = await started();
+    addon.reply = () => [gesture, { ...speech([]), strings: undefined, raw: "['U.S.']" }, scriptDone, settled];
+    expect(await codeOf(session.press("h"))).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+  });
+});
+
 describe("when a step ends", () => {
   test("a script's key ends at scriptDone, and speech after it is late: listed with its cause, in no step", async () => {
     const { addon, session } = await started((key) => (key === "h"

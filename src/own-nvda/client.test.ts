@@ -38,7 +38,6 @@ describe("a connection that cannot be trusted", () => {
   test.each([
     ["not JSON", "nonsense\n", /not JSON/],
     ["another protocol", '{"v":1,"seq":1,"type":"hello"}\n', /not a protocol 2 event/],
-    ["speech from an add-on that sends no queued strings", '{"v":2,"seq":1,"type":"speech","raw":"[\'a\']"}\n', /no strings/],
   ])("%s fails it", async (_name, line, reason) => {
     const client = new AddonClient(new FakeAddon().channel(line));
     await expect(client.next(50)).rejects.toThrow(reason);

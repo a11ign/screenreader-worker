@@ -302,7 +302,9 @@ class Session {
 
   private heard(event: StreamEvent): void {
     const step = this.current;
-    const utterance = { phrase: spokenPhrase(event.strings!), cause: event.trigger, from: event.source, ms: Math.round(event.t - this.lastGestureAt) };
+    // What NVDA was asked to say (`raw`) is not what guidepup logs, so there is nothing to fall back to.
+    if (!event.strings) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, "our NVDA's speech has no queued strings: install the build this worker was made for");
+    const utterance = { phrase: spokenPhrase(event.strings), cause: event.trigger, from: event.source, ms: Math.round(event.t - this.lastGestureAt) };
     // Speech that another key caused is late, whenever it arrives. A waiting step owns what browser events say
     // during it; a script's step owns only its own.
     const trigger = event.trigger;
