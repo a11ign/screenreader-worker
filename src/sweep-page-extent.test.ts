@@ -48,9 +48,9 @@ test("the mark holds readings only: no verdict, and readAt is nested", () => {
 
 // The census also walks this selector for its tab-stop count, so a link needs the attribute API it reads.
 type El = Record<string, unknown>;
-const linkEl = (hidden = false): El => ({
-  tagName: "A", getAttribute: () => null, hasAttribute: () => false, matches: () => false, checkVisibility: () => true,
-  closest: (s: string) => (hidden && s === "[aria-hidden='true']" ? {} : null),
+const linkEl = (hidden = false, { rendered = true, inert = false } = {}): El => ({
+  tagName: "A", getAttribute: () => null, hasAttribute: () => false, matches: () => false, checkVisibility: () => rendered,
+  closest: (s: string) => ((hidden && s === "[aria-hidden='true']") || (inert && s === "[inert]") ? {} : null),
 });
 
 function stubPage({ links, height, scrollY }: { links: El[]; height: number; scrollY: number }) {
@@ -79,7 +79,8 @@ test("it reads a later, taller page as later numbers", () => {
 });
 
 test("the link count is ONE definition: the DOM census and the extent read agree on the same page", () => {
-  const page = stubPage({ links: [linkEl(), linkEl(true), linkEl(), linkEl()], height: 10, scrollY: 0 });
+  const links = [linkEl(), linkEl(true), linkEl(), linkEl(), linkEl(false, { rendered: false }), linkEl(false, { inert: true })];
+  const page = stubPage({ links, height: 10, scrollY: 0 });
   const census = run(DOM_CENSUS_EXPRESSION, page);
   assert.equal(census.link, 3);
   assert.equal(run(PAGE_EXTENT_EXPRESSION, page).link, census.link);

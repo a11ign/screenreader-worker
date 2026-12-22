@@ -63,14 +63,30 @@ test("modal-only (page 18605's shape): still fails, and says the page behind the
   const { thrown, mark } = run("modal-only");
   assert.equal(faultCode(thrown), FAULT.STRUCTURE_SWEEPS_SKIPPED, "a modal-held page is not turned into a pass");
   const message = (thrown as Error).message;
-  assert.match(message, /the page has 1 headings and 82 links, but the structure is empty/);
-  assert.match(message, /0 of those headings and 81 of those links are behind an open modal dialog/);
+  assert.match(message, /the page has 1 headings and 1 links, but the structure is empty/);
+  assert.match(message, / 0 headings and 81 links are behind an open modal dialog/);
   assert.match(message, /only its own 1 headings and 1 links are reachable/);
-  assert.deepEqual(mark?.behindModal, { heading: 0, link: 81 });
+  assert.deepEqual(mark?.behindModal, { heading: 0, link: 81, linkCounted: 0 });
 });
 
 test("a failure with no modal keeps its message free of the modal reason", () => {
   const { thrown, mark } = run("swept-but-empty");
   assert.doesNotMatch((thrown as Error).message, /modal dialog/);
   assert.equal(mark?.behindModal, null);
+});
+
+test("A11-848: a native modal's counted links behind it are taken off, so the reachable number is the dialog's own", () => {
+  const diag = createDiagnostics([
+    { event: "pageState", heading: 1, link: 5, behindModal: { heading: 0, link: 4, linkCounted: 3 } },
+    { event: "sweep", type: "link", found: 0, prevStop: "exhausted" },
+  ]);
+  assert.throws(() => failIfStructureSweepsSkipped({ links: [] }, diag), /4 links are behind an open modal dialog.*its own 1 headings and 2 links are reachable/);
+});
+
+test("A11-848: a sealing modal with no rendered heading or link of its own has none to find, so its empty structure passes", () => {
+  const diag = createDiagnostics([
+    { event: "pageState", heading: 0, link: 0, behindModal: { heading: 0, link: 2, linkCounted: 0 } },
+    { event: "sweep", type: "link", found: 0, prevStop: "exhausted" },
+  ]);
+  assert.doesNotThrow(() => failIfStructureSweepsSkipped({ links: [] }, diag));
 });
