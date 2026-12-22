@@ -38,7 +38,7 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop,
 } from "./browser-session.ts";
 import { guardedAdvance, type GuardedAdvance, type TypedLatch } from "./configured-walk-focus.ts";
-import { escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
+import { escapeHoldFor, focusRevealHeldForDialogAtStart, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
@@ -1827,7 +1827,12 @@ const LIVE_BROWSE_MODE_IO: BrowseModeIo = {
 /** The start-dialog rule (`pre-walk-dialog-state.ts`) at one place, marked `escapeHeld` each time it holds. */
 function startDialogHold(where: string, diag: Diag, readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor) {
   // `?? []`: a test's diag may only `mark`, and a capture with no record of a start dialog holds nothing.
-  return escapeHoldFor(diag.entries ?? [], { readOpen: readOpenDialog, readFocus }, (fields) => diag.mark("escapeHeld", { where, ...fields }));
+  return escapeHoldFor(diag.entries ?? [], liveEscapeReads(readFocus), (fields) => diag.mark("escapeHeld", { where, ...fields }));
+}
+
+/** The live page reads of the start-dialog rule. */
+function liveEscapeReads(readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor): EscapeHoldReads {
+  return { readOpen: readOpenDialog, readFocus };
 }
 
 /** `ensureBrowseMode` against the live NVDA and page, marked as `browseModeCheck` EVERY time. */
@@ -1851,7 +1856,8 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo) {
  * page moved it mid-sweep) runs the full check again and presses only if that establishes.
  *
  * A11-820: a mid-sweep check that HELD its Escape does not establish. The field the page just focused put NVDA in focus
- * mode, and a blur to the document alone does not leave it, so the sweep's keys would be typed at the page.
+ * mode, and a blur to the document may not leave it, so the sweep's keys would reach the page. This stops THIS sweep only:
+ * a later check sees focus already clear and cannot tell.
  */
 export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
   let established = await checkBrowseMode(where, diag, io);
@@ -2168,9 +2174,10 @@ export async function collectPhrase(phrase: string, { out, seenKeys, onItem, tri
  * complexity, nesting depth and the 90-physical-line limit — and both blocks are "what we do when a step goes
  * wrong", which is a different level of abstraction from walking the page. The reasoning stays at the call site
  * where the symptom is visible.
+ *
+ * Not held for the start dialog (A11-820): it follows a heard echo, so focus mode is proven and NVDA consumes the Escape.
  */
 /** @param {number} attempt */
-// Not held for the start dialog (A11-820): it follows a heard echo, so focus mode is proven and NVDA consumes the Escape.
 async function applyBrowseModeRemedy(attempt: number) {
   if (attempt > BROWSE_MODE_REMEDIES.length) return false;
   await BROWSE_MODE_REMEDIES[attempt - 1]().catch(() => undefined);
@@ -4315,7 +4322,7 @@ async function currentTitle(diag: Diag) {
  */
 export async function probeFocusContext({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusContext", fields);
-  const escape = escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusDescriptor }, (fields) => diag.mark("focusContextEscapeHeld", fields));
+  const escape = escapeHoldFor(diag.entries, liveEscapeReads(), (fields) => diag.mark("focusContextEscapeHeld", fields));
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
     await anchorToTop(escape.shouldHold);
@@ -4536,8 +4543,7 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
  * NEVER HELD for the start dialog (A11-820): pressing Escape on the page is this probe's purpose.
  *
  * ORDER IS LOAD-BEARING, again. `anchorToTop` presses Escape as its FIRST action (A11-820: unless the open modal is the start
- * dialog and focus reads clear), so anything that anchors
- * before this runs may already have dismissed whatever a dialog probe exists to find — the same coupling that
+ * dialog and focus reads clear), so anything that anchors before this runs may already have dismissed whatever a dialog probe exists to find — the same coupling that
  * refuted three 2.1.2 rules. It therefore runs inside `runSweep`, before `rescanFormFieldsAfterSubmit`
  * anchors, and never after the focus walk.
  *
@@ -4721,7 +4727,7 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
  */
 export async function probeFocusReveal({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusReveal", fields);
-  const escape = escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusDescriptor }, (fields) => diag.mark("focusRevealEscapeHeld", fields));
+  const escape = escapeHoldFor(diag.entries, liveEscapeReads(), (fields) => diag.mark("focusRevealEscapeHeld", fields));
   try {
     // A11-760: BEFORE the deadline, so the choice never depends on the clock. A capture that began with a modal open
     // keeps it for the walk, and this probe's own Tabs can reach a control whose page script closes it.
