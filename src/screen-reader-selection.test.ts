@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDiagnostics } from "./capture-pure.ts";
-import { nvda, startScreenReader, warmUpScreenReader } from "./capture-setup.ts";
+import { markWindowNavigatedByLogin, nvda, refreshBrowseBuffer, startScreenReader, warmUpScreenReader } from "./capture-setup.ts";
 
 const calls = rs.hoisted(() => [] as string[]);
 
@@ -19,6 +19,10 @@ rs.mock("./own-nvda/session.ts", () => ({
     stop: async () => { calls.push("own stop"); },
     beginCapture: () => {},
     keyboardCommands: { refreshBrowseDocument: {} },
+    // A page that takes longer to reload its buffer than the one key's 6 s, and less than the page budget.
+    perform: () => new Promise((resolve) => setTimeout(resolve, 6_200)),
+    spokenPhraseLog: async () => [],
+    getSettings: async () => null,
   }),
 }));
 
@@ -47,4 +51,12 @@ test("a warm-up beside a capture leaves the capture's NVDA running", async () =>
   calls.length = 0;
   expect((await warmUpScreenReader()).ok).toBe(true);
   expect(calls).toEqual([]);
+});
+
+test("our NVDA's buffer refresh is given the page budget, not one key's", { timeout: 30_000 }, async () => {
+  const diag = createDiagnostics();
+  await startScreenReader(diag, { reuse: true, backend: "own" });
+  markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
+  await refreshBrowseBuffer(diag);
+  expect(diag.entries.map((entry) => entry.event)).toContain("browseBufferRefreshed");
 });

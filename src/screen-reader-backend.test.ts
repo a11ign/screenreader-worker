@@ -1,6 +1,6 @@
 // The per-capture choice between guidepup and our NVDA (A11-814, step 6).
 import { describe, expect, rs, test } from "@rstest/core";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
@@ -77,11 +77,4 @@ describe("what the screen reader says of a capture", () => {
     await expect(runOnScreenReader(async () => { throw new Error("its own"); }, marks)).rejects.toThrow("its own");
     expect(marks.mark).not.toHaveBeenCalled();
   });
-});
-
-// A source read: the function is private to `server.ts`, and `busy` is set only by its request handler.
-test("a warm-up is not started while a capture has the screen reader", () => {
-  const server = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
-  const warmUp = server.slice(server.indexOf("function warmUpOnceIfNeeded()"), server.indexOf("lastWarmAttempt = Date.now();"));
-  expect(warmUp).toContain("if (busy) return;");
 });

@@ -1220,7 +1220,8 @@ async function readiness() {
  * the API of the package (`CAPTURE_PROTOCOL_VERSION` versions it, not semver), so keeping the surface readable
  * at a glance matters more here than anywhere else in the worker.
  */
-const server = createServer((req, res) => {
+/** Exported so a test can serve it and ask over HTTP; only the entry point listens on the worker's port. */
+export const server = createServer((req, res) => {
   if (req.method === "GET" && req.url === "/health") return respondWithHealth(res);
   if (req.method === "GET" && req.url === "/progress") return respondWithProgress(res);
   if (req.method === "GET" && req.url === "/diagnostics") return respondWithDiagnostics(res);
