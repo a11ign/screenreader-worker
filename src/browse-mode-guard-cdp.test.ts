@@ -46,11 +46,44 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+const PAGE_LOAD_MS = 20_000;
+const INPUT_REPORT_MS = 10_000;
+
+/** Poll until `check` holds. The deadline error names the wait, so a red run on a loaded host says what was late. */
+async function until(what: string, ms: number, check: () => boolean | Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`gave up after ${ms} ms waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** A report arrives after the key was sent, and is stamped with the typing window open when it ARRIVES. */
+const logged = (watch: Awaited<ReturnType<typeof startInputWatch>>, data: string) =>
+  until(`the input report for ${JSON.stringify(data)}`, INPUT_REPORT_MS, () => watch.entries().some((e) => e.data === data));
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
 type Any = any;
 type Page = { evaluate: (expression: string) => Promise<Any>; watch: () => ReturnType<typeof startInputWatch>; navigate: (url: string) => Promise<void>; insertText: (text: string) => Promise<void>; pressKey: (key: string) => Promise<void>; stop: () => Promise<void> };
 
-async function open(url: string): Promise<Page> {
+/**
+ * Wait for the document's load event to END (at `href`, after a navigation). A target is listed, and a navigation
+ * answered, before the document is parsed. A read that fails while one document replaces another means "not yet";
+ * the last failure is reported if the wait gives up.
+ */
+async function loaded(evaluate: Page["evaluate"], href?: string): Promise<void> {
+  const hasLoaded = `location.protocol.startsWith("http") && performance.getEntriesByType("navigation")[0]?.loadEventEnd > 0`;
+  const expression = href ? `location.href === ${JSON.stringify(href)} && ${hasLoaded}` : hasLoaded;
+  let failure = "";
+  try {
+    await until(`${href ?? "the page"} to load`, PAGE_LOAD_MS, () => evaluate(expression).catch((error: Error) => { failure = ` (last failed read: ${error.message})`; return false; }));
+  } catch (error) {
+    throw new Error(`${(error as Error).message}${failure}`, { cause: error });
+  }
+}
+
+/** `onAttached` runs once the page target is connected, before the wait for its load. */
+async function open(url: string, onAttached = () => {}): Promise<Page> {
   const chromium = (await chromiumPath())!;
   const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), "browse-mode-guard-cdp-"));
@@ -88,34 +121,70 @@ async function open(url: string): Promise<Page> {
     const message = JSON.parse(String(event.data));
     if (message.id === undefined && message.method) for (const handler of handlers) handler(message.method, message.params);
   });
+  const evaluate = async (expression: string): Promise<Any> => {
+    const reply = await send("Runtime.evaluate", { expression, returnByValue: true });
+    const thrown = reply.exceptionDetails;
+    if (thrown) throw new Error(`the page threw: ${thrown.exception?.description ?? thrown.text}`);
+    return reply.result.value;
+  };
+  const stop = async () => { try { socket.close(); } catch (error) { void error; } child.kill(); await new Promise((r) => setTimeout(r, 300)); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); };
+  onAttached();
+  try { await loaded(evaluate); } catch (error) { await stop(); throw error; }
   return {
     watch: () => startInputWatch({ send, onEvent: (handler) => { handlers.push(handler); } }),
     navigate: async (to) => {
-      const loaded = new Promise<void>((resolve) => handlers.push((method) => { if (method === "Page.loadEventFired") resolve(); }));
       await send("Page.navigate", { url: to });
-      await loaded;
-      await new Promise((r) => setTimeout(r, 300)); // the autofocus script
+      await loaded(evaluate, to);
     },
-    evaluate: async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value,
+    evaluate,
     insertText: async (text) => { await send("Input.insertText", { text }); },
     // A real key press: it goes to the FOCUSED element only (insertText inserts at the last editing selection even after a blur).
     pressKey: async (key) => {
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, ...(key.length === 1 ? { text: key } : {}) });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key });
     },
-    stop: async () => { try { socket.close(); } catch (error) { void error; } child.kill(); await new Promise((r) => setTimeout(r, 300)); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); },
+    stop,
   };
 }
 
 const chromium = await chromiumPath();
 const skip = chromium ? false : "no Chromium installed (set A11Y_TEST_CHROMIUM or install Playwright's)";
 
-async function served<T>(work: (url: string) => Promise<T>): Promise<T> {
-  const server = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(readFileSync(FIXTURE)); });
+/** `held` sends the page only up to its search field, and the rest once that promise settles: a load still under way. */
+async function served<T>(work: (url: string) => Promise<T>, held?: Promise<void>): Promise<T> {
+  const server = createServer((_req, res) => {
+    const html = readFileSync(FIXTURE, "utf8");
+    res.setHeader("content-type", "text/html");
+    if (!held) { res.end(html); return; }
+    const cut = html.indexOf('<input id="q"');
+    res.write(html.slice(0, cut));
+    void held.then(() => res.end(html.slice(cut)));
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try { return await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`); }
   finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
+
+test("a page is open only once it has loaded: a slow one already has its autofocused field", { skip, timeout: 60_000 }, async () => {
+  // The rest of the page is released only AFTER the connection, so a slow browser start cannot let it load first.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await served(async (url) => {
+    const page = await open(url, () => setTimeout(release, 1500));
+    try {
+      assert.equal(focusTypesIntoPage(await page.evaluate(FOCUS_DESCRIPTOR_EXPRESSION)), "types");
+    } finally { await page.stop(); }
+  }, held);
+});
+
+test("a script that throws in the page fails the read instead of passing as done", { skip, timeout: 60_000 }, async () => {
+  await served(async (url) => {
+    const page = await open(url);
+    try {
+      await assert.rejects(page.evaluate("document.getElementById('missing').focus()"), /the page threw: TypeError/);
+    } finally { await page.stop(); }
+  });
+});
 
 test("the focus read sees the focused search field as typing, and after the blur it does not", { skip, timeout: 60_000 }, async () => {
   await served(async (url) => {
@@ -137,14 +206,14 @@ test("a trusted key outside a typing window is logged and fails the capture; ins
       await page.evaluate("document.getElementById('q').focus()");
       watch.setWindow("formFill");
       await page.insertText("x");
+      await logged(watch, "x");
       watch.setWindow(null);
       await page.evaluate("document.getElementById('q').dispatchEvent(new Event('input', { bubbles: true }))");
       await page.pressKey("Escape"); // clears a search field with a trusted deleteContent input
-      await new Promise((r) => setTimeout(r, 200));
-      assert.equal(await page.evaluate("document.getElementById('q').value"), "", "Escape cleared the field");
+      await until("Escape to clear the field", INPUT_REPORT_MS, async () => (await page.evaluate("document.getElementById('q').value")) === "");
       assert.deepEqual(unexpectedInput(watch.entries()), [], "typed on purpose, the page's own untrusted events, and Escape are not the capture typing");
       await page.insertText("H");
-      await new Promise((r) => setTimeout(r, 200));
+      await logged(watch, "H");
       const entries = unexpectedInput(watch.entries());
       assert.equal(entries.length, 1);
       assert.equal(entries[0].data, "H");
@@ -159,13 +228,15 @@ test("the watch survives a navigation: typing after it is still caught, and a ty
     try {
       const watch = await page.watch();
       await page.insertText("A"); // before the navigation: must not be forgotten by it
+      await logged(watch, "A"); // reported before the document it was typed into is replaced
       await page.navigate(`${url}?second`);
       await page.evaluate("document.getElementById('q').focus()");
       watch.setWindow("formFill");
       await page.insertText("B");
+      await logged(watch, "B");
       watch.setWindow(null);
       await page.insertText("C");
-      await new Promise((r) => setTimeout(r, 200));
+      await logged(watch, "C");
       assert.deepEqual(unexpectedInput(watch.entries()).map((e) => e.data), ["A", "C"], "A (before) and C (after) are caught; B was on purpose");
     } finally { await page.stop(); }
   });
