@@ -49,6 +49,13 @@ test("a failing PowerShell is reported with its stderr, not thrown", needsStub, 
   });
 });
 
+test("a silent failure is reported by the caller's command, not by what the helper put in front", needsStub, async () => {
+  await withStubPowershell("exit 1", async () => {
+    const result = await powershell("the-callers-command");
+    assert.match(result.ok ? "" : result.reason, /^Command failed: powershell\.exe -NoProfile -NonInteractive -Command the-callers-command/);
+  });
+});
+
 /** A cold `powershell.exe` on a hosted runner can take longer than the worker's own bound. */
 const COLD_START_MS = 30_000;
 

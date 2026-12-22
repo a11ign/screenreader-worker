@@ -382,7 +382,7 @@ describe("the Windows system", () => {
     const answering = (stdout: string) => windowsSystem(async (command) => (asked.push(command), { ok: true, stdout }));
     expect(await answering("C:\\nvda\\nvda.exe\r\n").processPath(12)).toBe("C:\\nvda\\nvda.exe");
     expect(await answering("").processPath(12)).toBeNull();
-    expect(asked[0]).toMatch(/OutputEncoding = \[Text\.Encoding\]::UTF8;.*Get-Process -Id 12 .*exit 0$/);
+    expect(asked[0]).toMatch(/Get-Process -Id 12 .*exit 0$/);
     const failing = windowsSystem(async () => ({ ok: false, reason: "timed out", stdout: "" }));
     await expect(failing.processPath(12)).rejects.toThrow("cannot tell what PID 12 runs: timed out");
   });

@@ -5,10 +5,9 @@ Real Windows PowerShell 5.1 is needed for the round trip: the block below skips 
 Acceptance:
 
 ```bash
-set -euo pipefail
 pnpm exec rstest run src/powershell.test.ts src/own-nvda/lifecycle.test.ts src/desktop-dialogs.test.ts
 pnpm run lint
 pnpm run typecheck
-# the setting lives in one place
-test -z "$(git grep -l OutputEncoding -- src ':!src/powershell.ts' ':!src/powershell.test.ts')"
+# the setting lives in one place: fails when any other file under src/ names it
+bash -c 'set -euo pipefail; if git grep -n OutputEncoding -- src ":!src/powershell.ts" ":!src/powershell.test.ts"; then exit 1; fi'
 ```
