@@ -954,6 +954,30 @@ export function focusInFrameOf(scopeAt: { focusFrame?: unknown; } | null | undef
   return typeof why === "string" && why.length > 0 ? { focusInFrameUnknown: why } : {};
 }
 
+/** The sealing modal a reading was held by (A11-819). `inside`: focus was read back inside it as the reading started. */
+export type ModalHold = { name: string; inside: boolean };
+
+/**
+ * Evidence read while a modal seals the page (A11-819) is not the page's: `exhausted` is true of the dialog at most, so it is
+ * never `complete`, and `heldBy` names the modal. `insideModal` only when it started inside. A frame keeps its own `heldBy`.
+ */
+export function heldInModal<O>(observation: O, modal: ModalHold | null | undefined): O | (O & { insideModal?: string; complete: false; heldBy: string }) {
+  if (!modal) return observation;
+  const frame = (observation as { heldBy?: string }).heldBy;
+  return { ...observation, ...(modal.inside ? { insideModal: modal.name } : {}), complete: false, heldBy: frame ?? modal.name };
+}
+
+/** Why a sealed capture did not run a step that presses something (A11-819). One reason for all of them. */
+export const sealedModalReason = (modal: string) => `not run: the modal "${modal}" seals the page, and no key or control in it is pressed`;
+
+/**
+ * Overwrite what `recordWhatWasAsked` wrote from the flags for each channel a sealed capture was asked for and did not run.
+ * A channel nobody asked for keeps its own reason.
+ */
+export function recordNotRunInModal(observed: Record<string, unknown>, asked: Record<string, boolean>, why: string) {
+  for (const [channel, wasAsked] of Object.entries(asked)) if (wasAsked) observed[channel] = notObserved(why);
+}
+
 /**
  * SHOULD FOCUS BE RETURNED TO THE TOP DOCUMENT BEFORE THE SWEEPS? -- #972, the remedy #953 measured.
  *

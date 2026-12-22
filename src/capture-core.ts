@@ -66,7 +66,7 @@ import {
   shutdownScreenReader, endReusableBrowser, runningBrowserApp,
 } from "./capture-setup.ts";
 import { forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
-import { navigateByStructureThenAudit } from "./capture-probes.ts";
+import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
 import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
@@ -493,6 +493,9 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // regardless, so the earlier one was pure cost: measured at ~3s of a 15.8s capture, since
   // each anchorToTop is two keystroke round trips plus a settle.
   const documentTitle = await waitForDocument(diag);
+  // A11-819: after NVDA has named the document, so it hears the move, and before the listener, the buffer and the first anchor.
+  // Marked on EVERY capture: the Escape hold, the probes and `observed` all go by this mark.
+  await enterAndMarkSealedModal(diag, "sealedModal");
   // BEFORE the first `anchorToTop()` below -- `known-gaps.md` §42's fix. See
   // `installFocusEventListenerBeforeFirstFocus`'s own comment for why here, specifically.
   await installFocusEventListenerBeforeFirstFocus(opts, diag);

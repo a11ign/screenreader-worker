@@ -24,6 +24,7 @@ rs.mock("./browser-session.ts", () => ({
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
   endCaptureUrls: () => undefined,
   installFocusEventLog: async () => undefined,
+  enterSealedModal: async () => ({ sealed: false, entered: false, moved: false, name: null, focused: null, why: "no modal seals the page" }),
   readOpenDialog: async () => null,
 }));
 
