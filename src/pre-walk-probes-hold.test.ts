@@ -48,6 +48,8 @@ rs.mock("./capture-setup.ts", () => {
 
 rs.mock("./browser-session.ts", () => ({
   readOpenDialog: async () => world.state.dialog,
+  // The hold reads focus too (A11-820): a link here, which does not type.
+  openPageSession: () => ({ evaluate: async () => ({ hasFocus: true, crossOrigin: false, tag: "a", type: "", role: "", editable: false }), close: () => undefined }),
   resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
   structuralCensus: async () => ({ formControl: 3, link: 0, graphic: 0, heading: 0, landmark: 0 }),
   documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),

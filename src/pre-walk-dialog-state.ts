@@ -7,15 +7,19 @@
  * dialog are the probes' Escape presses (`anchorToTop`, and the two deliberate Escapes of `focusReveal`), and a local
  * Chromium with the prelude left the same banner open on 10 of 10 loads for 120 s, so page JS does not close it.
  *
- * So a probe that presses Escape asks first: is the open modal the one `dialogAtStart` recorded? If so the press is held
- * back and the probe says so. A dialog a probe opened itself is not the recorded one and is closed as before
- * (`leftOpenBeforeWalk`, `disclosureRestore`).
+ * So every HOUSEKEEPING Escape (one that only puts NVDA back in browse mode) asks first, and is held back and marked when both
+ * are true (A11-820: the first anchor's Escape closed a `showModal()` dialog before anything was read):
+ *   1. the open modal is the one `dialogAtStart` recorded: a dialog a probe opened is closed as before (`leftOpenBeforeWalk`,
+ *      `disclosureRestore`);
+ *   2. focus reads `clear`: NVDA needs no Escape to leave focus mode. When focus types, or cannot be read, the press is sent,
+ *      because typing navigation keys into the page is the worse fault (A11-702).
  *
  * A11-760: holding Escape back is not enough for `focusReveal`. On 18114 ("Item added to your cart") the start dialog was open
  * on all four captures of the gate's two builds; on the one pass whose sweeps finished early enough for `focusReveal` to run,
  * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
  * against 150). So `focusReveal` does not run on a capture that began with a dialog open, and decides that before its deadline.
  */
+import { focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 
 /** The capture's own `dialogAtStart` record, from its marks (the last one wins, as a retried capture appends a second). `null` when absent or unreadable. */
@@ -39,9 +43,12 @@ export type EscapeHold = {
   held: () => number;
 };
 
+/** What the hold reads from the page, both at the moment of the press. */
+export type EscapeHoldReads = { readOpen: () => Promise<DialogAtStart | null>; readFocus: () => Promise<FocusDescriptor> };
+
 export function escapeHoldFor(
   entries: readonly { event?: string; [key: string]: unknown }[],
-  readOpen: () => Promise<DialogAtStart | null>,
+  { readOpen, readFocus }: EscapeHoldReads,
   record: (fields: Record<string, unknown>) => void,
 ): EscapeHold {
   let held = 0;
@@ -49,6 +56,7 @@ export function escapeHoldFor(
     const atStart = dialogAtStartFrom(entries);
     if (atStart?.open !== true) return false;
     if (!escapeHeldForDialog(atStart, await readOpen())) return false;
+    if (focusTypesIntoPage(await readFocus().catch(() => null)) !== "clear") return false;
     held += 1;
     record({ escapeHeldForDialogAtStart: true, dialog: atStart.name, held });
     return true;

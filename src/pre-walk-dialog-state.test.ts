@@ -5,10 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { anchorWith } from "./capture-setup.ts";
+import type { FocusDescriptor } from "./browse-mode-guard.ts";
 import { dialogAtStartFrom, escapeHeldForDialog, escapeHoldFor, focusRevealHeldForDialogAtStart } from "./pre-walk-dialog-state.ts";
 
 const BANNER = { open: true, name: "div" };
 const NONE = { open: false, name: null };
+const button: FocusDescriptor = { hasFocus: true, crossOrigin: false, tag: "button", type: "", role: "", editable: false };
 const startedIn = (record: object) => [{ event: "pageCalmed" }, { event: "dialogAtStart", atMs: 1, ...record }];
 
 /** A page whose modal closes when Escape is pressed, as OneTrust's does with focus inside it. */
@@ -16,7 +18,7 @@ function pageWith(initial: { open: boolean; name: string | null }) {
   const state = { open: initial, escapes: 0 };
   return {
     state,
-    readOpen: async () => state.open,
+    reads: { readOpen: async () => state.open, readFocus: async () => button },
     press: async () => { state.escapes += 1; state.open = NONE; },
   };
 }
@@ -40,7 +42,7 @@ test("Escape is held only for the same modal that was open at the start", () => 
 test("a modal open at the start survives the probe's Escapes, and the probe says it held back", async () => {
   const page = pageWith(BANNER);
   const marks: Record<string, unknown>[] = [];
-  const hold = escapeHoldFor(startedIn(BANNER), page.readOpen, (fields) => marks.push(fields));
+  const hold = escapeHoldFor(startedIn(BANNER), page.reads, (fields) => marks.push(fields));
   assert.equal(await hold.pressUnlessHeld(page.press), false);
   assert.equal(await hold.pressUnlessHeld(page.press), false);
   assert.equal(await hold.shouldHold(), true, "and the anchor's own Escape asks the same question");
@@ -50,9 +52,25 @@ test("a modal open at the start survives the probe's Escapes, and the probe says
   assert.equal(marks[0]?.escapeHeldForDialogAtStart, true);
 });
 
+test("the hold needs focus to read clear: a field, or a focus that cannot be read, is sent the Escape (A11-820)", async () => {
+  for (const readFocus of [async () => ({ ...button, tag: "input", type: "text" }), async () => null, async () => { throw new Error("socket"); }]) {
+    const page = pageWith(BANNER);
+    const hold = escapeHoldFor(startedIn(BANNER), { ...page.reads, readFocus }, () => {});
+    assert.equal(await hold.pressUnlessHeld(page.press), true);
+    assert.equal(page.state.escapes, 1);
+  }
+});
+
+test("with no dialog at the start the rule reads nothing from the page", async () => {
+  let reads = 0;
+  const hold = escapeHoldFor(startedIn(NONE), { readOpen: async () => { reads += 1; return BANNER; }, readFocus: async () => { reads += 1; return button; } }, () => {});
+  assert.equal(await hold.shouldHold(), false);
+  assert.equal(reads, 0);
+});
+
 test("a modal a probe opened itself is still closed", async () => {
   const page = pageWith(NONE);
-  const hold = escapeHoldFor(startedIn(NONE), page.readOpen, () => {});
+  const hold = escapeHoldFor(startedIn(NONE), page.reads, () => {});
   page.state.open = { open: true, name: "the probe's dialog" };
   assert.equal(await hold.pressUnlessHeld(page.press), true);
   assert.equal(page.state.escapes, 1);
@@ -62,7 +80,7 @@ test("a modal a probe opened itself is still closed", async () => {
 
 test("a second dialog over the recorded one is not held for, because it is not the recorded one", async () => {
   const page = pageWith({ open: true, name: "confirm" });
-  const hold = escapeHoldFor(startedIn(BANNER), page.readOpen, () => {});
+  const hold = escapeHoldFor(startedIn(BANNER), page.reads, () => {});
   assert.equal(await hold.pressUnlessHeld(page.press), true);
 });
 

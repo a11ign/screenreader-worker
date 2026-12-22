@@ -321,4 +321,12 @@
  *
  * A bump: a v40 `fromTop` list of a page that starts with an element of the swept type lacks that element.
  */
-export const CAPTURE_PROTOCOL_VERSION = 41;
+/**
+ * 41 -> 42, A11-820: a modal dialog open as the capture begins is no longer closed by the worker's own housekeeping Escapes.
+ * The first anchor, the browse-mode check, the sweeps, the walk and the probes hold the press while that dialog is open and focus
+ * reads `clear`, marking `escapeHeld` (`{ where, dialog, held }`); `browseModeCheck.escaped` is then `false`. A sweep that must
+ * re-check mid-walk refuses its keys when the re-check held. The recovery anchors are not yet held.
+ *
+ * A bump: a v41 capture of a page that opens with a dialog Escape closes read the page behind it: transcript, lists and Tab walk.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 42;

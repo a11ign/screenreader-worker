@@ -51,7 +51,9 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, viewportMeasure } from "./browser-session.ts";
+import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure } from "./browser-session.ts";
 import { dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
@@ -155,6 +157,12 @@ type Capture = { url: string, screenReader: string, capturedAt: string, transcri
 /** A11-698: is a modal dialog open as the capture begins? A mark on every capture; `open: null` when unreadable. */
 export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof readOpenDialog = readOpenDialog) {
   diag.mark("dialogAtStart", (await read()) ?? { open: null, name: null });
+}
+
+/** One focus read on its own socket: the first anchor runs before the capture's guard session exists. */
+async function readFocusOnce(): Promise<FocusDescriptor> {
+  const session = openPageSession();
+  try { return await session.evaluate(FOCUS_DESCRIPTOR_EXPRESSION) as FocusDescriptor; } finally { session.close(); }
 }
 
 /** A11-743: the Tab walk's clock, from the last `walkPresses` mark; `null` when no walk ran. */
@@ -496,7 +504,9 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // Rebuild the buffer BEFORE anchoring, so Ctrl+Home lands in the new document rather than moving to the
   // top of the previous one — which is what made the fault produce a first line from the page before.
   await refreshBrowseBuffer(diag);
-  await anchorToTop();
+  // A11-820: this Escape closed a `showModal()` dialog before anything was read, so it is held for the dialog the capture began in.
+  await anchorToTop(escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce },
+    (fields) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields })).shouldHold);
   await recordStartupHealth(diag);
   const transcript = await readWithRetry({
     steps, navStrategy, deadline, diag,
