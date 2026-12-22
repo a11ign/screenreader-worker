@@ -14,7 +14,8 @@ on:
   # would leave the check red on a body that is now right. The cost is the whole gate once per body edit, which is deliberate: the concurrency
   # group below cancels the run an edit interrupts, so an edit must run everything or it would cancel a full run for a partial one.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    # `ready_for_review` because a draft does not start `powershell-windows`: marking it ready must run it.
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   merge_group:
 
 permissions:
@@ -72,6 +73,8 @@ jobs:
   # `src/powershell.ts` against the real `powershell.exe` (5.1): it writes redirected output in the console's code page unless asked otherwise, which
   # `pwsh` on Linux does not do (A11-860). One file only; the rest of the suite runs in `checks`.
   powershell-windows:
+    # Not on a draft: a Windows runner costs more than the Ubuntu jobs. Elsewhere, merge-group entries included, it always runs.
+    if: github.event.pull_request.draft != true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -156,15 +159,20 @@ jobs:
   # THE REQUIRED CHECK. `main`'s protection and the `merge-queue-main` ruleset name `gate`, so it stays the one check that answers for the run. It
   # waits for the four jobs above and accepts `success` ONLY: `always()` because a job whose need failed is SKIPPED, and a skipped required check counts
   # as passed; and no `skipped` allowance, because the changeset job succeeds on a merge-group entry rather than skipping, and `release-dry-run` succeeds
-  # without working when no install path changed, so a skip here means a job did not run.
+  # without working when no install path changed, so a skip here means a job did not run. The one exception is
+  # `powershell-windows` on a draft, which cannot merge and runs the gate again when marked ready.
   gate:
     needs: [changeset, checks, powershell-windows, release-dry-run]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     steps:
       - name: Every job ran, and ran clean
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
-          for result in "${{ needs.changeset.result }}" "${{ needs.checks.result }}" "${{ needs.powershell-windows.result }}" "${{ needs.release-dry-run.result }}"; do
+          windows="${{ needs.powershell-windows.result }}"
+          if [ "$DRAFT" = true ] && [ "$windows" = skipped ]; then windows=success; fi
+          for result in "${{ needs.changeset.result }}" "${{ needs.checks.result }}" "$windows" "${{ needs.release-dry-run.result }}"; do
             if [ "$result" != "success" ]; then
               echo "::error::a job reported '$result', not success"
               exit 1
