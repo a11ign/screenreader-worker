@@ -32,6 +32,13 @@ Watch **`vitals.recoveries`**. It counts faults the worker papered over. The wor
 produced *zero* failures — one guest's NVDA went mute on 4 of 4 captures, the retry absorbed every one, and the
 only symptom was 122.9 s per capture against a healthy peer's 40.6 s.
 
+`POST /capture` also takes `screenReaderBackend`: `"guidepup"` (the default) or `"own"`, our own build of NVDA with its
+add-on (A11-814, on trial beside guidepup). The capture's `environment.screenReaderBackend` says which one ran; an
+`own` capture reports `guidepupVersion: "none"`. A worker without our NVDA (unpacked in `A11Y_OWN_NVDA_DIR`, default
+`%LOCALAPPDATA%\a11ign\own-nvda`) refuses `"own"` with the fault `own-nvda-not-installed`, and any other name is a 400.
+The evidence lists keep their shape, one phrase per key; every utterance, with its cause and time, is in the
+`ownNvdaRecord` diagnostics mark.
+
 ## `CAPTURE_PROTOCOL_VERSION` is not the package version
 
 It versions the **wire contract and the meaning of the evidence**, independently of semver, and conflating the

@@ -26,6 +26,14 @@ export const WORKER_FILES = [
   // A11-814: the worker's screen-reader interface and guidepup behind it. `capture-setup.ts` imports both. Guidepup-free.
   "screen-reader-session.ts",
   "guidepup-session.ts",
+  // A11-814: OUR NVDA behind the same interface, and the per-capture choice between the two. `capture-setup.ts` and
+  // `server.ts` import them, so the guest runs them. Guidepup-free.
+  "screen-reader-backend.ts",
+  "own-nvda/session.ts",
+  "own-nvda/client.ts",
+  "own-nvda/keys.ts",
+  "own-nvda/speech-text.ts",
+  "own-nvda/lifecycle.ts",
   // A11-801: a stale kept NVDA is replaced before it is read, and a discarded attempt is kept apart. `capture-setup.ts` and
   // `server.ts` import them, so the guest runs them. Guidepup-free.
   "stale-screen-reader.ts",

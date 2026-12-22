@@ -2,9 +2,10 @@
  * The worker's own screen-reader interface (A11-814, the seam in front of guidepup).
  *
  * The operations are exactly the ones the worker calls, under the names its call sites already use. A backend is one
- * object of this shape; `guidepup-session.ts` is the first. An adapter makes one screen-reader call for one call here,
- * and never reads, filters or tidies on the caller's behalf: the phrase log is evidence, and the worker compares its
- * length, so an empty phrase (a silent step) stays in it.
+ * object of this shape: `guidepup-session.ts`, or OUR NVDA in `own-nvda/session.ts`. The phrase log is evidence, one
+ * phrase per action as guidepup logs it, and the worker compares its length, so an empty phrase (a silent step) stays
+ * in it. The guidepup adapter makes one guidepup call for one call here, and never reads, filters or tidies on the
+ * caller's behalf.
  */
 
 /** An NVDA command object, opaque here: the worker passes `keyboardCommands.<name>` through untouched. */

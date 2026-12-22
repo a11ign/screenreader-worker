@@ -20,6 +20,20 @@ export const FAULT = {
   SCREEN_READER_MUTE: "screen-reader-mute",
   /** NVDA would not start. Usually a guest still settling after auto-logon. */
   SCREEN_READER_START_FAILED: "screen-reader-start-failed",
+  /** `screenReaderBackend: "own"` on a worker with no build of our NVDA (A11-814). Refused before anything starts. */
+  OWN_NVDA_NOT_INSTALLED: "own-nvda-not-installed",
+  // Our NVDA's faults (A11-814). Each ends the session and fails the capture: a step that went on would be read as
+  // NVDA saying nothing.
+  /** The add-on's socket closed, failed or went silent. */
+  OWN_NVDA_SOCKET_CLOSED: "own-nvda-socket-closed",
+  /** NVDA did not press the key: no `gesture` for it, or the add-on refused it. */
+  OWN_NVDA_NO_GESTURE: "own-nvda-no-gesture",
+  /** The key was pressed and its script never finished. */
+  OWN_NVDA_NO_SCRIPT_DONE: "own-nvda-no-script-done",
+  /** NVDA's main thread did not answer a ping, while its add-on still sends heartbeats. */
+  OWN_NVDA_FROZEN: "own-nvda-frozen",
+  /** The add-on's buffer overflowed, so events are missing from a step. */
+  OWN_NVDA_EVENTS_LOST: "own-nvda-events-lost",
   /**
    * The browser served its own error page instead of the site.
    *

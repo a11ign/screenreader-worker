@@ -1,0 +1,87 @@
+// The per-capture choice between guidepup and our NVDA (A11-814, step 6).
+import { describe, expect, rs, test } from "@rstest/core";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
+import { backendEnvironment, ownNvdaInstall, readingWith, requestedBackend, runOnScreenReader } from "./screen-reader-backend.ts";
+import type { OwnSession } from "./own-nvda/session.ts";
+
+describe("the request's screenReaderBackend", () => {
+  test("is guidepup unless it asks for our NVDA", () => {
+    expect([requestedBackend(undefined), requestedBackend("guidepup"), requestedBackend("own")]).toEqual(["guidepup", "guidepup", "own"]);
+  });
+
+  test("refuses any other name, so a misspelling never runs the other stack", () => {
+    expect(() => requestedBackend("Own")).toThrow(/screenReaderBackend is "guidepup" or "own"/);
+  });
+});
+
+describe("our NVDA's install", () => {
+  test("is refused by name where there is none", () => {
+    for (const env of [{}, { A11Y_OWN_NVDA_DIR: "/nowhere/own-nvda" }]) {
+      let refusal: unknown;
+      try { ownNvdaInstall(env); } catch (error) { refusal = error; }
+      expect(faultCode(refusal)).toBe(FAULT.OWN_NVDA_NOT_INSTALLED);
+      expect((refusal as Error).message).toMatch(/our NVDA is not installed/);
+    }
+  });
+
+  test("is the folder that holds nvda.exe, with its sessions' folder beside it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "own-nvda-"));
+    try {
+      writeFileSync(join(dir, "nvda.exe"), "");
+      expect(ownNvdaInstall({ A11Y_OWN_NVDA_DIR: dir })).toEqual({ installDir: dir, stateDir: `${dir}-state`, expectedVersion: "2026.3.2", startTimeoutMs: 45_000, quitTimeoutMs: 20_000 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the capture's environment", () => {
+  const worker = { screenReader: "NVDA", screenReaderVersion: "2026.3.2", guidepupVersion: "0.41.1" };
+
+  test("says which backend ran", () => {
+    expect(backendEnvironment(worker, "guidepup")).toEqual({ ...worker, screenReaderBackend: "guidepup" });
+    expect(backendEnvironment(worker)).toMatchObject({ screenReaderBackend: "guidepup" });
+  });
+
+  test("of our NVDA names no guidepup, so a cache never takes it for a guidepup capture", () => {
+    expect(backendEnvironment(worker, "own")).toMatchObject({ screenReaderBackend: "own", screenReaderVersion: "2026.3.2", guidepupVersion: "none" });
+  });
+});
+
+describe("what the screen reader says of a capture", () => {
+  const fault = captureFault(FAULT.OWN_NVDA_FROZEN, "frozen");
+  const sessionWith = (ended: Error | null) => ({
+    beginCapture: rs.fn(), record: () => ({ steps: [], late: [] }), fault: () => ended,
+  }) as unknown as OwnSession;
+  const diag = () => ({ mark: rs.fn() });
+
+  test("a fault the phases swallowed fails the capture", async () => {
+    readingWith(sessionWith(fault));
+    const marks = diag();
+    await expect(runOnScreenReader(async () => "a transcript", marks)).rejects.toBe(fault);
+    expect(marks.mark).toHaveBeenCalledWith("ownNvdaRecord", { steps: [], late: [] });
+  });
+
+  test("a fault is what a capture that failed for it fails with", async () => {
+    readingWith(sessionWith(fault));
+    await expect(runOnScreenReader(async () => { throw new Error("screen reader is mute"); }, diag())).rejects.toBe(fault);
+  });
+
+  test("with guidepup, the phases' own result and error pass through, unmarked", async () => {
+    readingWith(null);
+    const marks = diag();
+    await expect(runOnScreenReader(async () => "a transcript", marks)).resolves.toBe("a transcript");
+    await expect(runOnScreenReader(async () => { throw new Error("its own"); }, marks)).rejects.toThrow("its own");
+    expect(marks.mark).not.toHaveBeenCalled();
+  });
+});
+
+// A source read: the function is private to `server.ts`, and `busy` is set only by its request handler.
+test("a warm-up is not started while a capture has the screen reader", () => {
+  const server = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
+  const warmUp = server.slice(server.indexOf("function warmUpOnceIfNeeded()"), server.indexOf("lastWarmAttempt = Date.now();"));
+  expect(warmUp).toContain("if (busy) return;");
+});

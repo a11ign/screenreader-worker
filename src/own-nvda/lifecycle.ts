@@ -1,13 +1,12 @@
 /**
- * Start and stop of OUR NVDA, the build `a11ign/nvda-speech-stream` makes (A11-814, step 4). Nothing imports this yet:
- * guidepup stays the worker's screen reader, and the backend that uses this is a later step.
+ * Start and stop of OUR NVDA, the build `a11ign/nvda-speech-stream` makes (A11-814, step 4). `session.ts` is the
+ * backend that uses it; guidepup stays the worker's default.
  *
  * - `nvda.exe` is started by absolute path with no shell, with a configuration folder made for this session.
  * - READY means the add-on's `hello` for THIS session, with the expected NVDA version. An open port is not readiness.
  * - "This session" is a random token, written to the add-on's `settings.json`. The handshake, which the add-on's
  *   protocol 2 answers: our first line is `{"type":"auth","token":"..."}`, and it replies with `hello` (`v: 2`) only
- *   when the token is the one in its settings. The add-on does not speak protocol 2 yet (it is a later step), so
- *   against today's build a start ends as "not ready".
+ *   when the token is the one in its settings.
  * - Stop asks NVDA to quit, waits up to a deadline, then ends the PID this module started, never a process by name.
  *   A leftover of an earlier worker is ended by its recorded PID, and only if that PID still runs the recorded path.
  *
