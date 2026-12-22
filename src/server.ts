@@ -43,7 +43,7 @@ import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_R
 import { createBrowserGuard } from "./browser-guard.ts";
 import { createJsDialogWatch, raceWithDialogWatch } from "./js-dialog-watch.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
-import { failureAnswer, withHardTimeout } from "./hard-timeout.ts";
+import { failureAnswer, retryBudget, withHardTimeout } from "./hard-timeout.ts";
 import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
@@ -901,11 +901,13 @@ let lastAbandoned: LastAbandoned | null = null;
 /**
  * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
  * first-mark readers take as the result's own. Not before: `/progress` and an abandoned retry's answer read the live list.
+ * It gets only what the first attempt left of the one hard-timeout budget (A11-849).
  */
-async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark: number; error: unknown; earlier: EarlierAttempt[] }) {
+async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark: number; startedAtMs: number; error: unknown; earlier: EarlierAttempt[] }) {
+  const { remainingMs } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs: failed.startedAtMs, nowMs: performance.now() });
   const retryStart: number = opts.diagnosticsSink?.length ?? 0;
   try {
-    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), remainingMs, CAPTURE_HARD_TIMEOUT_MS);
   } finally {
     if (opts.diagnosticsSink) {
       setAsideFailedAttempt(opts.diagnosticsSink, { from: failed.firstMark, to: retryStart }, failed.error, failed.earlier);
@@ -921,9 +923,14 @@ async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark
 // what made the next capture succeed when this was diagnosed by hand on two guests.
 //
 // See worker-recovery.ts for why this is bounded at one attempt and why the hard timeout is excluded.
+//
+// A11-849: CAPTURE_HARD_TIMEOUT_MS starts with the first attempt and covers both. The fleet client waits for one such budget, so a
+// second full one answered after it had gone, and the fault and marks reached nobody. A fault that leaves less time than the attempt
+// used is not retried: it is answered at once, with `retrySkipped`.
 async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?: AbortSignal, earlier: EarlierAttempt[] = []) {
   // Where this capture's own marks start in the shared sink: what the desktop prepare wrote before stays.
   const firstMark: number = opts.diagnosticsSink?.length ?? 0;
+  const startedAtMs = performance.now();
   try {
     const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
     consecutiveRecoveries = 0;
@@ -947,12 +954,17 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
       log("  failing the case so the run can retire this worker rather than restarting NVDA in a loop");
       throw error;
     }
+    const { fits, ...retrySkipped } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs, nowMs: performance.now() });
+    if (!fits) {
+      log(`  not retrying: the first attempt used ${retrySkipped.elapsedMs} ms and ${retrySkipped.remainingMs} ms of the hard timeout are left`);
+      throw Object.assign(error as object, { retrySkipped });
+    }
     log(`  recoverable fault: ${(error && (error as Untyped).message) || error}`);
     log("  retrying once on a fresh screen reader rather than failing the caller's case");
     await recoverFromFailure(error);
     // Abandoned while NVDA was being stopped: a retry now would start after the handler has counted the orphan's attempts.
     if (abandoned?.aborted) throw error;
-    const result = await retryAndSetAside(url, opts, { firstMark, error, earlier });
+    const result = await retryAndSetAside(url, opts, { firstMark, startedAtMs, error, earlier });
     worked.recoveries += 1;
     consecutiveRecoveries += 1;
     log(`  retry succeeded (${worked.recoveries} recovered on this guest, ${consecutiveRecoveries} in a row)`);

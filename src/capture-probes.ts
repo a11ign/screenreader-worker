@@ -2866,7 +2866,7 @@ function dialogAtStartRecord(openAtStart: { open: boolean; name: string | null }
   };
 }
 
-/** Throws what `walkRefusal` decided, as a coded fault the worker retries once; nothing when the walk stands. */
+/** Throws what `walkRefusal` decided, as a coded fault the worker retries once if the hard timeout allows; nothing when the walk stands. */
 function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
   if (refusal) throw captureFault(refusal.code, refusal.message);
 }

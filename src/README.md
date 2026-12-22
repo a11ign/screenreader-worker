@@ -136,7 +136,7 @@ reading), then `HEADING NVDA announced: "…"` (the first phrase of the transcri
   claimed the 25-recycle never fires; the corpus refutes that. Reuse is causal
   (with `reuseScreenReader:false`, 8 of 8 ran clean, at ~48s each against ~25s
   reused), so reuse stays and the worker retries once on a fresh NVDA before
-  answering. If you edit this file, the thing to know is that
+  answering, unless the fault came too late in the hard-timeout budget for a retry to fit. If you edit this file, the thing to know is that
   `failIfScreenReaderIsMute` needs **two** signals — nothing spoken at startup
   *and* nothing heard in the read — because an empty read alone is not proof.
 - **Suppress Edge's first-run experience on a fresh profile.** A brand-new Edge
