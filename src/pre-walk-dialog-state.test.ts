@@ -103,3 +103,36 @@ test("focusReveal is held for the start dialog's name, and only for an open one 
   assert.equal(focusRevealHeldForDialogAtStart([...startedIn(BANNER), { event: "dialogAtStart", ...NONE }]), null, "the last mark wins");
   assert.equal(focusRevealHeldForDialogAtStart([...startedIn(NONE), { event: "dialogAtStart", ...BANNER }]), "div");
 });
+
+const sealedEntry = (entered: boolean) => ({ event: "sealedModal", sealed: true, entered });
+const field: FocusDescriptor = { ...button, tag: "input", type: "text" };
+
+/** How many of one `shouldHold` call hold, over marks and what the page answers. */
+async function holds(entries: { event: string; [key: string]: unknown }[], readOpen: () => Promise<typeof BANNER | typeof NONE | null>, focus: FocusDescriptor = field) {
+  return escapeHoldFor(entries, { readOpen, readFocus: async () => focus }, () => {}).shouldHold();
+}
+
+test("A11-819: after entering a sealing modal Escape is held whatever focus reads, and while the page cannot be read", async () => {
+  const entries = [...startedIn(BANNER), sealedEntry(true)];
+  assert.equal(await holds(entries, async () => BANNER), true, "a field has focus");
+  assert.equal(await holds(entries, async () => ({ open: true, name: "another" })), true, "any open modal");
+  assert.equal(await holds(entries, async () => null), true, "unreadable");
+  assert.equal(await holds(entries, async () => { throw new Error("socket"); }), true, "a read that throws");
+  assert.equal(await holds([...startedIn(NONE), sealedEntry(true)], async () => BANNER), true, "the entry's word, not dialogAtStart's");
+  assert.equal(await holds(entries, async () => NONE), false, "the modal is gone");
+});
+
+test("A11-819: a failed entry, or an earlier attempt's, leaves A11-820's rule as it was", async () => {
+  assert.equal(await holds([...startedIn(BANNER), sealedEntry(false)], async () => BANNER), false);
+  assert.equal(await holds([...startedIn(BANNER), sealedEntry(false)], async () => BANNER, button), true);
+  assert.equal(await holds([...startedIn(BANNER), sealedEntry(true), ...startedIn(BANNER)], async () => BANNER), false,
+    "a retried capture's new dialogAtStart outdates the earlier entry");
+  assert.equal(await holds([...startedIn(BANNER), sealedEntry(true), sealedEntry(false)], async () => null), false, "the last entry wins");
+});
+
+test("A11-819: a sealed hold is recorded as one", async () => {
+  const marks: Record<string, unknown>[] = [];
+  const hold = escapeHoldFor([...startedIn(BANNER), sealedEntry(true)], { readOpen: async () => BANNER, readFocus: "anyFocus" }, (f) => marks.push(f));
+  await hold.shouldHold();
+  assert.deepEqual(marks, [{ escapeHeldForSealedModal: true, dialog: "div", held: 1 }]);
+});

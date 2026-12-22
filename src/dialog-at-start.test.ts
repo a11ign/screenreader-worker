@@ -3,17 +3,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
-import { DIALOG_AT_START_EXPRESSION, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart } from "./dialog-at-start.ts";
+import { DIALOG_AT_START_EXPRESSION, SEALED_MODAL_STATE_EXPRESSION, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart } from "./dialog-at-start.ts";
 
 type Fake = {
-  tagName?: string; attrs?: Record<string, string>; visible?: boolean; hidden?: boolean; modal?: boolean; holds?: unknown[];
+  tagName?: string; attrs?: Record<string, string>; visible?: boolean; hidden?: boolean; inert?: boolean; modal?: boolean; holds?: unknown[];
 };
 function element(spec: Fake) {
   const attrs = spec.attrs ?? {};
   const el: Record<string, unknown> = {
     tagName: (spec.tagName ?? "DIV").toUpperCase(),
     getAttribute: (name: string) => attrs[name] ?? null,
-    closest: () => (spec.hidden ? {} : null),
+    closest: (selector: string) => ((selector === "[inert]" ? spec.inert : spec.hidden) ? {} : null),
     checkVisibility: () => spec.visible !== false,
     matches: (selector: string) => selector === ":modal" && !!spec.modal,
   };
@@ -42,6 +42,13 @@ test("a dialog that is not modal, or is not rendered, is not open", () => {
   assert.deepEqual(page([{ attrs: { role: "dialog" } }]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
   assert.deepEqual(page([modal({ visible: false })]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
   assert.deepEqual(page([modal({ hidden: true })]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
+});
+
+test("A11-819: an aria-modal element that is itself inert is not the open modal, and the live one after it is", () => {
+  const drawer = modal({ inert: true, attrs: { "aria-label": "Closed drawer" } });
+  const { run } = page([drawer, modal({ attrs: { "aria-label": "Cookies" } })]);
+  assert.deepEqual(run(DIALOG_AT_START_EXPRESSION), { open: true, name: "Cookies" });
+  assert.deepEqual(page([drawer]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
 });
 
 test("a :modal <dialog> is open, and a plain open <dialog> is not", () => {
@@ -73,4 +80,30 @@ test("readDialogAtStart reads an unreadable answer as null, never as no dialog",
   assert.equal(readDialogAtStart({ open: "yes" }), null);
   assert.deepEqual(readDialogAtStart({ open: false, name: "x" }), { open: false, name: null });
   assert.deepEqual(readDialogAtStart({ open: true, name: "x" }), { open: true, name: "x" });
+});
+
+/** The sealing decision over one dialog and the links outside it: `inert` says whether each outside link is inert. */
+function sealedState(dialog: Fake, inert: boolean[], focus: "inside" | "body" = "body") {
+  const el = element(dialog);
+  const links = inert.map((is) => ({ closest: (s: string) => (s === "[inert]" && is ? {} : null) }));
+  const body = { tagName: "BODY", getAttribute: () => null };
+  const document = {
+    body,
+    activeElement: focus === "inside" ? el : body,
+    querySelectorAll: (selector: string) => {
+      if (selector.startsWith("a[href]")) return links;
+      return (selector === "dialog") === (dialog.tagName === "dialog") ? [el] : [];
+    },
+  };
+  return JSON.parse(JSON.stringify(vm.runInNewContext(SEALED_MODAL_STATE_EXPRESSION, { document })));
+}
+
+test("A11-819: a native modal seals; an aria-modal one seals only when every link outside it is inert", () => {
+  const banner = modal({ attrs: { "aria-label": "Cookies" } });
+  assert.equal(sealedState({ tagName: "dialog", modal: true }, [false]).sealed, true);
+  assert.equal(sealedState(banner, [true, true]).sealed, true);
+  assert.equal(sealedState(banner, [true, false]).sealed, false, "one live link: the page is read, not the dialog");
+  assert.equal(sealedState(banner, []).sealed, false, "no link outside: nothing says it seals");
+  assert.deepEqual(sealedState(banner, [true], "inside"), { sealed: true, inside: true, name: "Cookies", focused: "div Cookies" });
+  assert.deepEqual(sealedState(banner, [true]), { sealed: true, inside: false, name: "Cookies", focused: "body" });
 });
