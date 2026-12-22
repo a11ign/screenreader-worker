@@ -40,11 +40,13 @@ import {
   focusTargetIsSuspect, foreignForeground, spokenTitleDisagrees, isShellWindowTitle, type ForeignWindow,
 } from "./capture-pure.ts";
 import {
+  readOpenDialog,
   browserAlive, currentPageUrl, launchReusable, navigateExisting, navigationOutcome, reusableArgs,
   structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
+import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
@@ -1001,7 +1003,7 @@ export async function waitForDocument(diag: Diag) {
     // Same condition as the other windowsActivate site: wait for NVDA to finish announcing the
     // foreground change rather than sleeping a guess before trying again.
     await waitForSpeechQuiet("reactivateSettle");
-    await anchorToTop();
+    await anchorToRecover(diag, "documentWait");
   }
 }
 
@@ -1037,7 +1039,7 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
     const reactivated = await activateBrowserWithinDeadline(Date.now() + REACTIVATE_BUDGET_MS);
     if (!reactivated.ok) diag.mark("reactivate", { ok: false, error: reactivated.error, via: reactivated.via });
     await waitForSpeechQuiet("reactivateSettle");
-    await anchorToTop();
+    await anchorToRecover(diag, "returnToPage");
   },
   restartScreenReader: async (diag) => {
     if (!await startScreenReader(diag, { reuse: false })) {
@@ -1607,7 +1609,7 @@ export async function readWithRetry({ steps, navStrategy, deadline, diag, title,
   }
 
   diag.mark("readThroughRetry", { reason: "read-through produced one phrase", got: transcript[0] ?? null, title });
-  await anchorToTop();
+  await anchorToRecover(diag, "readThroughRetry");
   const second = await readPageInOrder({ steps, navStrategy, deadline: readDeadline, diag });
   diag.mark("readThroughRetry", { recovered: second.length > transcript.length, count: second.length });
   return second.length > transcript.length ? second : transcript;
@@ -1693,6 +1695,13 @@ export async function anchorToTop(holdEscape?: () => Promise<boolean>) {
     press: (key, label) => withTimeout(nvda.press(key), NAV_TIMEOUT_MS, label).catch(() => undefined),
     settle: () => waitForSpeechQuiet("anchorSettle"),
   }, holdEscape);
+}
+
+/** A11-820: an anchor made to recover a read. It never closes the dialog the capture began in: see `pre-walk-dialog-state.ts`. */
+async function anchorToRecover(diag: Diag, where: "documentWait" | "returnToPage" | "readThroughRetry") {
+  const hold = escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: "anyFocus" },
+    (fields) => diag.mark("escapeHeld", { where, ...fields }));
+  await anchorToTop(hold.shouldHold);
 }
 
 /** `anchorToTop` over its two seams, so a test can see which keys it presses. */
