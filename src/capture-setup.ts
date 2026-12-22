@@ -45,6 +45,8 @@ import {
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
+import { guidepupSession } from "./guidepup-session.ts";
+import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -83,16 +85,18 @@ type BrowserPreset = { id: string, name: string, image: string, windowTitle: str
  * than importing `@guidepup/guidepup` a second time -- a live `export let` binding, so a caller that reads
  * `nvda` AFTER awaiting `ensureGuidepup()` sees it populated.
  *
- * @type {any}
+ * `nvda` is the worker's own `ScreenReaderSession` over guidepup's object (A11-814), under the same method names.
  */
-export let nvda: Untyped;
+export let nvda: ScreenReaderSession;
 let windowsActivate: (applicationPath: string, applicationWindowTitle: string) => Promise<void>;
 let windowsQuit: (application: string) => Promise<void>;
 
 /** Every function below that touches `nvda`/`windowsActivate`/`windowsQuit` calls this first. */
 export async function ensureGuidepup() {
   if (nvda) return;
-  ({ nvda, windowsActivate, windowsQuit } = await import("@guidepup/guidepup"));
+  const guidepup = await import("@guidepup/guidepup");
+  ({ windowsActivate, windowsQuit } = guidepup);
+  nvda = guidepupSession(guidepup.nvda);
 }
 
 const NVDA_SPEECH_BUDGET_MS = 10_000; // how long a fresh NVDA gets to SPEAK before silence is a fault
@@ -1450,7 +1454,7 @@ export async function warmUpScreenReader() {
 export function screenReaderSettings() {
   if (!nvda) return null;
   try {
-    return typeof nvda.getSettings === "function" ? nvda.getSettings() : null;
+    return nvda.getSettings();
   } catch (error) {
     // Reading configuration must never be able to fail a capture or the diagnostics endpoint.
     return { error: String((error as Error)?.message ?? error).split("\n")[0].slice(0, 200) };
