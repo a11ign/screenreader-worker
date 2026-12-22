@@ -42,7 +42,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
-import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
+import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { DIALOG_AT_START_EXPRESSION, ENTER_SEALED_MODAL_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
@@ -1222,30 +1223,23 @@ export const LINK_COUNT_SOURCE =
 // regex that throws on the page -- a second copy of template-literal semantics, one escape short.
 export const DOM_CENSUS_EXPRESSION = `(() => {
     ${FIND_OPEN_MODAL_SOURCE}
+    ${SEALING_MODAL_SOURCE}
+    ${MODAL_NAME_SOURCE}
     const visible = (el) => !el.closest("[aria-hidden='true']");
     const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
     const rendered = ${RENDERED_SOURCE};
     const headings = all("h1, h2, h3, h4, h5, h6, [role='heading']");
     const links = all("a[href], [role='link']");
-    // A11-801: WHAT A MODAL SEALS OFF. \`showModal()\` makes everything outside the dialog inert, and a script can do the
-    // same for an \`aria-modal\` one by setting \`inert\` on its siblings (page 18605's cookie banner does). The browser's
-    // tree then holds the dialog alone while this DOM census, which counts the document, still counts the page behind it:
-    // 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. A native modal is looked for first, since
-    // it seals whatever else claims to be modal. An \`aria-modal\` one seals only when EVERY link outside it is inert: a
-    // closed menu marked inert beside a cookie banner seals nothing, which is why this reads every link and not the
-    // counted ones. \`heading\` and \`link\` already leave \`[inert]\` ones out, so \`behindModal.link\` is all the links
-    // outside and \`linkCounted\` says how many of them \`link\` includes (A11-848). \`null\` when nothing is sealed.
-    const nativeModal = [...document.querySelectorAll("dialog")].find((el) => typeof el.matches === "function"
-      && el.matches(":modal") && (typeof el.checkVisibility !== "function" || el.checkVisibility())) || null;
-    const modal = nativeModal || findOpenModal();
-    const outsideModal = (el) => !(typeof modal.contains === "function" && modal.contains(el));
-    const linksOutside = modal ? links.filter(outsideModal) : [];
-    const scriptSealed = linksOutside.length > 0
-      && linksOutside.every((el) => typeof el.closest === "function" && !!el.closest("[inert]"));
-    const behindModal = nativeModal || scriptSealed ? {
-      heading: headings.filter((el) => rendered(el) && outsideModal(el)).length,
-      link: linksOutside.length,
-      linkCounted: linksOutside.filter(rendered).length,
+    // A11-801: WHAT A MODAL SEALS OFF, by the one rule the entry also asks (\`findSealingModal\`, dialog-at-start.ts). The
+    // browser's tree then holds the dialog alone while this DOM census, which counts the document, still counts the page
+    // behind it: 18605 read "1 headings and 82 links" with a tree of 1 heading and 1 link. \`heading\` and \`link\` already
+    // leave \`[inert]\` ones out, so \`behindModal.link\` is all the links outside and \`linkCounted\` says how many of them
+    // \`link\` includes (A11-848). \`null\` when nothing is sealed.
+    const seal = findSealingModal();
+    const behindModal = seal.modals.length ? {
+      heading: headings.filter((el) => rendered(el) && seal.outsideModal(el)).length,
+      link: seal.linksOutside.length,
+      linkCounted: seal.linksOutside.filter(rendered).length,
     } : null;
     // An image with an EMPTY alt is decorative by the author's instruction; Chromium marks it ignored and
     // the AX census does not count it, so counting it here would invent a disagreement on a correct page.
@@ -1374,10 +1368,7 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
         const modal = findOpenModal();
         if (!modal) return null;
         // The dialog's own accessible name where it has one, else a shape a human can find it by.
-        return ((modal.getAttribute("aria-label") || "").trim()
-          || (modal.getAttribute("aria-labelledby") || "").trim()
-          || (modal.getAttribute("id") || "").trim()
-          || modal.tagName.toLowerCase()).slice(0, 80);
+        return modalName(modal);
       })(),
       // WHICH FRAME HOLDS FOCUS, if any -- #953, the diagnostic #951's remedy waits on.
       //
@@ -1459,7 +1450,7 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
  *
  * EXPORTED so a test runs the evaluated string the page receives (#969).
  */
-export const FOCUS_RESTORE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
+export const FOCUS_RESTORE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}${FOCUS_IN_MODAL_SOURCE}
   const el = document.activeElement;
   let modal = null;
   try {
@@ -1469,11 +1460,7 @@ export const FOCUS_RESTORE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
   let blurred = false;
   if (el && typeof el.blur === "function") { el.blur(); blurred = true; }
   if (typeof window.focus === "function") window.focus();
-  if (modal) {
-    const targets = [modal, ...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")];
-    const kept = targets.some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });
-    if (!kept) document.activeElement?.blur?.();
-  }
+  if (modal && !focusInModal(modal)) document.activeElement?.blur?.();
   return { blurred };
 })()`;
 
@@ -2126,6 +2113,70 @@ export async function focusIsInsideOpenDialog(): Promise<boolean | null> {
   } catch {
     return null;
   }
+}
+
+export type SealedModalEntry = {
+  /** `null` when the page could not be read: never "not sealed". */
+  sealed: boolean | null;
+  /** Focus was read back inside the sealing modal. */
+  entered: boolean;
+  moved: boolean;
+  name: string | null;
+  focused: string | null;
+  why: string;
+};
+
+type SealedModalState = { sealed: boolean; inside: boolean; name: string | null; focused: string | null };
+
+async function readSealedModal(): Promise<SealedModalState | null> {
+  try {
+    const { value } = await evaluateOnPageTarget(SEALED_MODAL_STATE_EXPRESSION);
+    return typeof value?.sealed === "boolean" ? value as SealedModalState : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is what has focus somewhere NVDA types into? An unread focus is not `clear`. */
+async function focusIsClear(): Promise<boolean> {
+  try {
+    const { value } = await evaluateOnPageTarget(FOCUS_DESCRIPTOR_EXPRESSION);
+    return focusTypesIntoPage(value as FocusDescriptor) === "clear";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Put focus inside a modal that seals the page, so NVDA can read it (A11-819): from `body` it reaches neither the page
+ * nor the dialog (A11-801). Moves nothing on a page that is not sealed, or when focus is already inside and types
+ * nothing. `entered` is what the read back says, never what the move claimed. Never throws.
+ */
+export async function enterSealedModal(): Promise<SealedModalEntry> {
+  const unmoved = { entered: false, moved: false, name: null, focused: null };
+  const before = await readSealedModal();
+  if (!before) return { ...unmoved, sealed: null, why: "the page could not be read" };
+  if (!before.sealed) return { ...unmoved, sealed: false, focused: before.focused, why: "no modal seals the page" };
+  if (before.inside && await focusIsClear()) {
+    return { sealed: true, entered: true, moved: false, name: before.name, focused: before.focused, why: "focus was already inside" };
+  }
+  let moved = false;
+  try {
+    moved = (await evaluateOnPageTarget(ENTER_SEALED_MODAL_EXPRESSION)).value?.moved === true;
+  } catch (error) {
+    void error; // the read back below says where focus is, whether or not the move answered
+  }
+  const after = await readSealedModal();
+  const entered = after?.sealed === true && after.inside;
+  return { sealed: true, entered, moved, name: after?.name ?? before.name, focused: after?.focused ?? null, why: whyAfterMove(after, moved) };
+}
+
+/** Why the entry ended as it did, from the read back after the move. */
+function whyAfterMove(after: SealedModalState | null, moved: boolean): string {
+  if (!after) return "focus could not be read back";
+  if (!after.sealed) return "the page was no longer sealed";
+  if (!after.inside) return "nothing in the modal took focus";
+  return moved ? "focus was moved inside" : "focus was inside and nothing else in the modal took it";
 }
 
 /** How many elements the page can Tab to (A11-666): says an empty walk's page has none. Null when unreadable. */

@@ -19,6 +19,10 @@
  * one-phrase transcript follows the first anchor with focus unmoved, so a second Escape would reach the page. A page that moves focus
  * into a field in between leaves NVDA in focus mode through that re-read, which then stays one phrase: the dialog is kept at the cost of the read.
  *
+ * A11-819: a capture whose entry read focus inside a modal that SEALS the page holds every one of these Escapes while any
+ * modal is open or the page cannot be read, whatever focus reads. That includes a modal whose only target is a field: a
+ * sweep whose check held an Escape mid-way, or left focus on the field, refuses its keys, so nothing is typed.
+ *
  * A11-760: holding Escape back is not enough for `focusReveal`. On 18114 ("Item added to your cart") the start dialog was open
  * on all four captures of the gate's two builds; on the one pass whose sweeps finished early enough for `focusReveal` to run,
  * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
@@ -32,6 +36,16 @@ export function dialogAtStartFrom(entries: readonly { event?: string; [key: stri
   const marks = entries.filter((entry) => entry.event === "dialogAtStart");
   const last = marks[marks.length - 1];
   return last ? readDialogAtStart(last) : null;
+}
+
+/**
+ * The entry's answer (A11-819): the last `sealedModal` mark AFTER the last `dialogAtStart` mark, because a retried capture
+ * shares the marks and an earlier attempt's entry says nothing about this one. True when it read focus inside.
+ */
+export function enteredSealedModal(entries: readonly { event?: string; [key: string]: unknown }[]): boolean {
+  const events = entries.map((entry) => entry.event);
+  const at = events.lastIndexOf("sealedModal");
+  return at > events.lastIndexOf("dialogAtStart") && entries[at]?.entered === true;
 }
 
 /** Is `openNow` the modal the capture started with? Both must be open and name the same dialog; an unreadable `openNow` is not a yes. */
@@ -57,14 +71,23 @@ export function escapeHoldFor(
   record: (fields: Record<string, unknown>) => void,
 ): EscapeHold {
   let held = 0;
+  const hold = (fields: Record<string, unknown>) => {
+    held += 1;
+    record({ ...fields, held });
+    return true;
+  };
   const shouldHold = async () => {
+    // A11-819: a capture that entered a sealing modal reads inside it, so no Escape reaches it, whatever focus reads. A page
+    // that cannot be read may still have the modal up.
+    if (enteredSealedModal(entries)) {
+      const open = await readOpen().catch(() => null);
+      return open?.open === false ? false : hold({ escapeHeldForSealedModal: true, dialog: open?.name ?? null });
+    }
     const atStart = dialogAtStartFrom(entries);
     if (atStart?.open !== true) return false;
     if (!escapeHeldForDialog(atStart, await readOpen())) return false;
     if (readFocus !== "anyFocus" && focusTypesIntoPage(await readFocus().catch(() => null)) !== "clear") return false;
-    held += 1;
-    record({ escapeHeldForDialogAtStart: true, dialog: atStart.name, held });
-    return true;
+    return hold({ escapeHeldForDialogAtStart: true, dialog: atStart.name });
   };
   return {
     shouldHold,
