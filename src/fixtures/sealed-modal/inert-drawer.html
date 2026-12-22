@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>aria-inert</title>
+<script>window.__events = []; for (const type of ["click", "keydown", "input"]) window.addEventListener(type, () => window.__events.push(type), true);</script>
+<main id="behind"><h1>The page</h1><a href="/a">behind one</a> <a href="/b">behind two</a></main>
+<aside role="dialog" aria-modal="true" aria-label="Closed drawer" inert><button>drawer</button></aside>
+<div id="dlg" role="dialog" aria-modal="true" aria-label="Cookie consent"><h2>Cookies</h2><a href="/privacy">privacy</a><button id="accept">Accept</button><button>Reject</button></div>
+<script>for (const el of document.body.children) if (el.id !== "dlg" && el.tagName !== "SCRIPT") el.inert = true;</script>
