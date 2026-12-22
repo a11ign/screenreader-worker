@@ -14,6 +14,11 @@
  *   2. focus reads `clear`: NVDA needs no Escape to leave focus mode. When focus types, or cannot be read, the press is sent,
  *      because typing navigation keys into the page is the worse fault (A11-702).
  *
+ * The RECOVERY anchors (`capture-setup.ts`) hold on rule 1 alone, whatever focus reads (`"anyFocus"`): none of them is the press
+ * that restores browse mode. The first anchor follows the two made while waiting for the document, and the re-read after a
+ * one-phrase transcript follows the first anchor with focus unmoved, so a second Escape would reach the page. A page that moves focus
+ * into a field in between leaves NVDA in focus mode through that re-read, which then stays one phrase: the dialog is kept at the cost of the read.
+ *
  * A11-760: holding Escape back is not enough for `focusReveal`. On 18114 ("Item added to your cart") the start dialog was open
  * on all four captures of the gate's two builds; on the one pass whose sweeps finished early enough for `focusReveal` to run,
  * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
@@ -43,8 +48,8 @@ export type EscapeHold = {
   held: () => number;
 };
 
-/** What the hold reads from the page, both at the moment of the press. */
-export type EscapeHoldReads = { readOpen: () => Promise<DialogAtStart | null>; readFocus: () => Promise<FocusDescriptor> };
+/** What the hold reads from the page, at the moment of the press. `"anyFocus"`: a recovery anchor, held whatever focus reads. */
+export type EscapeHoldReads = { readOpen: () => Promise<DialogAtStart | null>; readFocus: (() => Promise<FocusDescriptor>) | "anyFocus" };
 
 export function escapeHoldFor(
   entries: readonly { event?: string; [key: string]: unknown }[],
@@ -56,7 +61,7 @@ export function escapeHoldFor(
     const atStart = dialogAtStartFrom(entries);
     if (atStart?.open !== true) return false;
     if (!escapeHeldForDialog(atStart, await readOpen())) return false;
-    if (focusTypesIntoPage(await readFocus().catch(() => null)) !== "clear") return false;
+    if (readFocus !== "anyFocus" && focusTypesIntoPage(await readFocus().catch(() => null)) !== "clear") return false;
     held += 1;
     record({ escapeHeldForDialogAtStart: true, dialog: atStart.name, held });
     return true;

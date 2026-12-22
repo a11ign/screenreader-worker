@@ -325,8 +325,14 @@
  * 41 -> 42, A11-820: a modal dialog open as the capture begins is no longer closed by the worker's own housekeeping Escapes.
  * The first anchor, the browse-mode check, the sweeps, the walk and the probes hold the press while that dialog is open and focus
  * reads `clear`, marking `escapeHeld` (`{ where, dialog, held }`); `browseModeCheck.escaped` is then `false`. A sweep that must
- * re-check mid-walk refuses its keys when the re-check held. The recovery anchors are not yet held.
+ * re-check mid-walk refuses its keys when the re-check held. The recovery anchors were not yet held (42 -> 43).
  *
  * A bump: a v41 capture of a page that opens with a dialog Escape closes read the page behind it: transcript, lists and Tab walk.
  */
-export const CAPTURE_PROTOCOL_VERSION = 42;
+/**
+ * 42 -> 43, A11-820: the three recovery anchors (while waiting for the document, returning from a foreign window, and the re-read
+ * after a one-phrase transcript) hold their Escape for the dialog the capture began in, whatever focus reads.
+ *
+ * A bump: a v42 capture of a dialog that reads as one phrase closed it on the re-read and read the page behind it.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 43;
