@@ -73,6 +73,48 @@ test("#972 THE PAGE SIDE: blur the focused frame and focus the window -- adding 
   assert.deepEqual(nothing, { blurred: false });
 });
 
+/** Runs the restore on a page with one open modal (a field and a button in it) and returns what has focus afterwards. */
+function focusAfterRestore(focused: "field" | "outside" | "frame", takesFocus: readonly string[], sendsBackToField = false) {
+  const document: { activeElement: unknown; querySelectorAll: (selector: string) => unknown[] } = { activeElement: null, querySelectorAll: () => [] };
+  const element = (name: string) => ({
+    name,
+    tagName: name === "frame" ? "IFRAME" : name.toUpperCase(),
+    focus() { if (takesFocus.includes(name)) document.activeElement = sendsBackToField ? field : this; },
+    blur: () => { document.activeElement = null; },
+  });
+  const field = element("field");
+  const button = element("button");
+  const frame = element("frame");
+  const modal = {
+    ...element("modal"),
+    closest: () => null,
+    contains: (node: unknown) => node === field || node === button || node === frame,
+    querySelectorAll: () => [button],
+  };
+  document.querySelectorAll = (selector) => (selector.includes("aria-modal") ? [modal] : []);
+  document.activeElement = { field, frame, outside: element("outside") }[focused];
+  new Function("document", "window", `return ${FOCUS_RESTORE_EXPRESSION}`)(document, { focus: () => {} });
+  return (document.activeElement as { name: string } | null)?.name ?? null;
+}
+
+test("A11-820: getting focus out of a field inside an open modal leaves it in the modal, not on body", () => {
+  assert.equal(focusAfterRestore("field", ["modal", "button"]), "modal");
+  assert.equal(focusAfterRestore("field", ["button"]), "button", "a modal that cannot take focus: its first button or link");
+  assert.equal(focusAfterRestore("field", []), null, "nothing in it takes focus: blurred, as before");
+});
+
+test("A11-820: focus outside the open modal is blurred as before", () => {
+  assert.equal(focusAfterRestore("outside", ["modal", "button"]), null);
+});
+
+test("A11-820: a frame inside an open modal is still left for the top document (#972)", () => {
+  assert.equal(focusAfterRestore("frame", ["modal", "button"]), null);
+});
+
+test("A11-820: a modal that sends focus back to its field leaves focus on nothing, so the Escape stays held", () => {
+  assert.equal(focusAfterRestore("field", ["modal", "button"], true), null);
+});
+
 test("#972 WIRED: once, before the FIRST probe, from the reading #953 measured; marked every time; recorded on the first sweep", () => {
   const probes = source("capture-probes.ts");
   const sequence = bodyOf(probes, "async function runProbeSequence(");

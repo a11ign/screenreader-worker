@@ -20,7 +20,7 @@ Page 18605 failed in both passes of exam 5 (job `fj-20261221T163448Z-2f909f`) an
 
 Yes: quick navigation works inside a modal dialog when focus is in it.
 
-- **Read:** a native modal that Escape can close was closed during the capture (job `fj-20261221T202608Z-171ef5`: `dialogAtStart.open` true, then `openDialog` null and the page behind was read). **Guess:** the worker's own Escape closed it.
+- **Read:** a native modal that Escape can close was closed during the capture (job `fj-20261221T202608Z-171ef5`: `dialogAtStart.open` true, then `openDialog` null and the page behind was read). **Measured** since (A11-820): the worker's own Escape closed it, and with that press held the dialog stays open ([the check](start-dialog-stays-open-a11-820.md)).
 - **Not run:** a native modal that stays open with focus outside it.
 
 ## What changed

@@ -335,4 +335,10 @@
  *
  * A bump: a v42 capture of a dialog that reads as one phrase closed it on the re-read and read the page behind it.
  */
-export const CAPTURE_PROTOCOL_VERSION = 43;
+/**
+ * 43 -> 44, A11-820: getting focus out of a field inside an open modal leaves it in that modal (on the dialog, else its first
+ * button or link), not on `body`.
+ *
+ * A bump: a v43 capture of a dialog that opens with a field focused swept from outside it and failed with an empty structure.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 44;

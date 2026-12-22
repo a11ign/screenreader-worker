@@ -1412,7 +1412,8 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
               || host
               || tag.toLowerCase()).slice(0, 80);
           }
-          if (tag === "BODY" || tag === "HTML" || el.shadowRoot) return null;
+          // A <dialog> takes no shadow root, so one that holds focus (A11-820 puts it there) hides nothing.
+          if (tag === "BODY" || tag === "HTML" || tag === "DIALOG" || el.shadowRoot) return null;
           const holdsFocusItself = el.hasAttribute("tabindex") || el.isContentEditable === true
             || (typeof el.tabIndex === "number" && el.tabIndex >= 0);
           if (tag.includes("-") || !holdsFocusItself) {
@@ -1440,13 +1441,29 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
  * and `focusRestoredRecord` takes `left` from that, so this costs no second read. `blurred` only says the
  * page accepted the calls.
  *
+ * INSIDE AN OPEN MODAL focus stays inside it (A11-820): on the dialog, or, where the dialog cannot take focus (an
+ * `aria-modal` element with no tab index), on its first button or link. NVDA's quick navigation does not go into a
+ * modal from `body` (A11-801), so a blur alone left every sweep empty on a dialog whose field had focus.
+ * A focused frame is still left for the top document (#972). Where the page sends every focus back to a field, the
+ * field is blurred again: focus that types would let the Escape through to the dialog.
+ *
  * EXPORTED so a test runs the evaluated string the page receives (#969).
  */
-export const FOCUS_RESTORE_EXPRESSION = `(() => {
+export const FOCUS_RESTORE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}
   const el = document.activeElement;
+  let modal = null;
+  try {
+    const open = findOpenModal();
+    if (open && el && open !== el && !["IFRAME", "FRAME"].includes(el.tagName) && open.contains(el)) modal = open;
+  } catch (error) { modal = null; }
   let blurred = false;
   if (el && typeof el.blur === "function") { el.blur(); blurred = true; }
   if (typeof window.focus === "function") window.focus();
+  if (modal) {
+    const targets = [modal, ...modal.querySelectorAll("button, a[href], input[type='button'], input[type='submit'], input[type='reset']")];
+    const kept = targets.some((target) => { target.focus({ preventScroll: true }); return document.activeElement === target; });
+    if (!kept) document.activeElement?.blur?.();
+  }
   return { blurred };
 })()`;
 
