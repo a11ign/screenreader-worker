@@ -79,7 +79,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec rstest run src/powershell.test.ts
+      # `node --test`, not rstest: the toolchain's rstest config passes `--import` a bare `D:\` path, which Node refuses on Windows.
+      - run: node --import tsx --test src/powershell.test.ts
 
   # A PULL REQUEST THAT CHANGES HOW THIS TREE INSTALLS DRY-RUNS THE RELEASE'S VERSION STEP (a11ign/agent-org#885 class 3, a11ign/agent-org#888; chairman direction a11ign/a11ign#4988).
   # `release.yml` calls `hey-proxie/toolchain`'s `release-per-merge.yml`, and nothing on a pull request ran the path that workflow's `version` job takes, so a change to the install
