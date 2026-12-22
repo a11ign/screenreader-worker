@@ -28,6 +28,8 @@ export interface StreamEvent {
   after?: number | null;
   id?: number;
   raw?: string;
+  /** A speech event's strings as queued; an add-on from before A11-814 step 8 sends none. */
+  strings?: string[];
   text?: string;
   trigger?: { kind: string; name?: string; key?: string; commandId?: number | null };
   source?: SourceObject;

@@ -17,7 +17,7 @@ describe("the add-on's fixture", () => {
   test("every line parses, with the fields the session reads", () => {
     const events = lines.map(parseEvent);
     expect(events.length).toBe(lines.length);
-    expect(events.find((event) => event.type === "speech")).toMatchObject({ raw: "['navigation landmark', 'Main menu']", trigger: { kind: "event", name: "gainFocus" } });
+    expect(events.find((event) => event.type === "speech")).toMatchObject({ strings: ["navigation landmark", "Main menu"], trigger: { kind: "event", name: "gainFocus" } });
     expect(events.find((event) => event.type === "scriptDone")).toMatchObject({ commandId: 7 });
   });
 

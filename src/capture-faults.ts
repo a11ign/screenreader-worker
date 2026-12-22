@@ -34,6 +34,8 @@ export const FAULT = {
   OWN_NVDA_FROZEN: "own-nvda-frozen",
   /** The add-on's buffer overflowed, so events are missing from a step. */
   OWN_NVDA_EVENTS_LOST: "own-nvda-events-lost",
+  /** Our NVDA's add-on sends no queued strings, so its build is older than this worker; a retry meets the same build. */
+  OWN_NVDA_BUILD_OUTDATED: "own-nvda-build-outdated",
   /**
    * The browser served its own error page instead of the site.
    *

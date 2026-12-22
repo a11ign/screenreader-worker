@@ -11,14 +11,14 @@ export type Reply = Record<string, unknown> & { type: string; afterMs?: number }
 export const gesture: Reply = { type: "gesture", isModifier: false };
 export const scriptDone: Reply = { type: "scriptDone", after: 0 };
 export const settled: Reply = { type: "settled", after: 0 };
-export const speech = (raw: string, trigger: "key" | "event" | "unknown" = "key"): Reply =>
-  ({ type: "speech", raw, text: "", trigger: { kind: trigger }, source: { how: "focus" } });
+export const speech = (strings: string[], trigger: "key" | "event" | "unknown" = "key"): Reply =>
+  ({ type: "speech", raw: "", strings, text: "", trigger: { kind: trigger }, source: { how: "focus" } });
 export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
 export const sound = (file: string): Reply => ({ type: "sound", file });
 export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
 
 /** A key NVDA says `said` for in its script. */
-export const says = (...said: string[]): Reply[] => [gesture, ...said.map((raw) => speech(raw)), scriptDone, settled];
+export const says = (...said: string[][]): Reply[] => [gesture, ...said.map((strings) => speech(strings)), scriptDone, settled];
 
 export class FakeAddon {
   readonly keys: string[] = [];
