@@ -21,11 +21,11 @@ const codeOf = async (run: Promise<unknown>) => faultCode(await run.then(() => n
 describe("the phrase log", () => {
   test("holds the first utterance of each step, and an empty entry for a silent one", async () => {
     const { addon, session } = await started();
-    addon.reply = () => says("['heading', 'level 1']", "['Welcome']");
+    addon.reply = () => says(['heading', 'level 1'], ['Welcome']);
     await session.next();
     addon.reply = () => says();
     await session.next();
-    addon.reply = () => says("['Some text']");
+    addon.reply = () => says(['Some text']);
     await session.perform(session.keyboardCommands.moveToNextHeading!);
     expect(await session.spokenPhraseLog()).toEqual(["heading, level 1", "", "Some text"]);
     expect(await session.lastSpokenPhrase()).toBe("Some text");
@@ -36,7 +36,7 @@ describe("the phrase log", () => {
   });
 
   test("every utterance, with its cause, goes to the record", async () => {
-    const { session } = await started(() => says("['one']", "['two']"));
+    const { session } = await started(() => says(['one'], ['two']));
     await session.press("h");
     const [step] = session.record().steps;
     expect(step).toMatchObject({ key: "h", kind: "script", endedBy: "scriptDone" });
@@ -44,11 +44,20 @@ describe("the phrase log", () => {
   });
 });
 
+describe("what is logged is what NVDA queued", () => {
+  test("its symbol processing is in the phrase, as in guidepup's log; what was asked to be said is not", async () => {
+    const { addon, session } = await started();
+    addon.reply = () => [gesture, { ...speech(["GENDER plus SEXUALITY", "link"]), raw: "['GENDER + SEXUALITY', 'link']" }, scriptDone, settled];
+    await session.press("h");
+    expect(await session.spokenPhraseLog()).toEqual(["GENDER plus SEXUALITY, link"]);
+  });
+});
+
 describe("when a step ends", () => {
   test("a script's key ends at scriptDone, and speech after it is late: listed with its cause, in no step", async () => {
     const { addon, session } = await started((key) => (key === "h"
-      ? [...says("['a heading']"), { ...speech("['late alert']", "event"), afterMs: 20 }]
-      : says("['next']")));
+      ? [...says(['a heading']), { ...speech(['late alert'], "event"), afterMs: 20 }]
+      : says(['next'])));
     await session.press("h");
     await new Promise((resolve) => setTimeout(resolve, 50));
     await session.press("k");
@@ -59,7 +68,7 @@ describe("when a step ends", () => {
 
   test("Tab waits for the focus event and then the empty queue, so what the browser says is this step's", async () => {
     const { session } = await started(() => [gesture, scriptDone, settled,
-      { ...speech("['Home', 'link']", "event"), afterMs: 30 }, { ...nvdaEvent("gainFocus"), afterMs: 30 }, { ...settled, afterMs: 30 }]);
+      { ...speech(['Home', 'link'], "event"), afterMs: 30 }, { ...nvdaEvent("gainFocus"), afterMs: 30 }, { ...settled, afterMs: 30 }]);
     await session.press("Tab");
     expect(await session.spokenPhraseLog()).toEqual(["Home, link"]);
     expect(session.record().steps[0]).toMatchObject({ kind: "tab", endedBy: "event", windowMs: 120 });
@@ -74,7 +83,7 @@ describe("when a step ends", () => {
 
   test.each([["Enter", "stateChange"], ["Space", "valueChange"]])("%s waits for a browser event", async (key, name) => {
     const { session } = await started(() => [gesture, scriptDone,
-      { ...speech("['expanded']", "event"), afterMs: 30 }, { ...nvdaEvent(name), afterMs: 30 }, { ...settled, afterMs: 30 }]);
+      { ...speech(['expanded'], "event"), afterMs: 30 }, { ...nvdaEvent(name), afterMs: 30 }, { ...settled, afterMs: 30 }]);
     await session.press(key);
     expect(await session.spokenPhraseLog()).toEqual(["expanded"]);
     expect(session.record().steps[0]).toMatchObject({ kind: "activation", endedBy: "event" });
@@ -84,11 +93,11 @@ describe("when a step ends", () => {
     const { addon, session } = await started();
     addon.reply = () => [gesture, sound("focusMode.wav"), scriptDone, settled];
     await session.press("h");
-    addon.reply = () => [gesture, scriptDone, { ...speech("['a']", "event"), afterMs: 20 }, { ...nvdaEvent("typedCharacter"), afterMs: 20 }, { ...settled, afterMs: 20 }];
+    addon.reply = () => [gesture, scriptDone, { ...speech(['a'], "event"), afterMs: 20 }, { ...nvdaEvent("typedCharacter"), afterMs: 20 }, { ...settled, afterMs: 20 }];
     await session.type("a");
     addon.reply = () => [gesture, sound("browseMode.wav"), scriptDone, settled];
     await session.press("Escape");
-    addon.reply = () => says("['link']");
+    addon.reply = () => says(['link']);
     await session.press("k");
     expect(session.record().steps.map((step) => [step.key, step.kind])).toEqual([["h", "script"], ["typed", "field"], ["escape", "field"], ["k", "script"]]);
     expect(await session.spokenPhraseLog()).toEqual(["", "a", "", "link"]);
@@ -105,7 +114,7 @@ describe("when a step ends", () => {
   });
 
   test("a page reload waits for a loading buffer to be ready, and then for the queue", async () => {
-    const { session } = await started(() => [gesture, scriptDone, buffer("loading"), speech("['Refreshed']", "unknown"), settled,
+    const { session } = await started(() => [gesture, scriptDone, buffer("loading"), speech(['Refreshed'], "unknown"), settled,
       { ...buffer("ready"), afterMs: 40 }, { ...settled, afterMs: 40 }]);
     const before = Date.now();
     await session.perform(session.keyboardCommands.refreshBrowseDocument!);
@@ -169,7 +178,7 @@ describe("faults are named by code, and end the session", () => {
     await session.start();
     expect(addon.stopped).toBe(1);
     expect(session.fault()).toBeNull();
-    addon.reply = () => says("['back']");
+    addon.reply = () => says(['back']);
     await session.press("h");
     expect(await session.lastSpokenPhrase()).toBe("back");
   });
@@ -184,7 +193,7 @@ test("a stopped session refuses its calls, and a second stop does nothing", asyn
 });
 
 test("a caller that gave up on one key does not take its events from the next", async () => {
-  const { session } = await started((key) => (key === "tab" ? says() : says("['link']")));
+  const { session } = await started((key) => (key === "tab" ? says() : says(['link'])));
   const abandoned = session.press("Tab");
   await session.press("k");
   await abandoned;
@@ -192,11 +201,11 @@ test("a caller that gave up on one key does not take its events from the next", 
 });
 
 describe("keys whose speech comes from the browser or a dialog", () => {
-  const later = (name: string, phrase: string) =>
+  const later = (name: string, phrase: string[]) =>
     [gesture, scriptDone, settled, { ...speech(phrase, "event"), afterMs: 20 }, { ...nvdaEvent(name), afterMs: 20 }, { ...settled, afterMs: 20 }];
 
   test("NVDA+F7 waits for the Elements List to announce itself", async () => {
-    const { session } = await started(() => later("gainFocus", "['Elements List', 'dialog']"));
+    const { session } = await started(() => later("gainFocus", ['Elements List', 'dialog']));
     await session.perform(session.keyboardCommands.browseModeElementsList!);
     expect(await session.lastSpokenPhrase()).toBe("Elements List, dialog");
   });
@@ -204,9 +213,9 @@ describe("keys whose speech comes from the browser or a dialog", () => {
   test("outside a document a plain or Alt key waits for its event, and an NVDA command does not", async () => {
     const { addon, session } = await started(() => [gesture, buffer("none", null as unknown as number), scriptDone, settled]);
     await session.press("h");
-    addon.reply = () => later("stateChange", "['Landmarks', 'radio button']");
+    addon.reply = () => later("stateChange", ['Landmarks', 'radio button']);
     await session.press("Alt+d");
-    addon.reply = () => says("['title']");
+    addon.reply = () => says(['title']);
     await session.perform(session.keyboardCommands.reportTitle!);
     expect(session.record().steps.map((step) => step.kind)).toEqual(["script", "field", "script"]);
     expect(await session.spokenPhraseLog()).toEqual(["", "Landmarks, radio button", "title"]);
@@ -236,7 +245,7 @@ describe("a connection lost between keys is not read as silence", () => {
     ["a read of the log", async (session: OwnSession) => codeOf(session.spokenPhraseLog())],
     ["the capture's own check", async (session: OwnSession) => faultCode(session.fault())],
   ])("%s sees it", async (_name, read) => {
-    const { addon, session } = await started(() => says("['a']"));
+    const { addon, session } = await started(() => says(['a']));
     await session.press("h");
     addon.drop();
     await new Promise((resolve) => setTimeout(resolve, 20));

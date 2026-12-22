@@ -302,7 +302,7 @@ class Session {
 
   private heard(event: StreamEvent): void {
     const step = this.current;
-    const utterance = { phrase: spokenPhrase(event.raw ?? "[]"), cause: event.trigger, from: event.source, ms: Math.round(event.t - this.lastGestureAt) };
+    const utterance = { phrase: spokenPhrase(event.strings!), cause: event.trigger, from: event.source, ms: Math.round(event.t - this.lastGestureAt) };
     // Speech that another key caused is late, whenever it arrives. A waiting step owns what browser events say
     // during it; a script's step owns only its own.
     const trigger = event.trigger;
