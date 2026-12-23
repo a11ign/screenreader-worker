@@ -10,6 +10,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { FAULT } from "./capture-faults.ts";
 import { retryBudget } from "./hard-timeout.ts";
+import { budgetAfterLoginWait } from "./capture-pure.ts";
 
 const BUDGET_MS = 2_000;
 rs.hoisted(() => { process.env.A11Y_CAPTURE_HARD_TIMEOUT_MS = "2000"; });
@@ -43,7 +44,7 @@ rs.mock("./browser-guard.ts", () => ({
 
 import { runCapture } from "./server.ts";
 
-async function answer(plan: Attempt[]) {
+async function answer(plan: Attempt[], opts: object = {}) {
   script.plan = plan;
   script.attempts = 0;
   const out: { code?: number; body?: Record<string, unknown>; tookMs: number } = { tookMs: 0 };
@@ -53,7 +54,7 @@ async function answer(plan: Attempt[]) {
     end: (text: string) => { out.body = JSON.parse(text); out.tookMs = performance.now() - startedAt; },
     once: () => undefined,
   };
-  void runCapture(res, { url: "http://127.0.0.1/", opts: {}, captureId: undefined }).catch(() => undefined);
+  void runCapture(res, { url: "http://127.0.0.1/", opts, captureId: undefined }).catch(() => undefined);
   for (let waited = 0; out.code === undefined && waited < 4 * BUDGET_MS; waited += 10) await new Promise((r) => setTimeout(r, 10));
   return out;
 }
@@ -88,6 +89,18 @@ test("an early fault and a retry that succeeds answers 200 with earlierAttempts 
   assert.equal("retrySkipped" in (out.body ?? {}), false);
 });
 
+// The wait a retried code login may add (60 s) is far over this file's budget, so such a capture is never retried here.
+test("an early fault is not retried when the retry's login may wait for a code window that no longer fits (A11-61)", async () => {
+  const early: Attempt[] = [{ afterMs: 0, then: "fault" }, { afterMs: 0, then: "succeed" }];
+  const codeLogin = await answer(early, { auth: { login: [], loginBlock: {}, flow: [], upTo: 0 } });
+  assert.equal(script.attempts, 1);
+  assert.equal(codeLogin.body?.fault, FAULT.SCREEN_READER_MUTE);
+  assert.ok(codeLogin.body?.retrySkipped, "the answer says why there was no retry");
+  await answer(early, { auth: { login: [], flow: [], upTo: 0 } });
+  assert.equal(script.attempts, 2, "CONTROL: a steps login types no code and is retried");
+  await answer([{ afterMs: 0, then: "succeed" }]); // a clean capture, so the recovery does not count against the next test
+});
+
 // Last: its orphan never ends.
 test("an early fault and a retry that hangs answers hard-timeout within ONE budget of the first attempt's start", async () => {
   const out = await answer([{ afterMs: 0.3 * BUDGET_MS, then: "fault" }, { afterMs: 0, then: "hang" }]);
@@ -109,4 +122,20 @@ test("the retry gets the time left, and only when that is at least the time alre
   assert.deepEqual(at(601), { fits: false, elapsedMs: 501, remainingMs: 499 });
   assert.deepEqual(at(1_100), { fits: false, elapsedMs: 1_000, remainingMs: 0 });
   assert.deepEqual(at(1_500), { fits: false, elapsedMs: 1_400, remainingMs: 0 });
+});
+
+test("a retry that may take longer than the first attempt needs that much more left (A11-61)", () => {
+  const spent = { budgetMs: 520, startedAtMs: 0, nowMs: 240 };
+  assert.equal(retryBudget(spent).fits, true);
+  assert.equal(retryBudget({ ...spent, extraMs: 40 }).fits, true);
+  assert.equal(retryBudget({ ...spent, extraMs: 41 }).fits, false);
+});
+
+test("a login's wait for a code window comes out of the capture's budget, never more than half of it (A11-61)", () => {
+  assert.equal(budgetAfterLoginWait(420_000, 60_000), 360_000);
+  assert.equal(budgetAfterLoginWait(420_000, 0), 420_000);
+  assert.equal(budgetAfterLoginWait(10_000, 60_000), 5_000);
+  const opts = { maxMs: 100_000 };
+  assert.equal(captureCore.withLoginWait(opts, { codeWaitMs: 30_000 }).maxMs, 70_000);
+  assert.equal(captureCore.withLoginWait(opts, null), opts);
 });

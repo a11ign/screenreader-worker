@@ -46,7 +46,7 @@ import { faultCode, FAULT } from "./capture-faults.ts";
 import { failureAnswer, retryBudget, withHardTimeout } from "./hard-timeout.ts";
 import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
-import { authAcknowledgement, authGate, authOptionsFor, retentionFor } from "./auth-flow.ts";
+import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, retentionFor } from "./auth-flow.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
@@ -920,6 +920,9 @@ async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark
   }
 }
 
+/** A11-61: a retried login types a code again, and may wait for a window the first attempt did not. */
+const retryExtraMs = (opts: Untyped): number => (opts.auth?.loginBlock ? LONGEST_CODE_WAIT_MS : 0);
+
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
 // The retry happens BEFORE the response, so a caller never sees a fault the guest could have fixed
@@ -959,7 +962,7 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
       log("  failing the case so the run can retire this worker rather than restarting NVDA in a loop");
       throw error;
     }
-    const { fits, ...retrySkipped } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs, nowMs: performance.now() });
+    const { fits, ...retrySkipped } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs, nowMs: performance.now(), extraMs: retryExtraMs(opts) });
     if (!fits) {
       log(`  not retrying: the first attempt used ${retrySkipped.elapsedMs} ms and ${retrySkipped.remainingMs} ms of the hard timeout are left`);
       throw Object.assign(error as object, { retrySkipped });

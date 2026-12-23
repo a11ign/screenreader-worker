@@ -44,31 +44,79 @@ test("a seed is read as an authenticator app prints it: lower case, grouped, pad
   assert.equal(totpCode(grouped, 59_000, { digits: 8 }), "94287082");
 });
 
-test("POSITIVE CONTROL: with time left, codeForUse returns this window's code and does not sleep", async () => {
+/** A clock that only a sleep moves. */
+function fakeClock(startMs: number) {
+  let now = startMs;
   const slept: number[] = [];
-  const code = await codeForUse(SEED_SHA1, () => 1111111100_000, async (ms) => { slept.push(ms); });
-  assert.equal(code, totpCode(SEED_SHA1, 1111111100_000));
-  assert.deepEqual(slept, []);
+  return { slept, now: () => now, sleep: async (ms: number) => { slept.push(ms); now += ms; } };
+}
+
+// A11-61: THE LANE TABLE. The CLI's `totp.test.ts` holds it word for word, which is what pins the two lanes to one rule.
+// [start second, the odd lane's window, the even lane's window], with a 30 s period and nothing typed before.
+const LANE_TABLE: Array<[number, number, number]> = [
+  [0, 1, 0],
+  [15, 1, 0],
+  [27, 1, 0],
+  [27.001, 1, 2],
+  [30, 1, 2],
+  [57, 1, 2],
+  [57.001, 3, 2],
+  [59.999, 3, 2],
+  [60, 3, 2],
+  [1111111100, 37037037, 37037036],
+  [1111111109, 37037037, 37037038],
+];
+
+test("a start second gives the window of each lane", async () => {
+  for (const [second, odd, even] of LANE_TABLE) {
+    for (const [lane, expected] of [["odd", odd], ["even", even]] as const) {
+      const clock = fakeClock(Math.round(second * 1000));
+      const made = await codeForUse(SEED_SHA1, clock.now, clock.sleep, { lane });
+      assert.equal(made.window, expected, `${lane} at ${second}`);
+      assert.equal(made.code, totpCode(SEED_SHA1, expected * 30_000), `${lane} code at ${second}`);
+      assert.equal(made.waitedMs, Math.max(0, expected * 30_000 - Math.round(second * 1000)), `${lane} wait at ${second}`);
+    }
+  }
 });
 
-test("NEGATIVE CONTROL: under three seconds left, codeForUse sleeps to the edge and returns the NEXT window's code", async () => {
-  const windowEnd = 1111111110_000; // a multiple of 30 s
-  const slept: number[] = [];
-  let now = windowEnd - 2_000;
-  const code = await codeForUse(SEED_SHA1, () => now, async (ms) => { slept.push(ms); now += ms; });
-  assert.deepEqual(slept, [2_000]);
-  assert.equal(code, totpCode(SEED_SHA1, windowEnd));
-  assert.notEqual(code, totpCode(SEED_SHA1, windowEnd - 2_000));
+test("two logins that start in one window never get the same window, at any second", async () => {
+  for (let second = 0; second < 60; second += 1) {
+    const windows = await Promise.all((["odd", "even"] as const).map(async (lane) => {
+      const clock = fakeClock(second * 1000);
+      return (await codeForUse(SEED_SHA1, clock.now, clock.sleep, { lane })).window;
+    }));
+    assert.notEqual(windows[0], windows[1], `second ${second}`);
+  }
 });
 
-test("NEGATIVE CONTROL: the edge is exactly three seconds: three left waits for nothing, under three waits", async () => {
-  const windowEnd = 1111111110_000;
-  let slept = 0;
-  const sleep = async () => { slept += 1; };
-  await codeForUse(SEED_SHA1, () => windowEnd - 3_000, sleep);
-  assert.equal(slept, 0);
-  await codeForUse(SEED_SHA1, () => windowEnd - 2_999, sleep);
-  assert.equal(slept, 1);
+test("a window already typed is not typed again: the next one of the lane is waited for", async () => {
+  const clock = fakeClock(35_000); // window 1
+  const made = await codeForUse(SEED_SHA1, clock.now, clock.sleep, { lane: "odd", lastWindow: 1 });
+  assert.equal(made.window, 3);
+  assert.deepEqual(clock.slept, [55_000]);
+});
+
+test("a last window far ahead of the clock (it was set back) fails at once; one the lane could just have typed is waited for", async () => {
+  const clock = fakeClock(35_000); // window 1
+  await assert.rejects(codeForUse(SEED_SHA1, clock.now, clock.sleep, { lane: "odd", lastWindow: 21 }), /clock was set back/);
+  assert.deepEqual(clock.slept, []);
+  assert.equal((await codeForUse(SEED_SHA1, clock.now, clock.sleep, { lane: "odd", lastWindow: 3 })).window, 5);
+});
+
+test("a sleep that returns early still yields the awaited window's code", async () => {
+  const made = await codeForUse(SEED_SHA1, () => 5_000, async () => {}, { lane: "odd" });
+  assert.equal(made.window, 1);
+  assert.equal(made.code, totpCode(SEED_SHA1, 30_000));
+});
+
+test("a sleep that oversleeps into the other lane waits again", async () => {
+  let now = 5_000;
+  let sleeps = 0;
+  const sleep = async (ms: number) => { sleeps += 1; now += sleeps === 1 ? ms + 30_000 : ms; };
+  const made = await codeForUse(SEED_SHA1, () => now, sleep, { lane: "odd" });
+  assert.equal(made.window, 3);
+  assert.equal(sleeps, 2);
+  assert.equal(made.code, totpCode(SEED_SHA1, 90_000));
 });
 
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DP"; // 15 bytes; a canary for the leak check

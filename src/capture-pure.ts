@@ -1759,6 +1759,15 @@ export const CAPTURE_HARD_TIMEOUT_DEFAULT_MS = 520_000;
 export const WORST_CASE_STARTUP_MS = 50_000;
 
 /**
+ * The capture's budget after a login that waited for a one-time code window (A11-61). The budget starts after the login and the hard
+ * timeout before it, so the wait comes out of the budget: a long capture reads less, rather than being abandoned with no result.
+ * At least half is left, as `readThroughDeadline` leaves a small budget its read.
+ */
+export function budgetAfterLoginWait(maxMs: number, waitedMs: number): number {
+  return Math.max(maxMs - waitedMs, Math.floor(maxMs / 2));
+}
+
+/**
  * When the read-through must stop, leaving the reserve for the phases after it.
  *
  * Scales down rather than going negative: a caller passing a small `maxMs` (the tests do) would otherwise
