@@ -46,7 +46,7 @@ async function onFixture(query: string, work: (page: Page) => Promise<void>): Pr
   const cdp = await connect(browser.port);
   let session: Awaited<ReturnType<typeof watchedSession>> | undefined;
   try {
-    await until("the page to have loaded", 10_000, () => 
+    await until("the page to have loaded", 10_000, () =>
       // A read made while the first document is being replaced throws: not loaded yet.
       cdp.evaluate("location.protocol === 'http:' && document.readyState === 'complete' && !window.focusPending").catch(() => false));
     session = await watchedSession(browser.port);
