@@ -9,6 +9,7 @@
 import { FOCUS_WALK_OVERRUN_MS } from "./tab-walk.ts";
 import { ACTIVATION_P90_MS } from "./sweep-budget.ts";
 import { probeKindFor } from "./capture-pure.ts";
+import { NO_KEYBOARD } from "./browse-mode-guard.ts";
 import { walkStartReloadNeeded, type WalkStartReload } from "./walk-start-reload.ts";
 
 /** The press step may run as far past the capture's deadline as the Tab walk may, and starts no press that could not end by then. */
@@ -93,5 +94,6 @@ async function pressTheFields(input: PressStepInput, io: PressStepIo, now: () =>
   if (now() > stopsAt) return skipAll(OUT_OF_TIME);
   const cutShort = await io.walkFields(stopsAt);
   if (cutShort && !input.leftSite()) input.skipUnoffered(input.fields);
-  return null;
+  // A11-882: no field was offered at all, so the channel must not read as a page with nothing to press.
+  return cutShort === NO_KEYBOARD ? NO_KEYBOARD : null;
 }

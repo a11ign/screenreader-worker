@@ -22,7 +22,7 @@ import {
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame, heldInModal, recordNotRunInModal, sealedModalReason, type ModalHold,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
-  activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
+  activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving, SWEPT_CHANNELS,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
@@ -44,7 +44,7 @@ import {
 import { escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
-  ensureBrowseMode, focusTypesIntoPage, modeAnnounced, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
+  ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
@@ -622,10 +622,10 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     postSubmitFields: [], focusOrder: [], dialogEscape: null, focusReveal: null, arrowNavigation: null, typedFeedback: null,
     focusContext: null, focusEvents: null,
   };
-  const { runPress, onStepPlan, pressed } = pressPass(ctx, results);
   // What the Tab walk was told about the page it walked (A11-589). Beside `results` and not in it: it describes the
   // walk and reaches `observed`, never `interaction`. Under `focus-first` nothing ran before the walk.
   const walk: WalkRecord = {};
+  const { runPress, onStepPlan, pressed } = pressPass(ctx, results, walk);
   let swept = false;
   // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
   // them and the walk (`focusContext`, `focusReveal`) stops at the same `probesEnd`, a fixed time, so two probes
@@ -633,6 +633,8 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
     swept = true;
+    // A11-882: under `focus-first` the walk runs first. A sweep is key presses, and they would not reach the page.
+    if (walk.keysBlocked) { walk.sweepsRefused = true; return; }
     const marksBefore = diag.entries.length;
     // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
     diag.mark("sweepReserve", {
@@ -690,7 +692,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
       ? await probeFocusReveal({ interaction, deadline: probesEnd, diag })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
-    const { focusOrder, focusEvents, emptyReason, beganInside } = await probeFocusOrderWithEventLog({
+    const { focusOrder, focusEvents, emptyReason, beganInside, leftPage } = await probeFocusOrderWithEventLog({
       deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
       prepare: ctx.prepare ?? preparationFor(null),
     });
@@ -698,15 +700,17 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     walk.emptyReason = emptyReason;
     walk.beganInside = beganInside;
     results.focusEvents = focusEvents;
+    // A11-882: BEFORE any probe below presses a key, and after the walk's own log is read, which a load would drop.
+    const keysReachThePage = await keyboardAfterWalk({ leftPage, walk, diag, prepare: ctx.prepare, mayPress });
     // Gated on `probeFocus` as well as its own flag: Escape from wherever the browse caret happens to
     // rest measures the document, which is what the first version of this did.
-    results.dialogEscape = probeDialog && mayPress
+    results.dialogEscape = probeDialog && keysReachThePage
       ? await probeDialogEscape({ interaction, deadline, diag })
       : null;
     // Same gate and same reason: an arrow pressed without DOM focus inside the widget navigates the
     // DOCUMENT, because browse mode owns the arrows. AFTER the dialog probe, which may have dismissed an
     // overlay -- arrows inside a widget the page has since closed measure nothing.
-    results.arrowNavigation = probeArrows && mayPress
+    results.arrowNavigation = probeArrows && keysReachThePage
       ? await probeArrowNavigation({ interaction, deadline, diag })
       : null;
     // LAST of the three that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
@@ -715,7 +719,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // LAST of the four that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
     // CONTENT. Escape, an arrow and a Tab leave the field as they found it; six digits do not, and a later
     // probe reading a form this one has filled in is measuring our own input.
-    results.typedFeedback = probeTyping && mayPress
+    results.typedFeedback = probeTyping && keysReachThePage
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
   };
@@ -723,7 +727,13 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
 }
 
 /** What the Tab walk tells `observed`. `beganInside`: its first Tab landed inside the open modal. */
-type WalkRecord = { leftOpen?: string[] | undefined; emptyReason?: string | undefined; beganInside?: boolean | null | undefined };
+type WalkRecord = {
+  leftOpen?: string[] | undefined; emptyReason?: string | undefined; beganInside?: boolean | null | undefined;
+  /** A11-882: why no key may be pressed after a walk that left the page. Absent when the walk stayed, or the page was put back. */
+  keysBlocked?: string | undefined;
+  /** A11-882: the sweeps came after that walk and were not run. */
+  sweepsRefused?: boolean | undefined;
+};
 
 /** What the press step tells `observed`: what was open when it re-read the fields, and why it offered none. */
 type Pressed = { leftOpen?: string[]; notRun?: string };
@@ -734,7 +744,7 @@ type Pressed = { leftOpen?: string[]; notRun?: string };
  *
  * @param {any} ctx `probePasses`' own, and `results`, which it fills with the post-submit re-read.
  */
-function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown }) {
+function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown }, walk: WalkRecord) {
   const { structure, interaction, activation, task, probeForms, deadline, diag, trips, site } = ctx;
   const pressed: Pressed = {};
   let stepPlan: SweepStepPlan | undefined;
@@ -744,7 +754,8 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
   };
   const runPress = async () => {
     const { notRun, postSubmitFields } = await runPressStep({
-      fields: structure.formFields, gates: { probeForms, task }, forceReload: mustReloadBeforePressing(results), captureDeadline: deadline,
+      fields: structure.formFields, gates: { probeForms, task }, captureDeadline: deadline,
+      forceReload: mustReloadBeforePressing(results) || Boolean(walk.keysBlocked),
       offer: activation.onFormField, skipUnoffered: activation.skipUnoffered, leftSite: site.ended,
     }, {
       reload: (force) => reloadBeforePressing({ force, diag, prepare: ctx.prepare ?? preparationFor(null) }),
@@ -768,6 +779,33 @@ async function reloadBeforePressing({ force, diag, prepare }: { force: boolean; 
   const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force });
   diag.mark("pressStartReload", { ...reload, forced: force });
   return reload;
+}
+
+/** Whether the key probes may press. After a walk that left the page, takes the keyboard back first and records on `walk` when they may not. */
+async function keyboardAfterWalk({ leftPage, walk, diag, prepare, mayPress }: {
+        leftPage: boolean; walk: WalkRecord; diag: Diag; prepare: (() => Promise<unknown>) | undefined; mayPress: boolean;
+    }) {
+  if (leftPage) walk.keysBlocked = await takeKeyboardBack({ diag, prepare: prepare ?? preparationFor(null) });
+  return mayPress && !walk.keysBlocked;
+}
+
+/**
+ * A walk that left the page leaves the keyboard in the browser's own controls, where every later key goes (A11-882): the press
+ * walk found 0 controls on a page with 12. Load the page again, and when that does not return it, bring the window forward.
+ * Marked `keyboardReturn`. Answers why no key may be pressed: the page does not say it holds the keyboard after both, or the load
+ * did not leave the page that was asked for. `undefined` when keys may be pressed.
+ */
+async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<string | undefined> {
+  const holdsKeyboard = async () => (await readFocusDescriptor().catch(() => null))?.hasFocus === true;
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
+  let by: "reload" | "bringToFront" | null = (await holdsKeyboard()) ? "reload" : null;
+  if (!by) {
+    await bringPageToFront();
+    if (await holdsKeyboard()) by = "bringToFront";
+  }
+  diag.mark("keyboardReturn", { by, reload });
+  if (!by) return NO_KEYBOARD;
+  return reload.reloaded && reload.error ? `the page could not be loaded again after the walk left it: ${reload.error}` : undefined;
 }
 
 /** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */
@@ -802,6 +840,18 @@ function whyNoRouteChange(reloadFailed: string | null, deadline: number): string
   return reloadFailed ?? (Date.now() > deadline ? "the capture ran out of time before the route-change probe" : null);
 }
 
+/** A11-882: a key probe that was asked for and could not press must not read as asked and silent. */
+function recordKeysNotSent({ observed, why, unswept, form, flags }: {
+        observed: Record<string, Observation>; why: string | undefined; unswept: boolean | undefined; form: boolean;
+        flags: Record<string, boolean | undefined>;
+    }) {
+  if (!why) return;
+  const asked = Object.keys(flags).filter((channel) => flags[channel]);
+  for (const channel of [...asked, ...(form ? ["formChanges", "postSubmitFields"] : []), ...(unswept ? SWEPT_CHANNELS : [])]) {
+    observed[channel] = notObserved(why);
+  }
+}
+
 /** `asked` alone would read as "the page changed no route" for a probe that never ran (A11-808). */
 function recordRouteNotRun({ observed, probeNavigation, routeChange, site, why }: {
         observed: Record<string, Observation>; probeNavigation?: boolean | undefined; routeChange: unknown;
@@ -832,7 +882,7 @@ async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended }: {
   const observed: Record<string, Observation> = {}; // the walk's own: it is no channel of the capture
   try {
     await restoreTopDocumentFocus(); // the Tab walk and the probes after it can leave focus inside a frame or a dialog
-    await establishBrowseMode(diag);
+    if (!(await establishBrowseMode(diag))) return NO_KEYBOARD;
     await collectByType({ prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, {
       label: "press", walkAs: "formField", markAs: "pressWalk", onItem: offer, deadline: stopsAt, diag, trips, ended, observed,
       ...(plan?.fromCensus ? { maxSteps: plan.caps.formField } : {}),
@@ -1144,7 +1194,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // sweep against NVDA's live list, so it cannot move to the top with the census.
   const compare = async () => {
     // A11-819: the list is closed with Escape, so a sealed capture does not open it; `markReadInModal` says so.
-    if (probeElementsList && !site.ended() && sealed === null) await crossCheckAgainstElementsList({ structure, deadline, diag });
+    if (probeElementsList && !site.ended() && sealed === null && !walk.keysBlocked) await crossCheckAgainstElementsList({ structure, deadline, diag });
   };
   // A configured form presses only what its author named, so it has no press step.
   await runProbeSequence({ probeOrder, diag, runSweep, runFocus, observed, compare, ...(formState || sealed !== null ? {} : { runPress }) });
@@ -1152,7 +1202,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // AFTER the sweep, because the sweep is what establishes where the fields are and reads them in browse
   // mode — and because filling changes the page, so a sweep afterwards would describe a document the
   // author's values had already altered.
-  if (formState && !site.ended()) await runConfiguredForm({ formState, probeForms, interaction, results, deadline, diag, trips, pageUrl: site.pageUrl });
+  if (formState && !site.ended() && !walk.keysBlocked) await runConfiguredForm({ formState, probeForms, interaction, results, deadline, diag, trips, pageUrl: site.pageUrl });
   // READ AFTER THE PROBES RUN, and the order is the whole of it. Destructured before `runProbeSequence`
   // -- which is where the extraction first put it -- every field binds to its INITIAL value and the
   // capture reports empty interaction evidence on every page. That is `postSubmitFields: []` on all 2,122
@@ -1168,7 +1218,9 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   await failIfPageTypedInto(diag);
   await refuseForeignWindow(diag);
   // A11-808: after the two checks on what the presses did, before what reads the page again.
-  const reloadFailed = await loadAgainAfterPressing({ interaction, probeNavigation, formState, site, diag, prepare });
+  const loadFailed = await loadAgainAfterPressing({ interaction, probeNavigation, formState, site, diag, prepare });
+  // A11-882: without the keyboard the route probe's keys would not reach the page either, for the same end as a failed load.
+  const reloadFailed = loadFailed ?? walk.keysBlocked ?? null;
   // A11-750, moved here by A11-760: judge the document the probes READ, at the last moment it is still the requested one.
   // The route probe below leaves it on purpose, and that is recorded by `routeChange` and `leftSite`, never refused.
   // Runs whether or not `probeNavigation` is set, and when an earlier activation already left the site.
@@ -1192,6 +1244,10 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
     postSubmitLeftOpen: pressed.leftOpen, pressNotRun: pressed.notRun,
   });
   recordRouteNotRun({ observed, probeNavigation, routeChange, site, why: routeNotRun });
+  recordKeysNotSent({ observed, why: walk.keysBlocked, unswept: walk.sweepsRefused,
+    // The two channels about a form: a configured one is not filled, and unswept fields are none to press.
+    form: Boolean(formState) || Boolean(probeForms && walk.sweepsRefused),
+    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping } });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
   markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
     flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });
@@ -1913,14 +1969,14 @@ export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeI
   return (await runBrowseModeCheck(where, diag, io)).established;
 }
 
-async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo) {
+async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo, options: { requireKeyboard?: boolean } = {}) {
   spokenBaseline = io === LIVE_BROWSE_MODE_IO
     ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
     : 0;
   const hold = startDialogHold(where, diag, io.readFocus);
-  const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold });
+  const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold }, undefined, options);
   diag.mark("browseModeCheck", { where, ...check });
-  return { established: check.established, escapeHeld: hold.held() > 0 };
+  return { established: check.established, escapeHeld: hold.held() > 0, keyboardLost: check.why === NO_KEYBOARD };
 }
 
 /**
@@ -2042,7 +2098,7 @@ const censusWithin = (ms: number) => Promise.race([domCensus().catch(() => null)
 
 /** What `runProbeSequence` does to NVDA and the page, as one seam, so a test can record the order without a screen reader. */
 export type ProbeSequenceIo = {
-  establishBrowseMode: (diag: Diag) => Promise<void>;
+  establishBrowseMode: (diag: Diag) => Promise<unknown>;
   anchorCaretAtEnd: (before: string, diag: Diag) => Promise<void>;
   markPageState: (beforeProbe: string, diag: Diag) => Promise<Record<string, Untyped> | null>;
   restoreFocusBeforeSweeps: (state: Record<string, Untyped> | null, firstStep: string, diag: Diag) => Promise<string | null>;
@@ -2150,7 +2206,9 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
  * and "this page has no headings" and "we could not ask" become the same evidence, which is the one thing
  * this project's capture layer may never allow.
  *
- * BOTH RUNGS, unconditionally, because neither is trusted and there is nothing to test them against here.
+ * NOTHING IS PRESSED, and `false` is answered, when the document does not hold the keyboard (A11-882): a key would go to the browser.
+ *
+ * Otherwise BOTH RUNGS, unconditionally, because neither is trusted and there is nothing to test them against here.
  * Escape is NVDA's own route out; `moveToContainingBrowseModeDocument` is the remedy for a caret sitting in
  * a separate tree interceptor, which is what a dialog produces. The reactive path tests each by whether the
  * next step still echoes; a precondition has no next step yet, so it applies the ladder and MARKS it.
@@ -2161,9 +2219,10 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
  *
  * @param {Diag} diag
  */
-async function establishBrowseMode(diag: Diag) {
+async function establishBrowseMode(diag: Diag): Promise<boolean> {
   // FIRST: blur a focused field and read focus (NVDA's spoken mode can only veto). Escape alone, in a search field, clears it (A11-702).
-  await checkBrowseMode("establishBrowseMode", diag);
+  const { keyboardLost } = await runBrowseModeCheck("establishBrowseMode", diag, LIVE_BROWSE_MODE_IO, { requireKeyboard: true });
+  if (keyboardLost) return false; // A11-882: every remedy below is a key, and it would go to the browser's own controls
   const [escapeFocusMode, ...others] = BROWSE_MODE_REMEDIES;
   const escaped = await startDialogHold("establishBrowseMode", diag).pressUnlessHeld(() => escapeFocusMode().catch(() => undefined));
   for (const remedy of others) await remedy().catch(() => undefined);
@@ -2187,6 +2246,7 @@ async function establishBrowseMode(diag: Diag) {
   // the state the pipeline already had rather than on a new one.
   await pressCaretToEnd();
   diag.mark("establishBrowseMode", { applied: others.length + (escaped ? 2 : 1), caretAnchored: true });
+  return true;
 }
 
 /** The caret half of `establishBrowseMode`: `Control+End`, then wait for the speech to settle. */
@@ -2777,18 +2837,18 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  *           leftOpen: string[] | undefined }} ctx
  */
 async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
-  if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined };
+  if (!probeFocus) return { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined, leftPage: false };
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
   const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), walkStartReloadSeams(diag, prepare));
   diag.mark("walkStartReload", walkStartReload);
   const install = await installFocusEventLog();
   try {
-    const { stops: focusOrder, emptyReason, beganInside } = await probeFocusOrder({
+    const { stops: focusOrder, emptyReason, beganInside, leftPage } = await probeFocusOrder({
       deadline, diag, controlsOnPage, walkStartReload,
       // A panel a probe left open is closed by the reload, so the walk did not cover it.
       leftOpen: walkStartReload.reloaded ? undefined : leftOpen,
     });
-    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason, beganInside };
+    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason, beganInside, leftPage };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
     // listener down and report what it saw before rethrowing, for the identical reason `captureWithNvda`'s
@@ -3064,7 +3124,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkS
   // on the focus mode and DOM focus this walk leaves behind: its first Escape pays NVDA's toll to leave focus
   // mode, and an anchor here would dismiss the dialog that probe exists to observe (its header: "ORDER IS
   // LOAD-BEARING"). `crossCheckAgainstElementsList` sets browse mode itself before it opens the list.
-  return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside };
+  return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page" };
 }
 
 /**

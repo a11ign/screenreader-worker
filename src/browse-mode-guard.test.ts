@@ -127,3 +127,13 @@ test("unexpectedInput keeps only entries outside a typing window; ", () => {
   assert.deepEqual(unexpectedInput([]), []);
   assert.match(pageTypedIntoMessage([entry(null)]), /typed "H" into input\[search\].*never types into the page/);
 });
+
+test("A11-882: with the keyboard required, a clear focus in a document without it is not established, and says why", async () => {
+  const io = { readFocus: async () => focus({ hasFocus: false }), blur: async () => undefined, escape: async () => undefined };
+  const required = await ensureBrowseMode(io, undefined, { requireKeyboard: true });
+  assert.equal(required.established, false);
+  assert.match(required.why!, /did not hold the keyboard/);
+  const notRequired = await ensureBrowseMode(io);
+  assert.equal(notRequired.established, true);
+  assert.equal("why" in notRequired, false);
+});

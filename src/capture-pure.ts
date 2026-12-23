@@ -1549,7 +1549,7 @@ export function markLeftSite(observed: Record<string, unknown>, leftSite: { cont
 }
 
 /** Every sweep a capture runs, keyed as `observed` records them. */
-const SWEPT_CHANNELS = Object.freeze(["headings", "landmarks", "formFields", "graphics", "links", "lists", "frames",
+export const SWEPT_CHANNELS: readonly string[] = Object.freeze(["headings", "landmarks", "formFields", "graphics", "links", "lists", "frames",
   "tableCells"]);
 
 /**

@@ -88,13 +88,20 @@ export type BrowseModeCheck = {
   before: FocusVerdict; focusWas: FocusDescriptor; blurred: boolean; escaped: boolean;
   nvdaSaid: Array<"browse" | "focus">; focusAfter: FocusVerdict; established: boolean;
   decidedBy: "focus" | "focus+speech";
+  /** Why `established` is false although nothing types: only ever set under `requireKeyboard` (A11-882). */
+  why?: string;
 };
+
+/** A11-882: the keyboard is in the browser's own controls, or another window: a key sent now does not reach the page. */
+export const NO_KEYBOARD = "the document did not hold the keyboard, so no key would reach it";
 
 /**
  * Get focus out of any editable field and PROVE it: established when focus afterwards reads `clear` and NVDA has not
- * said "focus mode". Never throws: any failure is `established: false`, which the caller turns into a refused sweep.
+ * said "focus mode", and, under `requireKeyboard`, the document does not say it lacks the keyboard (A11-882). Never throws: any failure is `established: false`, which the caller turns into a refused sweep.
  */
-export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseModeCheck) => void): Promise<BrowseModeCheck> {
+export async function ensureBrowseMode(
+  io: BrowseModeIo, mark?: (check: BrowseModeCheck) => void, { requireKeyboard = false }: { requireKeyboard?: boolean } = {},
+): Promise<BrowseModeCheck> {
   const check: BrowseModeCheck = {
     before: "unknown", focusWas: null, blurred: false, escaped: false, nvdaSaid: [], focusAfter: "unknown", established: false,
     decidedBy: "focus",
@@ -107,10 +114,12 @@ export async function ensureBrowseMode(io: BrowseModeIo, mark?: (check: BrowseMo
       await io.blur(); check.blurred = true;
       if (!(await io.holdEscape?.())) { await io.escape(); check.escaped = true; }
     }
-    check.focusAfter = focusTypesIntoPage(await io.readFocus().catch(() => null));
+    const focusNow = await io.readFocus().catch(() => null);
+    check.focusAfter = focusTypesIntoPage(focusNow);
     const said = io.spokenMode ? await io.spokenMode().catch(() => null) : null;
     if (said) { check.nvdaSaid.push(said); check.decidedBy = "focus+speech"; }
-    check.established = check.focusAfter === "clear" && said !== "focus";
+    if (requireKeyboard && focusNow?.hasFocus === false) check.why = NO_KEYBOARD;
+    check.established = check.focusAfter === "clear" && said !== "focus" && !check.why;
   } catch (error) {
     void error; // not established; the mark says so
   }
