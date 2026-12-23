@@ -383,4 +383,10 @@
  *
  * A bump: a v49 capture with `[]` may have had a dialog in a frame.
  */
-export const CAPTURE_PROTOCOL_VERSION = 50;
+/**
+ * 50 -> 51, A11-910: the browser opens no "Restore pages" offer, and a browser window that is not the page's refuses
+ * the capture at the start.
+ *
+ * A bump: a v50 capture may hold the browser's own window title as the page's.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 51;

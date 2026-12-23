@@ -483,6 +483,27 @@ export function foreignForeground({ spokenTitle, document, foreground }: {
   return { title: foreground.title, owner: foreground.owner, handle: foreground.handle };
 }
 
+/**
+ * A11-910: of `windows` (the browser's visible ones, the page's own included), the one in the page's way at the start,
+ * or `null`. Either it holds the foreground while another of them is titled for the page, or NVDA's title is its title
+ * (the "Restore pages" offer, with the page's window still in front). NVDA's title alone is never enough: a live region
+ * can replace it, and no window has that title. With no window titled for the page, the one in front may be the page's
+ * own under a late title, so the foreground refuses nothing.
+ */
+export function browserWindowAtStart({ spokenTitle, document, foreground, windows }: {
+        spokenTitle: string; document: DocumentRead; foreground: { handle: string; ok: boolean };
+        windows: ForeignWindow[];
+    }): ForeignWindow | null {
+  if (!spokenTitleDisagrees(spokenTitle, document)) return null;
+  const page = comparedDocumentTitle(document);
+  const others = windows.filter((window) => !comparableTitle(window.title).startsWith(page));
+  const spoken = comparableTitle(spokenTitle);
+  const pageIsElsewhere = others.length < windows.length;
+  const found = others.find((window) => pageIsElsewhere && foreground.ok && window.handle === foreground.handle)
+    ?? others.find((window) => comparableTitle(window.title) === spoken);
+  return found ?? null;
+}
+
 /** A console, the taskbar or the desktop: the windows `failIfCaptureIsOnWrongWindow` recovers from by itself. */
 export function isShellWindowTitle(spokenTitle: string) {
   return SHELL_WINDOW_TITLE.test(spokenTitle);

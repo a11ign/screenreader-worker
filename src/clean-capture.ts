@@ -117,6 +117,8 @@ export type CleanStartSteps = {
   /** End every process of the capture profile and wait for them to go (A11-679). */
   endProfile: () => Promise<ProfileEnded>;
   clear: () => Cleared;
+  /** Record a clean exit in the profile, so the launch is not offered a restore (A11-910). */
+  recordCleanExit: () => Record<string, unknown>;
   /** Only asked when a store is still locked after the second end. */
   holders: (failed: string[]) => Promise<HolderReading>;
   mark: (event: string, detail: Record<string, unknown>) => void;
@@ -125,12 +127,13 @@ export type CleanStartSteps = {
 
 /**
  * Get ready to launch a clean browser: close any reused window, END the profile's browser, delete the page-state
- * stores, mark the result.
+ * stores, mark the result, record a clean exit.
  *
  * A store still locked gets exactly one more chance, after the processes are ended again. Then it throws (through
  * `refuse`, naming the holder), so the capture never launches with history.
  */
-export async function startCleanCapture({ closeReusable, endProfile, clear, holders, mark, refuse }: CleanStartSteps) {
+export async function startCleanCapture(
+  { closeReusable, endProfile, clear, recordCleanExit, holders, mark, refuse }: CleanStartSteps) {
   await closeReusable();
   mark("profileProcessesEnded", { ...await endProfile() });
   let result = clear();
@@ -148,6 +151,7 @@ export async function startCleanCapture({ closeReusable, endProfile, clear, hold
   const reading = result.failed.length > 0 ? await holders(result.failed) : null;
   mark("browserStateCleared", { ...result, attempts, holders: reading });
   if (reading) throw refuse(result.failed, describeHolders(reading));
+  mark("browserExitState", recordCleanExit());
 }
 
 /** What the pre-read checks (landed, served, settled, calmed, viewport) hand to `endAfterPreReadFailure`. */

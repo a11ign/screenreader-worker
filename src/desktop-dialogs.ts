@@ -44,6 +44,7 @@
  * it. A detector that can hang is worse than no detector.
  */
 import { powershell as runPowershell, USER32 } from "./powershell.ts";
+import type { ForeignWindow } from "./capture-pure.ts";
 
 /** Standard Windows dialog class. NVDA's error boxes, Edge's prompts and Windows' own alerts all use it. */
 const DIALOG_CLASS = "#32770";
@@ -56,6 +57,12 @@ const DIALOG_CLASS = "#32770";
  * and it is affordable to wait: the sampler runs on a background timer and the capture-path call happens once.
  */
 const PS_TIMEOUT_MS = 25_000;
+
+/** Chromium's top-level window class, `--app` windows included. */
+const BROWSER_WINDOW_CLASS = "Chrome_WidgetWin_1";
+
+/** The last line of a complete browser window list. */
+const ENUMERATED = "ENUMERATED";
 
 /** Field separator for the PowerShell output. Tab, because dialog text contains almost everything else. */
 const SEP = "\t";
@@ -129,6 +136,45 @@ try {
 } catch { $owner = 'unknown' }
 "{0}${SEP}{1}${SEP}{2}" -f (Get-A11yText $h), $owner, $h.ToInt64()
 `;
+
+// Every visible top-level window of one process name in Chromium's window class (A11-910). The closing line tells an
+// empty list from a shell-out that failed. NO BACKTICKS -- see the warning on LIST_SCRIPT.
+export const browserWindowsScript = (processName: string) => `
+${USER32}
+$out = New-Object System.Collections.ArrayList
+$top = [A11yUser32+EnumProc]{
+  param($h, $p)
+  if ((Get-A11yClass $h) -eq '${BROWSER_WINDOW_CLASS}' -and [A11yUser32]::IsWindowVisible($h)) {
+    $ownerPid = 0
+    [A11yUser32]::GetWindowThreadProcessId($h, [ref]$ownerPid) | Out-Null
+    if ((Get-Process -Id $ownerPid -ErrorAction SilentlyContinue).ProcessName -eq '${processName}') {
+      $out.Add(("{0}${SEP}{1}" -f $h.ToInt64(), (Get-A11yText $h))) | Out-Null
+    }
+  }
+  return $true
+}
+[A11yUser32]::EnumWindows($top, [IntPtr]::Zero) | Out-Null
+$out
+"${ENUMERATED}"
+`;
+
+/** `null` when the list is not complete, which a caller must never read as "no windows". */
+export function parseBrowserWindows(stdout: string, owner: string): ForeignWindow[] | null {
+  const lines = stdout.split(/\r?\n/).filter((line) => line !== "");
+  if (lines.pop() !== ENUMERATED) return null;
+  return lines.map((line) => {
+    const [handle = "", ...title] = line.split(SEP);
+    return { title: title.join(SEP), owner, handle };
+  });
+}
+
+/**
+ * The browser's visible top-level windows. `processName` is a preset's image without `.exe`, never a request's
+ * word, which is what makes putting it in a script safe.
+ */
+export async function listBrowserWindows(processName: string, onError?: (reason: string) => void) {
+  return parseBrowserWindows(await powershell(browserWindowsScript(processName), onError), processName);
+}
 
 /** WM_CLOSE to each handle. Equivalent to clicking the dialog's X or its default OK button. */
 /** @param {string[]} handles */
