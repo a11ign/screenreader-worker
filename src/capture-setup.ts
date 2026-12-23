@@ -51,7 +51,7 @@ import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
-import { ensureBrowseMode, leaveFocusModeForRefresh } from "./own-nvda/reading-mode.ts";
+import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
 import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
@@ -695,6 +695,10 @@ export async function focusBrowserWindow(maxWaitMs: number, diag: Diag) {
  * `NVDA+F5` is NVDA's own "refresh browse mode document". `perform` rather than `press`, unlike the Escape
  * remedy, because this command needs the NVDA modifier and only `perform` can send it. A failure is recorded
  * rather than thrown: a refresh that did not happen must not fail a capture that may be perfectly fine.
+ *
+ * In focus mode NVDA has no script for the key, so it reaches the page. NVDA's mode is deliberately NOT changed
+ * first (A11-903): guidepup's is not either, and leaving focus mode here made our read of 18181 start differently
+ * from guidepup's. The read-through that follows checks the mode.
  */
 /** @param {Diag} diag */
 export async function refreshBrowseBuffer(diag: Diag) {
@@ -707,7 +711,6 @@ export async function refreshBrowseBuffer(diag: Diag) {
   }
   await ensureGuidepup();
   try {
-    await leaveFocusModeForRefresh(nvda);
     await withTimeout(
       nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), refreshBoundMs(), "refreshBrowseDocument");
     // Wait for NVDA to finish REBUILDING, not merely for speech to pause. `_loadBufferDone` announces

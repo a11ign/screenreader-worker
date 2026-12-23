@@ -1,11 +1,12 @@
-Refs A11-903
+# A11-903: the buffer refresh is pressed in the mode NVDA is in
 
-Step 2 of 4: our NVDA's session takes its mode from the add-on's `mode`, the worker reads only in browse mode and checks it, and a read-through of only `blank` lines fails with either backend. The add-on is a fake here; no real NVDA ran.
+On the boxes, worker 0.29.1 read 18181's 47 lines with our NVDA, and its first line differed from guidepup's: guidepup's started
+"out of edit, " and ours did not. Ours left focus mode before `NVDA+F5`, so NVDA refreshed its buffer; guidepup does not, so the
+key reaches the page. The toggle is removed. The mode check before each read-through stays.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest src/own-nvda src/read-in-browse-mode src/blank-transcript src/screen-reader
+pnpm exec rstest src/read-in-browse-mode src/own-nvda src/blank-transcript
 pnpm run typecheck
-pnpm exec eslint .
 ```

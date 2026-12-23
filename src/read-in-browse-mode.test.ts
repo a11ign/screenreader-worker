@@ -104,12 +104,12 @@ test("no document to have a mode is marked, and the read goes on", { timeout: 30
   expect(marks("readMode")[0]).toMatchObject({ found: null, tries: 0, mode: null });
 });
 
-test("in focus mode the buffer refresh is not sent to the page: browse mode comes first", async () => {
+test("in focus mode the buffer refresh is pressed as it is, as with guidepup: no toggle first", async () => {
   addon.mode = "focus";
-  addon.reply = (key) => (key === "nvda+space" ? [gesture, { ...scriptDone, mode: "browse" }, settled] : says(["line"]));
+  addon.reply = () => says(["line"]);
   const diag = createDiagnostics();
   await startScreenReader(diag, { reuse: false, backend: "own" });
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
   await refreshBrowseBuffer(diag);
-  expect(addon.keys).toEqual(["nvda+space", "control+home", "nvda+f5"]);
+  expect(addon.keys).toEqual(["nvda+f5"]);
 });
