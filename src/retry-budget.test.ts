@@ -10,6 +10,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { FAULT } from "./capture-faults.ts";
 import { retryBudget } from "./hard-timeout.ts";
+import { budgetAfterLoginWait } from "./capture-pure.ts";
 
 const BUDGET_MS = 2_000;
 rs.hoisted(() => { process.env.A11Y_CAPTURE_HARD_TIMEOUT_MS = "2000"; });
@@ -109,4 +110,20 @@ test("the retry gets the time left, and only when that is at least the time alre
   assert.deepEqual(at(601), { fits: false, elapsedMs: 501, remainingMs: 499 });
   assert.deepEqual(at(1_100), { fits: false, elapsedMs: 1_000, remainingMs: 0 });
   assert.deepEqual(at(1_500), { fits: false, elapsedMs: 1_400, remainingMs: 0 });
+});
+
+test("a retry that may take longer than the first attempt needs that much more left (A11-61)", () => {
+  const spent = { budgetMs: 520, startedAtMs: 0, nowMs: 240 };
+  assert.equal(retryBudget(spent).fits, true);
+  assert.equal(retryBudget({ ...spent, extraMs: 40 }).fits, true);
+  assert.equal(retryBudget({ ...spent, extraMs: 41 }).fits, false);
+});
+
+test("a login's wait for a code window comes out of the capture's budget, never more than half of it (A11-61)", () => {
+  assert.equal(budgetAfterLoginWait(420_000, 60_000), 360_000);
+  assert.equal(budgetAfterLoginWait(420_000, 0), 420_000);
+  assert.equal(budgetAfterLoginWait(10_000, 60_000), 5_000);
+  const opts = { maxMs: 100_000 };
+  assert.equal(captureCore.withLoginWait(opts, { codeWaitMs: 30_000 }).maxMs, 70_000);
+  assert.equal(captureCore.withLoginWait(opts, null), opts);
 });

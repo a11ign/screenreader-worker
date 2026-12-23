@@ -21,6 +21,7 @@
 import { CDP_PORT, navigateExisting } from "./browser-session.ts";
 import { markWindowNavigatedByLogin } from "./capture-setup.ts";
 import { assertCredentialsPresent, openCdpDriver, purgeSession, signIn } from "./auth-flow.ts";
+import type { Clock } from "./auth-flow.ts";
 import { errorText } from "./error-text.ts";
 
 /**
@@ -30,15 +31,15 @@ import { errorText } from "./error-text.ts";
  * @param {{ plan: import("./auth-flow.ts").AuthPlan, url: string,
  *   diag: { mark: (event: string, detail?: Record<string, unknown>) => void }, env?: Record<string, string | undefined>,
  *   port?: number, openDriver?: typeof openCdpDriver, markNavigated?: () => void }} request
- * @returns {Promise<{ end: () => Promise<void> }>}
+ * @returns {Promise<{ end: () => Promise<void>, codeWaitMs: number }>} `codeWaitMs`: how long the login waited for code windows.
  */
 export async function beginAuthentication({
-  plan, url, diag, env = process.env, port = CDP_PORT, openDriver = openCdpDriver, markNavigated = markWindowNavigatedByLogin,
+  plan, url, diag, env = process.env, port = CDP_PORT, openDriver = openCdpDriver, markNavigated = markWindowNavigatedByLogin, clock,
 }: {
         plan: import("./auth-flow.ts").AuthPlan; url: string;
         diag: { mark: (event: string, detail?: Record<string, unknown>) => void; }; env?: Record<string, string | undefined>;
-        port?: number; openDriver?: typeof openCdpDriver; markNavigated?: () => void;
-    }): Promise<{ end: () => Promise<void>; }> {
+        port?: number; openDriver?: typeof openCdpDriver; markNavigated?: () => void; clock?: Clock;
+    }): Promise<{ end: () => Promise<void>; codeWaitMs: number; }> {
   // Before a browser is driven at all: a login that runs with an empty field counts against an account's lockout.
   assertCredentialsPresent(plan, env);
   const driver = await openDriver({ port });
@@ -54,9 +55,10 @@ export async function beginAuthentication({
     }
     await driver.close().catch((error) => diag.mark("authDriverCloseFailed", { error: errorText(error) }));
   };
+  let codeWaitMs: number;
   try {
-    await signIn({
-      plan, url, driver, env, mark: (event, detail) => diag.mark(event, detail),
+    ({ codeWaitMs } = await signIn({
+      plan, url, driver, env, clock, mark: (event, detail) => diag.mark(event, detail),
       land: async (target) => {
         try {
           await navigateExisting(target);
@@ -65,7 +67,7 @@ export async function beginAuthentication({
           return { ok: false, error: errorText(error) };
         }
       },
-    });
+    }));
   } catch (error) {
     await end();
     throw error;
@@ -73,5 +75,5 @@ export async function beginAuthentication({
   // Here and not inside `land`: a declared login that ends ON the requested page is not loaded again (the token lives in the page's
   // memory), so `land` never runs, yet the window the capture launched was still re-pointed by the login and NVDA's buffer is stale.
   markNavigated();
-  return { end };
+  return { end, codeWaitMs };
 }

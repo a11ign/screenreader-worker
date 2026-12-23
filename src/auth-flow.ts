@@ -37,16 +37,18 @@
  * have validated (a request reaches this port from anywhere). `auth-flow.test.ts` pins the shared constants and a
  * table of refusals equal to the CLI's.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 import { CDP_READY_TIMEOUT_MS } from "./browser-session.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
+import { errorText } from "./error-text.ts";
 import { parseTotpSecret } from "./otpauth.ts";
 import type { TotpSecret } from "./otpauth.ts";
 import { classifyScreen, runLoop } from "./screen-loop.ts";
 import type { Action, FieldSource, LoginOutcome, LoopResult, ScreenControl, ScreenObservation, TypeAction } from "./screen-loop.ts";
 import { codeForUse, TotpSeedError } from "./totp.ts";
+import type { CodeForUse } from "./totp.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -1170,9 +1172,12 @@ async function loadRequestedPage({ driver, url, idpOrigins, land }: { driver: Au
 /**
  * How long the loop may run from its first observation. Chosen, not measured: four screens an identity provider shows in a row, each
  * with a navigation, fit in a fraction of it, and a loop that has not signed in by then is not going to. A BOUND on a wait for a
- * condition; the loop polls inside it and never sleeps a fixed time between steps.
+ * condition; the loop polls inside it and never sleeps a fixed time between steps. Time spent waiting for a code window is not counted.
  */
 export const LOGIN_LOOP_BUDGET_MS = 90_000;
+
+/** The longest a login waits for a code window: two 30 s periods, the next of the worker's lane after one it has just typed. */
+export const LONGEST_CODE_WAIT_MS = 60_000;
 
 /** The sentence the CLI prints when the check passes before any login (`signed-in-check-matches-signed-out`), word for word. */
 const CHECK_MATCHES_SIGNED_OUT = "The signed-in check matched the signed-out page, so the login did not sign in: check the credentials and the steps before it.";
@@ -1186,9 +1191,78 @@ type LoopContext = {
   /** Where each control of the LAST observation is, so an action on it is an action on what the loop classified. */
   handles: WeakMap<ScreenControl, number>,
   lastSeen?: ScreenObservation,
-  /** The authenticator window a code was last typed in: a time step is never typed twice (a reused code is a rejected code). */
-  usedWindow?: number,
+  clock: Clock,
+  /** How long this login has waited for code windows, which its budget does not count. */
+  waitedMs: number,
+  trail: LoginRecord,
 };
+
+/** The time a login reads and sleeps by. A test replaces it; the worker's is the real one, because the provider's codes are by real time. */
+export type Clock = { now: () => number, sleep: (ms: number) => Promise<void> };
+const REAL_CLOCK: Clock = { now: Date.now, sleep };
+
+/**
+ * The window a code was last typed in, by the seed variable's NAME, for the life of this process: a later login (a second capture, a retry)
+ * never types a window an earlier one used (A11-61). The CLI cannot send a code this process types: it takes the other lane (`totp.ts`).
+ * It is written after a wait, which is safe only because the worker runs one capture at a time.
+ */
+const lastWindowByVariable = new Map<string, number>();
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE WORKER'S SIGN-IN TRAIL (A11-61): every login loop that ends, signed in or not, in the CLI trail's shape (`auth-trail.ts`
+// there), added to the file `A11Y_WORKER_AUTH_TRAIL_FILE` names. Unset or empty, nothing is written. A control is its role and
+// accessible name and nothing else, and a value this login typed is cut out of a name that echoes it.
+// ---------------------------------------------------------------------------------------------------------------
+
+export const AUTH_TRAIL_ENV = "A11Y_WORKER_AUTH_TRAIL_FILE";
+
+type TrailShown = { role: string, name: string };
+type TrailScreen = { alerts: TrailShown[], controls: TrailShown[] };
+/** `reobserved` and `lastSeen` are on an acted branch: how often its screen was seen again, and how it last showed (a refused code lands there). */
+type TrailBranch = TrailScreen & { screen: string, kind: string, reobserved?: number, lastSeen?: TrailScreen };
+type TrailCode = { window: number, typedAt: string, waitedMs: number };
+type LoginRecord = { index: number, outcome?: string, branches: TrailBranch[], codes: TrailCode[], typedCodes: string[] };
+
+/** The logins this process has run, which numbers each in the trail. */
+let loginsRun = 0;
+/** The loops written so far, per file: the file is rewritten whole, so it is never behind the run. */
+const loopsByFile = new Map<string, object[]>();
+
+const shownOf = ({ controls }: Pick<ScreenObservation, "controls">): TrailScreen => {
+  const readable = ({ role, name }: ScreenControl): TrailShown => ({ role, name });
+  return { alerts: controls.filter((control) => control.role === "alert").map(readable), controls: controls.map(readable) };
+};
+
+/** The last acted screen showing again is counted on its branch. */
+function noteSeenAgain(record: LoginRecord, seen: ScreenObservation) {
+  const acted = record.branches.at(-1);
+  if (acted === undefined || classifyScreen(seen) !== acted.screen) return;
+  acted.reobserved = (acted.reobserved ?? 0) + 1;
+  acted.lastSeen = shownOf(seen);
+}
+
+/** The loop as it is written: what this login typed is cut out of any control's name that echoes it. */
+function writtenLoop(record: LoginRecord, block: LoginBlockPlan, env: Record<string, string | undefined>): object {
+  const typed = [env[block.usernameEnv], env[block.passwordEnv], env[block.totpEnv], totpSecretFor(block, env)?.seed, ...record.typedCodes]
+    .filter((value): value is string => value !== undefined && value !== "");
+  // Whatever the case: a provider shows an address in lower case that the variable holds in capitals.
+  const scrub = (name: string) => typed.reduce((text, value) => text.replace(new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[redacted]"), name);
+  const loop = { phase: "login", index: record.index, outcome: record.outcome, branches: record.branches, codes: record.codes };
+  return JSON.parse(JSON.stringify(loop), (key, value) => (key === "name" ? scrub(value) : value));
+}
+
+/** Add an ended login to the trail file. A file that cannot be written is marked, and the capture goes on. */
+function keepTrail(record: LoginRecord, { block, ctx }: { block: LoginBlockPlan, ctx: LoopContext }) {
+  const file = ctx.env[AUTH_TRAIL_ENV];
+  if (file === undefined || file === "") return;
+  try {
+    const loops = [...(loopsByFile.get(file) ?? []), writtenLoop(record, block, ctx.env)];
+    loopsByFile.set(file, loops);
+    writeFileSync(file, `${JSON.stringify({ loops }, null, 2)}\n`);
+  } catch (error) {
+    ctx.mark("authTrailFailed", { error: errorText(error) });
+  }
+}
 
 /** The text under an `alert`, whose own name is empty in the accessibility tree: its static text, in order. */
 function textUnder(nodes: AxNode[], ancestorId: string): string {
@@ -1257,6 +1331,7 @@ async function observeScreen(block: LoginBlockPlan, ctx: LoopContext): Promise<S
     seen = { controls: [], headings: [], signedIn: false };
   }
   ctx.lastSeen = seen;
+  noteSeenAgain(ctx.trail, seen);
   return seen;
 }
 
@@ -1270,26 +1345,28 @@ function handleOf(target: ScreenControl, ctx: LoopContext): number {
 }
 
 /**
- * A code for the authenticator window NOW, made immediately before it is typed (`codeForUse` waits out a window's last seconds), and never
- * for a window one was already typed in: waiting for the next is slower and is what keeps a second screen from submitting a used code.
+ * A code of the worker's own lane, made immediately before it is typed, from a window no earlier login of this process typed: the CLI signs
+ * in at the same moment with the same seed, and a provider refuses a code it has seen (A11-61). The wait does not count against the budget.
  */
-async function freshCode(block: LoginBlockPlan, ctx: LoopContext): Promise<string> {
+async function freshCode(block: LoginBlockPlan, ctx: LoopContext): Promise<CodeForUse> {
   const secret = totpSecretFor(block, ctx.env);
   if (secret === undefined) throw captureFault(FAULT.AUTH_CREDENTIAL_MISSING, `${block.totpEnv} is not set, or is empty, in the environment of the machine that drives the browser`);
   const { seed, ...options } = secret;
-  const periodMs = secret.periodSeconds * MS_PER_SECOND;
-  if (Math.floor(Date.now() / periodMs) === ctx.usedWindow) await sleep(periodMs - (Date.now() % periodMs));
-  const code = await codeForUse(seed, Date.now, sleep, options);
-  ctx.usedWindow = Math.floor(Date.now() / periodMs);
-  return code;
+  const made = await codeForUse(seed, ctx.clock.now, ctx.clock.sleep, { ...options, lane: "odd", lastWindow: lastWindowByVariable.get(block.totpEnv) });
+  lastWindowByVariable.set(block.totpEnv, made.window);
+  ctx.waitedMs += made.waitedMs;
+  return made;
 }
 
-/** The text for one field, read from where its source says at the moment it is typed. The loop never held it. */
-async function valueFor(source: FieldSource, action: TypeAction, { block, ctx }: { block: LoginBlockPlan, ctx: LoopContext }): Promise<string> {
-  if (source === "identifier") return readCredential(block.usernameEnv, ctx.env);
-  if (source === "password") return readCredential(block.passwordEnv, ctx.env);
-  if (source === "one-time-code") return freshCode(block, ctx);
-  return String(action.organization); // the flow's own word for its organization: a name, not a secret
+/** The text for one field, read from where its source says at the moment it is typed. The loop never held it. `made` is set for a code. */
+async function valueFor(source: FieldSource, action: TypeAction, { block, ctx }: { block: LoginBlockPlan, ctx: LoopContext }): Promise<{ text: string, made?: CodeForUse }> {
+  if (source === "identifier") return { text: readCredential(block.usernameEnv, ctx.env) };
+  if (source === "password") return { text: readCredential(block.passwordEnv, ctx.env) };
+  if (source === "one-time-code") {
+    const made = await freshCode(block, ctx);
+    return { text: made.code, made };
+  }
+  return { text: String(action.organization) }; // the flow's own word for its organization: a name, not a secret
 }
 
 /** Type each field, asking the origin BEFORE each one (a page can move on its own since the last look), then submit. */
@@ -1297,8 +1374,15 @@ async function typeFields(action: TypeAction, { block, ctx }: { block: LoginBloc
   let last: number | undefined;
   for (const { target, source } of action.fields) {
     await assertStillOnOrigin(ctx.driver, ctx.origin, "the login screens", ctx.idpOrigins);
+    const { text, made } = await valueFor(source, action, { block, ctx });
+    // A code can have been waited for, and a page can move in that time.
+    if (made !== undefined) await assertStillOnOrigin(ctx.driver, ctx.origin, "the login screens", ctx.idpOrigins);
     last = handleOf(target, ctx);
-    await ctx.driver.fill(last, await valueFor(source, action, { block, ctx }));
+    await ctx.driver.fill(last, text);
+    if (made !== undefined) {
+      ctx.trail.typedCodes.push(made.code);
+      ctx.trail.codes.push({ window: made.window, typedAt: new Date(ctx.clock.now()).toISOString(), waitedMs: made.waitedMs });
+    }
   }
   if (action.submit !== undefined) return ctx.driver.click(handleOf(action.submit, ctx));
   if (last === undefined || ctx.driver.pressEnter === undefined) {
@@ -1312,6 +1396,7 @@ async function carryOut(action: Action, { block, ctx }: { block: LoginBlockPlan,
   if (action.kind === "stop") return;
   const screen = ctx.lastSeen === undefined ? "unknown" : classifyScreen(ctx.lastSeen);
   ctx.mark("authScreen", { screen, action: action.kind, ...(action.kind === "type" ? { fields: action.fields.map((field) => field.source) } : {}) });
+  ctx.trail.branches.push({ screen, kind: action.kind, ...shownOf(ctx.lastSeen ?? { controls: [] }), reobserved: 0 });
   if (action.kind === "type") return typeFields(action, { block, ctx });
   await assertStillOnOrigin(ctx.driver, ctx.origin, "the login screens", ctx.idpOrigins);
   return ctx.driver.click(handleOf(action.target, ctx));
@@ -1338,11 +1423,25 @@ async function loginEnded(result: LoopResult, driver: AuthDriver) {
 
 /**
  * The login, by screens: load the login page, refuse a check the signed-out page already satisfies (before any value is typed), then
- * loop. Returns how many screens were acted on, for the `authApplied` mark.
- * @param {LoginBlockPlan} block @param {Omit<LoopContext, "handles">} context @returns {Promise<number>}
+ * loop. Returns how many screens were acted on, for the `authApplied` mark, and how long it waited for code windows. However it ends,
+ * it is added to the trail.
+ * @param {LoginBlockPlan} block @param {Omit<LoopContext, "handles" | "waitedMs" | "trail">} context
  */
-async function signInByScreens(block: LoginBlockPlan, context: Omit<LoopContext, "handles">): Promise<number> {
-  const ctx: LoopContext = { ...context, handles: new WeakMap() };
+async function signInByScreens(block: LoginBlockPlan, context: Omit<LoopContext, "handles" | "waitedMs" | "trail">): Promise<{ units: number, waitedMs: number }> {
+  const trail: LoginRecord = { index: ++loginsRun, branches: [], codes: [], typedCodes: [] };
+  const ctx: LoopContext = { ...context, handles: new WeakMap(), waitedMs: 0, trail };
+  try {
+    const units = await loopUntilSignedIn(block, ctx);
+    return { units, waitedMs: ctx.waitedMs };
+  } catch (error) {
+    trail.outcome ??= (error as { reason?: string }).reason ?? faultCode(error) ?? "error";
+    throw error;
+  } finally {
+    keepTrail(trail, { block, ctx });
+  }
+}
+
+async function loopUntilSignedIn(block: LoginBlockPlan, ctx: LoopContext): Promise<number> {
   const loaded = await ctx.driver.navigate(block.url);
   if (!loaded.ok) throw loginFailed("expect-not-met", "the login page", `${block.url} could not be loaded (${loaded.error ?? "no reason given"})`);
   if ((await observeScreen(block, ctx)).signedIn) {
@@ -1351,11 +1450,15 @@ async function signInByScreens(block: LoginBlockPlan, context: Omit<LoopContext,
   const result = await runLoop({
     observe: () => observeScreen(block, ctx),
     act: (action) => carryOut(action, { block, ctx }),
-    pause: sleep,
-    now: Date.now,
+    pause: ctx.clock.sleep,
+    now: () => ctx.clock.now() - ctx.waitedMs,
     budgetMillis: ctx.budgetMs,
     config: { ...(block.organization === undefined ? {} : { organization: block.organization }), totpSeedConfigured: totpSecretFor(block, ctx.env) !== undefined },
   });
+  ctx.trail.outcome = result.outcome;
+  // A screen that ends the loop is never acted on, so `carryOut` did not record it.
+  const ending = result.branches.at(-1);
+  if (ending?.kind === "stop") ctx.trail.branches.push({ screen: ending.screen, kind: ending.kind, ...shownOf(ending) });
   if (result.outcome !== "signed-in") throw await loginEnded(result, ctx.driver);
   return result.branches.length;
 }
@@ -1389,10 +1492,10 @@ async function assertNotShownLoginScreen(driver: AuthDriver) {
  *   uses (`navigateExisting`), which records where redirects landed for `assertLandedOnRequestedPage`; without one
  *   the driver's own navigation is used, which is what the tests do.
  */
-export async function signIn({ plan, url, driver, env, mark, bindTimeoutMs = BIND_TIMEOUT_MS, land, loopBudgetMs = LOGIN_LOOP_BUDGET_MS }: {
+export async function signIn({ plan, url, driver, env, mark, bindTimeoutMs = BIND_TIMEOUT_MS, land, loopBudgetMs = LOGIN_LOOP_BUDGET_MS, clock = REAL_CLOCK }: {
         plan: AuthPlan; url: string; driver: AuthDriver; env: Record<string, string | undefined>;
         mark: (event: string, detail: Record<string, unknown>) => void; bindTimeoutMs?: number;
-        land?: (url: string) => Promise<{ ok: boolean; error?: string; }>; loopBudgetMs?: number;
+        land?: (url: string) => Promise<{ ok: boolean; error?: string; }>; loopBudgetMs?: number; clock?: Clock;
     }) {
   const state = plan.state?.entries;
   if (plan.state !== undefined && state === undefined) throw new Error("a plan that names a saved state needs its entries read from the file first (withLoadedState)");
@@ -1401,8 +1504,9 @@ export async function signIn({ plan, url, driver, env, mark, bindTimeoutMs = BIN
   /** @param {Step[]} steps @param {"login" | "flow"} phase @returns {RunContext} */
   const run = (steps: Step[], phase: "login" | "flow"): RunContext => ({ steps, origin, driver, env, mark, phase, bindTimeoutMs, idpOrigins: plan.idpOrigins ?? [] });
   let loginUnits = state === undefined ? plan.login.length : 1;
+  let codeWaitMs = 0;
   if (plan.loginBlock !== undefined) {
-    loginUnits = await signInByScreens(plan.loginBlock, { driver, origin, env, mark, idpOrigins: plan.idpOrigins ?? [], budgetMs: loopBudgetMs });
+    ({ units: loginUnits, waitedMs: codeWaitMs } = await signInByScreens(plan.loginBlock, { driver, origin, env, mark, idpOrigins: plan.idpOrigins ?? [], budgetMs: loopBudgetMs, clock }));
   } else if (state === undefined) await runSteps(run(plan.login, "login"));
   else await signInFromState(state, run(plan.login, "login"), url);
   await runSteps(run(flow, "flow"));
@@ -1411,6 +1515,7 @@ export async function signIn({ plan, url, driver, env, mark, bindTimeoutMs = BIN
   if (plan.loginBlock === undefined) await assertNotShownLoginWall(driver, plan.login);
   else await assertNotShownLoginScreen(driver);
   mark("authApplied", { steps: loginUnits + flow.length });
+  return { codeWaitMs };
 }
 
 /**

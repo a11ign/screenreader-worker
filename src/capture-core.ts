@@ -47,6 +47,7 @@ import {
   landedVerdict,
   pageServedRefusal,
   DEFAULT_BUDGET_MS,
+  budgetAfterLoginWait,
   screenReaderWasSilentAtStart,
   shouldInstallFocusEventListenerEarly,
 } from "./capture-pure.ts";
@@ -297,7 +298,8 @@ export async function captureWithNvda(url: string, opts: {
   let succeeded = false;
   let dialogWatchRead = false;
   try {
-    const result = await runOnScreenReader(async () => await runCapturePhases(url, opts, diag, preparationFor(guard)), diag);
+    const phaseOpts = withLoginWait(opts, authentication);
+    const result = await runOnScreenReader(async () => await runCapturePhases(url, phaseOpts, diag, preparationFor(guard)), diag);
     // A11-743: the page dialogs that opened or closed while the capture ran, from the DOM; read once, here, and the watch removed.
     dialogWatchRead = true;
     const dialogEvents = await finishDialogWatch(diag, captureStartedAtMs);
@@ -365,6 +367,12 @@ export function loginMarkOverride({ diag, env = process.env }: { diag: Diag; env
   return { markNavigated: () => { unmarkWindowNavigated(); diag.mark("loginMarkSuppressed"); } };
 }
 
+/** The options the phases run with: a login that waited for a code window takes the wait out of the capture's budget. */
+export function withLoginWait<T extends { maxMs?: number }>(opts: T, authentication: { codeWaitMs: number } | null): T {
+  if (!authentication?.codeWaitMs) return opts;
+  return { ...opts, maxMs: budgetAfterLoginWait(Number(opts.maxMs || DEFAULT_BUDGET_MS), authentication.codeWaitMs) };
+}
+
 /**
  * Sign in when the request carries `auth`; otherwise nothing. A login that fails closes the browser it opened:
  * nothing else can, because the capture never reached its own cleanup.
@@ -372,7 +380,7 @@ export function loginMarkOverride({ diag, env = process.env }: { diag: Diag; env
  * @param {{ opts: any, url: string, diag: Diag, browser: any, reuseBrowser: boolean }} ctx
  * @returns {Promise<{ end: () => Promise<void> } | null>}
  */
-async function signInIfAsked({ opts, url, diag, browser, reuseBrowser }: { opts: Untyped; url: string; diag: Diag; browser: Untyped; reuseBrowser: boolean; }): Promise<{ end: () => Promise<void>; } | null> {
+async function signInIfAsked({ opts, url, diag, browser, reuseBrowser }: { opts: Untyped; url: string; diag: Diag; browser: Untyped; reuseBrowser: boolean; }): Promise<{ end: () => Promise<void>; codeWaitMs: number; } | null> {
   if (!opts.auth) return null;
   try {
     return await beginAuthentication({ plan: opts.auth, url, diag, ...loginMarkOverride({ diag }) });

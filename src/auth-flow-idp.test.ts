@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -281,11 +281,22 @@ const blockWire = (over: BlockWire = {}): BlockWire => ({
 
 type BlockRun = { ok: true } | { ok: false; fault: unknown; reason: unknown; message: string };
 
-async function runBlock(wire: BlockWire, site: ReturnType<typeof screenSite>, env: Record<string, string | undefined> = BLOCK_ENV): Promise<BlockRun> {
+/** A clock that only a sleep moves, so a login's wait for its code window takes no time here. */
+function fakeClock(startMs: number) {
+  let now = startMs;
+  return { now: () => now, sleep: async (ms: number) => { now += ms; }, at: (ms: number) => { now = ms; } };
+}
+
+// The process keeps the window it last typed, so each run starts an hour after the one before it, on an even window.
+let runsStarted = 0;
+const nextStart = () => 1_800_000_000_000 + (runsStarted += 1) * 3_600_000;
+
+async function runBlock(wire: BlockWire, site: ReturnType<typeof screenSite>, env: Record<string, string | undefined> = BLOCK_ENV,
+  clock = fakeClock(nextStart())): Promise<BlockRun> {
   try {
     const plan = validateAuthRequest(wire, ACCOUNT_URL);
     assertCredentialsPresent(plan, env);
-    await signIn({ plan, url: ACCOUNT_URL, driver: site.driver as never, env, mark: site.mark, bindTimeoutMs: 250, loopBudgetMs: 5_000 });
+    await signIn({ plan, url: ACCOUNT_URL, driver: site.driver as never, env, mark: site.mark, bindTimeoutMs: 250, loopBudgetMs: 5_000, clock });
     return { ok: true };
   } catch (error) {
     const e = error as Error & { code?: string; fault?: string; reason?: string };
@@ -305,14 +316,12 @@ const nothingSecretIn = (text: string) => {
 
 test("POSITIVE CONTROL: identifier, password, one-time code, signed in — each typed once, on the declared IdP, from the NAMED variables", async () => {
   const site = screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, ACCOUNT_SCREEN]);
-  const before = Date.now();
-  assert.deepEqual(await runBlock(blockWire(), site), { ok: true });
-  const after = Date.now();
+  const start = nextStart(); // second 0 of an even window: the worker waits for the odd one that follows
+  assert.deepEqual(await runBlock(blockWire(), site, BLOCK_ENV, fakeClock(start)), { ok: true });
   assert.deepEqual(site.typed.map(({ origin, field }) => `${origin} ${field}`), [`${IDP} Email address`, `${IDP} Password`, `${IDP} Enter the code`]);
   assert.equal(site.typed[0].text, BLOCK_ENV.IDP_USER);
   assert.equal(site.typed[1].text, BLOCK_ENV.IDP_PASSWORD);
-  const windows = [totpCode(SEED, before), totpCode(SEED, after)];
-  assert.ok(windows.includes(site.typed[2].text), "the code is the authenticator window's, made at the moment it was typed");
+  assert.equal(site.typed[2].text, totpCode(SEED, start + 30_000), "the code is the odd window's, made at the moment it was typed");
   assert.ok(site.marks.some((mark) => mark.event === "authApplied"));
   nothingSecretIn(JSON.stringify(site.marks));
   assert.ok(!JSON.stringify(site.marks).includes(site.typed[2].text), "the code itself is in no mark");
@@ -499,6 +508,155 @@ test("a login that works and then lands the requested page on the login form is 
   const outcome = await runBlock(wire, site);
   failedWith(outcome, FAULT.AUTH_SESSION_LOST);
   assert.equal(site.marks.some((mark) => mark.event === "authApplied"), false);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// A11-61: the CLI signs in at the same moment with the same seed, so the worker types only codes of its own (odd) windows, never
+// one twice, and writes a trail of every login.
+// ---------------------------------------------------------------------------------------------------------------
+
+type TrailLoop = {
+  phase: string; index: number; outcome: string;
+  branches: Array<{ screen: string; kind: string; alerts: Array<{ name: string }>; controls: Array<{ role: string; name: string }>;
+    reobserved?: number; lastSeen?: { alerts: Array<{ name: string }> } }>;
+  codes: Array<{ window: number; typedAt: string; waitedMs: number }>;
+};
+
+/** A run of logins with its own trail file. */
+async function withTrail(body: (env: Record<string, string | undefined>, loops: () => TrailLoop[]) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "worker-auth-trail-"));
+  const file = join(dir, "trail.json");
+  try {
+    await body({ ...BLOCK_ENV, A11Y_WORKER_AUTH_TRAIL_FILE: file }, () => JSON.parse(readFileSync(file, "utf8")).loops);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const codeSite = () => screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, ACCOUNT_SCREEN]);
+const WINDOW_MS = 30_000;
+
+test("two logins that start in one window type two different windows, and the trail says how long each waited", async () => {
+  await withTrail(async (env, loops) => {
+    const start = nextStart() + WINDOW_MS + 5_000; // five seconds into an odd window
+    const [first, second] = [codeSite(), codeSite()];
+    assert.deepEqual(await runBlock(blockWire(), first, env, fakeClock(start)), { ok: true });
+    assert.deepEqual(await runBlock(blockWire(), second, env, fakeClock(start)), { ok: true });
+    assert.notEqual(first.typed[2].text, second.typed[2].text);
+    assert.equal(second.typed[2].text, totpCode(SEED, start + 2 * WINDOW_MS));
+    const [one, two] = loops();
+    const window = Math.floor(start / WINDOW_MS);
+    const codeScreenAt = start + 1_000; // the loop polls 500 ms after the identifier and after the password
+    assert.deepEqual(one.codes, [{ window, typedAt: new Date(codeScreenAt).toISOString(), waitedMs: 0 }]);
+    const opens = (window + 2) * WINDOW_MS;
+    assert.deepEqual(two.codes, [{ window: window + 2, typedAt: new Date(opens).toISOString(), waitedMs: opens - codeScreenAt }]);
+    assert.equal(two.index, one.index + 1);
+  });
+});
+
+test("a wait of almost a minute for a window is not counted against the login's budget", async () => {
+  const start = nextStart() + WINDOW_MS; // the first second of an odd window
+  assert.deepEqual(await runBlock(blockWire(), codeSite(), BLOCK_ENV, fakeClock(start)), { ok: true });
+  // The budget is 5 s. The second login waits 60 s, and its code screen then stays for a few observations before the account shows.
+  const site = codeSite();
+  let observed = 0;
+  const axNodes = site.driver.axNodes;
+  const click = site.driver.click;
+  let held: number | undefined;
+  site.driver.click = async (handle: number) => { if (site.typed.length === 3) held = handle; else await click(handle); };
+  site.driver.axNodes = async () => {
+    if (held !== undefined && (observed += 1) === 3) await click(held);
+    return axNodes();
+  };
+  assert.deepEqual(await runBlock(blockWire(), site, BLOCK_ENV, fakeClock(start)), { ok: true });
+});
+
+test("the trail keeps every login, a refused code included, and holds no value that was typed", async () => {
+  await withTrail(async (env, loops) => {
+    const echo = idp("/u/mfa-otp-challenge", [
+      ...CODE_SCREEN.nodes, { role: "button", name: `Not ${BLOCK_ENV.IDP_USER}?` },
+      { role: "alert", name: "" }, { role: "StaticText", name: "The code you entered is invalid", parent: CODE_SCREEN.nodes.length + 1 },
+    ]);
+    const refused = screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, echo]);
+    failedWith(await runBlock(blockWire(), refused, env), FAULT.AUTH_LOGIN_FAILED);
+    const passed = codeSite();
+    assert.deepEqual(await runBlock(blockWire(), passed, env), { ok: true });
+    const [failed, ok] = loops();
+    assert.equal(failed.phase, "login");
+    assert.equal(failed.outcome, "totp-rejected");
+    assert.equal(ok.outcome, "signed-in");
+    assert.deepEqual(failed.branches.map((branch) => branch.screen), ["identifier", "password", "one-time-code", "totp-rejected"]);
+    const last = failed.branches.at(-1)!;
+    assert.deepEqual(last.alerts.map((alert) => alert.name), ["The code you entered is invalid"]);
+    assert.ok(failed.branches.some((branch) => branch.controls.some((control) => control.name === "Not [redacted]?")));
+    assert.deepEqual(ok.branches.map((branch) => branch.kind), ["type", "type", "type"]);
+    const text = JSON.stringify(loops());
+    nothingSecretIn(text);
+    for (const { text: typed } of [...refused.typed, ...passed.typed]) assert.ok(!text.includes(`"${typed}"`), "a typed value is in the trail");
+  });
+});
+
+test("a page that echoes the seed, the code just typed or the username in another case puts none of them in the trail", async () => {
+  await withTrail(async (env, loops) => {
+    const site = screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, CODE_SCREEN]);
+    const axNodes = site.driver.axNodes;
+    site.driver.axNodes = async () => {
+      const code = site.typed[2]?.text;
+      const echoes = code === undefined ? [] : [`Resend ${code}`, `Key ${SEED}`, `Not ${BLOCK_ENV.IDP_USER.toUpperCase()}?`];
+      return [...await axNodes(), ...echoes.map((name, i) => ({ id: `echo-${i}`, role: "button", name, backendId: 100 + i, ignored: false }))];
+    };
+    await runBlock(blockWire(), site, env);
+    const text = JSON.stringify(loops()).toLowerCase();
+    for (const value of [site.typed[2].text, SEED, BLOCK_ENV.IDP_USER]) assert.ok(!text.includes(value.toLowerCase()), value);
+    assert.ok(text.includes("resend [redacted]"), "CONTROL: the echoing controls are in the trail");
+  });
+});
+
+test("beginAuthentication says how long the login waited for its code window", async () => {
+  const diag = { mark: () => undefined };
+  const site = codeSite();
+  const clock = fakeClock(nextStart());
+  const plan = validateAuthRequest(blockWire(), ACCOUNT_URL);
+  const { codeWaitMs } = await beginAuthentication({ plan, url: ACCOUNT_URL, diag, env: BLOCK_ENV, clock, openDriver: async () => site.driver as never, markNavigated: () => undefined });
+  assert.equal(codeWaitMs, WINDOW_MS - 1_000);
+});
+
+test("an alert that shows on the code screen after the code was sent is on that branch, and a login that leaves the origin is kept too", async () => {
+  await withTrail(async (env, loops) => {
+    const complaint = idp("/u/mfa-otp-challenge", [
+      ...CODE_SCREEN.nodes, { role: "alert", name: "Something went wrong" },
+    ]);
+    const stuck = screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, complaint]);
+    failedWith(await runBlock(blockWire(), stuck, env), FAULT.AUTH_LOGIN_FAILED);
+    const wire = blockWire();
+    delete wire.idpOrigins;
+    failedWith(await runBlock(wire, codeSite(), env), FAULT.AUTH_LOGIN_FAILED);
+    const [first, second] = loops();
+    const code = first.branches.find((branch) => branch.screen === "one-time-code")!;
+    const shown = [...code.alerts, ...(code.lastSeen?.alerts ?? []), ...first.branches.at(-1)!.alerts];
+    assert.ok(shown.some((alert) => alert.name === "Something went wrong"), JSON.stringify(first.branches));
+    assert.equal(second.outcome, "left-origin");
+  });
+});
+
+test("a page that moves to an undeclared origin while the code is waited for gets no code", async () => {
+  const site = screenSite([IDENTIFIER_SCREEN, PASSWORD_SCREEN, CODE_SCREEN, ACCOUNT_SCREEN]);
+  let moved = false;
+  const origin = site.driver.origin;
+  site.driver.origin = async () => (moved ? THIRD : origin());
+  const clock = fakeClock(nextStart());
+  const sleep = clock.sleep;
+  clock.sleep = async (ms: number) => { if (ms > 1_000) moved = true; await sleep(ms); }; // over a second is the wait for the window, not a poll
+  const outcome = await runBlock(blockWire(), site, BLOCK_ENV, clock);
+  assert.ok(!outcome.ok && outcome.reason === "left-origin", JSON.stringify(outcome));
+  assert.deepEqual(site.typed.map(({ field }) => field), ["Email address", "Password"]);
+});
+
+test("a trail that cannot be written leaves a mark, and the login goes on", async () => {
+  const site = codeSite();
+  const env = { ...BLOCK_ENV, A11Y_WORKER_AUTH_TRAIL_FILE: join(tmpdir(), "no-such-folder-a11-61", "trail.json") };
+  assert.deepEqual(await runBlock(blockWire(), site, env), { ok: true });
+  assert.ok(site.marks.some((mark) => mark.event === "authTrailFailed"));
 });
 
 // ---------------------------------------------------------------------------------------------------------------

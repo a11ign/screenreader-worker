@@ -27,12 +27,12 @@ type RetrySkipped = { elapsedMs: number; remainingMs: number };
 
 /**
  * One hard-timeout budget covers a capture and its local retry, because the caller waits for one (A11-849). The retry repeats the same
- * work, so it fits only when at least as much time is left as the first attempt has used.
+ * work, so it fits only when at least as much time is left as the first attempt has used, plus `extraMs` it may take beyond that.
  */
-export function retryBudget({ budgetMs, startedAtMs, nowMs }: { budgetMs: number; startedAtMs: number; nowMs: number }) {
+export function retryBudget({ budgetMs, startedAtMs, nowMs, extraMs = 0 }: { budgetMs: number; startedAtMs: number; nowMs: number; extraMs?: number }) {
   const elapsedMs = Math.round(nowMs - startedAtMs);
   const remainingMs = Math.max(0, budgetMs - elapsedMs);
-  return { fits: remainingMs >= elapsedMs, elapsedMs, remainingMs };
+  return { fits: remainingMs >= elapsedMs + extraMs, elapsedMs, remainingMs };
 }
 
 /**

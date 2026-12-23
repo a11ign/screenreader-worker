@@ -78,23 +78,51 @@ export function totpCode(seed: string, nowMs: number, options: TotpOptions = {})
 }
 
 /**
- * A code to type NOW. With under `MIN_SECONDS_LEFT` left in the window it waits for the next one and returns THAT window's code: the clock and
- * the sleep are injected so a test pins the edge instead of racing it. The next window's start is the floor of the second read, so a `sleep`
- * that returns early (or a pinned clock) still yields the next window's code and never the expiring one.
+ * A CODE LANE (A11-61). The window number is `floor(unix seconds / period)`; the CLI types only codes of even windows and the worker only
+ * of odd ones, because both sign in at once with one seed and a provider refuses a code it has seen. No message passes between them, so
+ * the CLI's copy of this file must keep the same rule.
+ */
+export type CodeLane = "even" | "odd";
+export type CodeForUseOptions = TotpOptions & { lane: CodeLane; lastWindow?: number };
+/** `window` is the one the code belongs to, and `waitedMs` how long this call slept before making it. */
+export type CodeForUse = { code: string; window: number; waitedMs: number };
+
+/** The first window from `nowMs` that is in the lane, later than `lastWindow`, and has at least `MIN_SECONDS_LEFT` left. */
+function usableWindow(nowMs: number, periodMs: number, { lane, lastWindow = -1 }: CodeForUseOptions): number {
+  const current = Math.floor(nowMs / periodMs);
+  const stale = (current + 1) * periodMs - nowMs < Math.min(MIN_SECONDS_LEFT * MS, periodMs);
+  const earliest = Math.max(stale ? current + 1 : current, lastWindow + 1);
+  const wanted = lane === "even" ? 0 : 1;
+  return earliest % 2 === wanted ? earliest : earliest + 1;
+}
+
+/**
+ * A code to type NOW, from a window of the caller's lane: it waits for that window and returns THAT window's code. The clock and the sleep
+ * are injected so a test pins the edge instead of racing it. The time used is never before the awaited window's start, so a `sleep` that
+ * returns early (or a pinned clock) still yields that window's code; one that oversleeps into the other lane waits again.
  */
 export async function codeForUse(
   seed: string,
   clock: () => number,
   sleep: (ms: number) => Promise<void>,
-  options: TotpOptions = {},
-): Promise<string> {
-  const { periodSeconds } = resolveOptions(options);
-  const periodMs = periodSeconds * MS;
-  const now = clock();
-  const windowEnd = (Math.floor(now / periodMs) + 1) * periodMs;
-  if (windowEnd - now >= MIN_SECONDS_LEFT * MS) return totpCode(seed, now, options);
-  await sleep(windowEnd - now);
-  return totpCode(seed, Math.max(clock(), windowEnd), options);
+  options: CodeForUseOptions,
+): Promise<CodeForUse> {
+  const periodMs = resolveOptions(options).periodSeconds * MS;
+  const startedAt = clock();
+  // A code is typed in its own window, so a `lastWindow` this far ahead means the clock was set back. Waiting for it to catch up would
+  // hang the login for as long as the clock moved, and typing an earlier window could send a used code: it fails instead.
+  if (options.lastWindow !== undefined && options.lastWindow > Math.floor(startedAt / periodMs) + 2) {
+    throw new Error("the clock was set back past an authenticator code already typed: the login cannot wait for a new one");
+  }
+  let now = startedAt;
+  let window = usableWindow(now, periodMs, options);
+  while (window * periodMs > now) {
+    const opens = window * periodMs;
+    await sleep(opens - now);
+    now = Math.max(clock(), opens);
+    window = usableWindow(now, periodMs, options);
+  }
+  return { code: totpCode(seed, now, options), window, waitedMs: now - startedAt };
 }
 
 /** The seed from `env[name]`, validated. A refusal names the variable and never a value; the seed itself is never logged by the caller either. */
