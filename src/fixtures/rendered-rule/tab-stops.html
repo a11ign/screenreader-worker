@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Which controls Tab lands on</title></head>
+<body>
+  <a href="/r" id="plain">plain</a>
+  <a href="/r" id="contents-link" style="display: contents">contents link</a>
+  <button id="contents-button" style="display: contents">contents button</button>
+  <span tabindex="0" id="contents-tabindex" style="display: contents">contents tabindex</span>
+  <button id="hidden-button" style="visibility: hidden">hidden button</button>
+  <div style="visibility: hidden"><input id="inherited-hidden-input"></div>
+  <a href="/r" id="opacity-link" style="opacity: 0">opacity link</a>
+  <button id="opacity-button" style="opacity: 0">opacity button</button>
+  <div style="opacity: 0"><input type="checkbox" id="opacity-checkbox"></div>
+  <div style="visibility: hidden"><button id="visible-in-hidden" style="visibility: visible">visible in hidden</button></div>
+  <img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=" width="40" height="40" alt="map" usemap="#m">
+  <map name="m"><area shape="rect" coords="0,0,40,40" href="/r" id="area" alt="area"></map>
+  <canvas width="100" height="40"><button id="canvas-button">canvas button</button></canvas>
+</body>
+</html>

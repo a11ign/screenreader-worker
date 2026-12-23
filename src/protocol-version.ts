@@ -363,4 +363,12 @@
  *
  * A bump: a v46 capture may lack the only element of a type, or have failed with a silent screen reader.
  */
-export const CAPTURE_PROTOCOL_VERSION = 47;
+/**
+ * 47 -> 48, A11-892: the census counts the headings and links the browser's tree holds: a `display: contents` or `<canvas>` fallback one is in,
+ * a `visibility: hidden` one is out. `tabbable` and the empty walk's "no-tabbable" reason leave out both, and `opacity: 0`
+ * stays counted.
+ *
+ * A bump: these counts share out the sweep step budget and the structure self-check reads them, so a v47 capture of such a
+ * page may have swept differently, failed, or passed with an empty structure.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 48;

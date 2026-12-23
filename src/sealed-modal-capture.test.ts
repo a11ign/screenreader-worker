@@ -40,6 +40,10 @@ const world = rs.hoisted(() => {
     echo: false,
     /** Headings the census counts. */
     headings: 0,
+    /** Every Tab leaves the page at once, so the walk records no stop. */
+    emptyWalk: false,
+    /** Elements Tab can reach, apart from the 1 the walk's selector matches (A11-892). */
+    tabStops: 1,
     /** What the read-through returns. */
     transcript: ["A page", "Accept, button"],
     /** The order of the steps around the entry. */
@@ -124,7 +128,7 @@ rs.mock("./browser-session.ts", () => {
     pageExtent: async () => null,
     installLiveTextLog: async () => undefined,
     readLiveTexts: async () => [],
-    focusedElementIdentity: async () => ({ inPage: true, identity: "accept", pageAnswered: true }),
+    focusedElementIdentity: async () => ({ inPage: !world.state.emptyWalk, identity: world.state.emptyWalk ? null : "accept", pageAnswered: true }),
     focusIsInsideOpenDialog: async () => world.state.dialog,
     bringPageToFront: async () => undefined,
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
@@ -141,6 +145,7 @@ rs.mock("./browser-session.ts", () => {
     calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
     viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
     tabbableCount: async () => 1,
+    tabStopCount: async () => world.state.tabStops,
     documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
     installDialogWatch: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
@@ -164,7 +169,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];
@@ -296,6 +301,17 @@ test("a capture that is not sealed presses as before, also with an aria-modal di
 
 test("after a failed entry, an empty structure still fails the capture", async () => {
   await assert.rejects(capture({ entryFails: true, headings: 2 }, {}), { code: "structure-sweeps-skipped" });
+});
+
+test("an empty walk's reason asks what Tab can reach, not what the walk's selector matches (A11-892)", async () => {
+  const reasonWith = async (tabStops: number) => {
+    const { marks } = await capture({ dialog: false, emptyWalk: true, tabStops }, { probeFocus: true });
+    const [walk] = marksOf(marks, "focusOrder");
+    assert.deepEqual([walk.stops, walk.tabbableAtStart], [0, 1], "an empty walk on a page the selector matches once");
+    return walk.emptyReason;
+  };
+  assert.equal(await reasonWith(0), "no-tabbable");
+  assert.notEqual(await reasonWith(1), "no-tabbable");
 });
 
 test("the capture itself refuses a transcript of only blank lines (A11-903)", async () => {
