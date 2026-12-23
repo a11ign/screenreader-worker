@@ -19,7 +19,7 @@ import { errorText } from "./error-text.ts";
 import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
-import { clearPageState } from "./browser-profile.ts";
+import { clearPageState, writeCleanExit } from "./browser-profile.ts";
 import { startCleanCapture } from "./clean-capture.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
@@ -41,13 +41,14 @@ import {
   LANDED_BUDGET_MS,
   speechQuietStep, BUFFER_READY_BUDGET_MS,
   focusTargetIsSuspect, foreignForeground, spokenTitleDisagrees, isShellWindowTitle, type ForeignWindow,
+  browserWindowAtStart,
 } from "./capture-pure.ts";
 import {
   readOpenDialog,
   browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
   structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
-import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
+import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
@@ -423,6 +424,7 @@ async function startClean(diag: Diag, app: BrowserPreset) {
     closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
     endProfile: () => releaseProfile(profileSeams(app)),
     clear: () => clearPageState(profileDir),
+    recordCleanExit: () => writeCleanExit(profileDir),
     holders: (failed) => readHolders(failed.map((name) => join(profileDir, ...name.split("/"))), powershell),
     mark: (event, detail) => diag.mark(event, detail),
     refuse: (failed, holders) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
@@ -1102,6 +1104,8 @@ export type ForegroundIo = {
   documentTitle: typeof documentTitle;
   spokenTitle: (diag: Diag) => Promise<string>;
   probeWindow: (diag: Diag) => ReturnType<typeof probeWindowOwner>;
+  /** The running browser's visible windows, or `null` when they cannot be read. */
+  browserWindows: (diag: Diag) => ReturnType<typeof listBrowserWindows>;
   /** Minimise, never close: it is not our window. */
   minimise: (handle: string) => Promise<boolean>;
   /** Give the page's window the foreground again and put NVDA back at the top of the document. */
@@ -1114,6 +1118,8 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
   documentTitle,
   spokenTitle: (diag) => reportedTitle(diag),
   probeWindow: (diag) => probeWindowOwner((reason) => diag.mark("foregroundProbe", { error: reason })),
+  browserWindows: (diag) => listBrowserWindows(runningApp().image.replace(/\.exe$/, ""),
+    (reason) => diag.mark("browserWindows", { error: reason })),
   minimise: (handle) => dismissForegroundBlocker(handle),
   returnToPage: async (diag) => {
     const reactivated = await activateBrowserWithinDeadline(Date.now() + REACTIVATE_BUDGET_MS);
@@ -1151,14 +1157,34 @@ function foreignWindowFault(foreign: ForeignWindow, documentName: string | null)
 }
 
 /**
+ * A11-910: on arrival, a window of the browser's own that is not the page's (`browserWindowAtStart`) refuses the
+ * capture at once. Minimising it would leave Edge asking its question on this box, so the fault says `atStart` and
+ * the worker does not retake it: the caller gives the page to another box. A list that cannot be read refuses nothing.
+ */
+async function refuseBrowserWindowAtStart(
+  { spokenTitle, document, foreground }: {
+    spokenTitle: string; document: Awaited<ReturnType<typeof documentTitle>>; foreground: ForegroundAnswer;
+  }, diag: Diag, io: ForegroundIo) {
+  const windows = await io.browserWindows(diag);
+  if (!windows) return;
+  const found = browserWindowAtStart({ spokenTitle, document, foreground, windows });
+  // The same guard as `foreignWindowNow`: the page's own window carries a later title than the one compared.
+  if (!found || (await io.documentTitle()).title !== document.title) return;
+  diag.mark("browserWindowAtStart", { title: found.title, owner: found.owner, spokenTitle });
+  throw Object.assign(foreignWindowFault(found, document.title), { atStart: true });
+}
+
+/**
  * On arrival: is the title NVDA reported another window's? If so, minimise it, take the foreground back and say
  * "ask again". `false` means the title may be used.
  *
+ * A window of the browser's own is refused at once (`refuseBrowserWindowAtStart`); what follows is for any other.
  * The last attempt refuses the capture, except for a shell window: `failIfCaptureIsOnWrongWindow` cold-starts the
  * screen reader for those (#5699), which is a recovery a refusal here would take away.
  */
 export async function retakeFromForeignWindow(spokenTitle: string, attempt: number, diag: Diag, io: ForegroundIo = LIVE_FOREGROUND_IO) {
   const { document, foreign, foreground } = await foreignWindowNow(spokenTitle, diag, io);
+  if (foreground) await refuseBrowserWindowAtStart({ spokenTitle, document, foreground }, diag, io);
   // A11-801: no other window in front, yet NVDA names the taskbar: the kept NVDA is stale, not the foreground.
   if (!foreign) {
     return replaceStaleScreenReader({

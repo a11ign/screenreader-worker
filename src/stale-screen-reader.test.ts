@@ -13,6 +13,7 @@ function desktop(spoken: string[], over: { title?: string; window?: typeof pageW
     documentTitle: async () => ({ title: over.title ?? PAGE, targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1 }),
     spokenTitle: async () => spoken[0] ?? "",
     probeWindow: async () => { calls.push("probe"); return over.window ?? pageWindow; },
+    browserWindows: async () => [pageWindow],
     minimise: async (handle) => { calls.push(`minimise ${handle}`); return true; },
     returnToPage: async () => { calls.push("return"); },
     restartScreenReader: async () => { calls.push("restart NVDA"); },
@@ -67,7 +68,7 @@ test("a title that moved while it was compared is not evidence of a stale NVDA",
 });
 
 test("another window in front is still minimised, not mistaken for a stale NVDA", async () => {
-  const { io, calls, diag } = desktop(["Copilot"], { window: { title: "Copilot", owner: "msedge", handle: "4242", ok: true } });
+  const { io, calls, diag } = desktop(["Copilot"], { window: { title: "Copilot", owner: "ShellExperienceHost", handle: "4242", ok: true } });
   assert.equal(await retakeFromForeignWindow("Copilot", 1, diag, io), true);
   assert.deepEqual(calls, ["probe", "minimise 4242", "return"]);
 });

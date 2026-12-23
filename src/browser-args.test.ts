@@ -42,7 +42,8 @@ test("Edge's command line is EXACTLY what the corpus was captured with", () => {
   withEnv({ LOCALAPPDATA: "C:\\Users\\w\\AppData\\Local", A11Y_EDGE_PROFILE: undefined, A11Y_BROWSER_PROFILE: undefined }, () => {
     assert.deepEqual(argsFor("edge"), [
       "--no-first-run", "--no-default-browser-check", "--window-size=1920,1080", "--start-maximized",
-      "--disable-session-crashed-bubble",
+      // A11-910: no restore window after an unclean exit.
+      "--hide-crash-restore-bubble",
       "--disable-features=msEdgeWelcomePage,AutofillServerCommunication,"
       + "AutofillAddressProfileSavePrompt,AutofillEnableAccountWalletStorage,msEdgeImageMagnifyUI",
       "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble",
@@ -145,7 +146,7 @@ test("--app is still used, and still carries the URL", () => {
 
 test("first-run and crash bubbles stay suppressed", () => {
   for (const id of Object.keys(BROWSERS) as (keyof typeof BROWSERS)[]) {
-    for (const flag of ["--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble"]) {
+    for (const flag of ["--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"]) {
       assert.ok(argsFor(id).includes(flag), `${flag} is load-bearing for a clean first line in ${id}`);
     }
   }

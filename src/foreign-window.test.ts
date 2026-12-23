@@ -153,13 +153,16 @@ test("a title with no words, or one word beside a symbol, is looked for as writt
   assert.equal(disagrees("C# - Microsoft Edge", "C#"), false);
 });
 
+const toast = { title: "Copilot", owner: "ShellExperienceHost", handle: "4242", ok: true };
+
 function fakeDesktop(over: { spoken?: string; window?: typeof copilot; title?: string } = {}) {
   const calls: string[] = [];
   const io: ForegroundIo = {
     documentTitle: async () =>
       ({ title: over.title ?? PAGE, targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1 }),
     spokenTitle: async () => over.spoken ?? "Copilot",
-    probeWindow: async () => { calls.push("probe"); return over.window ?? copilot; },
+    probeWindow: async () => { calls.push("probe"); return over.window ?? toast; },
+    browserWindows: async () => [{ ...pageWindow, title: over.title ?? PAGE }],
     minimise: async (handle) => { calls.push(`minimise ${handle}`); return true; },
     returnToPage: async () => { calls.push("return"); },
     restartScreenReader: async () => { calls.push("restart NVDA"); },
@@ -172,14 +175,14 @@ test("on arrival the foreign window is minimised, the page brought back, and the
   assert.equal(await retakeFromForeignWindow("Copilot", 1, diag, io), true);
   assert.deepEqual(calls, ["probe", "minimise 4242", "return"]);
   assert.deepEqual(diag.entries.filter((e) => e.event === "foreignWindow").map((e) => [e.title, e.owner, e.attempt]),
-    [["Copilot", "msedge", 1]]);
+    [["Copilot", "ShellExperienceHost", 1]]);
 });
 
 test("a window still foreign at the last attempt is refused, naming both", async () => {
   const { io, diag } = fakeDesktop();
   await assert.rejects(retakeFromForeignWindow("Copilot", 3, diag, io), (error: Error) => {
     assert.equal(faultCode(error), FAULT.FOREIGN_WINDOW);
-    assert.match(error.message, /"Copilot" \(msedge\), not the page "nidirect"/);
+    assert.match(error.message, /"Copilot" \(ShellExperienceHost\), not the page "nidirect"/);
     return true;
   });
 });

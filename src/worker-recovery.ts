@@ -50,5 +50,7 @@ export function isLocallyRecoverable(error: unknown): boolean {
   // `faultCode` returns null for an error carrying none, and `Set.has(null)` is false — correct, but
   // saying so is clearer than relying on it, and it is what the types were objecting to.
   const code = faultCode(error);
-  return code !== null && RECOVERABLE.has(code);
+  // A11-910: a browser window found at the start is this box's state, so the same box does not take the page again.
+  const atStart = (error as { atStart?: unknown } | null)?.atStart === true;
+  return code !== null && RECOVERABLE.has(code) && !atStart;
 }
