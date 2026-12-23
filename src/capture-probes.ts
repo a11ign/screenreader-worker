@@ -2158,7 +2158,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
 export async function installInputWatch(diag: Diag): Promise<void> {
   try {
     guardSession ??= openPageSession();
-    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent });
+    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent, dropped: guardSession.dropped });
     diag.mark("inputWatch", { installed: true, framesNotWatched: inputWatch.framesNotWatched });
   } catch (error) {
     inputWatch = null;

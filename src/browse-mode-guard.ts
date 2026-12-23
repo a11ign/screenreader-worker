@@ -211,6 +211,8 @@ export const inputWatchSource = (recursive: boolean) => `(() => {
 export type CdpLike = {
   send: (method: string, params: Record<string, unknown>) => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
   onEvent: (handler: (method: string, params: any) => void) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** True once the connection the subscriptions were made on has gone. */
+  dropped?: () => boolean;
 };
 
 export type InputWatch = {
@@ -260,9 +262,13 @@ export async function startInputWatch(cdp: CdpLike): Promise<InputWatch> {
   };
 }
 
-/** Armed only where a cancelled key can be reported: without the binding it would be lost in silence. */
+/**
+ * Armed only where a cancelled key can be reported: without the binding, or on a connection that no longer hears it
+ * (the page keeps the function), it would be lost in silence.
+ */
 async function setKeyCancelFlag(cdp: CdpLike, on: boolean): Promise<void> {
   const expression = `(window.${KEY_CANCEL_FLAG} = ${on}, typeof window.${INPUT_WATCH_BINDING} === "function")`;
+  if (on && cdp.dropped?.()) throw new Error("the key listener was not armed: its reports have no connection");
   const reply = await cdp.send("Runtime.evaluate", { expression, returnByValue: true });
   const reports = reply?.result?.value;
   const taken = on ? reports === true : reports !== undefined && !reply.exceptionDetails;

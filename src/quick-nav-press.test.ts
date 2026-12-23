@@ -7,7 +7,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 import { collectByType, guardedSweepIo, sweepInDirection, typeInWindow, walkSweep, type CollectSeams } from "./capture-probes.ts";
-import type { CancelledKey, FocusDescriptor } from "./browse-mode-guard.ts";
+import { startInputWatch, type CancelledKey, type FocusDescriptor } from "./browse-mode-guard.ts";
 
 const body: FocusDescriptor = { hasFocus: true, crossOrigin: false, tag: "body", type: "", role: "", editable: false };
 const field: FocusDescriptor = { ...body, tag: "input", type: "text" };
@@ -229,4 +229,18 @@ test("a typing window disarms the listener before its work, and does not start w
   const broken = { ...watch, setKeyCancel: async () => { throw new Error("not disarmed"); } };
   await assert.rejects(typeInWindow("", { type, heard: async () => "" }, broken), /not disarmed/);
   assert.deepEqual(order, []);
+});
+
+test("the listener is not armed on a connection that has dropped, since no cancellation would be heard", async () => {
+  let dropped = false;
+  const watch = await startInputWatch({
+    // The page still has the binding function after the connection that added it has gone.
+    send: async (_method, params) => ({ result: { value: String(params.expression).startsWith("(window.__a11ignCancelKeys") ? true : { installed: true } } }),
+    onEvent: () => undefined,
+    dropped: () => dropped,
+  });
+  await watch.setKeyCancel(true);
+  dropped = true;
+  await assert.rejects(watch.setKeyCancel(true), /no connection/);
+  await watch.setKeyCancel(false);
 });

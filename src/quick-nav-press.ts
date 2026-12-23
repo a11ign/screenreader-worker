@@ -42,17 +42,19 @@ export function quickNavPresser(listener: KeyListener, recheck: () => Promise<bo
   async function press(send: () => Promise<unknown>, beforeRepeat: () => Promise<void>): Promise<boolean> {
     // The row read before a late cancellation cannot be trusted, so the sweep stops there.
     if (noteLate() > 0) return false;
-    for (let sent = 0; sent <= MAX_REPRESSES; sent += 1) {
+    for (let sent = 0; ; sent += 1) {
       if (!(await arm())) return false;
       await send();
       tally.pressedAgain += sent > 0 ? 1 : 0;
       await listener.flush().catch(() => undefined); // a report that has not arrived is caught as late
       if (newlyCancelled() === 0) return true;
-      if (sent === MAX_REPRESSES) tally.gaveUp = true;
-      else if (!(await recheck())) return false;
-      else await beforeRepeat();
+      if (sent === MAX_REPRESSES) {
+        tally.gaveUp = true;
+        return false;
+      }
+      if (!(await recheck())) return false;
+      await beforeRepeat();
     }
-    return false;
   }
 
   async function finish(): Promise<KeysCancelled> {
