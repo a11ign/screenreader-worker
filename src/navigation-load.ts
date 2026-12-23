@@ -14,6 +14,9 @@ export const NAVIGATE_TIMEOUT_MS = 30_000;
 
 export type LoadedBy = "load-event" | "stopped-complete";
 
+/** Neither signal came in time. A type, so a caller tells a slow page from a failed navigation without reading words. */
+export class NavigationLoadTimeout extends Error {}
+
 /** The page's own answer when the frame stopped loading. */
 export interface DocumentRead { readyState: string | null; href: string | null }
 
@@ -43,7 +46,7 @@ export function waitForNavigationLoaded(
     const started = new Set<string>();
     const finish = (loadedBy: LoadedBy) => { if (!done) { done = true; clearTimeout(timer); resolve({ loadedBy }); } };
     const timer = setTimeout(() => {
-      if (!done) { done = true; reject(new Error(`CDP: no Page.loadEventFired within ${timeoutMs}ms`)); }
+      if (!done) { done = true; reject(new NavigationLoadTimeout(`CDP: no Page.loadEventFired within ${timeoutMs}ms`)); }
     }, timeoutMs);
     socket.onMessage((message) => {
       if (done) return;

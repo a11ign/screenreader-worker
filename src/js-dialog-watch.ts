@@ -112,6 +112,8 @@ export function createJsDialogWatch(deps: JsDialogWatchDeps) {
     reject(captureFault(FAULT.PAGE_JS_DIALOG, `page opened a JavaScript ${type} dialog: ${message}`));
   }
 
+  const attaching: Promise<void>[] = []; // what `attach` waits for, so a caller that navigates next is already watched
+
   async function attachTarget(send: DialogSend, targetId: string) {
     if (attached.has(targetId)) return;
     attached.add(targetId);
@@ -141,12 +143,14 @@ export function createJsDialogWatch(deps: JsDialogWatchDeps) {
           if (message.method === "Page.javascriptDialogOpening") return onDialog(message.params);
           const info = message.method === "Target.targetCreated" || message.method === "Target.targetInfoChanged"
             ? message.params?.targetInfo : null;
-          if (info?.type === "page" && send) void attachTarget(send, String(info.targetId));
+          if (info?.type === "page" && send) attaching.push(attachTarget(send, String(info.targetId)));
         });
         send = opened.send;
         if (!armed) { opened.close(); return; } // `end()` ran while the socket opened
         session = opened;
+        // Chromium announces the pages that exist before it replies, so their attaches have all started by now.
         await send("Target.setDiscoverTargets", { discover: true });
+        await Promise.all(attaching.splice(0));
       } catch (error) {
         note({ error: error instanceof Error ? error.message : String(error) });
       }
@@ -164,7 +168,7 @@ export function createJsDialogWatch(deps: JsDialogWatchDeps) {
 export type JsDialogWatch = ReturnType<typeof createJsDialogWatch>;
 
 /**
- * The three places the capture meets the watch, as functions a test can run (A11-737). `server.ts` and
+ * The places the capture meets the watch, as functions a test can run (A11-737). `server.ts` and
  * `capture-setup.ts` cannot be imported where there is no screen reader, so the ORDER lives here and they call it.
  */
 
@@ -177,13 +181,6 @@ export async function attachIfWatched(watch: JsDialogWatch | undefined, port: nu
 export async function navigateWatched<T>(watch: JsDialogWatch | undefined, port: number, navigate: () => Promise<T>): Promise<T> {
   await watch?.attach(port);
   return navigate();
-}
-
-/** Launch, THEN attach: a cold launch has no browser to attach to before it. Returns what `launch` returned. */
-export async function launchWatched<T>(watch: JsDialogWatch | undefined, port: number, launch: () => T): Promise<T> {
-  const launched = launch();
-  await watch?.attach(port);
-  return launched;
 }
 
 /** Race the capture against the watch's failure and the others', and end the watch whichever settles first. */

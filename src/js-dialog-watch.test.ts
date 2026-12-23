@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { faultCode } from "./capture-faults.ts";
 import {
-  createJsDialogWatch, DIALOG_MESSAGE_LIMIT, launchWatched, navigateWatched, raceWithDialogWatch, type DialogSession,
+  createJsDialogWatch, DIALOG_MESSAGE_LIMIT, navigateWatched, raceWithDialogWatch, type DialogSession,
 } from "./js-dialog-watch.ts";
 
 type Marked = { event: string; info?: Record<string, unknown> };
@@ -143,12 +143,28 @@ test("navigateWatched attaches to the port BEFORE it navigates, and a missing wa
   assert.equal(await navigateWatched(undefined, 9222, async () => "plain"), "plain");
 });
 
-test("launchWatched launches first, attaches after, and returns what the launch returned", async () => {
+test("attach returns only once the pages Chromium announced are watched, so a navigation after it is seen", async () => {
   const order: string[] = [];
-  const watch = { attach: async () => { order.push("attach"); } } as unknown as import("./js-dialog-watch.ts").JsDialogWatch;
-  const launched = await launchWatched(watch, 9222, () => { order.push("launch"); return { pid: 7 }; });
-  assert.deepEqual(order, ["launch", "attach"]);
-  assert.deepEqual(launched, { pid: 7 });
+  let emit: (message: unknown) => void = () => undefined;
+  const watch = createJsDialogWatch({
+    mark: () => undefined,
+    browserSocketUrl: async () => ({ url: "ws://fake/browser" }),
+    openSession: async (_url, onEvent) => {
+      emit = onEvent;
+      return {
+        send: async (method) => {
+          if (method === "Target.setDiscoverTargets") emit({ method: "Target.targetCreated", params: { targetInfo: { type: "page", targetId: "t1" } } });
+          if (method === "Page.enable") { await new Promise((resolve) => setTimeout(resolve, 20)); order.push("enabled"); }
+          return { sessionId: "s1" };
+        },
+        close: () => undefined,
+      };
+    },
+  });
+  await watch.attach(9222);
+  order.push("attached");
+  assert.deepEqual(order, ["enabled", "attached"]);
+  watch.end();
 });
 
 test("raceWithDialogWatch hands the watch to the capture, fails with the dialog while the capture never ends, and ends the watch", async () => {
