@@ -1192,19 +1192,64 @@ export const NAVIGATION_OUTCOME_EXPRESSION = `(() => {
   })()`;
 
 /**
- * RENDERED, as the browser answers it, stated once (#1549, A11-848): `checkVisibility` (a closed mega-menu, a heading styled
- * `display: none` below a breakpoint) and an `[inert]` subtree, which `checkVisibility` does not consider. One predicate for
- * every count that must mean "a visitor meets this", so the tab-stop, heading and link counts cannot drift apart. A
- * page-side arrow function: no closure and no backtick. A browser without `checkVisibility` counts the element.
+ * IN THE PAGE A VISITOR MEETS, as the browser answers it, stated once (#1549, A11-848, A11-892): what Chromium's
+ * accessibility tree holds, which is what NVDA has to find. One predicate for the heading and link counts and, with a box
+ * added (`TAB_STOP_SOURCE`), the tab stops, so they cannot drift apart. A page-side arrow function: no closure and no
+ * backtick.
+ *
+ * - An `[inert]` subtree is left out, which `checkVisibility` does not consider.
+ * - `visibility: hidden` and `collapse` are left out: the tree does not hold them.
+ * - `opacity: 0` is COUNTED, so no opacity option is passed: the tree holds it and Tab reaches it.
+ * - `display: contents` has no box, so `checkVisibility` refuses it although its text is on screen. It is counted when it
+ *   is visible and its content is laid out: the nearest ancestor with a box is rendered, and no closed `<details>` or
+ *   unslotted shadow host stands between. `content-visibility: hidden` on that box hides the content, not the box.
+ *   The box is asked without the visibility option: a visible child of a `visibility: hidden` parent is in the tree.
+ *   Text of its own that has no rectangle is not laid out either: fallback content of `<progress>` or `<video>`, or a
+ *   closed shadow host that does not slot it, neither of which the walk up can see.
+ * - `<canvas>` fallback content has no box either, and the tree holds it: it is counted when the canvas is rendered and it
+ *   is visible with no `display: none` up to the canvas.
+ *
+ * A browser without `checkVisibility` counts the element.
  */
-export const RENDERED_SOURCE =
-  `(el) => (typeof el.checkVisibility !== "function" || el.checkVisibility()) && (typeof el.closest !== "function" || !el.closest("[inert]"))`;
+export const RENDERED_SOURCE = `(el) => {
+  if (typeof el.closest === "function" && el.closest("[inert]")) return false;
+  if (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true })) return true;
+  if (typeof getComputedStyle !== "function") return false;
+  const own = getComputedStyle(el);
+  const canvas = el.parentElement && el.parentElement.closest("canvas");
+  if (canvas) {
+    for (let node = el; node !== canvas; node = node.parentElement) if (getComputedStyle(node).display === "none") return false;
+    return own.visibility === "visible" && canvas.checkVisibility();
+  }
+  if (own.display !== "contents" || own.visibility !== "visible") return false;
+  let box = el;
+  while (box && getComputedStyle(box).display === "contents") {
+    const parent = box.parentElement;
+    if (parent && parent.shadowRoot && !box.assignedSlot) return false;
+    if (parent && parent.localName === "details" && !parent.open && box !== parent.querySelector(":scope > summary")) return false;
+    box = box.assignedSlot || parent || box.getRootNode().host;
+  }
+  if (!box || !box.checkVisibility() || getComputedStyle(box).contentVisibility === "hidden") return false;
+  const text = [...el.childNodes].find((node) => node.nodeType === 3 && node.nodeValue.trim());
+  if (!text) return true;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  return range.getClientRects().length > 0;
+}`;
+
+/**
+ * A TAB STOP is in the page (`RENDERED_SOURCE`) AND has a box of its own: Chromium's Tab skips a `display: contents` link,
+ * button or `tabindex="0"` element, so counting one would report a control focus can never reach as one it failed to
+ * reach. `opacity: 0` keeps its box and its stop.
+ */
+export const TAB_STOP_SOURCE =
+  `(el) => (${RENDERED_SOURCE})(el) && (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true }))`;
 
 /**
  * HOW THE PAGE COUNTS ITS LINKS, STATED ONCE (A11-661). `DOM_CENSUS_EXPRESSION`'s `link` and `PAGE_EXTENT_EXPRESSION`'s
  * `link` embed this one source, so the count before and after the structure sweep can be compared with `domCensus.link`
- * and `pageState.link`. It counts the links that are not `aria-hidden` and are rendered (`RENDERED_SOURCE`), as the heading
- * count does. Self-contained page-side JS: no closure, no backtick.
+ * and `pageState.link`. It counts the links that are not `aria-hidden` and are in the page a visitor meets
+ * (`RENDERED_SOURCE`), as the heading count does. Self-contained page-side JS: no closure, no backtick.
  */
 export const LINK_COUNT_SOURCE =
   `[...document.querySelectorAll("a[href], [role='link']")].filter((el) => !el.closest("[aria-hidden='true']")).filter(${RENDERED_SOURCE}).length`;
@@ -1228,6 +1273,7 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
     const visible = (el) => !el.closest("[aria-hidden='true']");
     const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
     const rendered = ${RENDERED_SOURCE};
+    const tabStop = ${TAB_STOP_SOURCE};
     const headings = all("h1, h2, h3, h4, h5, h6, [role='heading']");
     const links = all("a[href], [role='link']");
     // A11-801: WHAT A MODAL SEALS OFF, by the one rule the entry also asks (\`findSealingModal\`, dialog-at-start.ts). The
@@ -1340,10 +1386,12 @@ export const DOM_CENSUS_EXPRESSION = `(() => {
       // \`inert\` is checked separately because \`checkVisibility\` does not consider it: an inert subtree
       // renders normally and takes no focus. It is exactly the modal-dialog pattern, so a 2.1.2
       // denominator that ignored it would count the very background a conformant dialog is meant to seal.
+      //
+      // \`TAB_STOP_SOURCE\` says why an \`opacity: 0\` control is counted and a \`display: contents\` one is not.
       tabbable: all("a[href], button, input:not([type='hidden']), select, textarea, [tabindex]")
         .filter((el) => el.getAttribute("tabindex") !== "-1"
           && !el.hasAttribute("hidden") && !el.hasAttribute("disabled")
-          && rendered(el)).length,
+          && tabStop(el)).length,
       // WHAT THE QUICK-NAVIGATION CURSOR IS SEALED INSIDE, if anything -- #897.
       //
       // A screen reader's quick navigation is confined to an open modal, and NVDA's "no next link" is
@@ -2180,16 +2228,41 @@ function whyAfterMove(after: SealedModalState | null, moved: boolean): string {
   return moved ? "focus was moved inside" : "focus was inside and nothing else in the modal took it";
 }
 
-/** How many elements the page can Tab to (A11-666): says an empty walk's page has none. Null when unreadable. */
+const TABBABLE_SELECTOR = "a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),summary,iframe,[contenteditable=true],[tabindex]:not([tabindex^='-'])";
+
+/**
+ * How many elements match the walk's selector (A11-666), hidden ones included. A CHANGE DETECTOR, not a count of stops:
+ * the walk-start reload compares it with its value at load (A11-762), and a control that only scrolling reveals (a
+ * back-to-top button) must not read as a changed page. `tabStopCount` answers what Tab can reach. Null when unreadable.
+ */
 export async function tabbableCount(): Promise<number | null> {
+  return pageNumber(`document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)}).length`);
+}
+
+/**
+ * The walk's tab stops, as the page counts them: the census's `TAB_STOP_SOURCE` over the walk's wider selector (A11-892).
+ * An `<area>` and a control in a `<canvas>`'s fallback content have no box yet take Tab, so they are counted as the
+ * selector finds them.
+ */
+export const TAB_STOP_COUNT_EXPRESSION = `(() => {
+  const tabStop = ${TAB_STOP_SOURCE};
+  return [...document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)})]
+    .filter((el) => el.localName === "area" || el.closest("canvas") || tabStop(el)).length;
+})()`;
+
+/** How many elements Tab can reach: says an empty walk's page has none. Null when unreadable. */
+export async function tabStopCount(): Promise<number | null> {
+  return pageNumber(TAB_STOP_COUNT_EXPRESSION);
+}
+
+async function pageNumber(expression: string): Promise<number | null> {
   try {
-    const { value } = await evaluateOnPageTarget(`document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)}).length`);
+    const { value } = await evaluateOnPageTarget(expression);
     return typeof value === "number" ? value : null;
   } catch {
     return null;
   }
 }
-const TABBABLE_SELECTOR = "a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),summary,iframe,[contenteditable=true],[tabindex]:not([tabindex^='-'])";
 
 /**
  * Where does focus sit RIGHT NOW (A11-666)? Read over CDP after each Tab of the walk.

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>One link per styling; the link's text names its row</title></head>
+<body>
+  <p><a href="/r" data-row="plain">plain</a></p>
+  <p><a href="/r" data-row="display-none" style="display: none">display-none</a></p>
+  <p><a href="/r" data-row="contents" style="display: contents">contents</a></p>
+  <p><a href="/r" data-row="contents-empty" style="display: contents" aria-label="contents-empty"></a></p>
+  <div style="display: contents"><a href="/r" data-row="contents-in-contents" style="display: contents">contents-in-contents</a></div>
+  <div style="display: none"><a href="/r" data-row="contents-in-display-none" style="display: contents">contents-in-display-none</a></div>
+  <details><summary>Menu</summary><a href="/r" data-row="contents-in-closed-details" style="display: contents">contents-in-closed-details</a></details>
+  <details><summary>Menu</summary><div><a href="/r" data-row="contents-deep-in-closed-details" style="display: contents">contents-deep-in-closed-details</a></div></details>
+  <details><summary><a href="/r" data-row="contents-in-summary" style="display: contents">contents-in-summary</a></summary>body</details>
+  <details open><summary>Menu</summary><a href="/r" data-row="contents-in-open-details" style="display: contents">contents-in-open-details</a></details>
+  <div style="content-visibility: hidden"><a href="/r" data-row="contents-in-content-visibility" style="display: contents">contents-in-content-visibility</a></div>
+  <div hidden="until-found"><a href="/r" data-row="contents-in-until-found" style="display: contents">contents-in-until-found</a></div>
+  <div inert><a href="/r" data-row="contents-in-inert" style="display: contents">contents-in-inert</a></div>
+  <div class="no-slot"><a href="/r" data-row="contents-not-slotted" style="display: contents">contents-not-slotted</a></div>
+  <div class="no-slot"><div><a href="/r" data-row="contents-deep-not-slotted" style="display: contents">contents-deep-not-slotted</a></div></div>
+  <div class="slot"><a href="/r" data-row="contents-slotted" style="display: contents">contents-slotted</a></div>
+  <div class="hidden-slot"><a href="/r" data-row="contents-slotted-into-display-none" style="display: contents">contents-slotted-into-display-none</a></div>
+  <progress><a href="/r" data-row="contents-in-progress" style="display: contents">contents-in-progress</a></progress>
+  <meter><a href="/r" data-row="contents-in-meter" style="display: contents">contents-in-meter</a></meter>
+  <video><a href="/r" data-row="contents-in-video" style="display: contents">contents-in-video</a></video>
+  <div class="closed-no-slot"><a href="/r" data-row="contents-not-slotted-closed" style="display: contents">contents-not-slotted-closed</a></div>
+  <canvas><a href="/r" data-row="canvas-fallback">canvas-fallback</a><a href="/r" data-row="canvas-contents" style="display: contents">canvas-contents</a></canvas>
+  <canvas><div style="display: none"><a href="/r" data-row="canvas-display-none">canvas-display-none</a></div><a href="/r" data-row="canvas-visibility-hidden" style="visibility: hidden">canvas-visibility-hidden</a></canvas>
+  <canvas style="display: none"><a href="/r" data-row="in-hidden-canvas">in-hidden-canvas</a></canvas>
+  <p><a href="/r" data-row="visibility-hidden" style="visibility: hidden">visibility-hidden</a></p>
+  <p><a href="/r" data-row="visibility-collapse" style="visibility: collapse">visibility-collapse</a></p>
+  <div style="visibility: hidden"><a href="/r" data-row="visibility-inherited">visibility-inherited</a></div>
+  <p><a href="/r" data-row="hidden-with-visible-child" style="visibility: hidden"><span style="visibility: visible">hidden-with-visible-child</span></a></p>
+  <div style="visibility: hidden"><a href="/r" data-row="visible-in-hidden" style="visibility: visible">visible-in-hidden</a></div>
+  <p><a href="/r" data-row="contents-hidden" style="display: contents; visibility: hidden">contents-hidden</a></p>
+  <div style="visibility: hidden"><a href="/r" data-row="contents-visible-in-hidden" style="display: contents; visibility: visible">contents-visible-in-hidden</a></div>
+  <p><a href="/r" data-row="opacity-zero" style="opacity: 0">opacity-zero</a></p>
+  <div style="opacity: 0"><a href="/r" data-row="opacity-zero-parent">opacity-zero-parent</a></div>
+  <script>
+    const shadow = { "no-slot": "<p>shadow</p>", "slot": "<div><slot></slot></div>", "hidden-slot": "<div style='display: none'><slot></slot></div>" };
+    for (const [name, html] of Object.entries(shadow)) {
+      for (const host of document.querySelectorAll("." + name)) host.attachShadow({ mode: "open" }).innerHTML = html;
+    }
+    for (const host of document.querySelectorAll(".closed-no-slot")) host.attachShadow({ mode: "closed" }).innerHTML = "<p>shadow</p>";
+  </script>
+</body>
+</html>

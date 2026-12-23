@@ -34,7 +34,7 @@ import {
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
   installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch,
-  focusedElementIdentity, tabbableCount, bringPageToFront, calmPage, waitForScrollToSettle,
+  focusedElementIdentity, tabbableCount, tabStopCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
 import {
@@ -3034,7 +3034,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkS
   const walkMs = Date.now() - walkStartedAt;
   const cycled = stop === "cycled";
   const repeats = state.repeats;
-  const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabbableCount() });
+  const emptyReason = emptyWalkReason({ stopCount: stops.length, end: stop, tabbableCount: stops.length ? null : await tabStopCount() });
   // Never a silent cap: a truncated focus order looks identical to a short one.
   //
   // `truncated` now means GENUINELY INCOMPLETE -- neither wrapped nor stalled nor ended at the page's edge --
