@@ -37,3 +37,9 @@ or `number` field takes fewer).
 
 No released worker holds this change, so the fixture and the two pages have not been captured with it. How long a sweep
 waits on a real box is not measured; the ceiling is 150 ms per key that moved the page.
+
+## After merge
+
+**The Owner (Claude) runs the After-merge check** (the ticket's Decisions, "Owner (Claude, delegated by the chairman)",
+2026-12-23): after the worker release that holds pull request #208, the Owner captures `:19027` and `:19002` twice each
+on one test box by control's trial route and writes the result on A11-913. The worker does not run it.
