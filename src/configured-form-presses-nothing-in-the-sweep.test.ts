@@ -116,7 +116,7 @@ test("the form is filled and submitted only by the configured pass, after the sw
   const configured = onlyUse("runConfiguredForm", phases, OPERATES_EARLY);
   onlyUse("probeConfiguredForm", functionNamed("runConfiguredForm"), OPERATES_EARLY);
   onlyUse("fillFormState", functionNamed("probeConfiguredForm"), OPERATES_EARLY);
-  assert.equal(conditionAround(configured), "formState && !site.ended()", OPERATES_EARLY);
+  assert.equal(conditionAround(configured), "formState && !site.ended() && !walk.keysBlocked", OPERATES_EARLY);
   assert.ok(onlyUse("runProbeSequence", phases, OPERATES_EARLY).pos < configured.pos, OPERATES_EARLY);
 });
 

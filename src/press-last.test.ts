@@ -21,6 +21,9 @@ const world = rs.hoisted(() => {
     submit: false,
     /** NVDA answers no form-field key once `mute` is set; `goesMute` asks the test to set it after the readings. */
     goesMute: false, mute: false, focusRestores: 0,
+    /** Tab past the last stop puts the keyboard in the browser's toolbar, where NVDA's keys then go. A load gives it back. */
+    toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false, frontGivesKeyboard: false,
+    loadLandsElsewhere: false,
   };
   const elements = (): Element[] => [
     { type: "heading", say: () => "Title, heading, level 1" },
@@ -66,6 +69,7 @@ const world = rs.hoisted(() => {
       reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave",
     } as Record<string, string>,
     perform: async (command: string) => {
+      if (state.inToolbar) return;
       if (command === "focus") {
         const focused = state.keys.at(-1) === "Tab" ? tabbable()[state.focus] : elements()[state.caret];
         say(`${focused?.say() ?? "document"}, focused`);
@@ -88,6 +92,11 @@ const world = rs.hoisted(() => {
       if (key === "Control+Home") state.caret = -1;
       if (key === "Tab") {
         const ring = tabbable();
+        if (state.toolbarAtEnd && state.focus === ring.length - 1) {
+          state.inToolbar = true;
+          say("Search tabs, button");
+          return;
+        }
         state.focus = (state.focus + 1) % ring.length;
         say(`${ring[state.focus]!.say()}, focused`);
       }
@@ -100,13 +109,16 @@ const world = rs.hoisted(() => {
   const reset = (over: Partial<typeof state>) => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
-      navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, ...over,
+      navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, ...over,
     });
   };
   const load = async () => {
     if (state.navigationFails) throw new Error("navigation timed out");
     state.navigations += 1;
     Object.assign(state, { open: false, submitted: false, url: URL, caret: -1, focus: -1, opensAfterTheRead: false });
+    if (!state.loadLeavesKeyboard) state.inToolbar = false;
+    if (state.loadLandsElsewhere) state.url = "http://elsewhere.example/";
   };
   return { URL, state, nvda, elements, tabbable, reset, load };
 });
@@ -154,15 +166,15 @@ rs.mock("./browser-session.ts", () => {
     pageExtent: async () => null,
     navigateExisting: () => world.load(),
     installDialogWatch: async () => ({ installed: true }),
-    focusedElementIdentity: async () => ({ inPage: true, identity: `stop ${world.state.focus}`, pageAnswered: true }),
+    focusedElementIdentity: async () => ({ inPage: !world.state.inToolbar, identity: `stop ${world.state.focus}`, pageAnswered: true }),
     tabbableCount: async () => world.tabbable().length,
-    bringPageToFront: async () => undefined,
+    bringPageToFront: async () => { if (world.state.frontGivesKeyboard) world.state.inToolbar = false; },
     calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
     installLiveTextLog: async () => undefined,
     readLiveTexts: async () => [],
     openPageSession: () => ({
-      evaluate: async () => button, close: () => undefined, onEvent: () => undefined,
+      evaluate: async () => ({ ...button, hasFocus: !world.state.inToolbar }), close: () => undefined, onEvent: () => undefined,
       send: async () => ({ result: { value: { installed: true, framesNotWatched: 0 } } }),
     }),
     FOCUS_RESTORE_EXPRESSION: "",
@@ -348,6 +360,57 @@ test("a route-change probe the presses left no time for is recorded as not run",
 test("a configured form still marks `formProbe`", async () => {
   const result = await capture({}, { formState: { state: "error", submit: "Search", fields: [] } });
   assert.equal(result.marks("formProbe").length, 1);
+});
+
+// --- a walk that leaves the page (A11-882) -----------------------------------------------------------------------------
+
+test("a walk that leaves the page: the keyboard is put back before the presses, with no probe having forced a load", async () => {
+  const result = await capture({ toolbarAtEnd: true });
+  assert.equal(result.marks("focusOrder")[0]!.stop, "left-page", "positive control: the walk left the page");
+  assert.equal(result.marks("keyboardReturn")[0]!.by, "reload");
+  assert.equal(result.interaction.stateChanges.length, 1, "the menu was pressed");
+});
+
+test("a load that does not give the keyboard back: the window is brought to the front", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true });
+  assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
+  assert.equal(result.interaction.stateChanges.length, 1);
+});
+
+test("a keyboard that does not come back: nothing is pressed, and no channel reads as a page with no controls", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true }, { probeNavigation: true, probeTyping: true, probeArrows: true, probeDialog: true });
+  assert.equal(result.acts, 0);
+  for (const channel of ["formChanges", "postSubmitFields", "routeChange", "dialogEscape", "arrowNavigation", "typedFeedback"]) {
+    const observed = (result.observed as Record<string, { asked: boolean; why?: string }>)[channel]!;
+    assert.equal(observed.asked, false, channel);
+    assert.match(observed.why!, /did not hold the keyboard/, channel);
+  }
+  const checks = result.marks("browseModeCheck").filter((m) => m.where === "establishBrowseMode" && !(m.focusWas as { hasFocus: boolean }).hasFocus);
+  assert.ok(checks.length > 0, "positive control: browse mode was asked for with the keyboard gone");
+  for (const check of checks) {
+    assert.equal(check.established, false);
+    assert.match(String(check.why), /did not hold the keyboard/);
+  }
+});
+
+test("a configured form is not filled or submitted without the keyboard, and says so", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, submit: true }, { formState: { state: "error", submit: "Search", fields: [] } });
+  assert.equal(result.acts, 0);
+  for (const channel of ["formChanges", "postSubmitFields"] as const) {
+    assert.match(result.observed[channel]!.why!, /did not hold the keyboard/, channel);
+  }
+});
+
+test("a load that lands on another page gives the keyboard back and still presses no key probe", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLandsElsewhere: true }, { probeArrows: true, probeNavigation: true });
+  const observed = result.observed as Record<string, { asked: boolean; why?: string }>;
+  for (const channel of ["arrowNavigation", "routeChange"]) assert.match(observed[channel]!.why ?? "", /landed on/, channel);
+});
+
+test("a walk that stays in the page asks for the keyboard nowhere", async () => {
+  const result = await capture({});
+  assert.equal(result.marks("keyboardReturn").length, 0);
+  assert.equal(world.state.navigations, 0);
 });
 
 // --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------
