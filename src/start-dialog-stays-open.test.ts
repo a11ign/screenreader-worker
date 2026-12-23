@@ -32,6 +32,8 @@ const world = rs.hoisted(() => {
     log: [] as string[],
     /** NVDA's own Elements List window: the Escape that closes it never reaches the page. */
     elementsList: false,
+    /** A11-913: the page focuses its field at every Control+Home, and takes it back after a blur. */
+    pageHoldsField: false,
     /** Every key in order, with where the page stood as NVDA sent it. */
     keys: [] as { key: string; dialog: boolean; reachedPage: boolean }[],
   };
@@ -41,6 +43,7 @@ const world = rs.hoisted(() => {
     if (consumed) { state.focusMode = false; state.elementsList = false; }
     else if (key === "Escape") state.dialog = false;
     if (key === "Tab") state.focus = "button";
+    if (key === "Control+Home" && state.pageHoldsField) state.focus = "field";
   };
   const nvda = {
     keyboardCommands: new Proxy({} as Record<string, string>, { get: (_target, name) => String(name) }),
@@ -90,7 +93,7 @@ rs.mock("./browser-session.ts", () => {
   const tags = { body: "body", button: "button", field: "input" };
   const evaluate = async (expression: string) => {
     if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: true, crossOrigin: false, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
-    if (expression === "restore-focus") world.state.focus = "body";
+    if (expression === "restore-focus" && !world.state.pageHoldsField) world.state.focus = "body";
     return null;
   };
   const census = async () => ({ formControl: 1, link: 0, graphic: 0, heading: 0, landmark: 0, tabbable: 1, openDialog: world.state.dialog ? "consent" : null });
@@ -110,7 +113,10 @@ rs.mock("./browser-session.ts", () => {
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
     openPageSession: () => ({
       evaluate,
-      send: async () => ({ result: { value: { installed: true, framesNotWatched: 0 } } }),
+      // `awaitPromise` is the settled focus read before a key (A11-913); the rest is the input watch installing.
+      send: async (_method: string, params: { awaitPromise?: boolean }) => ({ result: { value: params.awaitPromise
+        ? { scroll: "0,0", focus: await evaluate(FOCUS_DESCRIPTOR_EXPRESSION) }
+        : { installed: true, framesNotWatched: 0 } } }),
       onEvent: () => undefined,
       close: () => undefined,
     }),
@@ -225,6 +231,37 @@ test("a field that takes focus mid-sweep behind the start dialog refuses the swe
   };
   assert.deepEqual(await run(true), { pressed: false, keys: [] });
   assert.deepEqual(await run(false), { pressed: true, keys: ["Escape"] });
+});
+
+test("a dialog that takes focus back a frame after the blur still has its Escape held (A11-913)", async () => {
+  Object.assign(world.state, { dialog: true, keys: [] });
+  const diag = createDiagnostics();
+  diag.mark("dialogAtStart", { open: true, name: "consent" });
+  const body: FocusDescriptor = { hasFocus: true, crossOrigin: false, tag: "body", type: "", role: "", editable: false };
+  const field: FocusDescriptor = { ...body, tag: "input", type: "text" };
+  let focus: FocusDescriptor = body;
+  const sweep = await guardedSweepIo("sweep:headings", diag, {
+    readFocus: async () => focus,
+    // The settled read gives the dialog its frame: the field has focus again by then.
+    readSettled: async () => ({ scroll: "0,0", focus: focus === body ? (focus = field) : focus }),
+    blur: async () => { focus = body; }, escape: () => world.nvda.press("Escape"),
+  });
+  focus = field;
+  assert.equal(await sweep.beforeKey!("headings"), false);
+  assert.deepEqual(world.state.keys, []);
+});
+
+test("a typing probe whose field the page will not let go of is recorded as not asked (A11-913)", async () => {
+  world.state.pageHoldsField = true;
+  try {
+    Object.assign(world.state, { dialog: false, focus: "button", focusMode: false, elementsList: false, log: [], keys: [] });
+    const opts: Record<string, unknown> = { probeFocus: true, probeTyping: true };
+    const run = await captureWithNvda("http://127.0.0.1/", opts) as unknown as
+      { observed: { typedFeedback: { asked: boolean; why?: string } } };
+    assert.equal(run.observed.typedFeedback.asked, false);
+    assert.match(run.observed.typedFeedback.why ?? "", /pressed no key/);
+    assert.equal(world.state.keys.some((sent) => sent.key === "moveToNextEditField"), false);
+  } finally { world.state.pageHoldsField = false; }
 });
 
 test("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { skip: SKIP, timeout: 60_000 }, async () => {

@@ -49,6 +49,7 @@ import {
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
+import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
@@ -841,10 +842,12 @@ function whyNoRouteChange(reloadFailed: string | null, deadline: number): string
 }
 
 /** A11-882: a key probe that was asked for and could not press must not read as asked and silent. */
-function recordKeysNotSent({ observed, why, unswept, form, flags }: {
+function recordKeysNotSent({ observed, why, unswept, form, flags, entries = [] }: {
         observed: Record<string, Observation>; why: string | undefined; unswept: boolean | undefined; form: boolean;
         flags: Record<string, boolean | undefined>;
+        entries: Parameters<typeof recordLandingsNotMade>[1] | undefined;
     }) {
+  recordLandingsNotMade(observed, entries);
   if (!why) return;
   const asked = Object.keys(flags).filter((channel) => flags[channel]);
   for (const channel of [...asked, ...(form ? ["formChanges", "postSubmitFields"] : []), ...(unswept ? SWEPT_CHANNELS : [])]) {
@@ -1247,7 +1250,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   recordKeysNotSent({ observed, why: walk.keysBlocked, unswept: walk.sweepsRefused,
     // The two channels about a form: a configured one is not filled, and unswept fields are none to press.
     form: Boolean(formState) || Boolean(probeForms && walk.sweepsRefused),
-    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping } });
+    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping }, entries: diag.entries });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
   markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
     flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });
@@ -1925,15 +1928,43 @@ async function readFocusDescriptor(): Promise<FocusDescriptor> {
 }
 
 /** Run `work` with the input watch told that the worker is typing ON PURPOSE. Nested windows share the outer label. */
-async function withTypingWindow<T>(label: string, work: () => Promise<T>): Promise<T> {
-  if (typingWindowDepth === 0) inputWatch?.setWindow(label);
+async function withTypingWindow<T>(label: string, work: () => Promise<T>, watch: TypingWatch | null = inputWatch): Promise<T> {
+  if (typingWindowDepth === 0) watch?.setWindow(label);
   typingWindowDepth += 1;
   try {
     return await work();
   } finally {
     typingWindowDepth -= 1;
-    if (typingWindowDepth === 0) inputWatch?.setWindow(null);
+    if (typingWindowDepth === 0) watch?.setWindow(null);
   }
+}
+
+type TypingWatch = Pick<InputWatch, "entries" | "setWindow">;
+
+/** How long the window waits for characters the page has not reported: a `maxlength` or `number` field takes fewer. */
+const TYPED_ARRIVAL_MS = 1000;
+const TYPED_ARRIVAL_POLL_MS = 25;
+
+/** Wait until the watch holds `count` entries, or `boundMs` has passed. */
+async function untilReported(watch: TypingWatch, count: number, boundMs: number): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  while (watch.entries().length < count && Date.now() < deadline) await sleep(TYPED_ARRIVAL_POLL_MS);
+}
+
+/**
+ * Type `text` into the focused field, and keep the typing window open until the page has reported it (A11-913).
+ * `type` returns before the last `input` event is reported, and a report that arrives after the window closed is
+ * counted as a key the capture did not mean to send. `heard` runs inside the window too.
+ */
+export function typeInWindow<T>(text: string, { type, heard }: { type: () => Promise<unknown>; heard: () => Promise<T> },
+  watch: TypingWatch | null = inputWatch, boundMs: number = TYPED_ARRIVAL_MS): Promise<T> {
+  return withTypingWindow("typing", async () => {
+    const before = watch?.entries().length ?? 0;
+    await type();
+    const result = await heard();
+    if (watch) await untilReported(watch, before + text.length, boundMs);
+    return result;
+  }, watch);
 }
 
 /** Where the speech log stood when the current browse-mode check began. */
@@ -1946,11 +1977,22 @@ async function liveSpokenMode(): Promise<"browse" | "focus" | null> {
   return modeAnnounced(log.slice(spokenBaseline).map((phrase: unknown) => String(phrase)));
 }
 
-const LIVE_BROWSE_MODE_IO: BrowseModeIo = {
+/** `readSettled` is the focus read before a key. A fake without it is read at once. */
+type GuardIo = BrowseModeIo & { readSettled?: ReadSettledFocus };
+
+async function readSettledFocus(previous: string | null, always: boolean): Promise<SettledRead | null> {
+  guardSession ??= openPageSession();
+  const reply = await guardSession.send("Runtime.evaluate",
+    { expression: settledFocusExpression(previous, always), returnByValue: true, awaitPromise: true });
+  return (reply?.result?.value as SettledRead | undefined) ?? null;
+}
+
+const LIVE_BROWSE_MODE_IO: GuardIo = {
   readFocus: readFocusDescriptor,
   blur: async () => { await guardEvaluate(FOCUS_RESTORE_EXPRESSION); },
   escape: pressEscape,
   spokenMode: liveSpokenMode,
+  readSettled: readSettledFocus,
 };
 
 /** The start-dialog rule (`pre-walk-dialog-state.ts`) at one place, marked `escapeHeld` each time it holds. */
@@ -1969,14 +2011,40 @@ export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeI
   return (await runBrowseModeCheck(where, diag, io)).established;
 }
 
-async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo, options: { requireKeyboard?: boolean } = {}) {
-  spokenBaseline = io === LIVE_BROWSE_MODE_IO
+async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
+  { holdReadFocus = io.readFocus, ...options }: { requireKeyboard?: boolean; holdReadFocus?: BrowseModeIo["readFocus"] } = {}) {
+  spokenBaseline = io.spokenMode === liveSpokenMode
     ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
     : 0;
-  const hold = startDialogHold(where, diag, io.readFocus);
+  const hold = startDialogHold(where, diag, holdReadFocus);
   const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold }, undefined, options);
   diag.mark("browseModeCheck", { where, ...check });
   return { established: check.established, escapeHeld: hold.held() > 0, keyboardLost: check.why === NO_KEYBOARD };
+}
+
+/**
+ * MAY THE NEXT QUICK-NAVIGATION KEY BE PRESSED (A11-702, A11-913)? One focus read that lets the page react to the last
+ * key first; when focus types, the full check, read again after the page has had the same chance to take focus back.
+ *
+ * A11-820: a check that HELD its Escape does not allow the key. The field the page focused put NVDA in focus mode, and
+ * a blur to the document may not leave it.
+ */
+function keyGuard(where: string, diag: Diag, io: GuardIo) {
+  let scroll: string | null = null;
+  const read = async (always: boolean): Promise<FocusDescriptor> => {
+    if (!io.readSettled) return io.readFocus().catch(() => null);
+    const settled = await io.readSettled(scroll, always).catch(() => null);
+    scroll = settled?.scroll ?? null;
+    return settled?.focus ?? null;
+  };
+  return async (): Promise<{ allowed: boolean; checked: boolean }> => {
+    if (focusTypesIntoPage(await read(false)) === "clear") return { allowed: true, checked: false };
+    // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
+    // field the dialog takes back a moment later must not be what lets that Escape through to close it.
+    const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
+      { holdReadFocus: io.readFocus });
+    return { allowed: again.established && !again.escapeHeld, checked: true };
+  };
 }
 
 /**
@@ -1984,16 +2052,15 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo, o
  * ONE focus read. A sweep whose check failed refuses every key. A key whose focus read finds focus on a field (the
  * page moved it mid-sweep) runs the full check again and presses only if that establishes.
  *
- * A11-820: a mid-sweep check that HELD its Escape does not establish. The field the page just focused put NVDA in focus
- * mode, and a blur to the document may not leave it, so the sweep's keys would reach the page. This stops THIS sweep only:
- * a later check sees focus already clear and cannot tell.
+ * A refused key stops THIS sweep only: a later check sees focus already clear and cannot tell.
  */
-export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
+export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
   // A11-819: before the check, so a field the page focused is left first. Not in `runBrowseModeCheck`: a re-check mid-sweep
   // must still hold its Escape and refuse the sweep's keys, which moving focus off the field would hide.
   const remedyHeld = sealedModalName(diag.entries ?? []) !== null;
   const modal = await stayInSealedModal(where, diag);
   let established = await checkBrowseMode(where, diag, io);
+  const mayPress = keyGuard(where, diag, io);
   let rebase = false;
   return {
     ...LIVE_SWEEP_IO,
@@ -2002,12 +2069,10 @@ export async function guardedSweepIo(where: string, diag: Diag, io: BrowseModeIo
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
     beforeKey: async () => {
       if (!established) return false;
-      const verdict = focusTypesIntoPage(await io.readFocus().catch(() => null));
-      if (verdict === "clear") return true;
-      const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, io);
-      established = again.established && !again.escapeHeld;
-      rebase = true;
-      return established;
+      const { allowed, checked } = await mayPress();
+      established = allowed;
+      rebase ||= checked;
+      return allowed;
     },
   };
 }
@@ -4397,6 +4462,18 @@ async function toggleIfNeeded(want: boolean, label: string, diag: Diag) {
   await withTimeout(nvda.press("Space"), NAV_TIMEOUT_MS, label).catch(() => undefined);
 }
 
+/** `landOnControl` found focus still in a field, so it asked the page nothing (A11-913). */
+export const KEY_NOT_PRESSED = Symbol("keyNotPressed");
+/** The `skipped` of that probe's mark, and the `why` of its channel in `observed`. */
+const KEY_NOT_PRESSED_WHY = "focus stayed in a field, so the probe pressed no key to reach its control";
+
+/** `asked` alone would read as "the page answered nothing" for a probe whose control was never reached (A11-913). */
+export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly { event?: string; skipped?: unknown }[]) {
+  for (const { event, skipped } of entries) {
+    if (event && skipped === KEY_NOT_PRESSED_WHY) observed[event] = notObserved(KEY_NOT_PRESSED_WHY);
+  }
+}
+
 /**
  * Quick-navigate to a control of the given kind and put NVDA into focus mode on it.
  *
@@ -4412,17 +4489,23 @@ async function toggleIfNeeded(want: boolean, label: string, diag: Diag) {
  * `toggleBetweenBrowseAndFocusMode` is used rather than Enter because Enter ACTIVATES: on a radio it would
  * select an option, which is a state change this probe is supposed to observe rather than cause.
  *
- * Returns what the control announced, or null if none of that kind is on the page — and those are
- * different answers from "the arrows did nothing", which is why the caller checks it.
+ * Returns what the control announced, null if none of that kind is on the page, or `KEY_NOT_PRESSED` when focus
+ * stayed in a field (A11-913). Those are different answers from "the arrows did nothing",
+ * which is why the caller checks it.
  *
  * @param {{ to: any, label: string, interaction: any, diag: Diag }} ctx
  */
-async function landOnControl({ to, label, interaction, diag }: { to: Untyped; label: string; interaction: Untyped; diag: Diag; }) {
+export async function landOnControl({ to, label, interaction, diag, io = LIVE_BROWSE_MODE_IO }: { to: Untyped; label: string; interaction: Untyped; diag: Diag; io?: GuardIo; }) {
   const K = nvda.keyboardCommands;
   // From the TOP, because quick navigation searches forward from the caret and cannot reach an element
   // the caret is already on -- the rule `sweepEveryStructuralType` records for landmarks and which is
   // true of every type in both directions.
   await anchorToTop(startDialogHold(label + "Landing", diag).shouldHold);
+  // A11-913: the anchor scrolled to the top, which is when a page may focus a field and take this key as text.
+  if (!(await keyGuard(label + "Landing", diag, io)()).allowed) {
+    diag.mark(label + "Landing", { landed: null, why: "focus stayed in a field, so the quick-navigation key was not pressed" });
+    return KEY_NOT_PRESSED;
+  }
   const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || []).length;
   await withTimeout(nvda.perform(to), NAV_TIMEOUT_MS, label).catch(() => undefined);
   const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || [];
@@ -4582,6 +4665,8 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     const focusBefore = await landOnControl({
       to: nvda.keyboardCommands.moveToNextEditField, label: "typing", interaction, diag,
     });
+    // Not asked, so no evidence: `typed: false` would say the page had no field to type into.
+    if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
     if (!focusBefore) {
       mark({ typed: false, why: "no edit field on this page" });
       // NULL, not "", for the titles: this probe never ran, and an empty string would read as a title
@@ -4602,7 +4687,6 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // landing above navigates, and a title read before that would be measuring the navigation too.
     const titleBefore = await currentTitle(diag);
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "typing")) || []).length;
-    await withTypingWindow("typing", () => withTimeout(nvda.type(TYPED_PROBE_TEXT), NAV_TIMEOUT_MS, "typing").catch(() => undefined));
     // WAIT FOR SPEECH TO SETTLE, do not read the log the instant `type` returns. The first version did,
     // and the consequence is the exact defect this file has a section about: a live region that DID
     // announce arrived after the read, so `announced` was empty and the page looked silent -- which IS
@@ -4611,7 +4695,17 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // `waitForAnnouncement` waits for something to be said and THEN for the rest of it to arrive, which
     // matters more here than anywhere else: NVDA echoes six characters first, so the page's own
     // announcement is necessarily behind them in the queue.
-    const log = await waitForAnnouncement(before, "typing");
+    let titleAfter = "";
+    const log = await typeInWindow(TYPED_PROBE_TEXT, {
+      type: () => withTimeout(nvda.type(TYPED_PROBE_TEXT), NAV_TIMEOUT_MS, "typing").catch(() => undefined),
+      // The title AFTER the speech has settled, or it races the page's own announcement and returns the OLD title on
+      // a page that did change context -- reporting conformance for the failure.
+      heard: async () => {
+        const settled = await waitForAnnouncement(before, "typing");
+        titleAfter = await currentTitle(diag);
+        return settled;
+      },
+    });
     const spoken = log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean);
     // A phrase is ECHO when it is one of the characters we sent, and ANNOUNCEMENT otherwise. Compared
     // against the string actually typed rather than against a character class, so a page that legitimately
@@ -4619,9 +4713,6 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     const sent = new Set(TYPED_PROBE_TEXT.split(""));
     const echoed = spoken.filter((phrase: string) => sent.has(phrase));
     const announced = spoken.filter((phrase: string) => !sent.has(phrase)).join(" | ");
-    // AFTER the speech has settled, or the title read races the page's own announcement and returns the
-    // OLD title on a page that did change context -- reporting conformance for the failure.
-    const titleAfter = await currentTitle(diag);
     mark({ typed: true, echoed: echoed.length, announced: announced.slice(0, 120), focusBefore,
       titleBefore, titleAfter });
     return { typed: true, focusBefore, echoed: echoed.join(" "), announced, titleBefore, titleAfter };
@@ -4668,6 +4759,7 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
     const focusBefore = await landOnControl({
       to: nvda.keyboardCommands.moveToNextRadioButton, label: "arrowNav", interaction, diag,
     });
+    if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
     if (!focusBefore) { mark({ landed: false, why: "no radio button on this page" }); return null; }
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "arrowNav")) || []).length;
     for (const key of ["Down", "Right"]) {

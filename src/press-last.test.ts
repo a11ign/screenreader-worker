@@ -175,7 +175,10 @@ rs.mock("./browser-session.ts", () => {
     readLiveTexts: async () => [],
     openPageSession: () => ({
       evaluate: async () => ({ ...button, hasFocus: !world.state.inToolbar }), close: () => undefined, onEvent: () => undefined,
-      send: async () => ({ result: { value: { installed: true, framesNotWatched: 0 } } }),
+      // `awaitPromise` is the settled focus read before a key (A11-913); the rest is the input watch installing.
+      send: async (_method: string, params: { awaitPromise?: boolean }) => ({ result: { value: params.awaitPromise
+        ? { scroll: "0,0", focus: { ...button, hasFocus: !world.state.inToolbar } }
+        : { installed: true, framesNotWatched: 0 } } }),
     }),
     FOCUS_RESTORE_EXPRESSION: "",
     readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: 0 }),

@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- A11-913. Made after http://192.168.1.108:19027/: the page takes focus back to its search field each time it is
+     scrolled to the top, from a task after the `scroll` event. It filters nothing, so the only effect of a key that
+     reaches the field is the letter in it. A screen reader's quick navigation backwards scrolls to the top. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticker search</title>
+<style>
+  body { font-family: sans-serif; margin: 0 2rem; }
+  section { min-height: 60vh; }
+  img { display: block; width: 120px; height: 80px; }
+</style>
+</head>
+<body>
+<header><h1>Stickers</h1><nav aria-label="Primary"><a href="#animals">Animals</a> <a href="#food">Food</a></nav></header>
+<form role="search" onsubmit="return false"><label for="q">Search Emojis or Stickers</label> <input id="q" name="keyword" type="text"></form>
+<main>
+  <section id="animals"><h2>Animals</h2><h3>Cats</h3>
+    <img alt="Sleeping cat sticker" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%23c60'/%3E%3C/svg%3E">
+    <p><a href="#food">More cats</a></p><form><label>Cat colour <input type="checkbox" name="colour"></label></form>
+  </section>
+  <section id="food"><h2>Food</h2><h3>Fruit</h3>
+    <img alt="Smiling pear sticker" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%23693'/%3E%3C/svg%3E">
+    <p><a href="#animals">More fruit</a></p><form><label>Ripe only <input type="checkbox" name="ripe"></label></form>
+  </section>
+  <section id="weather"><h2>Weather</h2><h3>Rain</h3>
+    <img alt="Umbrella sticker" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'%3E%3Crect width='120' height='80' fill='%23369'/%3E%3C/svg%3E">
+    <p><a href="#animals">Back to animals</a></p><button type="button">Save sticker</button>
+  </section>
+</main>
+<aside aria-label="Help"><h2>Help</h2><p>Stickers are free.</p></aside>
+<footer><p><a href="#animals">Top</a></p></footer>
+<script>
+  // What the real page does (a React effect on `scrollY === 0`): focus the field each time that turns true.
+  const field = document.getElementById("q");
+  let atTop = false;
+  const look = () => {
+    const now = window.scrollY === 0;
+    if (now && !atTop) setTimeout(() => field.focus(), 0);
+    atTop = now;
+  };
+  addEventListener("scroll", look);
+  look();
+</script>
+</body>
+</html>
