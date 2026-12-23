@@ -61,7 +61,7 @@ import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, endCaptureProfile, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -351,8 +351,8 @@ export async function captureWithNvda(url: string, opts: {
 }
 
 /**
- * DIAGNOSTIC ONLY: `A11Y_DIAG_SKIP_LOGIN_MARK=1` in the worker PROCESS's environment makes the login NOT mark the window navigated, so
- * a control run can show whether that mark is what makes NVDA read the signed-in page (a11ign #4107). Read per capture, so whoever
+ * DIAGNOSTIC ONLY: `A11Y_DIAG_SKIP_LOGIN_MARK=1` in the worker PROCESS's environment makes the login leave the window UNMARKED
+ * (the launch's own navigation included, A11-879), so a control run can show whether that mark is what makes NVDA read the signed-in page (a11ign #4107). Read per capture, so whoever
  * drives the worker sets it on the server process for the control run and unsets it after. Nothing in the request protocol, the CLI
  * or the Action can set it. **A capture taken with it set is not a product reading**: the record says so with `loginMarkSuppressed`.
  * Only the exact value `1` turns it on; unset, empty or `0` returns nothing, and `beginAuthentication` marks exactly as it always has.
@@ -362,7 +362,7 @@ export async function captureWithNvda(url: string, opts: {
  */
 export function loginMarkOverride({ diag, env = process.env }: { diag: Diag; env?: Record<string, string | undefined>; }): { markNavigated?: () => void; } {
   if (env.A11Y_DIAG_SKIP_LOGIN_MARK !== "1") return {};
-  return { markNavigated: () => diag.mark("loginMarkSuppressed") };
+  return { markNavigated: () => { unmarkWindowNavigated(); diag.mark("loginMarkSuppressed"); } };
 }
 
 /**

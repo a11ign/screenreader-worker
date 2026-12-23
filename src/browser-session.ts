@@ -42,7 +42,7 @@ import { spawn } from "node:child_process";
 import { setMaxListeners } from "node:events";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
-import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
+import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
@@ -331,6 +331,24 @@ export function choosePageTarget(targets: CdpTarget[] | null | undefined, expect
 }
 
 /**
+ * Wait for a freshly launched browser to list a page that can be navigated (A11-879): a one-shot launch returns before
+ * the DevTools port is open. False when none appears in time.
+ */
+export async function waitForPageTarget(timeoutMs = CDP_READY_TIMEOUT_MS): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(endpoint("/json/list"), { signal: AbortSignal.timeout(2_000) });
+      if (response.ok && choosePageTarget(await response.json(), null, null)) return true;
+    } catch (error) {
+      void error; // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, CDP_POLL_MS));
+  }
+  return false;
+}
+
+/**
  * How long Edge gets to list its targets, and how many tries.
  *
  * Was a single attempt at 5 s, and that lost the STRUCTURAL CENSUS on the one page that most needed it: 150 s
@@ -403,9 +421,13 @@ export function lastResolvedPageUrl() {
  * `pageTarget()` call until the next `navigateExisting` happened to run.
  */
 export function endCaptureUrls() {
+  navigations += 1; // a navigation still waiting belongs to the capture that ended, and records nothing
   captureUrls.expected = null;
   captureUrls.resolved = null;
 }
+
+/** Counts navigations and capture ends, so one that was abandoned cannot write into a later capture's state (A11-879). */
+let navigations = 0;
 
 /** @param {string} url */
 export async function navigateExisting(url: string) {
@@ -433,6 +455,7 @@ export async function navigateExisting(url: string) {
   // stops the next reader looking -- the shape #842 exists to catch, here in the file whose whole subject
   // is a guard. `resolved-page-url-reset.test.ts` pins it now, and that mutation is red.
   captureUrls.resolved = null;
+  const mine = ++navigations;
   const target = await pageTarget();
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   // THE BRACKETS ARE THE MECHANISM. Collection starts before `Page.navigate` is sent and the resolved URL
@@ -471,9 +494,21 @@ export async function navigateExisting(url: string) {
     socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
     waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
-    const { loadedBy } = await loaded;
-    captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
-    return { loadedBy };
+    const resolveUrl = () => {
+      if (mine === navigations) captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
+    };
+    try {
+      const { loadedBy } = await loaded;
+      resolveUrl();
+      return { loadedBy };
+    } catch (error) {
+      if (!(error instanceof NavigationLoadTimeout)) throw error;
+      // A11-879: a refused navigation is not a slow page. No reply at all is: Chromium replies when the server does.
+      const refusal = (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === 2)?.error;
+      if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
+      resolveUrl();
+      throw error;
+    }
   } finally {
     try {
       socket.close();
@@ -1137,7 +1172,7 @@ export type NavigationOutcome = {
  * `responseStatus` on PerformanceNavigationTiming is the HTTP status of the MAIN document, and it is 0 when
  * there was no HTTP response at all -- which is exactly the connection-refused case. Read after the fact
  * from the page itself, so it works identically on both navigation paths: a reused window re-pointed with
- * `Page.navigate`, and a freshly launched browser given the URL on its command line. A remedy that reached
+ * `Page.navigate`, and a cold launch's navigation from a blank page. A remedy that reached
  * only the reuse path would be the shape this codebase pays for most often.
  *
  * @returns {Promise<{status: number|null, type: string|null, url: string|null, unavailable?: string}|null>}
@@ -2509,6 +2544,14 @@ function once(socket: WebSocket, event: string, timeoutMs: number): Promise<void
     socket.addEventListener(event, () => { clearTimeout(timer); resolve(); }, { once: true });
     socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("CDP socket error")); }, { once: true });
   });
+}
+
+/**
+ * A11-879: drop the blank page a cold launch opened on from the window's history, so that Back on the requested page
+ * leads nowhere, as it did when the page was on the command line. False when the browser would not.
+ */
+export async function forgetLaunchPage(): Promise<boolean> {
+  return await withPageSocket((send) => send("Page.resetNavigationHistory", {})) !== null;
 }
 
 /**

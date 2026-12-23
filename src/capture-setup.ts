@@ -21,7 +21,8 @@ import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
 import { clearPageState } from "./browser-profile.ts";
 import { startCleanCapture } from "./clean-capture.ts";
-import { attachIfWatched, launchWatched, navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
+import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
+import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, type FrozenPage } from "./frozen-page.ts";
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
@@ -43,7 +44,7 @@ import {
 } from "./capture-pure.ts";
 import {
   readOpenDialog,
-  browserAlive, currentPageUrl, launchReusable, navigateExisting, navigationOutcome, reusableArgs,
+  browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
   structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
@@ -334,11 +335,15 @@ export const runningBrowserApp = runningApp;
  */
 let navigatedExistingWindow = false;
 
+/** Undo the mark, for the login diagnostic's control run only (`loginMarkOverride`): no refresh follows. */
+export function unmarkWindowNavigated() {
+  navigatedExistingWindow = false;
+}
+
 /**
  * An authenticated capture signs in and then re-points the window it launched (ADR 0038): that IS an already-open
  * window whose NVDA buffer may hold the page before the navigation, so `refreshBrowseBuffer` must ask NVDA to
- * re-read. `openPage` resets the flag at the start of every capture; this is the one thing that sets it besides
- * the reuse path.
+ * re-read. `openPage` resets the flag at the start of every capture, and sets it itself after every navigation.
  */
 export function markWindowNavigatedByLogin() {
   navigatedExistingWindow = true;
@@ -433,12 +438,12 @@ async function startClean(diag: Diag, app: BrowserPreset) {
  */
 export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER, app = browserFor(), jsDialogWatch }: { reuse?: boolean; app?: BrowserPreset; jsDialogWatch?: JsDialogWatch; } = {}) {
   navigatedExistingWindow = false;
-  // A11-737: a cold launch has the URL on its command line, so the dialog may already be open when the watch attaches
-  // (Chromium does NOT re-report one already open: a known gap, see js-dialog-watch-cdp.test.ts); a reused window is watched BEFORE it navigates.
-  const launchWatchedBrowser = (...args: Parameters<typeof launchBrowser>) => launchWatched(jsDialogWatch, CDP_PORT, () => launchBrowser(...args));
-  // The ONE chokepoint every capture navigates through, reuse or fresh launch alike -- see
-  // `setExpectedPageUrl`'s own comment for why this cannot be inferred inside browser-session.ts on the
-  // fresh-launch path (the URL is a command-line flag there, never a `Page.navigate` this module observes).
+  // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
+  // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
+  const launchWatchedBrowser = (target: string, sink: Diag, preset: BrowserPreset) =>
+    navigateLaunched(target, sink, launchBrowser(BLANK_PAGE, sink, preset), jsDialogWatch);
+  // The ONE chokepoint every capture navigates through, reuse or fresh launch alike. Set before any launch, so
+  // `pageTarget` knows the requested page before `navigateExisting` asks it which window to drive.
   setExpectedPageUrl(url);
   if (!reuse) {
     await startClean(diag, app);
@@ -478,18 +483,61 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   if (!exe) return launchWatchedBrowser(url, diag, app);
   try {
     reusableBrowser = await launchReusable({
-      exe, args: reusableArgs(url, browserArgs(app, url)),
+      exe, args: reusableArgs(BLANK_PAGE, browserArgs(app, BLANK_PAGE)),
       // `launchReusable` declares `onEvent: (e: object) => void`, so the parameter is typed to match and
       // the shape is read inside. A narrower parameter is not a compatible handler.
       onEvent: (e) => { const event = (e as { type: string }); diag.mark(event.type, event); },
     });
     activeApp = app;
     browserCaptures = 1;
-    await attachIfWatched(jsDialogWatch, CDP_PORT);
-    return reusableBrowser;
   } catch (error) {
     diag.mark("browserReuseLaunchFailed", { error: errMsg(error) });
+    // The process that never opened its port still holds the profile: a second launch would hand off to it and exit,
+    // leaving nothing to navigate.
+    await endCaptureProfile(diag, "reusable launch failed", app);
     return launchWatchedBrowser(url, diag, app);
+  }
+  // Outside the `try`: a browser that launched but cannot be navigated fails the capture, it does not launch a second.
+  return navigateLaunched(url, diag, reusableBrowser, jsDialogWatch);
+}
+
+/** What every cold launch opens on, so that nothing of the page runs before the capture is listening. */
+const BLANK_PAGE = "about:blank";
+
+/**
+ * A11-879: take a browser launched on a blank page to the requested one, watching for a dialog from before the
+ * navigation. The window has then been navigated, so NVDA's buffer is re-read as for a reused window.
+ *
+ * A page whose load event is late is captured as it stands. Anything else that stops the navigation fails the capture
+ * and closes the browser: the blank window must never be read as the page.
+ */
+async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDialogWatch?: JsDialogWatch) {
+  try {
+    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
+    // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
+    const { loadedBy } = await (jsDialogWatch?.failure ? Promise.race([navigation, jsDialogWatch.failure]) : navigation);
+    diag.mark("pageLoaded", { loadedBy });
+  } catch (error) {
+    if (!(error instanceof NavigationLoadTimeout)) {
+      await closeUnnavigated(diag, browser);
+      throw error;
+    }
+    diag.mark("pageLoadTimedOut", { url, error: errMsg(error) });
+  }
+  if (!await forgetLaunchPage()) diag.mark("launchPageKeptInHistory", { url });
+  navigatedExistingWindow = true;
+  return browser;
+}
+
+/** `openPage` runs before `captureWithNvda`'s clean-up block, so it closes what it launched itself. */
+async function closeUnnavigated(diag: Diag, browser: Untyped) {
+  endCaptureUrls();
+  await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser: false })
+    .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+  if (browser === reusableBrowser) {
+    reusableBrowser = null;
+    browserCaptures = 0;
   }
 }
 
@@ -557,7 +605,9 @@ function launchBrowser(url: string, diag: Diag, app: BrowserPreset, extraArgs: r
       { url, owned: false, reason: `${app.image} not found in the standard locations` });
     // The image name comes from an allow-list, never from the request — see `resolveBrowser`. That is
     // what makes interpolating it into a `cmd` line safe.
-    spawn("cmd", ["/c", "start", "", app.image, ...args], { detached: true, stdio: "ignore" });
+    // A spawn that fails says so as an event: unheard, it is an uncaught exception and the worker exits.
+    spawn("cmd", ["/c", "start", "", app.image, ...args], { detached: true, stdio: "ignore" })
+      .on("error", (e) => diag.mark("browserError", { error: errMsg(e) }));
     return null;
   }
   const child = spawn(exe, args, { stdio: "ignore" });

@@ -372,9 +372,15 @@
  * page may have swept differently, failed, or passed with an empty structure.
  */
 /**
- * 48 -> 49, A11-867: `dialogEvents` holds the dialogs inside the page's frames, same-site and cross-site, as well as the top
+ * 48 -> 49, A11-879: a cold launch opens a blank page and navigates once the dialog watch is attached, then NVDA's
+ * buffer is refreshed; a redirect's landing address is now known on a cold capture.
+ *
+ * A bump: a v48 cold capture of a page with a dialog on load may be a reading of the dialog.
+ */
+/**
+ * 49 -> 50, A11-867: `dialogEvents` holds the dialogs inside the page's frames, same-site and cross-site, as well as the top
  * document's, and its times come from the page's `performance` clock, so a frozen-page capture places them. The shape is unchanged.
  *
- * A bump: a v48 capture with `[]` may have had a dialog in a frame.
+ * A bump: a v49 capture with `[]` may have had a dialog in a frame.
  */
-export const CAPTURE_PROTOCOL_VERSION = 49;
+export const CAPTURE_PROTOCOL_VERSION = 50;
