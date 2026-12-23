@@ -44,7 +44,7 @@ import {
 } from "./capture-pure.ts";
 import {
   readOpenDialog,
-  browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, navigationOutcome, reusableArgs,
+  browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
   structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
 } from "./browser-session.ts";
 import { probeWindowOwner, dismissForegroundBlocker } from "./desktop-dialogs.ts";
@@ -335,11 +335,15 @@ export const runningBrowserApp = runningApp;
  */
 let navigatedExistingWindow = false;
 
+/** Undo the mark, for the login diagnostic's control run only (`loginMarkOverride`): no refresh follows. */
+export function unmarkWindowNavigated() {
+  navigatedExistingWindow = false;
+}
+
 /**
  * An authenticated capture signs in and then re-points the window it launched (ADR 0038): that IS an already-open
  * window whose NVDA buffer may hold the page before the navigation, so `refreshBrowseBuffer` must ask NVDA to
- * re-read. `openPage` resets the flag at the start of every capture; this is the one thing that sets it besides
- * the reuse path.
+ * re-read. `openPage` resets the flag at the start of every capture, and sets it itself after every navigation.
  */
 export function markWindowNavigatedByLogin() {
   navigatedExistingWindow = true;
@@ -436,11 +440,10 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   navigatedExistingWindow = false;
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  const launchWatchedBrowser = (target: string, mark: Diag, preset: BrowserPreset) =>
-    navigateLaunched(target, mark, launchBrowser(BLANK_PAGE, mark, preset), jsDialogWatch);
-  // The ONE chokepoint every capture navigates through, reuse or fresh launch alike -- see
-  // `setExpectedPageUrl`'s own comment for why this cannot be inferred inside browser-session.ts on the
-  // fresh-launch path (the URL is a command-line flag there, never a `Page.navigate` this module observes).
+  const launchWatchedBrowser = (target: string, sink: Diag, preset: BrowserPreset) =>
+    navigateLaunched(target, sink, launchBrowser(BLANK_PAGE, sink, preset), jsDialogWatch);
+  // The ONE chokepoint every capture navigates through, reuse or fresh launch alike. Set before any launch, so
+  // `pageTarget` knows the requested page before `navigateExisting` asks it which window to drive.
   setExpectedPageUrl(url);
   if (!reuse) {
     await startClean(diag, app);
@@ -522,6 +525,7 @@ async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDia
     }
     diag.mark("pageLoadTimedOut", { url, error: errMsg(error) });
   }
+  if (!await forgetLaunchPage()) diag.mark("launchPageKeptInHistory", { url });
   navigatedExistingWindow = true;
   return browser;
 }

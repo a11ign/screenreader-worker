@@ -7,6 +7,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
@@ -21,10 +23,18 @@ import { openPage } from "./capture-setup.ts";
 import { BROWSERS } from "./browsers.ts";
 import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
-import { chromiumPath, dialogPage, MESSAGE, SKIP } from "./js-dialog-chromium-harness.ts";
+import { chromiumPath, connect, dialogPage, MESSAGE, SKIP } from "./js-dialog-chromium-harness.ts";
 
 const opts = { skip: SKIP || process.platform === "win32", timeout: 120_000 };
 type Mark = { event: string; info?: Record<string, unknown> };
+
+/** Chromium writes its profile until it has gone, so the folder is removed only after its exit. */
+async function killAndWait(child: ChildProcess | null) {
+  if (!child) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
 
 async function withChromium(run: (app: typeof BROWSERS.edge) => Promise<void>) {
   const root = mkdtempSync(join(tmpdir(), "a11-879-cold-"));
@@ -53,7 +63,7 @@ test("a page that confirms on load fails a cold launch within 30 s, naming the d
   const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
   const watch = createJsDialogWatch(diag);
   await withChromium(async (app) => {
-    let browser: { kill: () => void } | null = null;
+    let browser: ChildProcess | null = null;
     try {
       const startedAt = Date.now();
       // What `server.ts` does: the capture is raced against the watch's failure.
@@ -72,7 +82,7 @@ test("a page that confirms on load fails a cold launch within 30 s, naming the d
       assert.ok(marks.some((m) => m.event === "browserClosed"), JSON.stringify(marks.map((m) => m.event)));
     } finally {
       watch.end();
-      (browser as { kill: () => void } | null)?.kill();
+      (browser as ChildProcess | null)?.kill();
       await page.close();
     }
   });
@@ -90,14 +100,15 @@ test("a page showing content whose load event has not come after 30 s is marked 
   const marks: Mark[] = [];
   const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
   await withChromium(async (app) => {
-    let browser: { kill: () => void } | null = null;
+    let browser: ChildProcess | null = null;
     try {
       browser = await openPage(url, diag as never, { reuse: false, app });
       assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
+      const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
+      assert.equal(await cdp.evaluate("history.length"), 1, "Back does not lead to the blank page the launch opened on");
+      cdp.close();
     } finally {
-      const exited = new Promise<void>((resolve) => { const child = browser as unknown as { once?: (e: string, f: () => void) => void } | null; if (child?.once) child.once("exit", () => resolve()); else resolve(); });
-      browser?.kill();
-      await exited;
+      await killAndWait(browser);
       server.close();
       server.closeAllConnections();
     }

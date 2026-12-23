@@ -36,6 +36,7 @@ rs.mock("./browser-session.ts", () => ({
     return standInReusable();
   },
   waitForPageTarget: async () => world.offersPage,
+  forgetLaunchPage: async () => true,
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },
 }));
 rs.mock("./frozen-page.ts", () => ({
@@ -44,6 +45,7 @@ rs.mock("./frozen-page.ts", () => ({
 }));
 
 import { openFrozenPage, openPage, refreshBrowseBuffer } from "./capture-setup.ts";
+import { loginMarkOverride } from "./capture-core.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { BROWSERS } from "./browsers.ts";
@@ -166,5 +168,14 @@ test("the watch's dialog fails the open at once, without waiting for the load ev
     world.navigate = () => { dialog(captureFault(FAULT.PAGE_JS_DIALOG, "page opened a JavaScript alert dialog: hi")); return new Promise(() => undefined); };
     await assert.rejects(() => openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: { ...watch, failure } }),
       (error: Error) => faultCode(error) === "page-js-dialog");
+  });
+});
+
+test("the login diagnostic's control run still ends with no buffer refresh, though the launch navigated", opts, async () => {
+  await withStandInBrowser(async (app) => {
+    await openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: watch });
+    loginMarkOverride({ diag, env: { A11Y_DIAG_SKIP_LOGIN_MARK: "1" } }).markNavigated?.();
+    await refreshBrowseBuffer(diag);
+    assert.ok(marks.some((m) => m.event === "browseBufferFresh"));
   });
 });
