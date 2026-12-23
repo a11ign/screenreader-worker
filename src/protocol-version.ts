@@ -371,4 +371,10 @@
  * A bump: these counts share out the sweep step budget and the structure self-check reads them, so a v47 capture of such a
  * page may have swept differently, failed, or passed with an empty structure.
  */
-export const CAPTURE_PROTOCOL_VERSION = 48;
+/**
+ * 48 -> 49, A11-867: `dialogEvents` holds the dialogs inside the page's frames, same-site and cross-site, as well as the top
+ * document's, and its times come from the page's `performance` clock, so a frozen-page capture places them. The shape is unchanged.
+ *
+ * A bump: a v48 capture with `[]` may have had a dialog in a frame.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 49;

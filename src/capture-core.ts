@@ -56,6 +56,7 @@ import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure } from "./browser-session.ts";
 import { dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
+import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
@@ -186,10 +187,11 @@ export async function finishDialogWatch(
   diag: Pick<Diag, "mark" | "entries">, captureStartEpochMs: number, collect: typeof collectDialogWatch = collectDialogWatch,
 ): Promise<DialogEvent[] | null> {
   const collected = await collect().catch((error: Error) => ({ entries: null, targetMatch: null, error: error.message }));
-  const carried = (diag.entries as { event?: string; entries?: DialogWatchEntry[] | null }[]).filter((mark) => mark.event === "dialogWatchCarried");
+  const carried = (diag.entries as { event?: string; entries?: DialogWatchEntry[] | null; frames?: FrameWatchReport | null }[]).filter((mark) => mark.event === "dialogWatchCarried");
   const entries = joinDialogLogs(carried.map((mark) => mark.entries ?? null), collected.entries);
   const { events, dropped } = dialogEventsFromWatch(entries, walkClockFrom(diag.entries), captureStartEpochMs);
-  diag.mark("dialogWatch", { entryCount: entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null });
+  const frames = joinFrameReports([...carried.map((mark) => mark.frames), "frames" in collected ? collected.frames : null]);
+  diag.mark("dialogWatch", { entryCount: entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null, frames });
   return events;
 }
 

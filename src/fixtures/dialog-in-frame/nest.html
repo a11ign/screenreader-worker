@@ -1,0 +1,5 @@
+<!doctype html>
+<title>A frame holding a frame</title>
+<!-- A11-867. `?src=` is the inner frame's address. -->
+<iframe title="Inner" width="300" height="200"></iframe>
+<script>document.querySelector("iframe").src = new URLSearchParams(location.search).get("src");</script>
