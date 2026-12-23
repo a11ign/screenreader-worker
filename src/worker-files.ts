@@ -40,6 +40,8 @@ export const WORKER_FILES = [
   "stale-screen-reader.ts",
   "earlier-attempts.ts",
   "capture-probes.ts",
+  // A11-913: the focus read before a quick-navigation key; `capture-probes.ts` imports it, so the guest runs it.
+  "settled-focus.ts",
   "capture-pure.ts",
   "sweep-page-extent.ts",
   // Which walks a structure sweep makes (A11-695); `capture-probes.ts` imports it, so the guest runs it. Guidepup-free.

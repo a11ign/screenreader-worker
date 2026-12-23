@@ -110,7 +110,10 @@ rs.mock("./browser-session.ts", () => {
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
     openPageSession: () => ({
       evaluate,
-      send: async () => ({ result: { value: { installed: true, framesNotWatched: 0 } } }),
+      // `awaitPromise` is the settled focus read before a key (A11-913); the rest is the input watch installing.
+      send: async (_method: string, params: { awaitPromise?: boolean }) => ({ result: { value: params.awaitPromise
+        ? { scroll: "0,0", focus: await evaluate(FOCUS_DESCRIPTOR_EXPRESSION) }
+        : { installed: true, framesNotWatched: 0 } } }),
       onEvent: () => undefined,
       close: () => undefined,
     }),
