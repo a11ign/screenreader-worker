@@ -1,6 +1,11 @@
 /**
  * The REAL `runCapture` over a capture whose first attempt fails recoverably (A11-801): the answer carries `earlierAttempts` on success
- * and on failure, and `diagnostics` holds the retry's marks only. `captureWithNvda` is the only stub; it makes marks the way the real one does.
+ * and on failure, and `diagnostics` holds the retry's marks only. `captureWithNvda` is the only stub of the capture; it makes marks the way the
+ * real one does.
+ *
+ * The answer is not the end of the capture: `runCapture` then ends its browser. Each capture here waits for that too (A11-900), or a fault
+ * there ends the test worker after the file has finished, in a failure that names no test. `endReusableBrowser` is the real one, wrapped only
+ * to record its marks, which otherwise go to the worker log.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +14,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { FAULT } from "./capture-faults.ts";
 
-const script = rs.hoisted(() => ({ attempt: 0, retryFails: false }));
+const script = rs.hoisted(() => ({ attempt: 0, retryFails: false, cleanUpMarks: [] as { event: string; error?: unknown }[] }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -24,16 +29,32 @@ rs.mock("./capture-core.ts", () => ({
     if (script.retryFails) throw new Error("the retry failed too");
     return { transcript: ["a"], diagnostics: opts.diagnosticsSink };
   },
+  endReusableBrowser: (mark: (event: string, info?: Record<string, unknown>) => void) =>
+    captureCore.endReusableBrowser((event, info) => {
+      script.cleanUpMarks.push({ event, ...info });
+      mark(event, info);
+    }),
 }));
 rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
 
 import { runCapture } from "./server.ts";
 
+/** Off Windows there is no `cmd`: the `taskkill` spawn's `error` event is a mark, and it arrives after `browserClosed`. */
+const cleanedUp = () => script.cleanUpMarks.some((m) => m.event === "browserClosed")
+  && (process.platform === "win32" || script.cleanUpMarks.some((m) => m.event === "browserQuit" && m.error === "spawn cmd ENOENT"));
+
+async function until(done: () => boolean, limitMs: number) {
+  for (let waited = 0; !done() && waited < limitMs; waited += 10) await new Promise((r) => setTimeout(r, 10));
+}
+
 async function answer() {
+  script.cleanUpMarks.length = 0;
   const out: { code?: number; body?: Record<string, unknown> } = {};
   const res = { writeHead: (code: number) => { out.code = code; }, end: (text: string) => { out.body = JSON.parse(text); }, once: () => undefined };
   void runCapture(res, { url: "http://127.0.0.1/", opts: {}, captureId: undefined }).catch(() => undefined);
-  for (let waited = 0; out.code === undefined && waited < 5_000; waited += 10) await new Promise((r) => setTimeout(r, 10));
+  await until(() => out.code !== undefined, 5_000);
+  await until(cleanedUp, 20_000);
+  assert.ok(cleanedUp(), `the capture's clean-up closed the browser: ${JSON.stringify(script.cleanUpMarks)}`);
   return out;
 }
 const titles = (body: Record<string, unknown> | undefined) =>
