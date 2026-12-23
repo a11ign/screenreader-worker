@@ -1,0 +1,161 @@
+/**
+ * A11-913: BROWSE MODE IS PROVEN BY NVDA. `proveBrowseMode` and `askByRefresh` over `createNvdaModeModel()`, NVDA's own
+ * rule for the two modes: Escape does not leave a focus mode turned on with NVDA+Space.
+ */
+import { strict as assert } from "node:assert";
+import test from "node:test";
+
+import { askByRefresh, proveBrowseMode, type BrowseModeProofSeams, type ProbeExit } from "./browse-mode-proof.ts";
+import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
+import { createNvdaModeModel } from "./fixtures/nvda-mode-model.ts";
+
+type World = {
+  /** The document's `timeOrigin`. */
+  origin: number;
+  /** The page focuses its field at the next anchors: how many times. */
+  refocus: number;
+  /** The keyboard is in the browser's own controls. */
+  keyboardLost: boolean;
+  /** NVDA takes no toggle: it stays in focus mode. */
+  stuck: boolean;
+};
+
+function fake(over: Partial<World> = {}, backend: "refreshed" | "readingMode" = "refreshed") {
+  const nvda = createNvdaModeModel();
+  const world: World = { origin: 1, refocus: 0, keyboardLost: false, stuck: false, ...over };
+  const log: string[] = [];
+  const sent: string[] = [];
+  const marks: Array<[string, Record<string, unknown>]> = [];
+  let focusInField = false;
+  const refresh = async () => {
+    sent.push("NVDA+F5");
+    if (!nvda.inFocusMode() && !world.keyboardLost) log.push("Refreshed");
+  };
+  const toggle = async () => { sent.push("NVDA+Space"); if (!world.stuck) nvda.toggle(); };
+  const seams: BrowseModeProofSeams = {
+    provenBy: backend,
+    ask: backend === "readingMode"
+      ? async () => { sent.push("current"); return nvda.inFocusMode() ? "focus" : "browse"; }
+      : () => askByRefresh({ refresh, listen: async () => undefined, spokenLog: async () => [...log], now: () => 0 }),
+    toggle,
+    readDocumentOrigin: async () => world.origin,
+    leaveFocusMode: toggle,
+    holdsKeyboard: async () => !world.keyboardLost,
+    bringToFront: async () => { sent.push("front"); world.keyboardLost = false; },
+    rebuild: async () => { sent.push("rebuild"); },
+    refuseOtherCause: async () => undefined,
+    anchor: async () => {
+      sent.push("anchor");
+      nvda.escape();
+      if (world.refocus > 0) { world.refocus -= 1; focusInField = true; nvda.focusEditable(); }
+    },
+    clearedAField: async () => { const was = focusInField; focusInField = false; return was; },
+    mark: (event, fields) => { marks.push([event, fields]); },
+  };
+  return { nvda, world, log, sent, marks, seams };
+}
+
+const exit: ProbeExit = { probe: "typing", field: "Your email address, edit", toggledOn: { origin: 1 } };
+
+test("after a landing by NVDA+Space, Escape alone leaves focus mode on; the exit toggles back and asks once", async () => {
+  const run = fake();
+  run.nvda.toggle();
+  assert.equal(run.nvda.escape(), "reached-page");
+  assert.equal(run.nvda.inFocusMode(), true, "the defect: anchorToTop's Escape is not an exit");
+
+  await proveBrowseMode("typing", exit, run.seams);
+
+  assert.equal(run.nvda.inFocusMode(), false);
+  assert.deepEqual(run.sent, ["NVDA+Space", "NVDA+F5", "rebuild", "anchor"]);
+  assert.deepEqual(run.marks, [["typingBrowseRestored", { via: "toggle", asks: 1, mode: "browse", provenBy: "refreshed" }]]);
+});
+
+test("a document replaced during the probe is not toggled into focus mode", async () => {
+  const run = fake({ origin: 2 });
+  await proveBrowseMode("typing", exit, run.seams);
+  assert.equal(run.sent.includes("NVDA+Space"), false);
+  assert.equal(run.nvda.inFocusMode(), false);
+  assert.equal(run.marks[0]![1].via, "anchorToTop");
+});
+
+test("an old \"Refreshed\" in the log is not a proof", async () => {
+  const mode = await askByRefresh({
+    refresh: async () => undefined, listen: async () => undefined, spokenLog: async () => ["Refreshed"], now: () => 0,
+  });
+  assert.equal(mode, "focus");
+});
+
+test("an announced load is listened to until NVDA says Refreshed; silence is not listened to", async () => {
+  const log: string[] = [];
+  let listened = 0;
+  const ask = (first: string) => askByRefresh({
+    refresh: async () => { log.push(first); }, spokenLog: async () => [...log], now: () => 0,
+    listen: async () => { listened += 1; log.push(listened === 2 ? "Refreshed" : ""); },
+  });
+  assert.equal(await ask("Loading document..."), "browse");
+  assert.equal(listened, 2);
+  assert.equal(await ask(""), "focus");
+  assert.equal(listened, 2);
+});
+
+test("a fault a step carries is the capture's, not an answer, and so is another cause of no answer", async () => {
+  const closed = fake({}, "readingMode");
+  closed.seams.ask = async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); };
+  await assert.rejects(proveBrowseMode("typing", exit, closed.seams), { code: "own-nvda-socket-closed" });
+  const mute = fake({ stuck: true });
+  mute.nvda.toggle();
+  mute.seams.refuseOtherCause = async () => { throw captureFault(FAULT.SCREEN_READER_MUTE, "mute"); };
+  await assert.rejects(proveBrowseMode("typing", exit, mute.seams), { code: "screen-reader-mute" });
+});
+
+test("a mode that cannot be told is asked again and not toggled", async () => {
+  const run = fake({}, "readingMode");
+  run.seams.ask = async () => null;
+  await assert.rejects(proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams),
+    /after the dialog probe on no field, NVDA is not known to be in browse mode after 3 checks/);
+  assert.equal(run.sent.includes("NVDA+Space"), false);
+});
+
+test("a field focused again after the anchor is caught and asked about again", async () => {
+  const run = fake({ refocus: 1 });
+  run.nvda.toggle();
+  await proveBrowseMode("typing", exit, run.seams);
+  assert.equal(run.nvda.inFocusMode(), false);
+  // The second ask hears the field's focus mode, the third follows the toggle out of it; then the anchor again.
+  assert.deepEqual(run.sent, ["NVDA+Space", "NVDA+F5", "rebuild", "anchor", "NVDA+F5", "NVDA+Space", "NVDA+F5", "anchor"]);
+  assert.deepEqual([run.marks[0]![1].asks, run.marks[0]![1].mode], [3, "browse"]);
+});
+
+test("a page that takes focus into a field after the last ask is not proven", async () => {
+  const run = fake({ refocus: 1 });
+  let asked = 0;
+  run.seams.ask = async () => (++asked < 3 ? "focus" : "browse");
+  await assert.rejects(proveBrowseMode("typing", exit, run.seams), /NVDA is not known to be in browse mode after 3 checks/);
+});
+
+test("after 3 failed asks the fault names the probe, the field and the mode, and nothing was anchored", async () => {
+  const run = fake({ stuck: true });
+  run.nvda.toggle();
+  await assert.rejects(proveBrowseMode("typing", exit, run.seams), (error: Error) => {
+    assert.equal(faultCode(error), "browse-mode-not-proven");
+    assert.equal(error.message, "after the typing probe on \"Your email address, edit\", NVDA is in focus mode after 3 checks");
+    return true;
+  });
+  assert.equal(run.sent.filter((key) => key === "NVDA+F5").length, 3);
+  assert.equal(run.sent.includes("anchor"), false);
+  assert.deepEqual(run.marks, [["typingBrowseRestored", { via: "toggle", asks: 3, mode: "focus", provenBy: null }]]);
+});
+
+test("a keyboard lost to the browser is brought back to the page, not toggled", async () => {
+  const run = fake({ keyboardLost: true });
+  await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
+  assert.deepEqual(run.sent, ["NVDA+F5", "front", "NVDA+F5", "rebuild", "anchor"]);
+});
+
+test("a screen reader that can be asked its mode is asked, and no F5 is sent", async () => {
+  const run = fake({}, "readingMode");
+  run.nvda.toggle();
+  await proveBrowseMode("arrowNav", { probe: "arrow", field: "Yes, radio button" }, run.seams);
+  assert.deepEqual(run.sent, ["current", "NVDA+Space", "current", "rebuild", "anchor"]);
+  assert.equal(run.marks[0]![1].provenBy, "readingMode");
+});

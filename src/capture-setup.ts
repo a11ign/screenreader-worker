@@ -11,6 +11,7 @@
  * graph a DAG: `capture-probes.ts` depends on this file, this file depends on neither of the other two.
  */
 import { activateVerified, focusExistingBrowserWindow } from "./window-focus.ts";
+import { NVDA_LOADING_RE, NVDA_REFRESHED_RE } from "./browse-mode-proof.ts";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -169,34 +170,6 @@ export const QUERY_TIMEOUT_MS = 4_000; // reading lastSpokenPhrase / spokenPhras
  * into a false failure.
  */
 const NVDA_START_TIMEOUT_MS = 60_000;
-
-/**
- * NVDA's OWN signals for "the virtual buffer is still building" and "it finished".
- *
- * Read out of NVDA's source rather than inferred from behaviour (`source/virtualBuffers/__init__.py`):
- *
- *   def _loadProgress(self):
- *     # Translators: Reported while loading a document.
- *     ui.message(_("Loading document..."))
- *
- *   def _get_isReady(self):
- *     return bool(self.VBufHandle and not self.isLoading)
- *
- * and in `_loadBufferDone`, `ui.message(_("Refreshed"))` followed by `event_treeInterceptor_gainFocus()`.
- *
- * Two facts that change what a capture should do. The buffer is filled by a **daemon thread with no timeout**,
- * so on a large DOM `isLoading` simply stays true for as long as it takes — and NVDA says so out loud after one
- * second. A blank title during that window is not a broken page, it is "we asked too early", and this project's
- * own first rule is that those must never be the same observation. Reactivating Edge in that window, which is
- * what the code did, cannot help: the browser is fine and NVDA is busy.
- *
- * **These strings are translated.** The guests run English NVDA, so matching them is sound here and stated as a
- * limitation rather than pretended away; a non-English guest falls back to the budget, which is why the budget
- * still exists.
- */
-const NVDA_LOADING_RE = /loading document/i;
-
-const NVDA_REFRESHED_RE = /\brefreshed\b/i;
 
 const BUFFER_POLL_MS = 500;
 

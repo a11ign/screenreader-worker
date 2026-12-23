@@ -34,6 +34,11 @@ const world = rs.hoisted(() => {
     elementsList: false,
     /** A11-913: the page focuses its field at every Control+Home, and takes it back after a blur. */
     pageHoldsField: false,
+    /** A11-913: NVDA never answers NVDA+F5, as when it stays in focus mode. */
+    deafRefresh: false,
+    navigationFails: false,
+    /** What NVDA says when it is asked what has focus. */
+    focused: "Accept, button",
     /** Every key in order, with where the page stood as NVDA sent it. */
     keys: [] as { key: string; dialog: boolean; reachedPage: boolean }[],
   };
@@ -48,13 +53,16 @@ const world = rs.hoisted(() => {
   const nvda = {
     keyboardCommands: new Proxy({} as Record<string, string>, { get: (_target, name) => String(name) }),
     press,
-    perform: async (command: string) => {
+    perform: async (command: string, options?: { capture?: boolean }) => {
       state.keys.push({ key: command, dialog: state.dialog, reachedPage: false });
       state.elementsList ||= command === "browseModeElementsList";
-      state.log.push(command === "browseModeElementsList" ? "Elements list" : "no next item");
+      if (command === "toggleBetweenBrowseAndFocusMode") state.focusMode = !state.focusMode;
+      // A11-913: NVDA answers NVDA+F5 in browse mode only.
+      const heard = command === "refreshBrowseDocument" && options?.capture && !state.focusMode && !state.deafRefresh ? "Refreshed" : "no next item";
+      state.log.push(command === "browseModeElementsList" ? "Elements list" : heard);
     },
     type: async () => undefined,
-    lastSpokenPhrase: async () => "Accept, button",
+    lastSpokenPhrase: async () => state.focused,
     spokenPhraseLog: async () => [...state.log],
   };
   return { state, nvda };
@@ -133,13 +141,14 @@ rs.mock("./browser-session.ts", () => {
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
     endCaptureUrls: () => undefined,
+    navigateExisting: async () => { if (world.state.navigationFails) throw new Error("navigation timed out"); },
     navigationOutcome: async () => ({ url: "http://127.0.0.1/", status: 200, responseEnd: 1 }),
   };
 });
 rs.mock("./pointer.ts", () => ({ parkPointer: async () => undefined }));
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
 
-type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean };
+type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean; provenBy?: string | null; via?: string; settleWaits?: unknown };
 
 async function capture(start: { dialog: boolean; focus: "body" | "button" | "field" }, opts: Record<string, unknown> = {}) {
   Object.assign(world.state, { ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [] });
@@ -243,7 +252,7 @@ test("a dialog that takes focus back a frame after the blur still has its Escape
   const sweep = await guardedSweepIo("sweep:headings", diag, {
     readFocus: async () => focus,
     // The settled read gives the dialog its frame: the field has focus again by then.
-    readSettled: async () => ({ scroll: "0,0", focus: focus === body ? (focus = field) : focus }),
+    readSettled: async () => ({ scroll: "0,0", focus: focus === body ? (focus = field) : focus, waitedMs: 0 }),
     blur: async () => { focus = body; }, escape: () => world.nvda.press("Escape"),
   });
   focus = field;
@@ -307,4 +316,56 @@ test("in a real Chromium the guard's blur leaves a showModal() dialog's field fo
     cdp.close();
     await browser.stop();
   }
+});
+
+const reset = () => Object.assign(world.state, { dialog: false, focus: "button", focusMode: false, elementsList: false, log: [], keys: [] });
+
+test("a probe whose browse mode NVDA does not prove fails the capture with that fault, before any further key (A11-913)", async () => {
+  reset();
+  world.state.deafRefresh = true;
+  try {
+    const opts: Record<string, unknown> = { probeFocus: true, probeDialog: true, probeTyping: true };
+    await assert.rejects(captureWithNvda("http://127.0.0.1/", opts), (error: Error & { code?: string }) => {
+      assert.equal(error.code, "browse-mode-not-proven");
+      assert.match(error.message, /^after the dialog probe on "Accept, button", NVDA is in focus mode after 3 checks$/);
+      return true;
+    });
+    const keys = world.state.keys.map((sent) => sent.key);
+    const last = keys.lastIndexOf("refreshBrowseDocument");
+    assert.deepEqual(keys.slice(last + 1).filter((key) => key.startsWith("moveTo")), []);
+    assert.equal(keys.includes("moveToNextEditField"), false, "the typing probe never started");
+  } finally { world.state.deafRefresh = false; }
+});
+
+test("under focus-first the page is loaded again after the typing probe, before the sweeps (A11-913)", async () => {
+  world.state.focused = "Name, edit";
+  try {
+    for (const probeOrder of [undefined, "focus-first"]) {
+      reset();
+      const run = await capture({ dialog: false, focus: "button" }, { probeArrows: true, probeTyping: true, probeOrder });
+      assert.equal(run.marks.find((mark) => mark.event === "arrowNavBrowseRestored")?.provenBy, "refreshed");
+      assert.equal(run.marks.filter((mark) => mark.event === "sweepStartReload").length, probeOrder ? 1 : 0, probeOrder ?? "default");
+      assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.provenBy, "refreshed");
+      assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.via, "toggle");
+    }
+  } finally { world.state.focused = "Accept, button"; }
+});
+
+test("a page that cannot be loaded again after the typing probe is not swept, and says so (A11-913)", async () => {
+  Object.assign(world.state, { focused: "Name, edit", navigationFails: true });
+  try {
+    reset();
+    const opts: Record<string, unknown> = { probeFocus: true, probeTyping: true, probeOrder: "focus-first" };
+    const run = await captureWithNvda("http://127.0.0.1/", opts) as unknown as { observed: { headings: { asked: boolean; why?: string } } };
+    assert.equal(run.observed.headings.asked, false);
+    assert.match(run.observed.headings.why ?? "", /could not be loaded again after the typing probe: navigation timed out/);
+    assert.equal(world.state.keys.some((sent) => sent.key === "moveToNextHeading" || sent.key === "moveToPreviousHeading"), false);
+  } finally { Object.assign(world.state, { focused: "Accept, button", navigationFails: false }); }
+});
+
+test("each sweep's mark says what its reads waited for the page (A11-913)", async () => {
+  const run = await capture({ dialog: false, focus: "button" });
+  const sweeps = run.marks.filter((mark) => mark.event === "sweep");
+  assert.ok(sweeps.length > 0, "the sweeps ran");
+  assert.deepEqual(sweeps.filter((mark) => !mark.settleWaits), []);
 });

@@ -49,6 +49,7 @@ import {
 } from "./browse-mode-guard.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
+import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -628,6 +629,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   const walk: WalkRecord = {};
   const { runPress, onStepPlan, pressed } = pressPass(ctx, results, walk);
   let swept = false;
+  let typingRan = false;
   // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
   // them and the walk (`focusContext`, `focusReveal`) stops at the same `probesEnd`, a fixed time, so two probes
   // together cannot cross the walk's reserve. Never recompute it per probe: its half-remaining cap moves with the clock.
@@ -636,6 +638,11 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     swept = true;
     // A11-882: under `focus-first` the walk runs first. A sweep is key presses, and they would not reach the page.
     if (walk.keysBlocked) { walk.sweepsRefused = true; return; }
+    // A11-913: under `focus-first` the typing probe ran already, and the sweeps must not read the digits it typed.
+    if (typingRan && results.typedFeedback?.typed !== false) {
+      walk.keysBlocked = await reloadBeforeSweeps({ diag, prepare: ctx.prepare ?? preparationFor(null) });
+      if (walk.keysBlocked) { walk.sweepsRefused = true; return; }
+    }
     const marksBefore = diag.entries.length;
     // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
     diag.mark("sweepReserve", {
@@ -720,7 +727,8 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // LAST of the four that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
     // CONTENT. Escape, an arrow and a Tab leave the field as they found it; six digits do not, and a later
     // probe reading a form this one has filled in is measuring our own input.
-    results.typedFeedback = probeTyping && keysReachThePage
+    typingRan = Boolean(probeTyping && keysReachThePage);
+    results.typedFeedback = typingRan
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
   };
@@ -780,6 +788,17 @@ async function reloadBeforePressing({ force, diag, prepare }: { force: boolean; 
   const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force });
   diag.mark("pressStartReload", { ...reload, forced: force });
   return reload;
+}
+
+/**
+ * Load the page again, and put NVDA back where the sweeps start: browse mode, at the document's end. Answers why the
+ * sweeps may not run, as `takeKeyboardBack` does.
+ */
+async function reloadBeforeSweeps({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<string | undefined> {
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
+  diag.mark("sweepStartReload", reload);
+  if (reload.error) return `the page could not be loaded again after the typing probe: ${reload.error}`;
+  return (await establishBrowseMode(diag)) ? undefined : NO_KEYBOARD;
 }
 
 /** Whether the key probes may press. After a walk that left the page, takes the keyboard back first and records on `walk` when they may not. */
@@ -1841,8 +1860,8 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // cover is the step's own parsing, which no bucket times. A recapture reads these before
     // choosing a cut: a trip that is mostly `Quiet` is the silence wait, which #1643 ruled is not to be cut, a trip
     // that is mostly `Perform` or `Log` is the one the cut could touch, and a large `Item` is the formField probe.
-    prevSplit,
-    nextSplit,
+    prevSplit, nextSplit,
+    settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
     // out of elements, went silent, or hit the step cap.
@@ -1977,8 +1996,16 @@ async function liveSpokenMode(): Promise<"browse" | "focus" | null> {
   return modeAnnounced(log.slice(spokenBaseline).map((phrase: unknown) => String(phrase)));
 }
 
-/** `readSettled` is the focus read before a key. A fake without it is read at once. */
-type GuardIo = BrowseModeIo & { readSettled?: ReadSettledFocus };
+/**
+ * `readSettled` is the focus read before a key. A fake without it is read at once. `readDocumentOrigin` is
+ * `performance.timeOrigin`, `null` in a fake without it.
+ */
+type GuardIo = BrowseModeIo & { readSettled?: ReadSettledFocus; readDocumentOrigin?: () => Promise<number | null> };
+
+async function readDocumentOrigin(): Promise<number | null> {
+  const origin = await guardEvaluate("performance.timeOrigin");
+  return typeof origin === "number" ? origin : null;
+}
 
 async function readSettledFocus(previous: string | null, always: boolean): Promise<SettledRead | null> {
   guardSession ??= openPageSession();
@@ -1993,6 +2020,7 @@ const LIVE_BROWSE_MODE_IO: GuardIo = {
   escape: pressEscape,
   spokenMode: liveSpokenMode,
   readSettled: readSettledFocus,
+  readDocumentOrigin,
 };
 
 /** The start-dialog rule (`pre-walk-dialog-state.ts`) at one place, marked `escapeHeld` each time it holds. */
@@ -2031,13 +2059,15 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
  */
 function keyGuard(where: string, diag: Diag, io: GuardIo) {
   let scroll: string | null = null;
+  const waits: SettleWaits = { waits: 0, totalMs: 0, maxMs: 0 };
   const read = async (always: boolean): Promise<FocusDescriptor> => {
     if (!io.readSettled) return io.readFocus().catch(() => null);
     const settled = await io.readSettled(scroll, always).catch(() => null);
     scroll = settled?.scroll ?? null;
+    countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  return async (): Promise<{ allowed: boolean; checked: boolean }> => {
+  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean }> => {
     if (focusTypesIntoPage(await read(false)) === "clear") return { allowed: true, checked: false };
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
@@ -2045,6 +2075,17 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
       { holdReadFocus: io.readFocus });
     return { allowed: again.established && !again.escapeHeld, checked: true };
   };
+  return Object.assign(mayPress, { waits: () => ({ ...waits }) });
+}
+
+/** What one sweep paid for its settled reads: how many waited, and for how long. */
+type SettleWaits = { waits: number; totalMs: number; maxMs: number };
+
+function countWait(into: SettleWaits, ms: number) {
+  if (ms <= 0) return;
+  into.waits += 1;
+  into.totalMs += ms;
+  into.maxMs = Math.max(into.maxMs, ms);
 }
 
 /**
@@ -2066,6 +2107,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     ...LIVE_SWEEP_IO,
     remedyHeld,
     modal,
+    settleWaits: mayPress.waits,
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
     beforeKey: async () => {
       if (!established) return false;
@@ -2450,6 +2492,8 @@ type SweepIo = {
   beforeKey?: (label: string) => Promise<boolean>,
   /** True once after `beforeKey` spoke (a mode re-check): the sweep re-reads its speech-log baseline so that speech is not a step's. */
   consumeRebase?: () => boolean,
+  /** A11-913: what the reads before this sweep's keys waited for the page. */
+  settleWaits?: () => SettleWaits,
   /** A11-819: a sealed capture. The browse-mode remedy is an Escape, so a sweep that echoes its key ends `focusModeStuck` without it. */
   remedyHeld?: boolean,
   /** A11-819: the sealing modal that held this sweep. */
@@ -3950,8 +3994,10 @@ const NOTHING_FURTHER_RE = /\bno (next|previous) \w+/i;
  * document, which apache.org needed and Escape alone did not fix.
  *
  * @param {string} label @param {Diag} diag
+ * @param {ProbeExit} [exit] A11-913: the dialog, arrow and typing probes pass it, and NVDA must then prove browse mode.
  */
-async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => Promise<boolean>) {
+async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => Promise<boolean>, exit?: ProbeExit) {
+  if (exit) return proveBrowseMode(label, exit, liveProofSeams(label, diag, holdEscape));
   // `anchorToTop`, NOT the `BROWSE_MODE_REMEDIES` ladder, and getting that wrong cost a capture round.
   //
   // That ladder is an ESCALATION the sweep applies ONE AT A TIME, testing between -- its own comment says
@@ -3972,6 +4018,45 @@ async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => P
   // MARKED WHENEVER IT RUNS, so "did not need to restore" and "never ran" can never be the same silence --
   // the `refreshBrowseBuffer` rule, which sat inert through three green runs for want of exactly this.
   diag.mark(label + "BrowseRestored", { via: "anchorToTop" });
+}
+
+/** guidepup's side of the ask: NVDA+F5, and listening on while a load it announced goes on. */
+function liveRefreshSeams(label: string, perform: (command: Untyped, options: Record<string, unknown>) => Promise<unknown>): RefreshSeams {
+  return {
+    refresh: () => perform(nvda.keyboardCommands.refreshBrowseDocument, hearingFor(REFRESH_ANSWER_MS)),
+    // A command with no key: guidepup presses nothing and logs what is said while it waits.
+    listen: () => perform({ keyCode: [] }, hearingFor(LOAD_LISTEN_MS)),
+    spokenLog: async () => ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || []).map(String),
+    now: () => Date.now(),
+  };
+}
+
+/** The proof against the live NVDA and page. `nvda.readingMode` is our own NVDA's; guidepup is heard answering NVDA+F5. */
+function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<boolean>): BrowseModeProofSeams {
+  const perform = (command: Untyped, options?: Record<string, unknown>) =>
+    withTimeout(nvda.perform(command, options), NAV_TIMEOUT_MS, label);
+  const toggle = () => perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode);
+  const asked = nvda.readingMode;
+  return {
+    provenBy: asked ? "readingMode" : "refreshed",
+    ask: asked ? () => asked.current() : () => askByRefresh(liveRefreshSeams(label, perform)),
+    toggle,
+    readDocumentOrigin,
+    leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,
+    holdsKeyboard: async () => (await readFocusDescriptor())?.hasFocus !== false,
+    bringToFront: bringPageToFront,
+    // Guidepup's ask IS the rebuild.
+    rebuild: async () => { if (asked) await refreshBrowseBuffer(diag); },
+    anchor: () => anchorToTop(holdEscape),
+    refuseOtherCause: async () => {
+      await refuseForeignWindow(diag);
+      if (!(await reportedTitle(diag))) {
+        throw captureFault(FAULT.SCREEN_READER_MUTE, `NVDA said nothing when asked for the title after the ${label} restore`);
+      }
+    },
+    clearedAField: async () => (await keyGuard(`${label}Restored`, diag, LIVE_BROWSE_MODE_IO)()).checked,
+    mark: (event, fields) => diag.mark(event, fields),
+  };
 }
 
 /**
@@ -4391,10 +4476,7 @@ async function applyFill(fill: { action: string; text?: string; option?: string;
 function liveFillSeams(label: string, diag: Diag): FillSeams {
   return {
     toggle: async () => { await withTimeout(nvda.perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, label); },
-    readDocumentOrigin: async () => {
-      const origin = await guardEvaluate("performance.timeOrigin");
-      return typeof origin === "number" ? origin : null;
-    },
+    readDocumentOrigin,
     readNodeId: readFocusedNodeId,
     returnToTop: async () => {
       await refreshBrowseBuffer(diag);
@@ -4474,6 +4556,9 @@ export function recordLandingsNotMade(observed: Record<string, Observation>, ent
   }
 }
 
+/** What a landing leaves for the probe's exit: the control it reached, and the document it toggled focus mode on. */
+export type Landing = { field: string | null; toggledOn?: { origin: number | null } };
+
 /**
  * Quick-navigate to a control of the given kind and put NVDA into focus mode on it.
  *
@@ -4493,9 +4578,9 @@ export function recordLandingsNotMade(observed: Record<string, Observation>, ent
  * stayed in a field (A11-913). Those are different answers from "the arrows did nothing",
  * which is why the caller checks it.
  *
- * @param {{ to: any, label: string, interaction: any, diag: Diag }} ctx
+ * @param {{ to: any, label: string, interaction: any, diag: Diag, landing?: Landing }} ctx `landing` is filled in.
  */
-export async function landOnControl({ to, label, interaction, diag, io = LIVE_BROWSE_MODE_IO }: { to: Untyped; label: string; interaction: Untyped; diag: Diag; io?: GuardIo; }) {
+export async function landOnControl({ to, label, interaction, diag, io = LIVE_BROWSE_MODE_IO, landing }: { to: Untyped; label: string; interaction: Untyped; diag: Diag; io?: GuardIo; landing?: Landing; }) {
   const K = nvda.keyboardCommands;
   // From the TOP, because quick navigation searches forward from the caret and cannot reach an element
   // the caret is already on -- the rule `sweepEveryStructuralType` records for landmarks and which is
@@ -4515,9 +4600,11 @@ export async function landOnControl({ to, label, interaction, diag, io = LIVE_BR
     return null;
   }
   // Into focus mode, so the keys that follow reach the APPLICATION rather than NVDA's browse-mode scripts.
+  const origin = (await io.readDocumentOrigin?.().catch(() => null)) ?? null;
   await withTimeout(nvda.perform(K.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, label)
-    .catch(() => undefined);
+    .then(() => { if (landing) landing.toggledOn = { origin }; }, () => undefined);
   const focused = await reportFocusedControlWithRetry(interaction);
+  if (landing) landing.field = focused || landed;
   diag.mark(label + "Landing", { landed: landed.slice(0, 80), focused });
   return focused;
 }
@@ -4660,10 +4747,12 @@ export async function probeFocusContext({ interaction, deadline, diag }: { inter
  */
 async function probeTypedFeedback({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("typedFeedback", fields);
+  let landing: Landing | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
+    landing = { field: null };
     const focusBefore = await landOnControl({
-      to: nvda.keyboardCommands.moveToNextEditField, label: "typing", interaction, diag,
+      to: nvda.keyboardCommands.moveToNextEditField, label: "typing", interaction, diag, landing,
     });
     // Not asked, so no evidence: `typed: false` would say the page had no field to type into.
     if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
@@ -4725,7 +4814,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
   } finally {
     // ALWAYS, even on the throw path. A probe that borrowed focus mode and died still owes it back, and
     // the sweep that runs next cannot tell the difference.
-    await restoreBrowseMode("typing", diag, startDialogHold("typing", diag).shouldHold);
+    await restoreBrowseMode("typing", diag, startDialogHold("typing", diag).shouldHold, landing && { probe: "typing", ...landing });
   }
 }
 
@@ -4754,10 +4843,12 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
  */
 async function probeArrowNavigation({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("arrowNavigation", fields);
+  let landing: Landing | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
+    landing = { field: null };
     const focusBefore = await landOnControl({
-      to: nvda.keyboardCommands.moveToNextRadioButton, label: "arrowNav", interaction, diag,
+      to: nvda.keyboardCommands.moveToNextRadioButton, label: "arrowNav", interaction, diag, landing,
     });
     if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
     if (!focusBefore) { mark({ landed: false, why: "no radio button on this page" }); return null; }
@@ -4783,7 +4874,7 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
   } finally {
     // ALWAYS, even on the throw path. A probe that borrowed focus mode and died still owes it back, and
     // the sweep that runs next cannot tell the difference.
-    await restoreBrowseMode("arrowNav", diag, startDialogHold("arrowNav", diag).shouldHold);
+    await restoreBrowseMode("arrowNav", diag, startDialogHold("arrowNav", diag).shouldHold, landing && { probe: "arrow", ...landing });
   }
 }
 
@@ -4816,9 +4907,12 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
  */
 async function probeDialogEscape({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("dialogEscape", fields);
+  let exit: ProbeExit | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
+    exit = { probe: "dialog", field: null };
     const focusBefore = await reportFocusedControlWithRetry(interaction);
+    exit.field = focusBefore || null;
     // `press`, never `perform(exitFocusMode)`. Both are Escape on paper and only `press` worked, measured
     // -- `anchorToTop` has used it for this since before anyone understood why.
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "dialogEscape")) || []).length;
@@ -4868,7 +4962,7 @@ async function probeDialogEscape({ interaction, deadline, diag }: { interaction:
     //
     // Safe to add after the readings: `focusBefore`/`announced`/`focusAfter` are all taken above, and
     // `anchorToTop`'s own Escape is the third press of a key this probe has already sent twice.
-    await restoreBrowseMode("dialogEscape", diag, startDialogHold("dialogEscape", diag).shouldHold);
+    await restoreBrowseMode("dialogEscape", diag, startDialogHold("dialogEscape", diag).shouldHold, exit);
   }
 }
 

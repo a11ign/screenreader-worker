@@ -13,13 +13,26 @@ the next key into the field. The `browseModeCheck` that reported `keyBlocked` ca
 `page-typed-into`, the capture typed `H`, `D`, `K`, `F`, `G`, each a sweep's own key with a `sweep:<type>:keyBlocked`
 mark (`focusWas` the `input[text]`).
 
-**Fixed:** when the scroll position is not the one seen at the last read, the read before a key waits for two animation
-frames, at most 150 ms (`src/settled-focus.ts`). The key that lands the typing and arrow probes on their control goes
+**Fixed, second attempt:** when the scroll position is not the one seen at the last read, the read before a key waits
+until the scroll is at rest (the same position for six frames), then two animation frames more, at most 1.5 s
+(`src/settled-focus.ts`). Each sweep's mark carries `settleWaits` (how many reads waited, in all and the longest). The key that lands the typing and arrow probes on their control goes
 through the same read, and is not pressed when focus cannot be cleared. The probe's channel in
 `observed` then says it was not asked. The start dialog's Escape hold still reads focus at once (A11-820).
 
-A page that focuses a field later than two frames after the scroll, or after a scroll of an inner container, is still
-caught only by the input watch, which fails the capture.
+**The first attempt did not hold.** It waited two frames, at most 150 ms. Worker 0.30.3 on a11y-worker-9, job
+`fj-20261223T131305Z-30c979`, still typed `D` and `G` into `:19027`. That page has `scroll-behavior: smooth` and focuses
+its field when the scroll REACHES the top, measured on a snapshot of it in Chromium:
+
+| scroll to top from | field focused after |
+| -- | -- |
+| 120 px | 179 ms |
+| 474 px | 368 ms |
+| 2677 px | 842 ms |
+
+The fixture now scrolls smoothly, and the first attempt's read fails on it.
+
+A page that focuses a field later than two frames after the scroll came to rest, a smooth scroll that has not moved yet
+at the read, or a scroll of an inner container, is still caught only by the input watch, which fails the capture.
 
 ## 2. The probe's last digit was counted as a stray key (`:19002`)
 
@@ -31,12 +44,28 @@ or `number` field takes fewer).
 
 ## 3. After the typing probe NVDA is still in focus mode
 
-`anchorToTop`'s Escape does not leave a focus mode turned on with NVDA+Space. Not fixed here: step 2 of A11-913.
+`anchorToTop`'s Escape does not leave a focus mode turned on with NVDA+Space, and `via: "anchorToTop"` was written while
+it was on.
+
+**Fixed** (`src/browse-mode-proof.ts`), after the dialog, arrow and typing probes: the probe's own toggle is undone, and
+NVDA is asked. Our NVDA says its mode. guidepup's is proven by "Refreshed" in the speech that is new since NVDA+F5, which
+NVDA says in browse mode only. At most three asks; between them the page is brought to the front if it lost the keyboard,
+else focus mode is left. With no proof the capture fails `browse-mode-not-proven` before any further key, unless another
+cause explains the silence (another window in front, a mute NVDA), which fails as itself and is retried.
+`<probe>BrowseRestored` carries `via`, `asks`, `mode` and `provenBy`.
+
+guidepup logs only what is said during one of its own actions, and by default only the first phrase within 500 ms. The
+NVDA+F5 action therefore logs every phrase and waits 3 s for the first; a load that is announced is listened to with an
+action that presses no key.
+
+Under `probeOrder: "focus-first"` the page is loaded again after the typing probe, so no sweep reads its digits.
 
 ## Not measured
 
-No released worker holds this change, so the fixture and the two pages have not been captured with it. How long a sweep
-waits on a real box is not measured; the ceiling is 150 ms per key that moved the page.
+No released worker holds the second attempt or the proof, so neither has run on a real NVDA. Unmeasured: how long
+"Refreshed" takes on a large page; what a key with no key code does in guidepup on a box (read from its source only);
+whether NVDA+F5 reaching a page in focus mode reloads Edge; how much a sweep waits on a real page, and so how much of
+its time budget a smoothly scrolling page costs (`settleWaits` will say).
 
 ## After merge
 

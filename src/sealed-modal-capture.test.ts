@@ -63,7 +63,10 @@ const world = rs.hoisted(() => {
     perform: async (command: string) => {
       state.keys.push({ key: command, dialog: state.dialog, reachedPage: false, inside: state.inside });
       state.elementsList ||= command === "browseModeElementsList";
-      state.log.push(command === "browseModeElementsList" ? "Elements list" : state.echo ? "h" : "no next item");
+      if (command === "toggleBetweenBrowseAndFocusMode") state.focusMode = !state.focusMode;
+      // A11-913: NVDA answers NVDA+F5 in browse mode only.
+      const heard = command === "refreshBrowseDocument" && !state.focusMode ? "Refreshed" : state.echo ? "h" : "no next item";
+      state.log.push(command === "browseModeElementsList" ? "Elements list" : heard);
     },
     type: async () => undefined,
     lastSpokenPhrase: async () => "Accept, button",

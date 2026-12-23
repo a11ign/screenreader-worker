@@ -42,6 +42,12 @@ export const FAULT = {
    */
   OWN_NVDA_FOCUS_MODE: "own-nvda-focus-mode",
   /**
+   * NVDA was not proven to be back in browse mode after the dialog, arrow or typing probe, so the next
+   * quick-navigation key could be typed into the page (A11-913). Either backend; nothing was typed. NOT in
+   * `RECOVERABLE`, like `PAGE_TYPED_INTO`: the same page would leave the same field focused.
+   */
+  BROWSE_MODE_NOT_PROVEN: "browse-mode-not-proven",
+  /**
    * Every line of the read-through was `blank`, twice, in the right window: the cursor was never in the page's content
    * (A11-903). Either backend. NOT in `RECOVERABLE`: a fresh NVDA is not known to help.
    */
