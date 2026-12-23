@@ -178,10 +178,11 @@ rs.mock("./browser-session.ts", () => {
     readLiveTexts: async () => [],
     openPageSession: () => ({
       evaluate: async () => ({ ...button, hasFocus: !world.state.inToolbar }), close: () => undefined, onEvent: () => undefined,
-      // `awaitPromise` is the settled focus read before a key (A11-913); the rest is the input watch installing.
-      send: async (_method: string, params: { awaitPromise?: boolean }) => ({ result: { value: params.awaitPromise
+      // `awaitPromise` is the settled focus read before a key (A11-913), a `__a11ignCancelKeys` expression arms or
+      // disarms the key listener (A11-915), and the rest is the input watch installing.
+      send: async (_method: string, params: { awaitPromise?: boolean; expression?: string }) => ({ result: { value: params.awaitPromise
         ? { scroll: "0,0", focus: { ...button, hasFocus: !world.state.inToolbar } }
-        : { installed: true, framesNotWatched: 0 } } }),
+        : params.expression?.startsWith("(window.__a11ignCancelKeys") ? true : { installed: true, framesNotWatched: 0 } } }),
     }),
     FOCUS_RESTORE_EXPRESSION: "",
     readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: 0 }),

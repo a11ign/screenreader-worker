@@ -45,8 +45,9 @@ import { escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type E
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
-  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type InputWatch,
+  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
 } from "./browse-mode-guard.ts";
+import { quickNavPresser, type KeyListener, type KeysCancelled } from "./quick-nav-press.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
 import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
@@ -1815,6 +1816,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   let heardBackward: string[] = [];
   let watch: ReturnType<typeof watchMeeting> | undefined;
   let first: Head | undefined;
+  let keysCancelled: KeysCancelled | null = null;
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
     type: ctx.walkAs ?? ctx.label,
     prev: () => {
@@ -1837,14 +1839,14 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
     anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
     escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
-    tailStep: () => spendTrip(ctx.trips, "performMs", () => stepTowardsStart(commands.prev)),
+    tailStep: () => spendTrip(ctx.trips, "performMs", () => stepTowardsStart(commands.prev, sweepIo)),
     activates: Boolean(ctx.onItem), census: ctx.census,
     onPrevDone: () => {
       prevCount = out.length;
       afterPrev = Date.now();
       tripsPrev = ctx.trips.count - before;
     },
-  });
+  }).finally(async () => { keysCancelled = (await sweepIo.endKeyCancel?.()) ?? null; });
   noteOverrun(ctx, prevOutcome, nextOutcome);
   // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
   const meeting: MeetingResult | undefined = watch?.settle(out);
@@ -1862,6 +1864,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // that is mostly `Perform` or `Log` is the one the cut could touch, and a large `Item` is the formField probe.
     prevSplit, nextSplit,
     settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
+    keysCancelled, // A11-915: `null` when the page had no key listener (the input watch did not install)
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
     // out of elements, went silent, or hit the step cap.
@@ -1905,14 +1908,22 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   //
   // `focusInFrame` (#953) rides on the same record: where focus sat when this sweep started, from the census
   // read above. HERE for the same reason as that read -- every sweep reaches the page through this function.
-  if (ctx.observed) {
-    ctx.observed[ctx.observedAs ?? ctx.label] = { ...sweepObservation(prevOutcome, nextOutcome), ...focusInFrameOf(scopeAt) };
-    // #972: a sweep that STARTED inside a frame walked the frame, so it is not the page's evidence however
-    // cleanly NVDA ran out -- marked incomplete, naming what held it. After a restore this is the backstop.
-    ctx.observed[ctx.observedAs ?? ctx.label] = heldInFrame(ctx.observed[ctx.observedAs ?? ctx.label], focusInFrameOf(scopeAt));
-    ctx.observed[ctx.observedAs ?? ctx.label] = heldInModal(ctx.observed[ctx.observedAs ?? ctx.label], sweepIo.modal);
-  }
+  recordObserved(ctx, { prevOutcome, nextOutcome, scopeAt, modal: sweepIo.modal, keysCancelled });
   return out;
+}
+
+/** What `observed` says of one sweep: how both directions ended, and each thing that makes it not the page's whole evidence. */
+function recordObserved(ctx: Pick<SweepContext, "observed" | "observedAs" | "label">, { prevOutcome, nextOutcome, scopeAt, modal, keysCancelled }: {
+  prevOutcome: WalkEnd; nextOutcome: WalkEnd; scopeAt: Untyped; modal?: ModalHold | null | undefined; keysCancelled: KeysCancelled | null;
+}): void {
+  if (!ctx.observed) return;
+  const channel = ctx.observedAs ?? ctx.label;
+  const swept = { ...sweepObservation(prevOutcome, nextOutcome), ...focusInFrameOf(scopeAt) };
+  // #972: a sweep that STARTED inside a frame walked the frame, so it is not the page's evidence however
+  // cleanly NVDA ran out -- marked incomplete, naming what held it. After a restore this is the backstop.
+  const held = heldInModal(heldInFrame(swept, focusInFrameOf(scopeAt)), modal);
+  // A11-915: a key cancelled after its step was read leaves a row that cannot be trusted, also when it was the last step.
+  ctx.observed[channel] = keysCancelled?.late ? { ...held, complete: false } : held;
 }
 
 // ---- A11-702: a capture never types into the page ---------------------------------------------------------
@@ -1948,6 +1959,8 @@ async function readFocusDescriptor(): Promise<FocusDescriptor> {
 
 /** Run `work` with the input watch told that the worker is typing ON PURPOSE. Nested windows share the outer label. */
 async function withTypingWindow<T>(label: string, work: () => Promise<T>, watch: TypingWatch | null = inputWatch): Promise<T> {
+  // A11-915: a key this window sends must reach the page. If the listener cannot be disarmed, the work does not start.
+  await watch?.setKeyCancel?.(false);
   if (typingWindowDepth === 0) watch?.setWindow(label);
   typingWindowDepth += 1;
   try {
@@ -1958,7 +1971,7 @@ async function withTypingWindow<T>(label: string, work: () => Promise<T>, watch:
   }
 }
 
-type TypingWatch = Pick<InputWatch, "entries" | "setWindow">;
+type TypingWatch = Pick<InputWatch, "entries" | "setWindow"> & Partial<Pick<InputWatch, "setKeyCancel">>;
 
 /** How long the window waits for characters the page has not reported: a `maxlength` or `number` field takes fewer. */
 const TYPED_ARRIVAL_MS = 1000;
@@ -2000,7 +2013,11 @@ async function liveSpokenMode(): Promise<"browse" | "focus" | null> {
  * `readSettled` is the focus read before a key. A fake without it is read at once. `readDocumentOrigin` is
  * `performance.timeOrigin`, `null` in a fake without it.
  */
-type GuardIo = BrowseModeIo & { readSettled?: ReadSettledFocus; readDocumentOrigin?: () => Promise<number | null> };
+type GuardIo = BrowseModeIo & {
+  readSettled?: ReadSettledFocus; readDocumentOrigin?: () => Promise<number | null>;
+  /** The page's key listener (A11-915); `null` or absent when there is none, and then keys are pressed unguarded by it. */
+  keys?: KeyListener | null;
+};
 
 async function readDocumentOrigin(): Promise<number | null> {
   const origin = await guardEvaluate("performance.timeOrigin");
@@ -2021,6 +2038,7 @@ const LIVE_BROWSE_MODE_IO: GuardIo = {
   spokenMode: liveSpokenMode,
   readSettled: readSettledFocus,
   readDocumentOrigin,
+  get keys() { return inputWatch; }, // installed after this object is made, and per capture
 };
 
 /** The start-dialog rule (`pre-walk-dialog-state.ts`) at one place, marked `escapeHeld` each time it holds. */
@@ -2040,7 +2058,7 @@ export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeI
 }
 
 async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
-  { holdReadFocus = io.readFocus, ...options }: { requireKeyboard?: boolean; holdReadFocus?: BrowseModeIo["readFocus"] } = {}) {
+  { holdReadFocus = io.readFocus, ...options }: BrowseModeOptions & { holdReadFocus?: BrowseModeIo["readFocus"] } = {}) {
   spokenBaseline = io.spokenMode === liveSpokenMode
     ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
     : 0;
@@ -2075,7 +2093,7 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
       { holdReadFocus: io.readFocus });
     return { allowed: again.established && !again.escapeHeld, checked: true };
   };
-  return Object.assign(mayPress, { waits: () => ({ ...waits }) });
+  return Object.assign(mayPress, { waits: () => ({ ...waits }), read });
 }
 
 /** What one sweep paid for its settled reads: how many waited, and for how long. */
@@ -2094,6 +2112,9 @@ function countWait(into: SettleWaits, ms: number) {
  * page moved it mid-sweep) runs the full check again and presses only if that establishes.
  *
  * A refused key stops THIS sweep only: a later check sees focus already clear and cannot tell.
+ *
+ * A11-915: a key the page's listener cancels runs the full check, leaving focus mode whatever focus reads, and is
+ * pressed again (`quick-nav-press.ts`). A held Escape, as above, means it is not.
  */
 export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LIVE_BROWSE_MODE_IO): Promise<SweepIo> {
   // A11-819: before the check, so a field the page focused is left first. Not in `runBrowseModeCheck`: a re-check mid-sweep
@@ -2103,8 +2124,22 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   let established = await checkBrowseMode(where, diag, io);
   const mayPress = keyGuard(where, diag, io);
   let rebase = false;
+  const recheck = async () => {
+    const again = await runBrowseModeCheck(`${where}:keyCancelled`, diag, { ...io, readFocus: () => mayPress.read(true) },
+      { holdReadFocus: io.readFocus, leaveFocusMode: true });
+    return again.established && !again.escapeHeld;
+  };
+  const presser = io.keys ? quickNavPresser(io.keys, recheck) : null;
   return {
     ...LIVE_SWEEP_IO,
+    ...(presser && {
+      press: async (send: () => Promise<unknown>, beforeRepeat: () => Promise<void>) => {
+        const pressed = await presser.press(send, beforeRepeat);
+        established &&= pressed;
+        return pressed;
+      },
+      endKeyCancel: presser.finish,
+    }),
     remedyHeld,
     modal,
     settleWaits: mayPress.waits,
@@ -2123,7 +2158,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
 export async function installInputWatch(diag: Diag): Promise<void> {
   try {
     guardSession ??= openPageSession();
-    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent });
+    inputWatch = await startInputWatch({ send: guardSession.send, onEvent: guardSession.onEvent, dropped: guardSession.dropped });
     diag.mark("inputWatch", { installed: true, framesNotWatched: inputWatch.framesNotWatched });
   } catch (error) {
     inputWatch = null;
@@ -2367,10 +2402,22 @@ async function pressEscape() {
   await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "sweepEscape").catch(() => undefined);
 }
 
-/** One unrecorded step of a sweep's backward command, then the speech settles, so the next walk's first read starts after it. */
-async function stepTowardsStart(prevCommand: object) {
-  await withTimeout(nvda.perform(prevCommand as Untyped), NAV_TIMEOUT_MS, "tailStep").catch(() => undefined);
+/**
+ * One unrecorded step of a sweep's backward command, then the speech settles, so the next walk's first read starts after
+ * it. Its key is guarded as a recorded step's is (A11-915).
+ */
+async function stepTowardsStart(prevCommand: object, io: SweepIo) {
+  if (await keyRefused(io, "tailStep")) return;
+  const send = () => io.perform(prevCommand, "tailStep").catch(() => undefined);
+  await pressKey(io, send, async () => undefined);
   await waitForSpeechQuiet("tailStepSettle");
+}
+
+/** Press a quick-navigation key through the sweep's key listener when it has one. `false`: the sweep must stop. */
+async function pressKey(io: SweepIo, send: () => Promise<unknown>, beforeRepeat: () => Promise<void>): Promise<boolean> {
+  if (io.press) return io.press(send, beforeRepeat);
+  await send();
+  return true;
 }
 
 /**
@@ -2492,6 +2539,10 @@ type SweepIo = {
   beforeKey?: (label: string) => Promise<boolean>,
   /** True once after `beforeKey` spoke (a mode re-check): the sweep re-reads its speech-log baseline so that speech is not a step's. */
   consumeRebase?: () => boolean,
+  /** A11-915: send the key with the page's listener armed, repeating a cancelled one. `false`: the sweep must stop. */
+  press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<void>) => Promise<boolean>,
+  /** A11-915: disarm the listener and say what it cancelled. Absent when the page has none. */
+  endKeyCancel?: () => Promise<KeysCancelled>,
   /** A11-913: what the reads before this sweep's keys waited for the page. */
   settleWaits?: () => SettleWaits,
   /** A11-819: a sealed capture. The browse-mode remedy is an Escape, so a sweep that echoes its key ends `focusModeStuck` without it. */
@@ -2512,7 +2563,11 @@ async function stopBeforeStep(ctx: { deadline: number; ended?: () => boolean }, 
 
 /** A mode re-check made NVDA speak ("Browse mode") before this key: start the step's speech delta after it. */
 async function rebaselineAfterGuard(io: SweepIo, label: string, seen: number): Promise<number> {
-  if (!io.consumeRebase?.()) return seen;
+  return io.consumeRebase?.() ? speechLogLength(io, label, seen) : seen;
+}
+
+/** Where the speech log stands now; `seen` when it cannot be read. */
+async function speechLogLength(io: SweepIo, label: string, seen: number): Promise<number> {
   return ((await io.spokenPhraseLog(label).catch(() => undefined)) ?? []).length || seen;
 }
 
@@ -2578,7 +2633,10 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     let step: import("./capture-pure.ts").SweepStep;
     try {
       trips.count += 2;
-      await spendTrip(trips, "performMs", () => io.perform(cmd, label));
+      // A11-915: a cancelled key is pressed again within this step, and speech before the repeat is no step's.
+      const pressed = await spendTrip(trips, "performMs", () => pressKey(io, () => io.perform(cmd, label),
+        async () => { seen = await speechLogLength(io, label, seen); }));
+      if (!pressed) return { stop: "browseModeNotEstablished", steps: i, stopPhrase: prev };
       const log = (await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))) || [];
       // Two or more new entries is the only step a live region can have changed: one entry is the element.
       step = sweepStepFromSpeech({ log, seen, prev, repeats, liveTexts: await liveTextsForStep(io, log.length - seen) });

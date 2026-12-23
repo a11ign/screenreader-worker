@@ -42,6 +42,8 @@ export const WORKER_FILES = [
   "capture-probes.ts",
   // A11-913: the focus read before a quick-navigation key; `capture-probes.ts` imports it, so the guest runs it.
   "settled-focus.ts",
+  // A11-915: a quick-navigation press that a page field cannot receive; `capture-probes.ts` imports it.
+  "quick-nav-press.ts",
   // A11-913: NVDA's proof of browse mode after a probe; `capture-probes.ts` and `capture-setup.ts` import it.
   "browse-mode-proof.ts",
   "capture-pure.ts",

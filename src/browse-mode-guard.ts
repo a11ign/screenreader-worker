@@ -13,6 +13,10 @@
 //                            (A11-710: it waited for words NVDA never speaks and refused 126 of 130 captures' sweeps).
 //   3. the input watch       trusted `input` events outside a typing window the worker opened on
 //                            purpose, read at the end of the capture; any entry fails the capture.
+//
+// The same page-side script holds the KEY LISTENER (A11-915). While the worker has it armed (a sweep), a trusted
+// printable key that reaches the page is cancelled before the page sees it, and reported: a page can focus a field
+// after `focusTypesIntoPage` read focus, and no read made before a key closes that gap.
 
 const TEXT_ENTRY_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
 
@@ -95,12 +99,23 @@ export type BrowseModeCheck = {
 /** A11-882: the keyboard is in the browser's own controls, or another window: a key sent now does not reach the page. */
 export const NO_KEYBOARD = "the document did not hold the keyboard, so no key would reach it";
 
+export type BrowseModeOptions = { requireKeyboard?: boolean; leaveFocusMode?: boolean };
+
+/** Take focus off the field, then Escape out of focus mode unless the Escape is held. */
+async function blurAndEscape(io: BrowseModeIo, check: BrowseModeCheck): Promise<void> {
+  await io.blur(); check.blurred = true;
+  if (!(await io.holdEscape?.())) { await io.escape(); check.escaped = true; }
+}
+
 /**
  * Get focus out of any editable field and PROVE it: established when focus afterwards reads `clear` and NVDA has not
- * said "focus mode", and, under `requireKeyboard`, the document does not say it lacks the keyboard (A11-882). Never throws: any failure is `established: false`, which the caller turns into a refused sweep.
+ * said "focus mode", and, under `requireKeyboard`, the document does not say it lacks the keyboard (A11-882). Under
+ * `leaveFocusMode` it blurs and sends Escape whatever the first read says: a key that reached the page proved focus mode
+ * (A11-915). Never throws: any failure is `established: false`, which the caller turns into a refused sweep.
  */
 export async function ensureBrowseMode(
-  io: BrowseModeIo, mark?: (check: BrowseModeCheck) => void, { requireKeyboard = false }: { requireKeyboard?: boolean } = {},
+  io: BrowseModeIo, mark?: (check: BrowseModeCheck) => void,
+  { requireKeyboard = false, leaveFocusMode = false }: BrowseModeOptions = {},
 ): Promise<BrowseModeCheck> {
   const check: BrowseModeCheck = {
     before: "unknown", focusWas: null, blurred: false, escaped: false, nvdaSaid: [], focusAfter: "unknown", established: false,
@@ -110,10 +125,7 @@ export async function ensureBrowseMode(
     check.focusWas = await io.readFocus().catch(() => null);
     check.before = focusTypesIntoPage(check.focusWas);
     // `unknown` blurs too: the blur is what takes focus back to the top document.
-    if (check.before !== "clear") {
-      await io.blur(); check.blurred = true;
-      if (!(await io.holdEscape?.())) { await io.escape(); check.escaped = true; }
-    }
+    if (leaveFocusMode || check.before !== "clear") await blurAndEscape(io, check);
     const focusNow = await io.readFocus().catch(() => null);
     check.focusAfter = focusTypesIntoPage(focusNow);
     const said = io.spokenMode ? await io.spokenMode().catch(() => null) : null;
@@ -132,12 +144,19 @@ export async function ensureBrowseMode(
 /** The CDP binding the page-side watch reports through. A binding outlives navigation, which a page-side log does not. */
 export const INPUT_WATCH_BINDING = "__a11ignInput";
 
+/** The flag on the TOP window that arms the key listener. A document that has just loaded does not have it: off. */
+export const KEY_CANCEL_FLAG = "__a11ignCancelKeys";
+
 /**
  * The page-side listener. Records only TRUSTED `input` events that INSERT into a text-entry target, which is exactly
  * "a key we sent reached a field": the page's own scripts dispatch untrusted ones, Escape clearing a search field is a
  * `deleteContent*` and a click on a checkbox is not a text target. Each entry is reported through the binding at once, so
  * a later navigation cannot drop it. `recursive` also watches the same-origin frames that already exist (the new-document
  * script covers every frame that loads later, itself).
+ *
+ * The `keydown` listener (A11-915) cancels a trusted one-character key with no modifier but Shift while the top window's
+ * flag is set: in browse mode NVDA keeps such a key, so one the page receives would be typed. A frame that cannot read
+ * `top` leaves keys alone.
  */
 export const inputWatchSource = (recursive: boolean) => `(() => {
   const textTypes = ${JSON.stringify([...TEXT_ENTRY_TYPES])};
@@ -157,14 +176,24 @@ export const inputWatchSource = (recursive: boolean) => `(() => {
       data: e.data == null ? null : String(e.data).slice(0, 16),
     };
   };
+  const armed = (win) => { try { return win.top.${KEY_CANCEL_FLAG} === true; } catch (e) { return false; } };
+  const send = (win, payload) => {
+    const report = window.${INPUT_WATCH_BINDING} || win.${INPUT_WATCH_BINDING};
+    if (typeof report === "function") report(JSON.stringify(payload));
+  };
   const watch = (win, path) => {
     try {
       if (win.__a11ignInputWatched) return;
       win.__a11ignInputWatched = true;
       win.addEventListener("input", (e) => {
         if (!(e.isTrusted && typesText(e.target) && String(e.inputType || "").indexOf("insert") === 0)) return;
-        const report = window.${INPUT_WATCH_BINDING} || win.${INPUT_WATCH_BINDING};
-        if (typeof report === "function") report(JSON.stringify(describe(e, path)));
+        send(win, describe(e, path));
+      }, true);
+      win.addEventListener("keydown", (e) => {
+        if (!(e.isTrusted && armed(win) && String(e.key).length === 1) || e.ctrlKey || e.altKey || e.metaKey) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        send(win, { cancelled: true, key: e.key, frame: path });
       }, true);
       if (!${recursive}) return;
       Array.prototype.forEach.call(win.document.querySelectorAll("iframe,frame"), (f, i) => {
@@ -182,6 +211,8 @@ export const inputWatchSource = (recursive: boolean) => `(() => {
 export type CdpLike = {
   send: (method: string, params: Record<string, unknown>) => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
   onEvent: (handler: (method: string, params: any) => void) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** True once the connection the subscriptions were made on has gone. */
+  dropped?: () => boolean;
 };
 
 export type InputWatch = {
@@ -189,6 +220,12 @@ export type InputWatch = {
   entries: () => InputEntry[];
   /** Open (a label) or close (null) a window in which typing is on purpose. */
   setWindow: (label: string | null) => void;
+  /** Arm or disarm the page's key listener (A11-915). Throws when the page did not take it. */
+  setKeyCancel: (on: boolean) => Promise<void>;
+  /** The keys the listener cancelled, apart from `entries()`: a cancelled key was not typed. */
+  cancelledKeys: () => CancelledKey[];
+  /** One round trip to the page, so a cancellation it has already made has been reported. */
+  flush: () => Promise<void>;
   framesNotWatched: number;
 };
 
@@ -199,19 +236,46 @@ export type InputWatch = {
  */
 export async function startInputWatch(cdp: CdpLike): Promise<InputWatch> {
   const log: InputEntry[] = [];
+  const cancelled: CancelledKey[] = [];
   let window: string | null = null;
   cdp.onEvent((method, params) => {
     if (method !== "Runtime.bindingCalled" || params?.name !== INPUT_WATCH_BINDING) return;
-    try { log.push({ ...JSON.parse(String(params.payload)), window }); } catch (error) { void error; }
+    try {
+      const report = JSON.parse(String(params.payload));
+      if (report.cancelled) cancelled.push({ key: report.key, frame: report.frame });
+      else log.push({ ...report, window });
+    } catch (error) { void error; }
   });
   await cdp.send("Runtime.enable", {}); // bindingCalled is delivered only while the Runtime domain is enabled
   await cdp.send("Runtime.addBinding", { name: INPUT_WATCH_BINDING });
+  // Without `Page.enable` Chromium takes the script and never runs it: no later document was watched (A11-915).
+  await cdp.send("Page.enable", {});
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: inputWatchSource(false) });
   const now = await cdp.send("Runtime.evaluate", { expression: inputWatchSource(true), returnByValue: true });
   const installed = now?.result?.value;
   if (!installed?.installed) throw new Error("the input watch did not install on the current document");
-  return { entries: () => log, setWindow: (label) => { window = label; }, framesNotWatched: installed.framesNotWatched ?? 0 };
+  return {
+    entries: () => log, setWindow: (label) => { window = label; }, framesNotWatched: installed.framesNotWatched ?? 0,
+    setKeyCancel: (on) => setKeyCancelFlag(cdp, on),
+    cancelledKeys: () => cancelled,
+    flush: async () => { await cdp.send("Runtime.evaluate", { expression: "0" }); },
+  };
 }
+
+/**
+ * Armed only where a cancelled key can be reported: without the binding, or on a connection that no longer hears it
+ * (the page keeps the function), it would be lost in silence.
+ */
+async function setKeyCancelFlag(cdp: CdpLike, on: boolean): Promise<void> {
+  const expression = `(window.${KEY_CANCEL_FLAG} = ${on}, typeof window.${INPUT_WATCH_BINDING} === "function")`;
+  if (on && cdp.dropped?.()) throw new Error("the key listener was not armed: its reports have no connection");
+  const reply = await cdp.send("Runtime.evaluate", { expression, returnByValue: true });
+  const reports = reply?.result?.value;
+  const taken = on ? reports === true : reports !== undefined && !reply.exceptionDetails;
+  if (!taken) throw new Error(`the key listener was not ${on ? "armed" : "disarmed"}`);
+}
+
+export type CancelledKey = { key: string; frame: string };
 
 export type InputEntry = { field: string; frame: string; event: string; inputType: string | null; data: string | null; window: string | null };
 

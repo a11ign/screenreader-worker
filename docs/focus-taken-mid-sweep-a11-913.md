@@ -60,6 +60,29 @@ action that presses no key.
 
 Under `probeOrder: "focus-first"` the page is loaded again after the typing probe, so no sweep reads its digits.
 
+## 4. A page focuses its field after the read, however long the read waited (A11-915)
+
+Worker 0.30.4 on a11y-worker-9, job `fj-20261223T140647Z-0a5159`, typed `D`, `F` and `G` into `input[text] keyword` on
+`:19027`: one letter in the landmark, form-field and graphic sweeps, each followed by one `keyBlocked` mark with
+`before: "types"`. The page took the focus after the read and before the key.
+
+**Reproduced** in Chromium with the worker of 0.30.4:
+[`src/fixtures/focus-after-read/`](../src/fixtures/focus-after-read/index.html) focuses its field 600 ms after the
+scroll reaches the top, and the key lands in it.
+
+**Fixed:** the key is stopped in the page. While a sweep runs, a capture-phase `keydown` listener, installed with the
+input watch, cancels a trusted one-character key with no modifier but Shift (`src/browse-mode-guard.ts`). NVDA in browse
+mode keeps such a key, so one the page receives would be typed. The worker then blurs, sends Escape (unless held),
+and presses the same key again, at most three times (`src/quick-nav-press.ts`). Each sweep's mark carries
+`keysCancelled` (`count`, `pressedAgain`, `late`, `gaveUp`), `null` when the input watch did not install.
+
+The same work found that the input watch had only ever watched the document it was installed on: Chromium takes
+`Page.addScriptToEvaluateOnNewDocument` without `Page.enable` and never runs it. `startInputWatch` now enables `Page`,
+so input typed into a later document fails the capture as `page-typed-into`.
+
+Not measured: no released worker holds this, so it has not run on a real NVDA. When a page focuses a field NVDA may
+move its reading position there, and the repeated key would then start from that field.
+
 ## Not measured
 
 No released worker holds the second attempt or the proof, so neither has run on a real NVDA. Unmeasured: how long
