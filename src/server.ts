@@ -52,7 +52,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
-import { backendEnvironment, requestedBackend } from "./screen-reader-backend.ts";
+import { backendEnvironment, requestedBackend, requestedStepPause } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -743,6 +743,8 @@ function captureOptions(parsed: Untyped) {
     ...authOptionsFor({ parsed, env }),
     // A11-814: which screen-reader stack reads the page. Refused when it is neither name.
     screenReaderBackend: requestedBackend(parsed.screenReaderBackend),
+    // A11-903: a slower read by our NVDA, for an experiment. Refused without `own`.
+    ownStepPauseMs: requestedStepPause(parsed.ownStepPauseMs, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it, and forces `reuseBrowser: false` so the clean start runs.
     ...frozenPageOptionsFor(parsed),
   };

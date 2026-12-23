@@ -37,7 +37,15 @@ add-on (A11-814, on trial beside guidepup). The capture's `environment.screenRea
 `own` capture reports `guidepupVersion: "none"`. A worker without our NVDA (unpacked in `A11Y_OWN_NVDA_DIR`, default
 `%LOCALAPPDATA%\a11ign\own-nvda`) refuses `"own"` with the fault `own-nvda-not-installed`, and any other name is a 400.
 The evidence lists keep their shape, one phrase per key; every utterance, with its cause and time, is in the
-`ownNvdaRecord` diagnostics mark.
+`ownNvdaRecord` diagnostics mark. Before each read-through an `own` capture asks NVDA which mode it is in, toggles back to browse mode
+with `NVDA+space` up to three times, and marks what it found as `readMode`; NVDA that stays in focus mode fails with
+`own-nvda-focus-mode`. It needs a build of our NVDA whose add-on sends `mode`; an older one fails with
+`own-nvda-build-outdated`. `ownStepPauseMs`, a whole number from 0 to 1000 and `0` when absent, makes our session wait
+that long after each key
+(typed text counts as one); it is a 400 without `"own"`.
+
+With either backend, a read-through that heard only `blank` is anchored and read once more, and then fails with
+`read-only-blank`.
 
 ## `CAPTURE_PROTOCOL_VERSION` is not the package version
 

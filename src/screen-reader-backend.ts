@@ -21,6 +21,19 @@ export function requestedBackend(value: unknown): ScreenReaderBackend {
   throw new Error(`screenReaderBackend is "guidepup" or "own", got ${JSON.stringify(value)}`);
 }
 
+const MAX_STEP_PAUSE_MS = 1_000;
+
+/**
+ * The request's `ownStepPauseMs` (A11-903): a pause after each key of our NVDA's session, for an experiment that needs
+ * a slower read. Refused for guidepup, which has no such session, so it is never silently ignored.
+ */
+export function requestedStepPause(value: unknown, backend: ScreenReaderBackend): number {
+  if (value === undefined || value === null) return 0;
+  if (backend !== "own") throw new Error('ownStepPauseMs needs screenReaderBackend "own"');
+  if (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_STEP_PAUSE_MS) return value as number;
+  throw new Error(`ownStepPauseMs is a whole number from 0 to ${MAX_STEP_PAUSE_MS}, got ${JSON.stringify(value)}`);
+}
+
 /**
  * Where our NVDA is unpacked (`A11Y_OWN_NVDA_DIR`, else `%LOCALAPPDATA%\\a11ign\\own-nvda`) and where its sessions
  * write. Refused by name where it is not installed.
@@ -55,10 +68,12 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 
 /** Our NVDA's session while it is the one this capture reads with; `null` for guidepup. A worker runs one capture at a time. */
 let reading: OwnSession | null = null;
+/** The pause this capture's request asked for; our session is given it as the capture starts to read with it. */
+let stepPauseMs = 0;
 
 export function readingWith(own: OwnSession | null): void {
   reading = own;
-  own?.beginCapture();
+  own?.beginCapture({ stepPauseMs });
 }
 
 /** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */
@@ -75,8 +90,9 @@ export function screenReaderFault(): Error | null {
  * As a capture begins: nothing of an earlier capture's screen reader is this one's, and `own` on a worker without our
  * NVDA is refused before a browser is opened for it.
  */
-export function forBackend(backend: ScreenReaderBackend | undefined): void {
+export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0): void {
   readingWith(null);
+  stepPauseMs = ownStepPauseMs;
   if (backend === "own") ownNvdaInstall();
 }
 

@@ -32,6 +32,7 @@ export const WORKER_FILES = [
   "own-nvda/session.ts",
   "own-nvda/client.ts",
   "own-nvda/keys.ts",
+  "own-nvda/reading-mode.ts",
   "own-nvda/speech-text.ts",
   "own-nvda/lifecycle.ts",
   // A11-801: a stale kept NVDA is replaced before it is read, and a discarded attempt is kept apart. `capture-setup.ts` and

@@ -10,12 +10,13 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
+const world = rs.hoisted(() => ({ pauses: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string }) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number }) => {
     world.asked.push(opts.screenReaderBackend);
+    world.pauses.push(opts.ownStepPauseMs);
     await world.held;
     return { transcript: ["a heading"], diagnostics: [] };
   },
@@ -34,7 +35,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { Object.assign(world, { asked: [], warmUps: 0, held: null }); });
+beforeEach(() => { Object.assign(world, { pauses: [], asked: [], warmUps: 0, held: null }); });
 
 async function capture(fields: Record<string, unknown>) {
   const response = await fetch(`${base}/capture`, {
@@ -58,6 +59,26 @@ test("a backend that is neither is a 400, and no capture starts", async () => {
   const { status, body } = await capture({ screenReaderBackend: "jaws" });
   expect(status).toBe(400);
   expect(body.error).toContain("screenReaderBackend");
+  expect(world.asked).toEqual([]);
+});
+
+test.each([[undefined, 0], [0, 0], [500, 500], [1000, 1000]])("ownStepPauseMs %s reaches our NVDA's capture as %s", async (sent, pause) => {
+  const { status } = await capture({ screenReaderBackend: "own", ownStepPauseMs: sent });
+  expect(status).toBe(200);
+  expect(world.pauses).toEqual([pause]);
+});
+
+test.each([
+  ["without our NVDA", { ownStepPauseMs: 500 }],
+  ["with guidepup", { screenReaderBackend: "guidepup", ownStepPauseMs: 0 }],
+  ["past the limit", { screenReaderBackend: "own", ownStepPauseMs: 1001 }],
+  ["negative", { screenReaderBackend: "own", ownStepPauseMs: -1 }],
+  ["not whole", { screenReaderBackend: "own", ownStepPauseMs: 1.5 }],
+  ["a string", { screenReaderBackend: "own", ownStepPauseMs: "500" }],
+])("ownStepPauseMs %s is a 400, and no capture starts", async (_name, fields) => {
+  const { status, body } = await capture(fields);
+  expect(status).toBe(400);
+  expect(body.error).toContain("ownStepPauseMs");
   expect(world.asked).toEqual([]);
 });
 

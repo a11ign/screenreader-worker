@@ -258,6 +258,22 @@ export function failIfScreenReaderIsMute(transcript: string[], diag: CaptureDiag
     "screen reader for the next capture, rather than sweeping a silent one.");
 }
 
+/** How many lines of a read-through are not NVDA's word for an empty one. */
+export const linesHeard = (transcript: string[]) => transcript.filter((phrase) => phrase !== "blank").length;
+
+export const heardOnlyBlank = (transcript: string[]) => transcript.length > 0 && !linesHeard(transcript);
+
+/**
+ * A read-through of only `blank` lines is never a success (A11-903: 18181 read an empty editor's two lines and passed).
+ * Run AFTER the wrong-window check, so a console window, which is also read as `blank`, keeps that fault's name.
+ */
+export function failIfReadOnlyBlank(transcript: string[], diag: CaptureDiagnostics) {
+  if (!heardOnlyBlank(transcript)) return;
+  diag.mark("readOnlyBlank", { transcript: transcript.length });
+  throw captureFault(FAULT.READ_ONLY_BLANK,
+    `the read-through heard only "blank" (${transcript.length} line(s)), after a second anchor and read`);
+}
+
 // A wrong-window capture is not a mute one, and the mute check cannot see it. NVDA is speaking -- to the
 // taskbar, a console, or any other window. On 26200 the `cmd.exe` console is spoken as "blank", so `lastSpoken`
 // is not empty and two phrases come back. On 22631 the taskbar was silent, and only the mute recovery (a fresh

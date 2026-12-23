@@ -36,6 +36,8 @@ export interface StreamEvent {
   name?: string;
   state?: string;
   document?: number | null;
+  /** `scriptDone`, `buffer` and `pong` (A11-903): the mode NVDA is in; an add-on from before sends none. */
+  mode?: "browse" | "focus" | null;
   file?: string;
   count?: number;
   where?: string;
