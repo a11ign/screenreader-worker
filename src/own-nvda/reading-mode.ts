@@ -3,7 +3,7 @@
  * inside the focused field, and an empty editor reads `blank` for the whole page. A page that focuses one as it loads
  * can leave NVDA there with no sound, so the backend is asked, and asked again after the remedy.
  *
- * A backend that cannot say its mode (guidepup) gets no call and no key from either function.
+ * A backend that cannot say its mode (guidepup) gets no call and no key.
  */
 import { captureFault, FAULT } from "../capture-faults.ts";
 import type { CaptureDiagnostics } from "../capture-pure.ts";
@@ -26,12 +26,4 @@ export async function ensureBrowseMode({ readingMode }: ScreenReaderSession, dia
   if (mode === "focus") {
     throw captureFault(FAULT.OWN_NVDA_FOCUS_MODE, `NVDA stayed in focus mode after ${TRIES} toggles, so the page cannot be read line by line`);
   }
-}
-
-/**
- * Before NVDA's buffer refresh: in focus mode NVDA has no script for `NVDA+F5`, so the key would go to the browser and
- * the buffer would stay as it was. One try, and no fault: the read that follows checks the mode again.
- */
-export async function leaveFocusModeForRefresh({ readingMode }: ScreenReaderSession): Promise<void> {
-  if (await readingMode?.current() === "focus") await readingMode!.leaveFocusMode();
 }
