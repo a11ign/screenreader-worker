@@ -37,6 +37,16 @@ export const FAULT = {
   /** Our NVDA's add-on sends no queued strings, so its build is older than this worker; a retry meets the same build. */
   OWN_NVDA_BUILD_OUTDATED: "own-nvda-build-outdated",
   /**
+   * Our NVDA stayed in focus mode through every toggle back to browse mode, so a read-through would move inside one
+   * field (A11-903). NOT in `RECOVERABLE`: a fresh NVDA is not known to help.
+   */
+  OWN_NVDA_FOCUS_MODE: "own-nvda-focus-mode",
+  /**
+   * Every line of the read-through was `blank`, twice, in the right window: the cursor was never in the page's content
+   * (A11-903). Either backend. NOT in `RECOVERABLE`: a fresh NVDA is not known to help.
+   */
+  READ_ONLY_BLANK: "read-only-blank",
+  /**
    * The browser served its own error page instead of the site.
    *
    * NOT a screen-reader fault, and the distinction matters to what the host does next: retrying on a

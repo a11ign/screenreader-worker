@@ -35,6 +35,7 @@ import {
   createDiagnostics,
   phraseAction,
   failIfScreenReaderIsMute,
+  failIfReadOnlyBlank,
   failIfCaptureIsOnWrongWindow,
   dedupeKey,
   sweepStepFromSpeech,
@@ -239,6 +240,8 @@ export async function captureWithNvda(url: string, opts: {
     jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch;
     /** A11-814: which screen-reader stack reads the page; guidepup when absent. */
     screenReaderBackend?: ScreenReaderBackend;
+    /** A11-903: how long our NVDA's session waits after each key, in ms. */
+    ownStepPauseMs?: number;
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
@@ -251,7 +254,7 @@ export async function captureWithNvda(url: string, opts: {
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
-  forBackend(opts.screenReaderBackend);
+  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs);
   let guard: FrozenGuard | null = null;
   let browser;
   if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage, jsDialogWatch: opts.jsDialogWatch }));
@@ -526,6 +529,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   });
   failIfScreenReaderIsMute(transcript, diag);
   failIfCaptureIsOnWrongWindow(transcript, diag, await requestedPageTitle());
+  failIfReadOnlyBlank(transcript, diag);
   const { structure, interaction, media, formInputs, observed } = await navigateByStructureThenAudit({
     deadline, diag,
     // A11-782: the frozen guard's preparation, so the walk's reload prepares the page as the load did. Absent without `frozenPage`.

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
-import { backendEnvironment, ownNvdaInstall, readingWith, requestedBackend, runOnScreenReader } from "./screen-reader-backend.ts";
+import { backendEnvironment, ownNvdaInstall, readingWith, requestedBackend, runOnScreenReader, forBackend } from "./screen-reader-backend.ts";
 import type { OwnSession } from "./own-nvda/session.ts";
 
 describe("the request's screenReaderBackend", () => {
@@ -57,6 +57,16 @@ describe("what the screen reader says of a capture", () => {
     beginCapture: rs.fn(), record: () => ({ steps: [], late: [] }), fault: () => ended,
   }) as unknown as OwnSession;
   const diag = () => ({ mark: rs.fn() });
+
+  test("our session is given the pause the capture's request asked for, and none for the next", () => {
+    const session = sessionWith(null);
+    forBackend("guidepup", 500);
+    readingWith(session);
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500 });
+    forBackend(undefined);
+    readingWith(session);
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0 });
+  });
 
   test("a fault the phases swallowed fails the capture", async () => {
     readingWith(sessionWith(fault));

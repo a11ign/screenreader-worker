@@ -44,6 +44,8 @@ const world = rs.hoisted(() => {
     emptyWalk: false,
     /** Elements Tab can reach, apart from the 1 the walk's selector matches (A11-892). */
     tabStops: 1,
+    /** What the read-through returns. */
+    transcript: ["A page", "Accept, button"],
     /** The order of the steps around the entry. */
     steps: [] as string[],
   };
@@ -93,7 +95,7 @@ rs.mock("./capture-setup.ts", () => ({
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); world.state.steps.push("document"); return "A page"; },
   requestedPageTitle: async () => null,
   recordStartupHealth: async () => undefined,
-  readWithRetry: async () => ["A page", "Accept, button"],
+  readWithRetry: async () => world.state.transcript,
   stopAndCleanup: async () => undefined,
   endCaptureProfile: async () => undefined,
   NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
@@ -167,7 +169,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, emptyWalk: false, tabStops: 1, steps: [], log: [], keys: [], elementsList: false, ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];
@@ -310,4 +312,8 @@ test("an empty walk's reason asks what Tab can reach, not what the walk's select
   };
   assert.equal(await reasonWith(0), "no-tabbable");
   assert.notEqual(await reasonWith(1), "no-tabbable");
+});
+
+test("the capture itself refuses a transcript of only blank lines (A11-903)", async () => {
+  await assert.rejects(capture({ transcript: ["blank", "blank"] }, {}), { code: "read-only-blank" });
 });
