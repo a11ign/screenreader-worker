@@ -255,7 +255,8 @@ test("a typing probe whose field the page will not let go of is recorded as not 
   world.state.pageHoldsField = true;
   try {
     Object.assign(world.state, { dialog: false, focus: "button", focusMode: false, elementsList: false, log: [], keys: [] });
-    const run = await captureWithNvda("http://127.0.0.1/", { probeFocus: true, probeTyping: true }) as unknown as
+    const opts: Record<string, unknown> = { probeFocus: true, probeTyping: true };
+    const run = await captureWithNvda("http://127.0.0.1/", opts) as unknown as
       { observed: { typedFeedback: { asked: boolean; why?: string } } };
     assert.equal(run.observed.typedFeedback.asked, false);
     assert.match(run.observed.typedFeedback.why ?? "", /pressed no key/);
