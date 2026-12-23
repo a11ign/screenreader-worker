@@ -1860,8 +1860,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // cover is the step's own parsing, which no bucket times. A recapture reads these before
     // choosing a cut: a trip that is mostly `Quiet` is the silence wait, which #1643 ruled is not to be cut, a trip
     // that is mostly `Perform` or `Log` is the one the cut could touch, and a large `Item` is the formField probe.
-    prevSplit,
-    nextSplit,
+    prevSplit, nextSplit,
     settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
