@@ -342,7 +342,8 @@ test("under focus-first the page is loaded again after the typing probe, before 
   try {
     for (const probeOrder of [undefined, "focus-first"]) {
       reset();
-      const run = await capture({ dialog: false, focus: "button" }, { probeTyping: true, probeOrder });
+      const run = await capture({ dialog: false, focus: "button" }, { probeArrows: true, probeTyping: true, probeOrder });
+      assert.equal(run.marks.find((mark) => mark.event === "arrowNavBrowseRestored")?.provenBy, "refreshed");
       assert.equal(run.marks.filter((mark) => mark.event === "sweepStartReload").length, probeOrder ? 1 : 0, probeOrder ?? "default");
       assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.provenBy, "refreshed");
       assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.via, "toggle");
