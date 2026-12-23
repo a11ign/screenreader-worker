@@ -9,13 +9,14 @@ import assert from "node:assert/strict";
 
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { connect, fixturePage, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
-import { settledFocusExpression, type SettledRead } from "./settled-focus.ts";
+import { SETTLE_CEILING_MS, settledFocusExpression, type SettledRead } from "./settled-focus.ts";
 
+// As the page's own `scroll-behavior` has it: smooth, so the top is reached hundreds of ms later.
 const TO_TOP = "window.scrollTo(0, 0)";
 
 /** Scroll to the bottom, let the page see it, and take the focus the page gave its field. */
 const AWAY_FROM_TOP = `new Promise((resolve) => {
-  window.scrollTo(0, document.body.scrollHeight);
+  window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" });
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { document.activeElement.blur(); resolve(window.scrollX + "," + window.scrollY); }, 20)));
 })`;
 
@@ -58,8 +59,21 @@ test("the settled read after the same scroll sees the field the page focused", {
   await onFixture(async (cdp) => {
     const bottom = await awaited(cdp, AWAY_FROM_TOP) as string;
     assert.notEqual(bottom, "0,0", "the fixture scrolls");
-    const read = await awaited(cdp, `(${TO_TOP}, ${settledFocusExpression(bottom, false)})`) as SettledRead;
-    assert.equal(read.scroll, "0,0");
+    // Read once the scroll is under way, as after a key NVDA has spoken: far from the top still.
+    const read = await awaited(cdp, `(${TO_TOP}, new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(
+      () => resolve(${settledFocusExpression(bottom, false)})))))`) as SettledRead;
+    assert.equal(read.scroll, "0,0", "the read waited for the smooth scroll to reach the top");
     assert.equal(focusTypesIntoPage(read.focus), "types");
+    // Longer than the 150 ms that read `clear` on worker 0.30.3, or the fixture no longer shows the fault.
+    assert.ok(read.waitedMs > 150, `waited ${read.waitedMs} ms`);
+  });
+});
+
+test("a scroll that never comes to rest ends the wait at the ceiling", { skip: SKIP, timeout: 60_000 }, async () => {
+  await onFixture(async (cdp) => {
+    await cdp.evaluate(`(function keepScrolling(y) { window.scrollTo({ top: y, behavior: "instant" });
+      requestAnimationFrame(() => keepScrolling(y === 100 ? 101 : 100)); })(100)`);
+    const read = await awaited(cdp, settledFocusExpression(null, false)) as SettledRead;
+    assert.ok(read.waitedMs >= SETTLE_CEILING_MS && read.waitedMs < SETTLE_CEILING_MS + 1_000, `waited ${read.waitedMs} ms`);
   });
 });

@@ -33,11 +33,13 @@ function fakePage({ stuck = false }: { stuck?: boolean } = {}) {
   const io: BrowseModeIo & { readSettled: ReadSettledFocus } = {
     readFocus: async () => state.focus,
     readSettled: async (previous, always) => {
+      let waitedMs = 0;
       if (always || previous !== state.scroll) {
         state.waits += 1;
+        waitedMs = 100 * state.waits;
         react();
       }
-      return { scroll: state.scroll, focus: state.focus };
+      return { scroll: state.scroll, focus: state.focus, waitedMs };
     },
     blur: async () => { if (!stuck) state.focus = body; },
     escape: async () => undefined,
@@ -74,7 +76,7 @@ async function sweep(scrolls: string[]) {
     spokenPhraseLog: async () => [...log],
     liveTexts: async () => [],
   });
-  return { result, ...page.state };
+  return { result, settleWaits: guarded.settleWaits!(), ...page.state };
 }
 
 test("a sweep that scrolls to the top types nothing into the field the page then focuses, and carries on", async () => {
@@ -116,4 +118,11 @@ test("a probe whose control was never reached is recorded as not asked, not as a
   const observed: Parameters<typeof recordLandingsNotMade>[0] = { typedFeedback: { asked: true }, arrowNavigation: { asked: true } };
   recordLandingsNotMade(observed, [{ event: "typedFeedback", skipped: why }, { event: "arrowNavigation", skipped: "deadline" }]);
   assert.deepEqual(observed, { typedFeedback: { asked: false, why }, arrowNavigation: { asked: true } });
+});
+
+test("what a sweep's reads waited for the page is counted: how many, in all, and the longest (A11-913)", async () => {
+  const run = await sweep(["0,400", "0,0"]);
+  const { waits } = run;
+  assert.ok(waits > 1, "the sweep's reads waited");
+  assert.deepEqual(run.settleWaits, { waits, totalMs: 100 * (waits * (waits + 1)) / 2, maxMs: 100 * waits });
 });

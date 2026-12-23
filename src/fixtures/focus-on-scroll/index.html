@@ -1,12 +1,13 @@
 <!doctype html>
-<!-- A11-913. Made after http://192.168.1.108:19027/: the page takes focus back to its search field each time it is
-     scrolled to the top, from a task after the `scroll` event. It filters nothing, so the only effect of a key that
-     reaches the field is the letter in it. A screen reader's quick navigation backwards scrolls to the top. -->
+<!-- A11-913. Made after http://192.168.1.108:19027/: the page scrolls smoothly, and takes focus back to its search
+     field each time the scroll REACHES the top, from a task after the `scroll` event. It filters nothing, so the only
+     effect of a key that reaches the field is the letter in it. Quick navigation backwards scrolls to the top. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Sticker search</title>
 <style>
+  html { scroll-behavior: smooth; }
   body { font-family: sans-serif; margin: 0 2rem; }
   section { min-height: 60vh; }
   img { display: block; width: 120px; height: 80px; }

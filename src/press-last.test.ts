@@ -67,9 +67,12 @@ const world = rs.hoisted(() => {
       ...quickNav("Heading"), ...quickNav("Landmark"), ...quickNav("Link"), ...quickNav("Graphic"), ...quickNav("List"), ...quickNav("Frame"),
       moveToNextFormField: "next:formField", moveToPreviousFormField: "previous:formField",
       reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave",
+      refreshBrowseDocument: "refresh", toggleBetweenBrowseAndFocusMode: "toggle",
     } as Record<string, string>,
     perform: async (command: string) => {
       if (state.inToolbar) return;
+      // A11-913: this page never leaves NVDA in focus mode, so NVDA+F5 is always answered.
+      if (command === "refresh") { say("Refreshed"); return; }
       if (command === "focus") {
         const focused = state.keys.at(-1) === "Tab" ? tabbable()[state.focus] : elements()[state.caret];
         say(`${focused?.say() ?? "document"}, focused`);
