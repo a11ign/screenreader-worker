@@ -33,7 +33,7 @@
  * `Preferences`, so the first-run surface stays suppressed.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { PAGE_STATE_STORES } from "./clean-capture.ts";
 import { join } from "node:path";
@@ -535,4 +535,35 @@ export function clearPageState(profileDir: string): { cleared: string[]; missing
     }
   }
   return result;
+}
+
+/** What the last browser on the profile left behind, and whether it was overwritten (the `browserExitState` mark). */
+export type BrowserExitState = { found: string | null; written: boolean; reason?: string };
+
+/**
+ * A11-910: record a clean exit in the profile, so Edge does not offer to restore pages. A browser that once exited
+ * badly stays `Crashed` through later clean closes until somebody dismisses the offer, and no capture does, so one
+ * bad exit would repeat on every launch. Call it only with Edge closed.
+ *
+ * Every other value is kept, because `Preferences` is what suppresses the first-run surface. Never throws: a
+ * profile it cannot read or write is left as it is, and the launch switch still covers the capture.
+ */
+export function writeCleanExit(profileDir: string): BrowserExitState {
+  const path = join(profileDir, "Default", "Preferences");
+  if (!existsSync(path)) return { found: null, written: false, reason: "no Preferences file" };
+  let found: string | null = null;
+  try {
+    const preferences = JSON.parse(readFileSync(path, "utf8"));
+    const profile = preferences.profile ??= {};
+    found = typeof profile.exit_type === "string" ? profile.exit_type : null;
+    profile.exit_type = "Normal";
+    if ("exited_cleanly" in profile) profile.exited_cleanly = true;
+    // Beside the file and renamed over it, so a browser never reads half of one.
+    const beside = `${path}.a11y-clean-exit`;
+    writeFileSync(beside, JSON.stringify(preferences));
+    renameSync(beside, path);
+    return { found, written: true };
+  } catch (error) {
+    return { found, written: false, reason: errorText(error) };
+  }
 }

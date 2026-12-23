@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearPageState } from "./browser-profile.ts";
+import { clearPageState, writeCleanExit } from "./browser-profile.ts";
 import { PAGE_STATE_STORES, startCleanCapture, endAfterPreReadFailure, type CleanStartSteps } from "./clean-capture.ts";
 import {
   releaseProfile, parseHolders, describeHolders, holdersCommand, readHolders, RESTART_MANAGER_TYPE,
@@ -65,6 +65,7 @@ function wire(root: string, machine: ReturnType<typeof fakeMachine>, holders: Cl
     closeReusable: async () => { events.push("close"); },
     endProfile: async () => { events.push("end"); return releaseProfile(machine.seams); },
     clear: () => { events.push("clear"); return clearPageState(root); },
+    recordCleanExit: () => { events.push("cleanExit"); return writeCleanExit(root); },
     holders: async (failed) => { events.push("holders"); return holders(failed); },
     mark: (event, detail) => { events.push(`mark:${event}`); marks.push({ event, detail }); },
     refuse: (failed, who) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, `could not delete ${failed.join(", ")} from the browser profile: ${who}`),
@@ -79,7 +80,8 @@ test("a leftover browser holding History and Sessions is ended, the stores go, a
   const { steps, events, marks } = wire(root, machine, none);
   try {
     await startCleanCapture(steps); // resolves = the launch goes ahead
-    assert.deepEqual(events, ["close", "end", "mark:profileProcessesEnded", "clear", "mark:browserStateCleared"]);
+    assert.deepEqual(events, 
+      ["close", "end", "mark:profileProcessesEnded", "clear", "mark:browserStateCleared", "cleanExit", "mark:browserExitState"]);
     assert.deepEqual((marks[0]!.detail as { found: unknown }).found, [{ pid: 4312, type: "browser" }]);
     assert.deepEqual((marks[1]!.detail as { failed: string[] }).failed, []);
     assert.equal(existsSync(join(root, "Default", "History")), false);

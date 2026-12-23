@@ -183,7 +183,9 @@ function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string, e
     // whole width. `window-focus.ts` keeps it maximised when it focuses the window.
     `--window-size=${CAPTURE_WINDOW.width},${CAPTURE_WINDOW.height}`,
     "--start-maximized",
-    "--disable-session-crashed-bubble",
+    // A11-910: no "Restore pages" window after an unclean exit. It replaces `--disable-session-crashed-bubble`, which
+    // Chromium no longer reads: Edge opened the window with it set. `writeCleanExit` is the other half.
+    "--hide-crash-restore-bubble",
     `--disable-features=${browser.suppressedFeatures.join(",")}`,
     // Belt and braces alongside the feature flags: these are long-standing switches rather than feature
     // names, so they do not depend on a feature surviving a Chromium rename.
