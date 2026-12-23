@@ -7,6 +7,7 @@ key reaches the page. The toggle is removed. The mode check before each read-thr
 Acceptance:
 
 ```bash
-pnpm exec rstest src/read-in-browse-mode src/own-nvda src/blank-transcript
+pnpm exec rstest src/read-in-browse-mode src/own-nvda src/blank-transcript src/screen-reader
 pnpm run typecheck
+pnpm exec eslint .
 ```
