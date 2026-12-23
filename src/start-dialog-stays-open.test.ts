@@ -230,6 +230,24 @@ test("a field that takes focus mid-sweep behind the start dialog refuses the swe
   assert.deepEqual(await run(false), { pressed: true, keys: ["Escape"] });
 });
 
+test("a dialog that takes focus back a frame after the blur still has its Escape held (A11-913)", async () => {
+  Object.assign(world.state, { dialog: true, keys: [] });
+  const diag = createDiagnostics();
+  diag.mark("dialogAtStart", { open: true, name: "consent" });
+  const body: FocusDescriptor = { hasFocus: true, crossOrigin: false, tag: "body", type: "", role: "", editable: false };
+  const field: FocusDescriptor = { ...body, tag: "input", type: "text" };
+  let focus: FocusDescriptor = body;
+  const sweep = await guardedSweepIo("sweep:headings", diag, {
+    readFocus: async () => focus,
+    // The settled read gives the dialog its frame: the field has focus again by then.
+    readSettled: async () => ({ scroll: "0,0", focus: focus === body ? (focus = field) : focus }),
+    blur: async () => { focus = body; }, escape: () => world.nvda.press("Escape"),
+  });
+  focus = field;
+  assert.equal(await sweep.beforeKey!("headings"), false);
+  assert.deepEqual(world.state.keys, []);
+});
+
 test("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { skip: SKIP, timeout: 60_000 }, async () => {
   const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=consent><button>Accept</button></dialog><script>consent.showModal()</script>")}`;
   const browser = await launch(page);

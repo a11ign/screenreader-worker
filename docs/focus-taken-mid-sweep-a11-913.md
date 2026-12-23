@@ -15,7 +15,8 @@ mark (`focusWas` the `input[text]`).
 
 **Fixed:** when the scroll position is not the one seen at the last read, the read before a key waits for two animation
 frames, at most 150 ms (`src/settled-focus.ts`). The key that lands the typing and arrow probes on their control goes
-through the same read, and is not pressed when focus cannot be cleared.
+through the same read, and is not pressed when focus cannot be cleared. The probe's channel in
+`observed` then says it was not asked. The start dialog's Escape hold still reads focus at once (A11-820).
 
 A page that focuses a field later than two frames after the scroll, or after a scroll of an inner container, is still
 caught only by the input watch, which fails the capture.

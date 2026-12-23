@@ -9,7 +9,7 @@ import test from "node:test";
 import { rs } from "@rstest/core";
 
 import type { BrowseModeIo, FocusDescriptor } from "./browse-mode-guard.ts";
-import { guardedSweepIo, landOnControl, sweepInDirection } from "./capture-probes.ts";
+import { guardedSweepIo, KEY_NOT_PRESSED, landOnControl, recordLandingsNotMade, sweepInDirection } from "./capture-probes.ts";
 import type { ReadSettledFocus } from "./settled-focus.ts";
 
 const keys = rs.hoisted(() => ({ performed: [] as string[], press: () => {} }));
@@ -106,7 +106,14 @@ test("when focus stays in the field the landing key is not pressed, and the mark
   keys.press = () => page.press("0,200");
   marks.length = 0;
   const landed = await landOnControl({ to: "nextEditField", label: "typing", interaction: {}, diag, io: page.io });
-  assert.equal(landed, undefined);
+  assert.equal(landed, KEY_NOT_PRESSED);
   assert.deepEqual(keys.performed, []);
   assert.deepEqual(marks.at(-1), ["typingLanding", { landed: null, why: "focus stayed in a field, so the quick-navigation key was not pressed" }]);
+});
+
+test("a probe whose control was never reached is recorded as not asked, not as a page with nothing to say", () => {
+  const why = "focus stayed in a field, so the probe pressed no key to reach its control";
+  const observed: Parameters<typeof recordLandingsNotMade>[0] = { typedFeedback: { asked: true }, arrowNavigation: { asked: true } };
+  recordLandingsNotMade(observed, [{ event: "typedFeedback", skipped: why }, { event: "arrowNavigation", skipped: "deadline" }]);
+  assert.deepEqual(observed, { typedFeedback: { asked: false, why }, arrowNavigation: { asked: true } });
 });
