@@ -44,7 +44,7 @@ rs.mock("./browser-guard.ts", () => ({
 
 import { runCapture } from "./server.ts";
 
-async function answer(plan: Attempt[]) {
+async function answer(plan: Attempt[], opts: object = {}) {
   script.plan = plan;
   script.attempts = 0;
   const out: { code?: number; body?: Record<string, unknown>; tookMs: number } = { tookMs: 0 };
@@ -54,7 +54,7 @@ async function answer(plan: Attempt[]) {
     end: (text: string) => { out.body = JSON.parse(text); out.tookMs = performance.now() - startedAt; },
     once: () => undefined,
   };
-  void runCapture(res, { url: "http://127.0.0.1/", opts: {}, captureId: undefined }).catch(() => undefined);
+  void runCapture(res, { url: "http://127.0.0.1/", opts, captureId: undefined }).catch(() => undefined);
   for (let waited = 0; out.code === undefined && waited < 4 * BUDGET_MS; waited += 10) await new Promise((r) => setTimeout(r, 10));
   return out;
 }
@@ -87,6 +87,18 @@ test("an early fault and a retry that succeeds answers 200 with earlierAttempts 
   assert.equal(out.code, 200);
   assert.equal((out.body?.earlierAttempts as unknown[]).length, 1);
   assert.equal("retrySkipped" in (out.body ?? {}), false);
+});
+
+// The wait a retried code login may add (60 s) is far over this file's budget, so such a capture is never retried here.
+test("an early fault is not retried when the retry's login may wait for a code window that no longer fits (A11-61)", async () => {
+  const early: Attempt[] = [{ afterMs: 0, then: "fault" }, { afterMs: 0, then: "succeed" }];
+  const codeLogin = await answer(early, { auth: { login: [], loginBlock: {}, flow: [], upTo: 0 } });
+  assert.equal(script.attempts, 1);
+  assert.equal(codeLogin.body?.fault, FAULT.SCREEN_READER_MUTE);
+  assert.ok(codeLogin.body?.retrySkipped, "the answer says why there was no retry");
+  await answer(early, { auth: { login: [], flow: [], upTo: 0 } });
+  assert.equal(script.attempts, 2, "CONTROL: a steps login types no code and is retried");
+  await answer([{ afterMs: 0, then: "succeed" }]); // a clean capture, so the recovery does not count against the next test
 });
 
 // Last: its orphan never ends.
