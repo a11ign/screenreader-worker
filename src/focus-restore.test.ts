@@ -124,7 +124,8 @@ test("#972 WIRED: once, before the FIRST probe, from the reading #953 measured; 
   const restore = bodyOf(probes, "async function restoreFocusBeforeSweeps(");
   assert.match(restore, /await restoreTopDocumentFocus\(\);/, "a restore decision is acted on");
   assert.equal((restore.match(/diag\.mark\("focusRestore"/g) ?? []).length, 2, "marked on both branches -- 'not needed' is never silence");
-  assert.match(bodyOf(probes, "async function collectByType("), /heldInFrame\(ctx\.observed\[ctx\.observedAs \?\? ctx\.label\], focusInFrameOf\(scopeAt\)\)/,
+  assert.match(bodyOf(probes, "async function collectByType("), /recordObserved\(ctx, /, "every sweep is recorded");
+  assert.match(bodyOf(probes, "function recordObserved("), /heldInFrame\(swept, focusInFrameOf\(scopeAt\)\)/,
     "every sweep's record carries the backstop");
   assert.match(probes, /await runProbeSequence\(\{ probeOrder, diag, runSweep, runFocus, observed, compare, /);
 });

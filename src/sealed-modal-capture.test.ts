@@ -137,10 +137,11 @@ rs.mock("./browser-session.ts", () => {
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
     openPageSession: () => ({
       evaluate,
-      // `awaitPromise` is the settled focus read before a key (A11-913); the rest is the input watch installing.
-      send: async (_method: string, params: { awaitPromise?: boolean }) => ({ result: { value: params.awaitPromise
+      // `awaitPromise` is the settled focus read before a key (A11-913), a `__a11ignCancelKeys` expression arms or
+      // disarms the key listener (A11-915), and the rest is the input watch installing.
+      send: async (_method: string, params: { awaitPromise?: boolean; expression?: string }) => ({ result: { value: params.awaitPromise
         ? { scroll: "0,0", focus: await evaluate(FOCUS_DESCRIPTOR_EXPRESSION) }
-        : { installed: true, framesNotWatched: 0 } } }),
+        : params.expression?.includes("__a11ignCancelKeys") ? true : { installed: true, framesNotWatched: 0 } } }),
       onEvent: () => undefined,
       close: () => undefined,
     }),

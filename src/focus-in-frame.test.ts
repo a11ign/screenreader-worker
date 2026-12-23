@@ -140,8 +140,10 @@ test("#953 NESTED under the sweep's own observed record, at the one call site ev
   const start = probes.indexOf("async function collectByType(");
   assert.ok(start >= 0, "collectByType must be findable by name");
   const body = probes.slice(start, probes.indexOf("\n}\n", start));
-  assert.match(body, /ctx\.observed\[ctx\.observedAs \?\? ctx\.label\] = \{ \.\.\.sweepObservation\(prevOutcome, nextOutcome\), \.\.\.focusInFrameOf\(scopeAt\) \}/,
-    "the sweep's observed record carries focusInFrame, derived from the census read at that sweep's start");
+  assert.match(body, /recordObserved\(ctx, \{ prevOutcome, nextOutcome, scopeAt, /, "the record is made from the census read at that sweep's start");
+  const recording = probes.slice(probes.indexOf("function recordObserved("));
+  assert.match(recording.slice(0, recording.indexOf("\n}\n")), /\{ \.\.\.sweepObservation\(prevOutcome, nextOutcome\), \.\.\.focusInFrameOf\(scopeAt\) \}/,
+    "the sweep's observed record carries focusInFrame, derived from that read");
   assert.equal((body.match(/domCensus\(|seams\.pageState\(/g) ?? []).length, 1, "and from the ONE census read the sweep already takes");
   // No second home: the field lives in `observed[channel]` and nowhere at the capture's top level. The
   // worker only ever SETS it through the derivation above, never by name.

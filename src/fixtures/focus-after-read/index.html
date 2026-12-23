@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- A11-915. Made after http://192.168.1.108:19027/ and `focus-on-scroll`: the page takes focus back to its search field
+     when the scroll reaches the top, but LATE, after a focus read made once the scroll is at rest has already said the
+     field is not focused. `window.focusPending` is true while the page is about to focus, so a test can send its key
+     after the read and after the focus, without luck. `?nofocus` leaves the focus call out, for the list to compare with. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticker search, late focus</title>
+<style>
+  html { scroll-behavior: smooth; }
+  body { font-family: sans-serif; margin: 0 2rem; }
+  section { min-height: 60vh; }
+</style>
+</head>
+<body>
+<header><h1>Stickers</h1></header>
+<form role="search" onsubmit="return false"><label for="q">Search Emojis or Stickers</label> <input id="q" name="keyword" type="text"></form>
+<main>
+  <section><h2>Animals</h2><p>Cats and dogs.</p></section>
+  <section><h2>Food</h2><p>Fruit and bread.</p></section>
+  <section><h2>Weather</h2><p>Rain and sun.</p></section>
+</main>
+<script>
+  // Longer than a settled read takes after the scroll is at rest (six still frames, then two).
+  const FOCUS_AFTER_MS = 600;
+  const field = document.getElementById("q");
+  let atTop = false;
+  window.focusPending = false;
+  const look = () => {
+    const now = window.scrollY === 0;
+    if (now && !atTop && !location.search.includes("nofocus")) {
+      window.focusPending = true;
+      setTimeout(() => { field.focus(); window.focusPending = false; }, FOCUS_AFTER_MS);
+    }
+    atTop = now;
+  };
+  addEventListener("scroll", look);
+  look();
+</script>
+</body>
+</html>
