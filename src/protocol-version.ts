@@ -371,4 +371,10 @@
  * A bump: these counts share out the sweep step budget and the structure self-check reads them, so a v47 capture of such a
  * page may have swept differently, failed, or passed with an empty structure.
  */
-export const CAPTURE_PROTOCOL_VERSION = 48;
+/**
+ * 48 -> 49, A11-879: a cold launch opens a blank page and navigates once the dialog watch is attached, then NVDA's
+ * buffer is refreshed; a redirect's landing address is now known on a cold capture.
+ *
+ * A bump: a v48 cold capture of a page with a dialog on load may be a reading of the dialog.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 49;

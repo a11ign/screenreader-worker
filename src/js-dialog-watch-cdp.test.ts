@@ -46,15 +46,10 @@ test("a page that confirms on load fails the capture within 30 s, naming the dia
 
 // PINNED OBSERVATION (A11-737's plan, "Key decisions"): Chromium does NOT re-report a dialog that was already open when
 // `Page.enable` runs. Read with a raw probe: `Target.attachToTarget` and `Page.enable` both reply, and no
-// `Page.javascriptDialogOpening` follows. So a cold launch with the URL on the command line, where the dialog opens
-// before the watch can attach, is not caught by this watch; the frozen path (the incidents', attached before the page's
-// first script runs) and a reused window (attached before it navigates) are. A follow-up ticket owns the cold-launch path.
-// The follow-up was requested through the ticket writer (writer-request.json in A11-737's ticket folder), titled
-// "fix(worker): a JavaScript dialog already open when the capture browser is cold-launched with the page URL on its
-// command line is not caught by the js-dialog watch". Its two options: launch cold captures on about:blank and navigate
-// after attaching (as the frozen path does), or detect the unresponsive page.
-// If a later Chromium starts reporting it, this test fails and the guarantee can be widened.
-test("a dialog already open when the watch attaches is NOT re-reported by Chromium (cold launch is a known gap)", { skip: SKIP, timeout: 60_000 }, async () => {
+// `Page.javascriptDialogOpening` follows. This is why every launch opens a blank page and navigates only after the watch
+// has attached (A11-879, `openPage` and `openFrozenPage`), and no launch puts the page on the browser's command line.
+// If a later Chromium starts reporting it, this test fails.
+test("a dialog already open when the watch attaches is NOT re-reported by Chromium", { skip: SKIP, timeout: 60_000 }, async () => {
   const page = await dialogPage();
   const browser = await launch(page.url);
   const marks: { event: string; info?: Record<string, unknown> }[] = [];

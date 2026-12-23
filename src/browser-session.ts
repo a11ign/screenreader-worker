@@ -41,7 +41,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
-import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded } from "./navigation-load.ts";
+import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
@@ -329,6 +329,24 @@ export function choosePageTarget(targets: CdpTarget[] | null | undefined, expect
 }
 
 /**
+ * Wait for a freshly launched browser to list a page that can be navigated (A11-879): a one-shot launch returns before
+ * the DevTools port is open. False when none appears in time.
+ */
+export async function waitForPageTarget(timeoutMs = CDP_READY_TIMEOUT_MS): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(endpoint("/json/list"), { signal: AbortSignal.timeout(2_000) });
+      if (response.ok && choosePageTarget(await response.json(), null, null)) return true;
+    } catch (error) {
+      void error; // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, CDP_POLL_MS));
+  }
+  return false;
+}
+
+/**
  * How long Edge gets to list its targets, and how many tries.
  *
  * Was a single attempt at 5 s, and that lost the STRUCTURAL CENSUS on the one page that most needed it: 150 s
@@ -468,10 +486,21 @@ export async function navigateExisting(url: string) {
     loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
     socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
-    waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
-    const { loadedBy } = await loaded;
-    captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
-    return { loadedBy };
+    let acknowledged = false;
+    waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then(
+      (r) => { acknowledged = true; frameId(r?.frameId ?? null); }, () => frameId(null));
+    const resolveUrl = () => { captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url; };
+    try {
+      const { loadedBy } = await loaded;
+      resolveUrl();
+      return { loadedBy };
+    } catch (error) {
+      if (!(error instanceof NavigationLoadTimeout)) throw error;
+      // A11-879: a late load event is a slow page only when the browser took the navigation in the first place.
+      if (!acknowledged) throw new Error("CDP: the browser did not accept Page.navigate", { cause: error });
+      resolveUrl();
+      throw error;
+    }
   } finally {
     try {
       socket.close();

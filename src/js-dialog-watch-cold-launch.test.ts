@@ -1,0 +1,105 @@
+/**
+ * THE REAL `openPage` AGAINST A REAL CHROMIUM, FROM A COLD LAUNCH (A11-879).
+ *
+ * Nothing on the DevTools side is stubbed: the clean start, the blank launch, the watch and `navigateExisting` are the
+ * worker's own. No screen reader runs here, so this says nothing about what NVDA reads.
+ * SKIPS, WITH ITS REASON, where no Chromium can start.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rs } from "@rstest/core";
+
+// Read by `browser-session.ts` as it is imported, so it is set before any import of it.
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 20_000)); });
+
+import { openPage } from "./capture-setup.ts";
+import { BROWSERS } from "./browsers.ts";
+import { faultCode } from "./capture-faults.ts";
+import { createJsDialogWatch } from "./js-dialog-watch.ts";
+import { chromiumPath, dialogPage, MESSAGE, SKIP } from "./js-dialog-chromium-harness.ts";
+
+const opts = { skip: SKIP || process.platform === "win32", timeout: 120_000 };
+type Mark = { event: string; info?: Record<string, unknown> };
+
+async function withChromium(run: (app: typeof BROWSERS.edge) => Promise<void>) {
+  const root = mkdtempSync(join(tmpdir(), "a11-879-cold-"));
+  const exe = join(root, "browser.sh");
+  const chromium = (await chromiumPath())!;
+  const headless = chromium.endsWith("chrome-headless-shell") ? "" : "--headless=new";
+  // Headless Chromium opens no window for `--app=<url>`, so the URL is handed over as the start page, which is what a headed Edge does with it.
+  writeFileSync(exe, [
+    "#!/bin/sh",
+    'for a in "$@"; do shift; case "$a" in --app=*) a="${a#--app=}";; esac; set -- "$@" "$a"; done',
+    `exec "${chromium}" ${headless} --no-sandbox --disable-gpu "$@"`,
+  ].join("\n"));
+  chmodSync(exe, 0o755);
+  const saved = process.env.A11Y_EDGE_PROFILE;
+  process.env.A11Y_EDGE_PROFILE = join(root, "profile");
+  try { await run({ ...BROWSERS.edge, exes: () => [exe] }); }
+  finally {
+    if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+test("a page that confirms on load fails a cold launch within 30 s, naming the dialog, and is not answered", opts, async () => {
+  const page = await dialogPage();
+  const marks: Mark[] = [];
+  const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
+  const watch = createJsDialogWatch(diag);
+  await withChromium(async (app) => {
+    let browser: { kill: () => void } | null = null;
+    try {
+      const startedAt = Date.now();
+      // What `server.ts` does: the capture is raced against the watch's failure.
+      const error = await Promise.race([
+        openPage(page.url, diag as never, { reuse: false, app, jsDialogWatch: watch }).then((opened) => { browser = opened; }),
+        watch.failure,
+      ]).then(() => null, (e: Error) => e);
+      assert.ok(error, "the dialog went unseen");
+      assert.ok(Date.now() - startedAt < 30_000);
+      assert.equal(faultCode(error), "page-js-dialog");
+      assert.equal(error.message, `page opened a JavaScript confirm dialog: ${MESSAGE}`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(page.seen.includes("/ok-branch.html"), false, "nothing accepted the dialog");
+      // The open's own clean-up closes the browser after the answer.
+      for (let waited = 0; !marks.some((m) => m.event === "browserClosed") && waited < 30_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.ok(marks.some((m) => m.event === "browserClosed"), JSON.stringify(marks.map((m) => m.event)));
+    } finally {
+      watch.end();
+      (browser as { kill: () => void } | null)?.kill();
+      await page.close();
+    }
+  });
+});
+
+test("a page showing content whose load event has not come after 30 s is marked and handed on", opts, async () => {
+  // The image is never answered, so the document is shown and its load event never fires.
+  const server = createServer((req, res) => {
+    if (req.url !== "/") return;
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<h1>shown</h1><img src=\"/never\" alt=\"\">");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const marks: Mark[] = [];
+  const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
+  await withChromium(async (app) => {
+    let browser: { kill: () => void } | null = null;
+    try {
+      browser = await openPage(url, diag as never, { reuse: false, app });
+      assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
+    } finally {
+      const exited = new Promise<void>((resolve) => { const child = browser as unknown as { once?: (e: string, f: () => void) => void } | null; if (child?.once) child.once("exit", () => resolve()); else resolve(); });
+      browser?.kill();
+      await exited;
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+});
