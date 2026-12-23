@@ -1,0 +1,17 @@
+<!doctype html>
+<title>A frame with a dialog</title>
+<!-- A11-867. `?name=` names the dialog; `?after=` opens it that many ms after load (without it, `openDialog()` does). -->
+<p><button>Behind the dialog</button></p>
+<script>
+  const query = new URLSearchParams(location.search);
+  window.openDialog = () => {
+    const dialog = document.createElement("div");
+    dialog.id = "dialog";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-label", query.get("name") || "Sign up");
+    dialog.innerHTML = "<input aria-label='Email address'><button>Close</button>";
+    document.body.prepend(dialog);
+  };
+  if (query.has("after")) addEventListener("load", () => setTimeout(openDialog, Number(query.get("after"))));
+</script>

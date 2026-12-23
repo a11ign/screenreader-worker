@@ -1,0 +1,15 @@
+<!doctype html>
+<title>Shop</title>
+<!-- A11-867. A page with links to Tab through. `addFrame(src, attributes)` adds a frame; `?frame=` adds one after load. -->
+<h1>Shop</h1>
+<p><a href="#one">Link one</a> <a href="#two">Link two</a> <a href="#three">Link three</a></p>
+<script>
+  window.addFrame = (src, attributes = {}) => {
+    const frame = document.createElement("iframe");
+    for (const [key, value] of Object.entries({ title: "Offer", width: "300", height: "200", ...attributes })) frame.setAttribute(key, value);
+    frame.src = src;
+    document.body.append(frame);
+  };
+  const named = new URLSearchParams(location.search).get("frame");
+  if (named) addEventListener("load", () => addFrame(named, { id: "offer" }));
+</script>

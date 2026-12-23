@@ -775,8 +775,8 @@ function dialogKeepingSeams(diag: Diag, prepare: () => Promise<unknown>): WalkSt
   return {
     ...walkStartReloadSeams(diag, prepare),
     navigate: async (url) => {
-      const { entries, error } = await collectDialogWatch();
-      diag.mark("dialogWatchCarried", { entries, error: error ?? null });
+      const { entries, error, frames } = await collectDialogWatch();
+      diag.mark("dialogWatchCarried", { entries, error: error ?? null, frames });
       return navigateExisting(url);
     },
   };

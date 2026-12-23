@@ -39,12 +39,14 @@
  * `currentPageUrl` depend on it.
  */
 import { spawn } from "node:child_process";
+import { setMaxListeners } from "node:events";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
+import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -1954,26 +1956,49 @@ export async function collectFocusEventLog(): Promise<{
   }
 }
 
+/** The watch over the frames of the page (A11-867): one at a time, from the install to the collect. */
+let dialogFrames: DialogFrameWatch | null = null;
+
 /**
- * A11-743: install the dialog watch (`dialog-watch.ts`). A failure never fails a capture: it returns `installed: false` with the error.
+ * A11-743: install the dialog watch (`dialog-watch.ts`), and beside it the one over the page's frames (`dialog-frame-watch.ts`).
+ * A failure never fails a capture: it returns `installed: false` with the error. A frame watch that cannot start leaves the top
+ * document's watch in place and says why in the collect's `frames`.
  */
-export async function installDialogWatch(): Promise<{ installed: boolean; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+export async function installDialogWatch(openSession: typeof openPageSession = openPageSession): Promise<{ installed: boolean; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
   try {
+    await dialogFrames?.stop();
+    dialogFrames = null;
     const { value, targetMatch } = await evaluateOnPageTarget(INSTALL_DIALOG_WATCH_EXPRESSION);
-    return { installed: !!value?.installed || !!value?.already, targetMatch };
+    const installed = !!value?.installed || !!value?.already;
+    if (installed) dialogFrames = await startDialogFrameWatch(openSession);
+    return { installed, targetMatch };
   } catch (error) {
     return { installed: false, targetMatch: null, error: (error as Error).message };
   }
 }
 
-/** A11-743: read the dialog watch's log and remove it, in one round trip. `entries: null`, never `[]`, when nothing was installed on this document. */
-export async function collectDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+/** The top document's log, read and removed in one round trip. */
+async function collectTopDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
   try {
     const { value, targetMatch } = await evaluateOnPageTarget(COLLECT_DIALOG_WATCH_EXPRESSION);
-    return { entries: value?.entries ?? null, targetMatch, error: value?.error };
+    const entries = (value?.entries as DialogWatchEntry[] | null | undefined)
+      ?.map((entry) => ({ ...entry, atEpochMs: onWorkerClock(entry.atEpochMs, value.nowMs) })) ?? null;
+    return { entries, targetMatch, error: value?.error };
   } catch (error) {
     return { entries: null, targetMatch: null, error: (error as Error).message };
   }
+}
+
+/**
+ * A11-743: read the dialog watch's log and remove it, the frames' entries merged in time order (A11-867). `entries: null`, never `[]`,
+ * when nothing was installed on this document. `frames: null` when no frame watch was started.
+ */
+export async function collectDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string; frames?: FrameWatchReport | null }> {
+  const watch = dialogFrames;
+  dialogFrames = null;
+  const top = await collectTopDialogWatch();
+  const inFrames = await watch?.stop();
+  return { ...top, entries: mergeDialogEntries(top.entries, inFrames?.entries ?? []), frames: inFrames?.report ?? null };
 }
 
 /**
@@ -2804,13 +2829,18 @@ export async function mediaCensus() {
  */
 export function openPageSession(): {
   evaluate: (expression: string) => Promise<Untyped>;
-  send: (method: string, params: Record<string, unknown>) => Promise<Untyped>;
-  onEvent: (handler: (method: string, params: Untyped) => void) => void;
+  /** `sessionId` sends to a child target attached with `flatten: true` (A11-867); without it, to the page. */
+  send: (method: string, params: Record<string, unknown>, sessionId?: string) => Promise<Untyped>;
+  /** `sessionId` is the child target an event came from; `undefined` for the page's own. */
+  onEvent: (handler: (method: string, params: Untyped, sessionId?: string) => void) => void;
+  /** True once the first socket has gone: what was subscribed on it went with it, and another `send` would open a new one. */
+  dropped: () => boolean;
   close: () => void;
 } {
   let socket: WebSocket | null = null;
   let nextId = 1;
-  const handlers: Array<(method: string, params: Untyped) => void> = [];
+  let opened = 0;
+  const handlers: Array<(method: string, params: Untyped, sessionId?: string) => void> = [];
   const connect = async (): Promise<WebSocket> => {
     if (socket && socket.readyState === WebSocket.OPEN) return socket;
     const target = await pageTarget();
@@ -2819,12 +2849,14 @@ export function openPageSession(): {
     // Events (no id) go to the handlers; replies are matched by `send` itself.
     fresh.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data));
-      if (message.id === undefined && message.method) for (const handler of handlers) handler(message.method, message.params);
+      if (message.id === undefined && message.method) for (const handler of handlers) handler(message.method, message.params, message.sessionId);
     });
+    opened += 1;
+    setMaxListeners(0, fresh); // one listener per reply awaited, and a page's frames are asked together (A11-867)
     socket = fresh;
     return fresh;
   };
-  const send = async (method: string, params: Record<string, unknown>): Promise<Untyped> => {
+  const send = async (method: string, params: Record<string, unknown>, sessionId?: string): Promise<Untyped> => {
     const live = await connect();
     const id = nextId++;
     // Its own listener, removed on reply: `waitForResult` never removes its own, and hundreds of them on one socket warn.
@@ -2839,13 +2871,14 @@ export function openPageSession(): {
       };
       live.addEventListener("message", onMessage);
     });
-    live.send(JSON.stringify({ id, method, params }));
+    live.send(JSON.stringify({ id, method, params, sessionId }));
     return reply;
   };
   return {
     evaluate: async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true }))?.result?.value,
     send,
     onEvent: (handler) => { handlers.push(handler); },
+    dropped: () => opened > 1 || (opened === 1 && socket?.readyState !== WebSocket.OPEN),
     close() {
       try { socket?.close(); } catch (error) { void error; }
       socket = null;

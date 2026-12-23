@@ -64,6 +64,8 @@ export const WORKER_FILES = [
   // A11-743: the page dialog watch and the shape of its events; the guest runs both.
   "capture-events.ts",
   "dialog-watch.ts",
+  // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
+  "dialog-frame-watch.ts",
   "pre-walk-dialog-state.ts",
   "walk-start-reload.ts",
   // A11-808: the press step's decisions and order; `capture-probes.ts` imports it.

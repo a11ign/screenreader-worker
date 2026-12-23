@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 import { newWalkState, nextWalkStep, type WalkSeams } from "./tab-walk.ts";
 
@@ -40,13 +40,13 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
-export async function launch(startUrl = "about:blank", wantedPort?: number): Promise<{ port: number; stop: () => Promise<void> }> {
+export async function launch(startUrl = "about:blank", wantedPort?: number, flags: string[] = []): Promise<{ port: number; stop: () => Promise<void> }> {
   const chromium = (await chromiumPath())!;
   const port = wantedPort ?? await freePort();
   const profile = mkdtempSync(join(tmpdir(), "js-dialog-cdp-"));
   const child: ChildProcess = spawn(chromium, [
     ...(chromium.endsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
-    "--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, startUrl,
+    "--no-sandbox", "--disable-gpu", ...flags, `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, startUrl,
   ], { stdio: "ignore" });
   let died: string | null = null;
   child.once("exit", (code) => { died = `exited with code ${code}`; });
@@ -119,9 +119,12 @@ export async function fixturePage(folder: string, file: string) {
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies and page values are untyped JSON
 export type Cdp = { evaluate: (expression: string) => Promise<Json>; send: (method: string, params?: object) => Promise<Json>; close: () => void };
 
-export async function connect(port: number): Promise<Cdp> {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
-  const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+export type Target = { type: string; url: string; webSocketDebuggerUrl: string };
+export const targetsOf = async (port: number) => await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Target[];
+
+/** A socket on the first target `which` accepts: the page's, unless a test names a frame's (A11-867). */
+export async function connect(port: number, which: (target: Target) => boolean = (t) => t.type === "page"): Promise<Cdp> {
+  const socket = new WebSocket((await targetsOf(port)).find(which)!.webSocketDebuggerUrl);
   await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
   let id = 0;
   const waiting = new Map<number, (message: Json) => void>();
@@ -177,3 +180,24 @@ export const FOCUSED = `(() => {
   const name = el && (el.getAttribute("aria-label") || el.textContent || el.id || el.tagName).trim();
   return { name, id: el && el !== document.body ? "|" + window.__ids.get(el) : null, inPage: document.hasFocus() };
 })()`;
+
+/**
+ * A11-867: serves `src/fixtures/dialog-in-frame` under two names that are two sites, `127.0.0.1` (`url`) and `localhost`
+ * (`otherUrl`), so a frame on the other one is a frame in another process under `--site-per-process`.
+ */
+export async function frameSite() {
+  const folder = join(import.meta.dirname, "fixtures", "dialog-in-frame");
+  const server: Server = createServer((req, res) => {
+    const name = basename(new URL(req.url ?? "/", "http://fixture").pathname);
+    const file = join(folder, name);
+    res.writeHead(name && existsSync(file) ? 200 : 404, { "content-type": "text/html" });
+    res.end(name && existsSync(file) ? readFileSync(file) : "");
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    otherUrl: `http://localhost:${port}/`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}

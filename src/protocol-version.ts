@@ -377,4 +377,10 @@
  *
  * A bump: a v48 cold capture of a page with a dialog on load may be a reading of the dialog.
  */
-export const CAPTURE_PROTOCOL_VERSION = 49;
+/**
+ * 49 -> 50, A11-867: `dialogEvents` holds the dialogs inside the page's frames, same-site and cross-site, as well as the top
+ * document's, and its times come from the page's `performance` clock, so a frozen-page capture places them. The shape is unchanged.
+ *
+ * A bump: a v49 capture with `[]` may have had a dialog in a frame.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 50;

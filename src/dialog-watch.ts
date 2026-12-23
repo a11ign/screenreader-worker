@@ -12,26 +12,28 @@ const PAGE_LOG_LIMIT = 500;
 /** An input this close before a dialog appears is the guess for its trigger. */
 export const TRIGGER_WINDOW_MS = 250;
 
+/** How often a frame's watch looks without a mutation to tell it to. */
+const FRAME_SCAN_MS = 100;
+
 /** One entry of the page-side log. */
 export type DialogWatchEntry = {
   kind: "opened" | "closed"; id: number; role: "dialog" | "alertdialog"; name: string | null; modal: boolean;
   atEpochMs: number; trigger: DialogTrigger; focusMovedIn: boolean | null;
+  /** Set on an entry from a frame (A11-867): the top document's entries take the event limit first. */
+  inFrame?: true;
 };
 
-/** Installs the watch; idempotent. Returns `{ installed: true }` or `{ already: true }`. */
-export const INSTALL_DIALOG_WATCH_EXPRESSION = `(() => {
-  if (window.__a11yDialogWatch) return { already: true };
-  const WINDOW = ${TRIGGER_WINDOW_MS};
-  const LIMIT = ${PAGE_LOG_LIMIT};
-  const never = -1e9;
-  const last = { focusin: never, tab: never, key: never, scroll: never };
-  const log = [];
-  const ids = new WeakMap();
-  let nextId = 0;
-  const idOf = (el) => { if (!ids.has(el)) ids.set(el, nextId++); return ids.get(el); };
-  const present = new Map();
-  const entered = new Map();
-  const nameOf = (el) => {
+/**
+ * A watch inside a frame (A11-867, `dialog-frame-watch.ts`) applies the same rules and differs in what it cannot know or keep:
+ * it sends each change through `binding` as it happens (a removed frame takes its log with it), calls a trigger it saw no input
+ * for `unknown` (it cannot see input in other documents), and counts focus only while its document has it.
+ * `initial`: this install is part of the capture's own, so a dialog already there was open at `load`.
+ * It also looks on a timer: a frame preloaded under `display: none` lays nothing out, and being shown mutates nothing in it.
+ */
+export type FrameDialogWatch = { binding: string; initial: boolean };
+
+/** Which elements are dialogs, what each is called and whether it is modal: page source, the same in every document. */
+const DIALOG_RULES_SOURCE = `  const nameOf = (el) => {
     let name = (el.getAttribute("aria-label") || "").trim();
     if (!name) {
       const refs = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
@@ -46,55 +48,31 @@ export const INSTALL_DIALOG_WATCH_EXPRESSION = `(() => {
   };
   const findDialogs = () => [...document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true'], dialog[open]")]
     .filter((el) => el.isConnected && !el.closest("[aria-hidden='true']") && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
-  const triggerAt = (now) => {
-    if (now - last.focusin <= WINDOW && now - last.tab <= WINDOW) return "focus";
-    if (now - last.key <= WINDOW) return "key";
-    if (now - last.scroll <= WINDOW) return "scroll";
-    return "timer";
-  };
-  const push = (entry) => { if (log.length < LIMIT) log.push(entry); };
-  const markEntered = (el) => {
-    for (const [dialog, info] of present) if (dialog.contains(el)) info.entered = true;
-  };
-  const sync = (trigger) => {
-    const now = Date.now();
-    const current = new Set(findDialogs());
-    for (const el of current) {
-      if (present.has(el)) continue;
-      const info = { id: idOf(el), role: el.getAttribute("role") === "alertdialog" ? "alertdialog" : "dialog", name: nameOf(el), modal: isModal(el),
-        entered: !!document.activeElement && el.contains(document.activeElement) };
-      present.set(el, info);
-      push({ kind: "opened", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: trigger || triggerAt(now), focusMovedIn: null });
-    }
-    for (const [el, info] of [...present]) {
-      if (current.has(el)) continue;
-      present.delete(el);
-      entered.set(info.id, info.entered);
-      push({ kind: "closed", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: triggerAt(now), focusMovedIn: null });
-    }
-  };
-  const onFocusIn = (event) => { last.focusin = Date.now(); markEntered(event.target); };
-  const onKeyDown = (event) => { last.key = Date.now(); if (event.key === "Tab") last.tab = last.key; };
-  const onScroll = () => { last.scroll = Date.now(); };
-  // At most one scan per MIN_GAP: a page that animates class or style would otherwise scan the whole document on every frame.
+`;
+
+/** The observer, the listeners and the `collect` that takes them off again: page source, run after the watch's state is set up. */
+const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates class or style would otherwise scan the whole document on every frame.
   const MIN_GAP = 50;
   let lastScan = never;
   let pending = null;
-  const scan = () => { pending = null; lastScan = Date.now(); sync(); };
+  const scan = () => { pending = null; lastScan = clock(); sync(); };
   const observer = new MutationObserver(() => {
     if (pending !== null) return;
-    const wait = lastScan + MIN_GAP - Date.now();
+    const wait = lastScan + MIN_GAP - clock();
     if (wait <= 0) scan(); else pending = setTimeout(scan, wait);
   });
-  sync("load");
+  sync(!FRAME || FRAME.initial ? "load" : null);
   observer.observe(document, { childList: true, subtree: true,
     attributes: true, attributeFilter: ["role", "aria-modal", "aria-hidden", "open", "hidden", "style", "class"] });
   document.addEventListener("focusin", onFocusIn, true);
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  const poll = FRAME ? setInterval(() => scan(), ${FRAME_SCAN_MS}) : null;
   window.__a11yDialogWatch = {
+    now: clock,
     collect: () => {
       if (pending !== null) clearTimeout(pending);
+      if (poll !== null) clearInterval(poll);
       sync();
       for (const info of present.values()) entered.set(info.id, info.entered);
       observer.disconnect();
@@ -105,16 +83,86 @@ export const INSTALL_DIALOG_WATCH_EXPRESSION = `(() => {
       return log;
     },
   };
-  return { installed: true };
+`;
+
+/**
+ * The source that installs the watch. In the top document it is idempotent and returns `{ installed: true }` or `{ already: true }`;
+ * in a frame a watch left by an earlier session is replaced, since its binding no longer reaches anyone.
+ *
+ * The page's times are `performance`'s, not `Date`: a frozen-page capture fixes `Date` at another instant (A11-697), which put
+ * every entry before the capture began. That clock does not follow the machine's, so every read says what time the page made it
+ * (`nowMs`, `sentAtMs`), and `onWorkerClock` moves the entries onto the worker's.
+ */
+export function dialogWatchExpression(frame: FrameDialogWatch | null = null): string {
+  return `(() => {
+  const FRAME = ${JSON.stringify(frame)};
+  if (window.__a11yDialogWatch) {
+    if (!FRAME) return { already: true };
+    window.__a11yDialogWatch.collect();
+  }
+  const clock = () => Math.round(performance.timeOrigin + performance.now());
+  const report = (message) => window[FRAME.binding](JSON.stringify({ ...message, sentAtMs: clock() }));
+  const WINDOW = ${TRIGGER_WINDOW_MS};
+  const LIMIT = ${PAGE_LOG_LIMIT};
+  const never = -1e9;
+  const last = { focusin: never, tab: never, key: never, scroll: never };
+  const log = [];
+  const ids = new WeakMap();
+  let nextId = 0;
+  const idOf = (el) => { if (!ids.has(el)) ids.set(el, nextId++); return ids.get(el); };
+  const present = new Map();
+  const entered = new Map();
+${DIALOG_RULES_SOURCE}  const triggerAt = (now) => {
+    if (now - last.focusin <= WINDOW && now - last.tab <= WINDOW) return "focus";
+    if (now - last.key <= WINDOW) return "key";
+    if (now - last.scroll <= WINDOW) return "scroll";
+    return FRAME ? "unknown" : "timer";
+  };
+  const push = (entry) => { if (log.length >= LIMIT) return; log.push(entry); if (FRAME) report(entry); };
+  const holdsFocus = (dialog, el) => (!FRAME || document.hasFocus()) && !!el && dialog.contains(el);
+  const markEntered = (el) => {
+    for (const [dialog, info] of present) {
+      if (info.entered || !holdsFocus(dialog, el)) continue;
+      info.entered = true;
+      if (FRAME) report({ kind: "entered", id: info.id });
+    }
+  };
+  const sync = (trigger) => {
+    const now = clock();
+    const current = new Set(findDialogs());
+    for (const el of current) {
+      if (present.has(el)) continue;
+      const info = { id: idOf(el), role: el.getAttribute("role") === "alertdialog" ? "alertdialog" : "dialog", name: nameOf(el), modal: isModal(el),
+        entered: holdsFocus(el, document.activeElement) };
+      present.set(el, info);
+      push({ kind: "opened", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: trigger || triggerAt(now), focusMovedIn: FRAME ? info.entered : null });
+    }
+    for (const [el, info] of [...present]) {
+      if (current.has(el)) continue;
+      present.delete(el);
+      entered.set(info.id, info.entered);
+      push({ kind: "closed", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: triggerAt(now), focusMovedIn: null });
+    }
+  };
+  const onFocusIn = (event) => { last.focusin = clock(); markEntered(event.target); };
+  const onKeyDown = (event) => { last.key = clock(); if (event.key === "Tab") last.tab = last.key; };
+  const onScroll = () => { last.scroll = clock(); };
+${OBSERVE_SOURCE}  return { installed: true };
 })()`;
+}
+
+export const INSTALL_DIALOG_WATCH_EXPRESSION = dialogWatchExpression();
 
 /** Reads the log and removes the observer and listeners in one round trip. `{ entries: null }` when nothing was installed on this document. */
 export const COLLECT_DIALOG_WATCH_EXPRESSION = `(() => {
   const watch = window.__a11yDialogWatch;
   if (!watch) return { entries: null, error: "not installed" };
-  try { const entries = watch.collect(); delete window.__a11yDialogWatch; return { entries }; }
+  try { const entries = watch.collect(); delete window.__a11yDialogWatch; return { entries, nowMs: watch.now() }; }
   catch (error) { delete window.__a11yDialogWatch; return { entries: null, error: String(error && error.message || error) }; }
 })()`;
+
+/** A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. */
+export const onWorkerClock = (atMs: number, pageNowMs: number, now: number = Date.now()): number => now - (pageNowMs - atMs);
 
 /** When the walk's Tab presses were sent, and when it ended. */
 export type WalkClock = { pressTimes: readonly number[]; walkEndedAtMs: number | null };
@@ -137,16 +185,28 @@ export function joinDialogLogs(earlier: readonly (readonly DialogWatchEntry[] | 
   return logs.flatMap((log, index) => log.filter((entry) => index === 0 || entry.trigger !== "load"));
 }
 
+/** The top document's log and the frames' entries (A11-867) as one, in time order. `null` when the top document's could not be read. */
+export function mergeDialogEntries(top: DialogWatchEntry[] | null, inFrames: readonly DialogWatchEntry[]): DialogWatchEntry[] | null {
+  if (!top || inFrames.length === 0) return top;
+  return [...top, ...inFrames].sort((a, b) => a.atEpochMs - b.atEpochMs);
+}
+
 /** Page entries to `DialogEvent`s: capture-relative `atMs`, `step` from the walk's clock, at most `DIALOG_EVENT_LIMIT`. `events: null` when the log could not be read. */
 export function dialogEventsFromWatch(
   entries: readonly DialogWatchEntry[] | null, walk: WalkClock | null, captureStartEpochMs: number,
 ): { events: DialogEvent[] | null; dropped: number } {
   if (!entries) return { events: null, dropped: 0 };
-  const events = entries.slice(0, DIALOG_EVENT_LIMIT).map((entry): DialogEvent => ({
+  const events = withinLimit(entries).map((entry): DialogEvent => ({
     event: entry.kind === "opened" ? "dialogOpened" : "dialogClosed",
     step: stepAt(entry.atEpochMs, walk),
     atMs: Math.max(0, entry.atEpochMs - captureStartEpochMs),
     role: entry.role, name: entry.name, modal: entry.modal, focusMovedIn: entry.focusMovedIn, trigger: entry.trigger,
   }));
-  return { events, dropped: Math.max(0, entries.length - DIALOG_EVENT_LIMIT) };
+  return { events, dropped: entries.length - events.length };
+}
+
+/** At most `DIALOG_EVENT_LIMIT` entries, in their order; the top document's first, so a busy frame never pushes one out. */
+function withinLimit(entries: readonly DialogWatchEntry[]): DialogWatchEntry[] {
+  const kept = new Set([...entries.filter((entry) => !entry.inFrame), ...entries.filter((entry) => entry.inFrame)].slice(0, DIALOG_EVENT_LIMIT));
+  return entries.filter((entry) => kept.has(entry));
 }
