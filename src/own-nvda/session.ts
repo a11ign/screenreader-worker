@@ -14,14 +14,18 @@
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
  * is listed there as late and is in no step's phrase.
  *
+ * THE MODE is what the add-on says NVDA is in (`mode` on `scriptDone`, `buffer` and `pong`, A11-903), never the sound
+ * NVDA plays for it: that is silent when the mode matches the last one NVDA reported. A waiting step asks again when it
+ * has ended, since the browser's events can change the mode after the key's script.
+ *
  * A FAULT (the socket gone, a key that was never pressed, no `scriptDone`, a frozen main thread, events lost) ends the
  * session: every later call fails with it, and the capture fails on it (`fault()`), however its own calls caught it.
  */
-import { setImmediate as yieldToIo } from "node:timers/promises";
+import { setTimeout as sleep, setImmediate as yieldToIo } from "node:timers/promises";
 import { captureFault, FAULT } from "../capture-faults.ts";
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import { errorText } from "../error-text.ts";
-import type { Command, ScreenReaderSession } from "../screen-reader-session.ts";
+import type { Command, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
 import { characterKey, nvdaKey, OWN_KEYBOARD_COMMANDS, type OwnCommand } from "./keys.ts";
 import { startOwnNvda, type OwnNvda, type OwnNvdaOptions } from "./lifecycle.ts";
@@ -45,6 +49,14 @@ export const STEP_BOUNDS = {
   /** A buffer a key set loading: with `activationMs`, under the 5 s the worker gives an Enter. */
   loadingAfterKeyMs: 3_000,
   pingMs: 2_000,
+  /**
+   * Before a mode is trusted: this long with no speech, browser event or buffer change (a late Tab utterance came
+   * 348 ms after a 250 ms quiet window), giving up on quiet after `modeSettleMs` on a page that never stops.
+   */
+  modeQuietMs: 500,
+  modeSettleMs: 3_000,
+  /** How long a document that can say its mode is waited for. */
+  modeDocumentMs: 5_000,
 };
 
 export type StepBounds = typeof STEP_BOUNDS;
@@ -79,6 +91,8 @@ interface Step {
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
+  /** The mode NVDA was in when the step had ended. */
+  mode?: ReadingMode | null;
 }
 
 /** What the capture's diagnostics carry of this backend. */
@@ -86,11 +100,15 @@ export interface OwnNvdaRecord {
   steps: Omit<Step, "events" | "gestureAt" | "id">[];
   /** Speech that arrived after its step had ended, with its cause. */
   late: (Utterance & { afterStep: number })[];
+  /** The pause after each key that the request asked for (A11-903), in ms. */
+  stepPauseMs: number;
+  /** Why the add-on could not read the mode, when it could not: it then says `null`, as for no document. */
+  modeErrors: string[];
 }
 
 export interface OwnSession extends ScreenReaderSession {
-  /** Forget the previous capture's record. Its phrase log is cleared by the worker's own reset. */
-  beginCapture(): void;
+  /** Forget the previous capture's record and take this one's pause. The phrase log is cleared by the worker's own reset. */
+  beginCapture(options?: { stepPauseMs?: number }): void;
   record(): OwnNvdaRecord;
   /** The fault that ended this session, as the error to fail the capture with; `null` when there is none. */
   fault(): Error | null;
@@ -107,9 +125,15 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, utterances, cancels, sounds, endedBy, windowMs }: Step): OwnNvdaRecord["steps"][number] {
-  return { key, kind, utterances, cancels, sounds, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}) };
+function recorded({ key, kind, utterances, cancels, sounds, endedBy, windowMs }: Step, mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
+  return { key, kind, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}) };
 }
+
+const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
+
+/** What shows NVDA has not caught up yet. */
+const NEWS: readonly string[] = ["speech", "event", "buffer"];
+const isNews = (event: StreamEvent) => NEWS.includes(event.type);
 
 class Session {
   private running: Running | null = null;
@@ -120,7 +144,13 @@ class Session {
   private failure: (Error & { code: string }) | null = null;
   private nextId = 0;
   private lastGestureAt = 0;
-  private focusMode = false;
+  private mode: ReadingMode | null = null;
+  /** A mode sound between two steps: what NVDA last reported may no longer hold. */
+  private modeInDoubt = false;
+  private stepPauseMs = 0;
+  /** The next key is not sent before this: the request's pause after the last one. */
+  private pausedUntil = 0;
+  private modeErrors: string[] = [];
   /** NVDA last reported no document under the focus: a dialog, where keys are the application's. */
   private outsideDocument = false;
   private buffer: { state: string; document: number | null } = { state: "none", document: null };
@@ -148,7 +178,8 @@ class Session {
       const nvda = await this.startNvda(this.options);
       this.running = { nvda, client: new AddonClient(nvda.channel) };
       this.failure = null;
-      this.focusMode = false;
+      this.mode = null;
+      this.modeInDoubt = false;
       this.outsideDocument = false;
       this.buffer = { state: "none", document: null };
       this.log = [];
@@ -167,13 +198,16 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture(): void {
+  beginCapture({ stepPauseMs = 0 }: { stepPauseMs?: number } = {}): void {
+    this.stepPauseMs = stepPauseMs;
     this.steps = [];
     this.late = [];
+    this.modeErrors = [];
+    this.pausedUntil = 0;
   }
 
   record(): OwnNvdaRecord {
-    return { steps: this.steps, late: this.late };
+    return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, modeErrors: this.modeErrors };
   }
 
   fault(): Error | null {
@@ -183,14 +217,29 @@ class Session {
   }
 
   press(key: string): Promise<void> {
-    return this.serially(() => this.step(nvdaKey(key), () => this.kindOf(nvdaKey(key))));
+    return this.serially(async () => {
+      await this.pause();
+      await this.step(nvdaKey(key), () => this.kindOf(nvdaKey(key)));
+      this.pausedUntil = Date.now() + this.stepPauseMs;
+    });
   }
 
   type(text: string): Promise<void> {
     return this.serially(async () => {
+      await this.pause();
       // The record names no character: what was typed is the author's, and a field may hold a secret.
       for (const character of text) await this.step(characterKey(character), () => this.kindOf(characterKey(character)), "typed");
+      this.pausedUntil = Date.now() + this.stepPauseMs;
     });
+  }
+
+  /**
+   * The wait after the last key, taken before the next one: a caller's bound on a key then never holds that key's own
+   * pause (an Enter has 5 s, of which a page load can use 4). Typed text is one call, so it is paused after as a whole.
+   */
+  private async pause(): Promise<void> {
+    const left = this.pausedUntil - Date.now();
+    if (left > 0) await sleep(left);
   }
 
   async lastSpokenPhrase(): Promise<string> {
@@ -215,13 +264,32 @@ class Session {
     });
   }
 
+  settledMode(): Promise<ReadingMode | null> {
+    return this.serially(async () => {
+      this.takeArrived();
+      const deadline = Date.now() + this.bounds.modeDocumentMs;
+      for (;;) {
+        if (this.buffer.state === "loading") await this.until(() => this.buffer.state !== "loading", this.bounds.pageMs);
+        await this.quiet();
+        await this.ping(); // answered behind everything already in NVDA's queue
+        if (this.mode !== null || Date.now() >= deadline) return this.mode;
+        await this.until(isNews, deadline - Date.now());
+      }
+    });
+  }
+
+  private async quiet(): Promise<void> {
+    const deadline = Date.now() + this.bounds.modeSettleMs;
+    while (Date.now() < deadline && await this.until(isNews, this.bounds.modeQuietMs));
+  }
+
   private kindOf(key: string): Kind {
     const name = key.toLowerCase();
     if (name === "nvda+f5") return "page";
     if (name === "tab" || name === "shift+tab") return "tab";
     if (name === "enter" || name === "space" || name === "nvda+f7") return "activation"; // NVDA+F7 opens a dialog
     if (name.startsWith("nvda+")) return "script";
-    return this.focusMode || this.outsideDocument ? "field" : "script";
+    return this.mode === "focus" || this.outsideDocument ? "field" : "script";
   }
 
   private connected(): Running {
@@ -261,6 +329,7 @@ class Session {
   /** What every event says about the session and the step under way, whoever is waiting for it. */
   private observe(event: StreamEvent): void {
     const step = this.current;
+    if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
     switch (event.type) {
       case "speech":
         this.heard(event);
@@ -281,21 +350,31 @@ class Session {
         this.fail(FAULT.OWN_NVDA_EVENTS_LOST, `the add-on lost ${event.count} events, so this step's record is not whole`);
         break;
       case "error":
-        if (step && event.commandId === step.id) this.fail(FAULT.OWN_NVDA_NO_GESTURE, `NVDA did not press ${step.key}: ${event.message}`);
+        this.errored(event);
         break;
     }
   }
 
-  /** The mode sounds are how NVDA says which mode it is in: it speaks nothing for them. */
+  /** A mode the add-on could not read is kept for the record; an error for this step's key is the key not pressed. */
+  private errored({ where, commandId, message }: StreamEvent): void {
+    const step = this.current;
+    if (where === "mode") this.modeErrors.push(message ?? "");
+    else if (step && commandId === step.id) this.fail(FAULT.OWN_NVDA_NO_GESTURE, `NVDA did not press ${step.key}: ${message}`);
+  }
+
+  private modeIs(event: StreamEvent): void {
+    if (event.mode === undefined) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, `our NVDA's ${event.type} says no mode: install the build this worker was made for`);
+    this.mode = event.mode;
+    this.modeInDoubt = false;
+  }
+
+  /** NVDA speaks nothing for a change of mode, and its sound does not say which mode it is in now: it is asked. */
   private played(file: string): void {
-    if (/focusMode\.wav$/i.test(file)) this.focusMode = true;
-    if (/browseMode\.wav$/i.test(file)) this.focusMode = false;
+    if (!this.current && /(focus|browse)Mode\.wav$/i.test(file)) this.modeInDoubt = true;
     this.current?.sounds.push(file);
   }
 
   private bufferIs(event: StreamEvent): void {
-    // A new document opens in browse mode, and NVDA plays no sound to say so.
-    if (event.document !== null && event.document !== this.buffer.document) this.focusMode = false;
     this.outsideDocument = event.state === "none" && event.document === null;
     this.buffer = { state: event.state ?? "none", document: event.document ?? this.buffer.document };
   }
@@ -315,19 +394,26 @@ class Session {
 
   private async step(key: string, kindNow: () => Kind, recordAs: string = key): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
+    if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
     const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, utterances: [], cancels: 0, sounds: [], events: new Set() };
     this.current = step;
+    let record: OwnNvdaRecord["steps"][number];
     try {
       this.send(() => client.sendKey(key, step.id));
       await this.marker(step);
       await this.settle(step);
     } finally {
       this.current = null;
-      this.steps.push(recorded(step));
+      record = recorded(step, this.mode);
+      this.steps.push(record);
     }
     this.log.push(step.utterances[0]?.phrase ?? "");
+    if (kind !== "script") {
+      await this.ping(); // the browser's events may have changed the mode since `scriptDone`
+      record.mode = this.mode;
+    }
   }
 
   private send(write: () => void): void {
@@ -411,6 +497,13 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
   const perform = (command: Command) => session.press((command as OwnCommand).key);
   return {
     keyboardCommands: OWN_KEYBOARD_COMMANDS,
+    readingMode: {
+      current: () => session.settledMode(),
+      leaveFocusMode: async () => {
+        await session.press(OWN_KEYBOARD_COMMANDS.toggleBetweenBrowseAndFocusMode!.key); // never reaches the page, as Escape can
+        await session.press("Control+Home");
+      },
+    },
     // guidepup's per-call options say how it captures; a step here ends on what NVDA says it has done.
     start: () => session.start(),
     stop: () => session.stop(),
@@ -425,7 +518,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
     clearSpokenPhraseLog: () => session.clearSpokenPhraseLog(),
     clearItemTextLog: () => session.clearSpokenPhraseLog(), // guidepup keeps one log under both names
     getSettings: () => null,
-    beginCapture: () => session.beginCapture(),
+    beginCapture: (capture) => session.beginCapture(capture),
     record: () => session.record(),
     fault: () => session.fault(),
   };

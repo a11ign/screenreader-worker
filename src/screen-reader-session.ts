@@ -14,8 +14,24 @@ export type Command = object;
 /** A backend's per-call options, passed through untouched. */
 export type Options = Record<string, unknown>;
 
+/** NVDA's two modes on a web page: browse mode reads the document, focus mode gives the keys to the focused field. */
+export type ReadingMode = "browse" | "focus";
+
+/** What a backend that can be asked which mode it is in offers (A11-903). */
+export interface ReadingModeControl {
+  /**
+   * The mode once the screen reader has caught up: nothing more heard from it, and the document not loading. `null`
+   * when no ready document with these modes turned up in time.
+   */
+  current(): Promise<ReadingMode | null>;
+  /** Toggle from focus mode to browse mode, by a key the page never sees, and go to the top. Only `current` says it worked. */
+  leaveFocusMode(): Promise<void>;
+}
+
 export interface ScreenReaderSession {
   readonly keyboardCommands: Record<string, Command>;
+  /** Absent where the backend cannot say, as guidepup cannot: nothing is asked of it. */
+  readonly readingMode?: ReadingModeControl;
   start(options?: Options): Promise<void>;
   stop(options?: Options): Promise<void>;
   press(key: string, options?: Options): Promise<unknown>;

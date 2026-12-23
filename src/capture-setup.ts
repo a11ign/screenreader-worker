@@ -27,6 +27,8 @@ import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { powershell } from "./powershell.ts";
 import {
+  heardOnlyBlank,
+  linesHeard,
   censusShape,
   createDiagnostics,
   lastMark,
@@ -49,6 +51,7 @@ import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
+import { ensureBrowseMode, leaveFocusModeForRefresh } from "./own-nvda/reading-mode.ts";
 import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
@@ -704,6 +707,7 @@ export async function refreshBrowseBuffer(diag: Diag) {
   }
   await ensureGuidepup();
   try {
+    await leaveFocusModeForRefresh(nvda);
     await withTimeout(
       nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), refreshBoundMs(), "refreshBrowseDocument");
     // Wait for NVDA to finish REBUILDING, not merely for speech to pause. `_loadBufferDone` announces
@@ -1591,6 +1595,9 @@ async function advanceAndRead(navStrategy: string) {
 //
 // The verification layer now rejects these (captureHasSubstance), but rejecting costs the whole
 // capture. A second anchor is ~3 s and usually recovers it, so it is worth trying before giving up.
+// A read of only `blank` lines is the same failure with more than one line (A11-903), and gets the same one retry.
+// Each pass starts in browse mode, where the backend can say which mode it is in.
+//
 // Only ONE retry: if re-anchoring did not put the caret in the document, something else is wrong and
 // the capture should fail honestly rather than loop.
 /**
@@ -1613,6 +1620,8 @@ export async function readWithRetry({ steps, navStrategy, deadline, diag, title,
   // the reserve would spend it, which is the same starvation by a different route.
   const readDeadline = readThroughDeadline(deadline);
   diag.mark("readBudget", { readDeadlineInMs: readDeadline - Date.now(), reservedMs: deadline - readDeadline });
+  await ensureGuidepup(); // `nvda` is the backend's session from here
+  await ensureBrowseMode(nvda, diag);
   const transcript = await readPageInOrder({ steps, navStrategy, deadline: readDeadline, diag, silentAtStart });
   // ONE phrase means the read never advanced, whatever that phrase was.
   //
@@ -1621,7 +1630,8 @@ export async function readWithRetry({ steps, navStrategy, deadline, diag, title,
   // `["heading, level 1, Aquarium 001 schedule"]`: the h1 announcement, not the bare title, with
   // stopReason `maxSteps`, meaning every advance produced nothing and the loop simply ran out. The
   // content of the one phrase was never the point; the failure to move was.
-  if (transcript.length > 1) return transcript;
+  const onlyBlank = heardOnlyBlank(transcript);
+  if (transcript.length > 1 && !onlyBlank) return transcript;
 
   // Do not re-read a screen reader that has already been established as silent.
   //
@@ -1634,11 +1644,15 @@ export async function readWithRetry({ steps, navStrategy, deadline, diag, title,
     return transcript;
   }
 
-  diag.mark("readThroughRetry", { reason: "read-through produced one phrase", got: transcript[0] ?? null, title });
+  const reason = onlyBlank ? "read-through heard only blank" : "read-through produced one phrase";
+  diag.mark("readThroughRetry", { reason, got: transcript[0] ?? null, title });
   await anchorToRecover(diag, "readThroughRetry");
+  await ensureBrowseMode(nvda, diag);
   const second = await readPageInOrder({ steps, navStrategy, deadline: readDeadline, diag });
-  diag.mark("readThroughRetry", { recovered: second.length > transcript.length, count: second.length });
-  return second.length > transcript.length ? second : transcript;
+  // More lines that are not `blank` first, then more lines: a longer run of `blank` never replaces a line that was read.
+  const recovered = (linesHeard(second) - linesHeard(transcript) || second.length - transcript.length) > 0;
+  diag.mark("readThroughRetry", { recovered, count: second.length });
+  return recovered ? second : transcript;
 }
 
 // How long the speech log must stay UNCHANGED before NVDA counts as finished speaking, and how long we

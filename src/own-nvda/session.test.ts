@@ -6,7 +6,8 @@ import { buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
-const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, tabMs: 120, activationMs: 120, fieldMs: 60, pageMs: 200, pingMs: 60 };
+const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, tabMs: 120, activationMs: 120, fieldMs: 60, pageMs: 200, pingMs: 60,
+  modeQuietMs: 40, modeSettleMs: 200, modeDocumentMs: 150 };
 
 async function started(reply?: FakeAddon["reply"]) {
   const addon = new FakeAddon();
@@ -99,26 +100,16 @@ describe("when a step ends", () => {
 
   test("in focus mode a typed character waits for its echo; after browse mode returns a letter does not", async () => {
     const { addon, session } = await started();
-    addon.reply = () => [gesture, sound("focusMode.wav"), scriptDone, settled];
+    addon.reply = () => [gesture, { ...scriptDone, mode: "focus" }, settled];
     await session.press("h");
     addon.reply = () => [gesture, scriptDone, { ...speech(['a'], "event"), afterMs: 20 }, { ...nvdaEvent("typedCharacter"), afterMs: 20 }, { ...settled, afterMs: 20 }];
     await session.type("a");
-    addon.reply = () => [gesture, sound("browseMode.wav"), scriptDone, settled];
+    addon.reply = () => [gesture, { ...scriptDone, mode: "browse" }, settled];
     await session.press("Escape");
     addon.reply = () => says(['link']);
     await session.press("k");
     expect(session.record().steps.map((step) => [step.key, step.kind])).toEqual([["h", "script"], ["typed", "field"], ["escape", "field"], ["k", "script"]]);
     expect(await session.spokenPhraseLog()).toEqual(["", "a", "", "link"]);
-  });
-
-  test("a new document is in browse mode, though NVDA plays no sound for it", async () => {
-    const { addon, session } = await started(() => [gesture, sound("focusMode.wav"), scriptDone, buffer("ready", 1), settled]);
-    await session.press("h");
-    addon.reply = () => [gesture, buffer("ready", 2), scriptDone, settled];
-    await session.press("k");
-    addon.reply = () => says();
-    await session.press("ArrowDown");
-    expect(session.record().steps.at(-1)).toMatchObject({ kind: "script" });
   });
 
   test("a page reload waits for a loading buffer to be ready, and then for the queue", async () => {
@@ -134,6 +125,55 @@ describe("when a step ends", () => {
     const { session } = await started(() => [gesture, scriptDone, buffer("loading"), settled]);
     await session.perform(session.keyboardCommands.refreshBrowseDocument!);
     expect(session.record().steps[0]).toMatchObject({ endedBy: "page-budget" });
+    expect(session.fault()).toBeNull();
+  });
+});
+
+describe("the mode a step goes by", () => {
+  test.each([
+    ["a new document NVDA is in focus mode on, with no sound", [gesture, { ...buffer("ready", 2), mode: "focus" }, { ...scriptDone, mode: "focus" }, settled], "field"],
+    ["a new document alone, which says nothing of the mode", [gesture, buffer("ready", 2), scriptDone, settled], "script"],
+    ["a mode sound, which does not say the mode NVDA is in", [gesture, sound("focusMode.wav"), scriptDone, settled], "script"],
+  ])("the mode is what the add-on says: %s", async (_name, reply, kind) => {
+    const { addon, session } = await started(() => reply);
+    await session.press("h");
+    addon.reply = () => says();
+    await session.press("ArrowDown");
+    expect(session.record().steps.at(-1)).toMatchObject({ kind });
+  });
+
+  test("a Tab's step carries the mode the browser's event left, which its scriptDone did not know", async () => {
+    const { addon, session } = await started();
+    addon.reply = () => [gesture, scriptDone, { ...nvdaEvent("gainFocus"), afterMs: 20 }, { ...buffer("ready"), mode: "focus", afterMs: 20 },
+      { ...settled, afterMs: 20 }];
+    await session.press("Tab");
+    addon.reply = () => says();
+    await session.press("a");
+    expect(session.record().steps.map((step) => [step.kind, step.mode])).toEqual([["tab", "focus"], ["field", "focus"]]);
+  });
+
+  test("a pause is waited between a key and the next, outside the first one's own call, and is in the record", async () => {
+    const { addon, session } = await started();
+    const sentAt: number[] = [];
+    addon.reply = () => { sentAt.push(Date.now()); return says(['a']); };
+    session.beginCapture({ stepPauseMs: 150 });
+    const before = Date.now();
+    await session.press("h");
+    expect(Date.now() - before).toBeLessThan(140);
+    await session.type("abc");
+    await session.press("h");
+    expect(sentAt[1]! - sentAt[0]!).toBeGreaterThanOrEqual(140);
+    expect(sentAt[3]! - sentAt[1]!).toBeLessThan(140); // no pause inside one call's typed text
+    expect(sentAt[4]! - sentAt[3]!).toBeGreaterThanOrEqual(140);
+    expect(session.record().stepPauseMs).toBe(150);
+    session.beginCapture();
+    expect(session.record().stepPauseMs).toBe(0);
+  });
+
+  test("a mode the add-on could not read is in the record, not taken for a key it could not press", async () => {
+    const { session } = await started(() => [gesture, { type: "error", where: "mode", message: "boom" }, { ...scriptDone, mode: null }]);
+    await session.press("h");
+    expect(session.record().modeErrors).toEqual(["boom"]);
     expect(session.fault()).toBeNull();
   });
 });
@@ -229,9 +269,10 @@ describe("keys whose speech comes from the browser or a dialog", () => {
     expect(await session.spokenPhraseLog()).toEqual(["", "Landmarks, radio button", "title"]);
   });
 
-  test("a mode sound that arrived after the last step counts for the next key", async () => {
+  test("a mode sound that arrived after the last step has the mode asked for before the next key", async () => {
     const { addon, session } = await started(() => [gesture, scriptDone, { ...sound("focusMode.wav"), afterMs: 10 }]);
     await session.press("h");
+    addon.mode = "focus";
     await new Promise((resolve) => setTimeout(resolve, 30));
     addon.reply = () => says();
     await session.press("ArrowDown");
@@ -258,5 +299,38 @@ describe("a connection lost between keys is not read as silence", () => {
     addon.drop();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await read(session)).toBe(FAULT.OWN_NVDA_SOCKET_CLOSED);
+  });
+});
+
+describe("asked which mode it is in", () => {
+  test("answers once nothing more is coming: a focus on its way is waited for", async () => {
+    const { session } = await started(() => [gesture, scriptDone, { ...nvdaEvent("gainFocus"), afterMs: 20 },
+      { ...buffer("ready"), mode: "focus", afterMs: 40 }]);
+    await session.press("Escape");
+    expect(await session.readingMode!.current()).toBe("focus");
+  });
+
+  test("waits for a loading buffer to be ready", async () => {
+    const { session } = await started(() => [gesture, scriptDone, { ...buffer("loading"), mode: null },
+      { ...buffer("ready"), mode: "browse", afterMs: 120 }]);
+    await session.press("h");
+    expect(await session.readingMode!.current()).toBe("browse");
+  });
+
+  test("waits for a document where there is none yet, and says `null` when none turns up", async () => {
+    const { addon, session } = await started(() => [gesture, { ...scriptDone, mode: null }, { ...buffer("ready"), mode: "browse", afterMs: 90 }]);
+    await session.press("h");
+    expect(await session.readingMode!.current()).toBe("browse");
+    addon.reply = () => [gesture, { ...scriptDone, mode: null }];
+    await session.press("h");
+    const before = Date.now();
+    expect(await session.readingMode!.current()).toBeNull();
+    expect(Date.now() - before).toBeGreaterThanOrEqual(140);
+  });
+
+  test("an add-on that sends no mode fails as an old build", async () => {
+    const { addon, session } = await started();
+    addon.sendsMode = false;
+    expect(await codeOf(session.press("h"))).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 });

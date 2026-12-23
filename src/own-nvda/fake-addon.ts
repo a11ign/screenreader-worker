@@ -17,6 +17,8 @@ export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
 export const sound = (file: string): Reply => ({ type: "sound", file });
 export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
 
+const MODE_EVENTS = ["scriptDone", "buffer", "pong"];
+
 /** A key NVDA says `said` for in its script. */
 export const says = (...said: string[][]): Reply[] => [gesture, ...said.map((strings) => speech(strings)), scriptDone, settled];
 
@@ -24,6 +26,10 @@ export class FakeAddon {
   readonly keys: string[] = [];
   answersPings = true;
   stopped = 0;
+  /** What `scriptDone`, `buffer` and `pong` say, until one of them names another. */
+  mode: "browse" | "focus" | null = "browse";
+  /** An add-on from before `mode`. */
+  sendsMode = true;
   reply: (key: string) => Reply[] = () => says();
   private seq = 0;
   private lastCommandId = 0;
@@ -66,6 +72,10 @@ export class FakeAddon {
     if (fields.type === "speech") {
       const trigger = fields.trigger as { kind: string };
       if (trigger.kind === "key") fields.trigger = { commandId: this.lastCommandId, ...trigger };
+    }
+    if (MODE_EVENTS.includes(event.type) && this.sendsMode) {
+      if (fields.mode !== undefined) this.mode = fields.mode as FakeAddon["mode"];
+      fields.mode = this.mode;
     }
     this.seq += 1;
     return `${JSON.stringify({ v: 2, seq: this.seq, t: this.seq * 10, commandId, ...fields })}\n`;
