@@ -22,7 +22,7 @@ import {
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame, heldInModal, recordNotRunInModal, sealedModalReason, type ModalHold,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
-  activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving,
+  activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving, SWEPT_CHANNELS,
   onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
@@ -633,6 +633,8 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
   const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
     swept = true;
+    // A11-882: under `focus-first` the walk runs first. A sweep is key presses, and they would not reach the page.
+    if (walk.keysBlocked) { walk.sweepsRefused = true; return; }
     const marksBefore = diag.entries.length;
     // A11-710: the Tab walk's time is held back from the sweeps; the mark says how much, so a sweep it cut is visible to the gate.
     diag.mark("sweepReserve", {
@@ -729,6 +731,8 @@ type WalkRecord = {
   leftOpen?: string[] | undefined; emptyReason?: string | undefined; beganInside?: boolean | null | undefined;
   /** A11-882: why no key may be pressed after a walk that left the page. Absent when the walk stayed, or the page was put back. */
   keysBlocked?: string | undefined;
+  /** A11-882: the sweeps came after that walk and were not run. */
+  sweepsRefused?: boolean | undefined;
 };
 
 /** What the press step tells `observed`: what was open when it re-read the fields, and why it offered none. */
@@ -837,9 +841,15 @@ function whyNoRouteChange(reloadFailed: string | null, deadline: number): string
 }
 
 /** A11-882: a key probe that was asked for and could not press must not read as asked and silent. */
-function recordKeysNotSent({ observed, why, flags }: { observed: Record<string, Observation>; why: string | undefined; flags: Record<string, boolean | undefined> }) {
+function recordKeysNotSent({ observed, why, unswept, form, flags }: {
+        observed: Record<string, Observation>; why: string | undefined; unswept: boolean | undefined; form: boolean;
+        flags: Record<string, boolean | undefined>;
+    }) {
   if (!why) return;
-  for (const [channel, asked] of Object.entries(flags)) if (asked) observed[channel] = notObserved(why);
+  const asked = Object.keys(flags).filter((channel) => flags[channel]);
+  for (const channel of [...asked, ...(form ? ["formChanges", "postSubmitFields"] : []), ...(unswept ? SWEPT_CHANNELS : [])]) {
+    observed[channel] = notObserved(why);
+  }
 }
 
 /** `asked` alone would read as "the page changed no route" for a probe that never ran (A11-808). */
@@ -1234,9 +1244,10 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
     postSubmitLeftOpen: pressed.leftOpen, pressNotRun: pressed.notRun,
   });
   recordRouteNotRun({ observed, probeNavigation, routeChange, site, why: routeNotRun });
-  const configured = Boolean(formState);
-  recordKeysNotSent({ observed, why: walk.keysBlocked,
-    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping, formChanges: configured, postSubmitFields: configured } });
+  recordKeysNotSent({ observed, why: walk.keysBlocked, unswept: walk.sweepsRefused,
+    // The two channels about a form: a configured one is not filled, and unswept fields are none to press.
+    form: Boolean(formState) || Boolean(probeForms && walk.sweepsRefused),
+    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping } });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
   markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
     flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });

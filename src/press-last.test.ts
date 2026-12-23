@@ -407,6 +407,21 @@ test("a load that lands on another page gives the keyboard back and still presse
   for (const channel of ["arrowNavigation", "routeChange"]) assert.match(observed[channel]!.why ?? "", /landed on/, channel);
 });
 
+test("focus-first, keyboard lost: the sweeps after the walk press nothing, and no channel reads as absent from the page", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true }, { probeOrder: "focus-first" });
+  assert.equal(result.marks("sweep").length, 0);
+  assert.equal(result.marks("browseModeCheck").filter((m) => String(m.where).startsWith("sweep:")).length, 0);
+  const observed = result.observed as Record<string, { asked: boolean; why?: string }>;
+  for (const channel of ["headings", "links", "formFields", "formChanges", "postSubmitFields"]) {
+    assert.match(observed[channel]?.why ?? "", /did not hold the keyboard/, channel);
+  }
+});
+
+test("focus-first, keyboard put back: the sweeps run as usual", async () => {
+  const result = await capture({ toolbarAtEnd: true }, { probeOrder: "focus-first" });
+  assert.ok(result.structure.links.includes("Home, link"));
+});
+
 test("a walk that stays in the page asks for the keyboard nowhere", async () => {
   const result = await capture({});
   assert.equal(result.marks("keyboardReturn").length, 0);
