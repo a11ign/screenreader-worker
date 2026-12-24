@@ -167,13 +167,16 @@ const realWalk: CollectSeams["walk"] = (trips, walks) =>
 
 test("a cancelled key of the unrecorded tail step is pressed again", async () => {
   const page = world((send) => send === 1);
+  let anchored = 0;
   const { run, mark } = await collected(page, (async (_trips: never, walks: { tailStep: () => Promise<void> }) => {
+    Object.assign(walks, { anchorEnd: async () => { anchored += 1; } });
     await walks.tailStep();
     return {};
   }) as never);
   await run;
   assert.equal(page.state.sends, 2);
   assert.equal(page.state.reached, 0);
+  assert.equal(anchored, 1, "A11-918: from the document's end again, not from the field");
   assert.deepEqual(mark().keysCancelled, { count: 1, pressedAgain: 1, late: 0, gaveUp: false });
 });
 

@@ -32,7 +32,7 @@ export function sameElement(a: string, b: string): boolean {
 }
 
 /** How many different elements a run of announcements names. */
-function distinctNames(names: readonly string[]): number {
+export function distinctNames(names: readonly string[]): number {
   const kept: string[] = [];
   for (const name of names) if (!kept.some((other) => sameElement(other, name))) kept.push(name);
   return kept.length;

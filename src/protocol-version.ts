@@ -389,4 +389,10 @@
  *
  * A bump: a v50 capture may hold the browser's own window title as the page's.
  */
-export const CAPTURE_PROTOCOL_VERSION = 51;
+/**
+ * 51 -> 52, A11-918: after a cancelled quick-navigation key a sweep reads its way back to the last item before it repeats the
+ * key, sweeps the kind once more when it cannot, and else ends `placeLost`.
+ *
+ * A bump: a v51 capture whose sweep had a cancelled key may lack items and still say `complete`.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 52;

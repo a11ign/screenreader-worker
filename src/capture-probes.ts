@@ -47,7 +47,8 @@ import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
 } from "./browse-mode-guard.ts";
-import { quickNavPresser, type KeyListener, type KeysCancelled } from "./quick-nav-press.ts";
+import { quickNavPresser, type KeyListener, type KeysCancelled, type PlaceVerdict } from "./quick-nav-press.ts";
+import { proveAtEdge, proveOnTheWay, stepBack, type Proof } from "./sweep-place.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
 import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
@@ -55,7 +56,7 @@ import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from 
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
-import { watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
+import { sameElement, watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -265,7 +266,23 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             /** A11-804: told every announcement a step heard (after the echo check, before de-duplication) and the row count after it was recorded; true ends the walk as `met`. */
             onHeard?: (phrase: string, rows: number) => boolean,
             /** A11-810: steps of this direction already taken, which count against its cap: the first element, read before a walk from the top. */
-            stepsTaken?: number };
+            stepsTaken?: number,
+            /** A11-918: how this walk finds its place again after the page moved the cursor; absent, the key is just pressed again. */
+            place?: PlaceRule,
+            /** A11-918: positions the cursor where this sweep started, for the second try after a lost place; `Control+End` when absent. */
+            restart?: () => Promise<void> };
+
+/** What the `sweep` mark says of the places a sweep lost to a cancelled key (A11-918). */
+type PlaceTally = { regained: number, steps: number, sweptAgain: boolean, lost: boolean };
+
+/** How one walk finds its place again. */
+type PlaceRule = {
+  tally: PlaceTally,
+  /** Put the cursor where this walk was started from. Used when the walk has no item to find again, and only once. */
+  position: () => Promise<PlaceVerdict>,
+  /** Read back to the last item: `opposite` is the other direction's command, `atEdge` says the items start at the document's edge, `before` are items read before this walk. */
+  regain?: { opposite: object, atEdge: boolean, before: readonly string[] },
+};
 
 
 // --- Tunables. Named so the timing/limits can be reasoned about and adjusted
@@ -891,7 +908,7 @@ function walkStartReloadSeams(diag: Diag, prepare: () => Promise<unknown>): Walk
 }
 
 /** The stops that leave fields below them unread. `budget` and `cap` are not here: the sweep stopped at them too. */
-const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseModeNotEstablished", "silent"];
+const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseModeNotEstablished", "placeLost", "silent"];
 
 /**
  * The form fields, walked once more from the document's end so that each can be pressed where the cursor stands on it.
@@ -1641,7 +1658,7 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips,
       // discriminate. Guarded now by verify.corpus.test.ts, which fails on any sweepLog ERROR.
       postSubmitFields = await collectByType(
         { prev: K.moveToPreviousFormField, next: K.moveToNextFormField },
-        { label: "postSubmit", onItem: null, deadline, diag, trips });
+        { label: "postSubmit", onItem: null, deadline, diag, trips, restart: anchor });
     } catch (e) {
       // Also marked, not only logged. A probe that crashes must be visible in the evidence a
       // check can see -- sweepLog is a local record and was, on its own, indistinguishable from
@@ -1751,12 +1768,173 @@ async function oneStep(cmd: object, ctx: SweepContext, io: SweepIo): Promise<{ h
  * A11-810: with the caret at the top, one step forward and one back. The step off records nothing; the step back hears the
  * page's first element only when that is of this type, and records it. `notFirst` only on NVDA's own "no previous".
  */
-async function readFirstElement(commands: { prev: object, next: object }, ctx: SweepContext, io: SweepIo): Promise<Head> {
-  const off = await oneStep(commands.next, { ...ctx, out: [], seenKeys: new Set(), onItem: null, onHeard: undefined }, io);
+async function readFirstElement(commands: { prev: object, next: object }, ctx: SweepContext, io: SweepIo, { tally, anchorTop }: { tally: PlaceTally, anchorTop: () => Promise<void> }): Promise<Head> {
+  // A11-918: after a cancelled key each step starts from where it did: the top, and for the step back, one step forward of it.
+  const toTop: PlaceRule = { tally, position: async () => { await anchorTop(); return "ready"; } };
+  const toOff: PlaceRule = { tally, position: async () => {
+    await anchorTop();
+    return await stepUnrecorded(commands.next, io) === null ? "ready" : "stop";
+  } };
+  const off = await oneStep(commands.next, { ...ctx, out: [], seenKeys: new Set(), onItem: null, onHeard: undefined, place: toTop }, io);
   if (!off.heard) return { head: "unknown", headStop: off.stop };
-  const back = await oneStep(commands.prev, ctx, io);
+  const back = await oneStep(commands.prev, { ...ctx, place: toOff }, io);
   if (back.heard) return { head: "read" };
   return back.stop === "exhausted" ? { head: "notFirst" } : { head: "unknown", headStop: back.stop };
+}
+
+const placeField = (place: PlaceTally, keys: KeysCancelled | null) => ((keys?.count ?? 0) > 0 ? { place } : {});
+const sweptAgainTotals = ({ sweptAgain }: PlaceTally, { startedAt, trips }: { startedAt: number, trips: number }) =>
+  (sweptAgain ? { totalMs: Date.now() - startedAt, totalTrips: trips } : {});
+
+/** What the two tries of one sweep share: the guarded io (one presser, one tally) and the seams. */
+type SweepShared = {
+  commands: { prev: object; next: object }, sweepIo: SweepIo, sweepHold: ReturnType<typeof startDialogHold>,
+  seams: CollectSeams, place: PlaceTally,
+};
+type KindWalk = Awaited<ReturnType<typeof walkKind>>;
+
+const placeWasLost = ({ walked }: KindWalk) => [walked.prevOutcome?.stop, walked.nextOutcome?.stop].includes("placeLost");
+const isComplete = ({ walked }: KindWalk) => sweepObservation(walked.prevOutcome, walked.nextOutcome).complete;
+
+/**
+ * A11-918: a walk that lost its place and could not have it again is walked once more from its start, with an empty list.
+ * A second try that is not complete either keeps the longer list, with that try's own stops. A control is offered to
+ * `onItem` once.
+ */
+async function walkKindTwiceIfLost(shared: SweepShared, ctx: Omit<SweepContext, "out" | "seenKeys">): Promise<KindWalk> {
+  const offered: string[] = [];
+  const onItem = ctx.onItem;
+  const offer = onItem && ((phrase: string) => { offered.push(phrase); return onItem(phrase); });
+  const first = await walkKind(shared, { ...ctx, onItem: offer });
+  if (!placeWasLost(first) || sweepMustStop(ctx)) {
+    noteOverrun(ctx, first.walked.prevOutcome, first.walked.nextOutcome);
+    shared.place.lost = placeWasLost(first);
+    return first;
+  }
+  shared.place.sweptAgain = true;
+  const offerNew = onItem && ((phrase: string) => (offered.some((other) => sameElement(other, phrase)) ? undefined : onItem(phrase)));
+  const second = await walkKind(shared, { ...ctx, onItem: offerNew }, { secondTry: true });
+  // Either try's deadline is the plan's backstop being hit, kept or not.
+  noteOverrun(ctx, first.walked.prevOutcome, first.walked.nextOutcome, second.walked.prevOutcome, second.walked.nextOutcome);
+  const kept = isComplete(second) || second.out.length >= first.out.length ? second : first;
+  shared.place.lost = placeWasLost(kept);
+  return kept;
+}
+
+/** The rule of each walk of one try for finding its place again. `anchors` are read late: they are the walk's own. */
+function placeRules({ commands, sweepIo, tally, ctx, type, anchors }: {
+  commands: SweepShared["commands"], sweepIo: SweepIo, tally: PlaceTally, type: string,
+  ctx: Pick<SweepContext, "onItem" | "restart">, anchors: () => { anchorEnd: () => Promise<void>, anchorTop: () => Promise<void> },
+}) {
+  const anchoredAtEnd = isLeafSweepType(type) && !ctx.onItem;
+  const ready = async (position: () => Promise<void>): Promise<PlaceVerdict> => { await position(); return "ready"; };
+  const rule = (position: () => Promise<PlaceVerdict>, regain?: PlaceRule["regain"]): PlaceRule => ({ tally, position, regain });
+  const fromEnd = () => ready(anchors().anchorEnd);
+  const tail = () => rule(async () => {
+    await anchors().anchorEnd();
+    return await stepUnrecorded(commands.prev, sweepIo) === null ? "ready" : "stop";
+  });
+  return {
+    tailStep: () => rule(fromEnd),
+    // A backward walk that a whole forward walk follows needs no place: that walk reads down through any gap.
+    backward: () => (anchoredAtEnd ? rule(fromEnd, { opposite: commands.next, atEdge: true, before: [] }) : undefined),
+    forward(walk: string, { prevStop, heardBackward, head }: { prevStop: string | undefined, heardBackward: string[], head: string[] }): PlaceRule {
+      if (walk === "tail") return tail();
+      if (walk === "fromTop") return rule(() => ready(anchors().anchorTop), { opposite: commands.prev, atEdge: true, before: head });
+      // From where the backward walk ended: its last item is the first from the top only when it ran out there.
+      const atEdge = prevStop === "exhausted";
+      const position = () => ready(anchoredAtEnd ? anchors().anchorEnd : ctx.restart ?? anchors().anchorTop);
+      return rule(position, { opposite: commands.prev, atEdge, before: atEdge ? heardBackward.slice(-1) : [] });
+    },
+  };
+}
+
+/**
+ * One try at one kind: both directions, as `walkSweep` decides them, each with its rule for finding its place again.
+ * A `secondTry` first puts the cursor where the first try started (`ctx.restart`, else `Control+End`).
+ */
+async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepShared, ctx: Omit<SweepContext, "out" | "seenKeys">, { secondTry = false } = {}) {
+  const out: string[] = [];
+  const seenKeys: Set<string> = new Set();
+  const sweepCtx = { ...ctx, out, seenKeys };
+  const startedAt = Date.now();
+  const before = ctx.trips.count;
+  let prevCount = 0, afterPrev = startedAt, tripsPrev = 0;
+  // WHERE THE BACKWARD WALK ENDED. Both directions push into one `out`, so the array is
+  // reverse(everything before the caret) followed by (everything after it, in document order) -- and
+  // without this index the two halves are indistinguishable and the array is NOT reading order.
+  //
+  // 2.4.3 compared tab order against it as though it were. Measured on check-for-flooding 2026-08-24,
+  // `structure.formFields` is exactly REVERSE document order, and the rule reported a focus-order failure
+  // on 25 of 35 conformant real pages. The capture already knew this and threw it away.
+  //
+  // Additive: `out` itself is unchanged, so every cached capture stays valid and no protocol bump is
+  // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
+  // none -- absence must not be read as "the array happens to be in order".
+  // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
+  // A11-804: every announcement the backward walk heard, repeats included (the rows have lost them), for the forward walk to find its way back to.
+  let heardBackward: string[] = [];
+  let watch: ReturnType<typeof watchMeeting> | undefined;
+  let first: Head | undefined;
+  let headPhrase: string | undefined;
+  let prevStop: string | undefined;
+  // A place lost by a key outside a recorded walk (the tail step, the first element): the forward walk ends on it.
+  let lostUnrecorded = false;
+  const type = ctx.walkAs ?? ctx.label;
+  const rules = placeRules({ commands, sweepIo, tally: place, ctx, type, anchors: () => walks });
+  type Direction = Awaited<ReturnType<typeof sweepInDirection>>;
+  const walks: SweepWalks<Direction, Direction> = {
+    type,
+    prev: async () => {
+      heardBackward = []; // a silence recovery walks backward again
+      // A11-918: a second try starts where the first did. A leaf sweep's walk anchors itself.
+      if (secondTry && !isLeafSweepType(type)) await (ctx.restart ?? walks.anchorEnd)();
+      const outcome = await sweepInDirection(commands.prev, {
+        ...sweepCtx, onHeard: (phrase) => { heardBackward.push(phrase); return false; },
+        place: rules.backward(),
+      }, sweepIo);
+      prevStop = outcome.stop;
+      return outcome;
+    },
+    next: async (forwardWalk) => {
+      const head = first?.head === "read" && headPhrase !== undefined ? [headPhrase] : [];
+      const outcome = await sweepInDirection(commands.next, {
+        ...sweepCtx, place: rules.forward(forwardWalk, { prevStop, heardBackward, head }),
+        ...(forwardWalk === "fromTop" ? { onHeard: watch?.hear, stepsTaken: first?.head === "read" ? 1 : 0 } : {}),
+      }, sweepIo);
+      return lostUnrecorded ? { ...outcome, stop: "placeLost" as const } : outcome;
+    },
+    readHead: async () => {
+      // Before the step back: the meeting reads a forward step's index as its position on the page.
+      watch = watchMeeting({ backward: heardBackward, census: ctx.census ?? null, rowsAtStart: out.length });
+      const hear = watch.hear;
+      first = await readFirstElement(commands, { ...sweepCtx, onHeard: (phrase, rows) => { headPhrase = phrase; return hear(phrase, rows); } },
+        sweepIo, { tally: place, anchorTop: walks.anchorTop });
+      lostUnrecorded ||= first.headStop === "placeLost";
+      // After the deadline the walk takes no step, so there is nothing to go back to the top for.
+      return first.head === "read" || first.headStop === "deadline";
+    },
+    found: () => out.length,
+    // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
+    anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
+    anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
+    escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
+    tailStep: () => spendTrip(ctx.trips, "performMs", async () => {
+      const stop = await stepUnrecorded(commands.prev, sweepIo, rules.tailStep());
+      lostUnrecorded ||= stop === "placeLost";
+    }),
+    activates: Boolean(ctx.onItem), census: ctx.census,
+    onPrevDone: () => {
+      prevCount = out.length;
+      afterPrev = Date.now();
+      tripsPrev = ctx.trips.count - before;
+    },
+  };
+  // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
+  const walked = await seams.walk(ctx.trips, walks);
+  // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
+  const meeting: MeetingResult | undefined = watch?.settle(out);
+  return { out, walked, meeting, first, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
 }
 
 // Collect every element of one type, sweeping both directions (Guidepup has no
@@ -1767,7 +1945,6 @@ async function readFirstElement(commands: { prev: object, next: object }, ctx: S
  * @param {{ prev: object, next: object }} commands
  * @param {Omit<SweepContext, "out" | "seenKeys">} ctx
  */
-// eslint-disable-next-line complexity -- the one seam parameter (A11-763) is the 16th branch of a function that was at the limit; splitting it would move text its tests pin
 export async function collectByType(commands: { prev: object; next: object; }, ctx: Omit<SweepContext, "out" | "seenKeys">, seams: CollectSeams = LIVE_COLLECT_SEAMS) {
   // WHICH DOCUMENT IS THIS SWEEP ABOUT TO WALK? — #758.
   //
@@ -1790,73 +1967,23 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   const sweepIo = await seams.sweepIo(`sweep:${ctx.label}`, ctx.diag);
   const sweepHold = startDialogHold(`sweep:${ctx.label}`, ctx.diag);
   await seams.installLiveTextLog();
-  const out: string[] = [];
-  const seenKeys: Set<string> = new Set();
-  const sweepCtx = { ...ctx, out, seenKeys };
-  // Per-sweep timing and round-trip counts. `structural` is the largest remaining phase and
-  // the aggregate hides which of the six sweeps costs what -- a page with one heading and no
-  // landmarks still spends ~4.7s here, which points at fixed per-sweep cost rather than
-  // per-element cost. Optimising without this is guesswork.
   const startedAt = Date.now();
   const before = ctx.trips.count;
-  let prevCount = 0, afterPrev = startedAt, tripsPrev = 0;
-  // WHERE THE BACKWARD WALK ENDED. Both directions push into one `out`, so the array is
-  // reverse(everything before the caret) followed by (everything after it, in document order) -- and
-  // without this index the two halves are indistinguishable and the array is NOT reading order.
-  //
-  // 2.4.3 compared tab order against it as though it were. Measured on check-for-flooding 2026-08-24,
-  // `structure.formFields` is exactly REVERSE document order, and the rule reported a focus-order failure
-  // on 25 of 35 conformant real pages. The capture already knew this and threw it away.
-  //
-  // Additive: `out` itself is unchanged, so every cached capture stays valid and no protocol bump is
-  // needed. A capture without this mark cannot support an order claim, and `addBrokenFocusOrder` makes
-  // none -- absence must not be read as "the array happens to be in order".
-  // The ledger's ms buckets are snapshotted at each edge inside walkBothDirections, so each split is its own delta.
-  // A11-804: every announcement the backward walk heard, repeats included (the rows have lost them), for the forward walk to find its way back to.
-  let heardBackward: string[] = [];
-  let watch: ReturnType<typeof watchMeeting> | undefined;
-  let first: Head | undefined;
+  const place: PlaceTally = { regained: 0, steps: 0, sweptAgain: false, lost: false };
+  const shared = { commands, sweepIo, sweepHold, seams, place };
   let keysCancelled: KeysCancelled | null = null;
-  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = await seams.walk(ctx.trips, {
-    type: ctx.walkAs ?? ctx.label,
-    prev: () => {
-      heardBackward = []; // a silence recovery walks backward again
-      return sweepInDirection(commands.prev, { ...sweepCtx, onHeard: (phrase) => { heardBackward.push(phrase); return false; } }, sweepIo);
-    },
-    next: (forwardWalk) => {
-      if (forwardWalk !== "fromTop") return sweepInDirection(commands.next, sweepCtx, sweepIo);
-      return sweepInDirection(commands.next, { ...sweepCtx, onHeard: watch?.hear, stepsTaken: first?.head === "read" ? 1 : 0 }, sweepIo);
-    },
-    readHead: async () => {
-      // Before the step back: the meeting reads a forward step's index as its position on the page.
-      watch = watchMeeting({ backward: heardBackward, census: ctx.census ?? null, rowsAtStart: out.length });
-      first = await readFirstElement(commands, { ...sweepCtx, onHeard: watch.hear }, sweepIo);
-      // After the deadline the walk takes no step, so there is nothing to go back to the top for.
-      return first.head === "read" || first.headStop === "deadline";
-    },
-    found: () => out.length,
-    // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
-    anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
-    anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
-    escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
-    tailStep: () => spendTrip(ctx.trips, "performMs", () => stepTowardsStart(commands.prev, sweepIo)),
-    activates: Boolean(ctx.onItem), census: ctx.census,
-    onPrevDone: () => {
-      prevCount = out.length;
-      afterPrev = Date.now();
-      tripsPrev = ctx.trips.count - before;
-    },
-  }).finally(async () => { keysCancelled = (await sweepIo.endKeyCancel?.()) ?? null; });
-  noteOverrun(ctx, prevOutcome, nextOutcome);
-  // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
-  const meeting: MeetingResult | undefined = watch?.settle(out);
+  const kept = await walkKindTwiceIfLost(shared, ctx).finally(async () => { keysCancelled = (await sweepIo.endKeyCancel?.()) ?? null; });
+  const { out, prevCount, afterPrev, endedAt, tripsPrev, trips, meeting, first } = kept;
+  const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = kept.walked;
   ctx.diag.mark(ctx.markAs ?? "sweep", {
     type: ctx.label,
     found: out.length,
-    prevMs: afterPrev - startedAt,
-    nextMs: Date.now() - afterPrev,
+    prevMs: afterPrev - kept.startedAt,
+    nextMs: endedAt - afterPrev,
     prevTrips: tripsPrev,
-    nextTrips: ctx.trips.count - before - tripsPrev,
+    nextTrips: trips - tripsPrev,
+    // A11-918: the whole sweep's, a lost first try included, when it was walked again.
+    ...sweptAgainTotals(place, { startedAt, trips: ctx.trips.count - before }),
     // WHAT EACH DIRECTION'S TIME WENT ON, in the four buckets `spendTrip` fills: the three round trips and `tripItemMs`,
     // the `onItem` work between them. The four add up to roughly the direction's `prevMs`/`nextMs`; what they do not
     // cover is the step's own parsing, which no bucket times. A recapture reads these before
@@ -1865,6 +1992,9 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     prevSplit, nextSplit,
     settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
     keysCancelled, // A11-915: `null` when the page had no key listener (the input watch did not install)
+    // A11-918: present only when a key was cancelled. `regained`: places had again; `steps`: the unrecorded keys that took;
+    // `sweptAgain`: the kind was walked a second time; `lost`: the list kept still lost its place, so it is incomplete.
+    ...placeField(place, keysCancelled),
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
     // out of elements, went silent, or hit the step cap.
@@ -2124,6 +2254,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   let established = await checkBrowseMode(where, diag, io);
   const mayPress = keyGuard(where, diag, io);
   let rebase = false;
+  let moved = false;
   const recheck = async () => {
     const again = await runBrowseModeCheck(`${where}:keyCancelled`, diag, { ...io, readFocus: () => mayPress.read(true) },
       { holdReadFocus: io.readFocus, leaveFocusMode: true });
@@ -2133,12 +2264,20 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   return {
     ...LIVE_SWEEP_IO,
     ...(presser && {
-      press: async (send: () => Promise<unknown>, beforeRepeat: () => Promise<void>) => {
-        const pressed = await presser.press(send, beforeRepeat);
-        established &&= pressed;
+      press: async (send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, cursorMoved?: boolean) => {
+        // A11-918: a walk that stops because its place is lost says nothing about browse mode, so the second try may press.
+        let walkStopped = false;
+        const pressed = await presser.press(send, async () => {
+          const verdict = await beforeRepeat();
+          walkStopped ||= verdict === "stop";
+          return verdict;
+        }, cursorMoved);
+        established &&= pressed || walkStopped;
         return pressed;
       },
       endKeyCancel: presser.finish,
+      pressOnce: presser.pressOnce,
+      consumeMoved: () => { const was = moved; moved = false; return was; },
     }),
     remedyHeld,
     modal,
@@ -2149,6 +2288,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
       const { allowed, checked } = await mayPress();
       established = allowed;
       rebase ||= checked;
+      moved ||= checked && (presser?.cancelled() ?? 0) > 0;
       return allowed;
     },
   };
@@ -2403,19 +2543,33 @@ async function pressEscape() {
 }
 
 /**
- * One unrecorded step of a sweep's backward command, then the speech settles, so the next walk's first read starts after
- * it. Its key is guarded as a recorded step's is (A11-915).
+ * One unrecorded step of a sweep's command, then the speech settles, so the next walk's first read starts after it. Its key
+ * is guarded as a recorded step's is (A11-915). A cancelled key is sent again only from where `place` puts the cursor, once
+ * (A11-918); `placeLost` when it is cancelled again.
  */
-async function stepTowardsStart(prevCommand: object, io: SweepIo) {
-  if (await keyRefused(io, "tailStep")) return;
-  const send = () => io.perform(prevCommand, "tailStep").catch(() => undefined);
-  await pressKey(io, send, async () => undefined);
+async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule): Promise<"placeLost" | "refused" | null> {
+  if (await keyRefused(io, "tailStep")) return "refused";
+  let positioned = false;
+  let lost = false;
+  const again = async (): Promise<PlaceVerdict> => {
+    if (!place) return "ready";
+    lost = positioned;
+    if (lost) return "stop";
+    positioned = true;
+    const verdict = await place.position();
+    if (verdict === "ready") place.tally.regained += 1;
+    return verdict;
+  };
+  const send = () => io.perform(command, "tailStep").catch(() => undefined);
+  const pressed = await pressKey(io, send, again, Boolean(io.consumeMoved?.()));
   await waitForSpeechQuiet("tailStepSettle");
+  if (lost) return "placeLost";
+  return pressed ? null : "refused";
 }
 
 /** Press a quick-navigation key through the sweep's key listener when it has one. `false`: the sweep must stop. */
-async function pressKey(io: SweepIo, send: () => Promise<unknown>, beforeRepeat: () => Promise<void>): Promise<boolean> {
-  if (io.press) return io.press(send, beforeRepeat);
+async function pressKey(io: SweepIo, send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict>, moved = false): Promise<boolean> {
+  if (io.press) return io.press(send, beforeRepeat, moved);
   await send();
   return true;
 }
@@ -2540,7 +2694,11 @@ type SweepIo = {
   /** True once after `beforeKey` spoke (a mode re-check): the sweep re-reads its speech-log baseline so that speech is not a step's. */
   consumeRebase?: () => boolean,
   /** A11-915: send the key with the page's listener armed, repeating a cancelled one. `false`: the sweep must stop. */
-  press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<void>) => Promise<boolean>,
+  press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, moved?: boolean) => Promise<boolean>,
+  /** A11-918: one armed send that is not repeated, for the keys that read back to a lost place. */
+  pressOnce?: (send: () => Promise<unknown>) => Promise<"ready" | "cancelled" | "stop">,
+  /** A11-918: true once after `beforeKey` checked browse mode in a sweep that had a key cancelled: the cursor may have moved. */
+  consumeMoved?: () => boolean,
   /** A11-915: disarm the listener and say what it cancelled. Absent when the page has none. */
   endKeyCancel?: () => Promise<KeysCancelled>,
   /** A11-913: what the reads before this sweep's keys waited for the page. */
@@ -2588,7 +2746,7 @@ async function liveTextsForStep(io: SweepIo, newEntries: number): Promise<string
  * @param {SweepIo} io
  */
 // eslint-disable-next-line complexity -- A11-804's one hook (the walks have met) is the 16th branch of a walk loop that was at the limit; moving the check out would separate it from the step that heard the phrase
-export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps, onHeard, stepsTaken = 0 }: SweepContext, io: SweepIo) {
+export async function sweepInDirection(cmd: object, { label, out, seenKeys, onItem, deadline, trips, ended, maxSteps, onHeard, stepsTaken = 0, place }: SweepContext, io: SweepIo) {
   // Movement is decided by "did NVDA say anything NEW?", never by "did lastSpokenPhrase change?".
   //
   // The old test was unsound in the one case that matters. When a quick-nav jump does not move and
@@ -2616,6 +2774,9 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
   let seen = ((await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))
     .catch(() => [])) || []).length;
   const { limit, endStop } = stepLimit(maxSteps);
+  // A11-918: every announcement this walk heard, in order, which is what it reads back through to find its place.
+  const heard: string[] = [];
+  const keeper = placeKeeper({ cmd, place, heard, label, trips, deadline, ended, limit, io });
   for (let i = stepsTaken; i < limit; i++) {
     // Running out of budget and finding nothing more are DIFFERENT observations, and both used to
     // fall through to `stop: "cap"` below -- so a sweep that never got to ask reported the same
@@ -2634,9 +2795,14 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     try {
       trips.count += 2;
       // A11-915: a cancelled key is pressed again within this step, and speech before the repeat is no step's.
-      const pressed = await spendTrip(trips, "performMs", () => pressKey(io, () => io.perform(cmd, label),
-        async () => { seen = await speechLogLength(io, label, seen); }));
-      if (!pressed) return { stop: "browseModeNotEstablished", steps: i, stopPhrase: prev };
+      // A11-918: and before the repeat the walk goes back to its place.
+      const moved = Boolean(io.consumeMoved?.());
+      const pressed = await spendTrip(trips, "performMs", () => pressKey(io, () => io.perform(cmd, label), async () => {
+        const verdict = await keeper.restore();
+        seen = await speechLogLength(io, label, seen);
+        return verdict;
+      }, moved));
+      if (!pressed) return { stop: keeper.stopped() ?? "browseModeNotEstablished", steps: i, stopPhrase: prev };
       const log = (await spendTrip(trips, "logMs", () => io.spokenPhraseLog(label))) || [];
       // Two or more new entries is the only step a live region can have changed: one entry is the element.
       step = sweepStepFromSpeech({ log, seen, prev, repeats, liveTexts: await liveTextsForStep(io, log.length - seen) });
@@ -2680,12 +2846,115 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
       prev = ""; // the echo is not evidence of position, so it must not count as a repeat
       continue;
     }
+    heard.push(phrase);
     await collectPhrase(phrase, { out, seenKeys, onItem, trips });
     // A11-804: the walks have met; the rest of this direction would only re-read the other one.
     if (onHeard?.(phrase, out.length)) return { stop: "met", steps: i + 1 };
   }
   // A11-763: a plan's cap below the ceiling is the page's step budget, and it is incomplete: absence among the rows not read is never a finding.
   return { stop: endStop, steps: limit };
+}
+
+type PlaceKeeperContext = {
+  cmd: object, place: PlaceRule | undefined, heard: string[], label: string, trips: Trips,
+  deadline: number, ended?: () => boolean, limit: number, io: SweepIo,
+};
+type BackStep = { verdict: PlaceVerdict, phrase?: undefined } | { verdict?: undefined, phrase: string | null };
+type LostStop = "deadline" | "leftSite" | "browseModeNotEstablished" | "placeLost";
+type Stop = (why: LostStop) => PlaceVerdict;
+
+/** What NVDA said after an unrecorded step; `phrase: null` is its own "no further one". */
+async function heardAfter(seen: number, { label, trips, io }: PlaceKeeperContext, stop: Stop): Promise<BackStep> {
+  const log = (await io.spokenPhraseLog(label)) || [];
+  let spoken = sweepStepFromSpeech({ log, seen, prev: "", liveTexts: await liveTextsForStep(io, log.length - seen) });
+  if (spoken.stop === "silent") spoken = await awaitLateSpeech({ step: spoken, prev: "", repeats: 0, label, trips });
+  if (spoken.stop === "exhausted") return { phrase: null };
+  if (spoken.stop || spoken.phrase.length < MIN_CONTROL_NAME_LEN) return { verdict: stop("placeLost") };
+  return { phrase: spoken.phrase };
+}
+
+/** One unrecorded step, guarded and listened to as a sweep's step is. */
+async function unrecordedStep(command: object, ctx: PlaceKeeperContext, stop: Stop): Promise<BackStep> {
+  const { place, label, trips, io } = ctx;
+  const mustStop = sweepMustStop(ctx);
+  if (mustStop) return { verdict: stop(mustStop) };
+  if (await keyRefused(io, label)) return { verdict: stop("browseModeNotEstablished") };
+  if (io.consumeMoved?.()) return { verdict: "moved" };
+  io.consumeRebase?.(); // the baseline is read here, after anything the guard said
+  const seen = await speechLogLength(io, label, 0);
+  const send = () => io.perform(command, label);
+  trips.count += 2;
+  if (place) place.tally.steps += 1;
+  const sent = io.pressOnce ? await io.pressOnce(send) : await send().then(() => "ready" as const);
+  if (sent !== "ready") return { verdict: sent === "stop" ? stop("browseModeNotEstablished") : sent };
+  return heardAfter(seen, ctx, stop);
+}
+
+/** The other direction's command until what it hears proves where the cursor is; null when it cannot. */
+async function readAway({ opposite, atEdge, chain, knownPath }: NonNullable<PlaceRule["regain"]> & { chain: string[], knownPath: string[] | undefined },
+  ctx: PlaceKeeperContext, stop: Stop): Promise<Proof | PlaceVerdict | null> {
+  const away: string[] = [];
+  while (away.length < ctx.limit) {
+    const { verdict, phrase } = await unrecordedStep(opposite, ctx, stop);
+    if (verdict) return verdict;
+    if (phrase === null) return atEdge ? proveAtEdge(chain, away) : null;
+    away.push(phrase);
+    const proof = proveOnTheWay(chain, away, knownPath);
+    if (proof) return proof;
+  }
+  return null;
+}
+
+/** The walk's own command again, up to the last item read. */
+async function readBack(proof: Proof, ctx: PlaceKeeperContext, stop: Stop): Promise<PlaceVerdict> {
+  for (let at = 0; at < proof.back.length;) {
+    const { verdict, phrase } = await unrecordedStep(ctx.cmd, ctx, stop);
+    if (verdict) return verdict;
+    const next = phrase === null ? null : stepBack(proof, at, phrase);
+    if (next === null) return stop("placeLost");
+    at = next;
+  }
+  return "ready";
+}
+
+/**
+ * A11-918: gets one walk's place back after the page moved NVDA's cursor. Its keys record nothing. `stopped` says why
+ * `restore` answered `stop`.
+ */
+function placeKeeper(ctx: PlaceKeeperContext) {
+  const { place, heard } = ctx;
+  let stopped: LostStop | null = null;
+  let positioned = false;
+  /** By how many items had been read: what led from the field to the last of them the first time it was found again. */
+  const paths = new Map<number, string[]>();
+  const stop: Stop = (why) => { stopped = why; return "stop"; };
+
+  async function regain(rule: NonNullable<PlaceRule["regain"]>, chain: string[]): Promise<PlaceVerdict> {
+    const proof = await readAway({ ...rule, chain, knownPath: paths.get(chain.length) }, ctx, stop);
+    if (typeof proof === "string") return proof;
+    if (!proof) return stop("placeLost");
+    if (proof.path) paths.set(chain.length, proof.path);
+    return readBack(proof, ctx, stop);
+  }
+
+  /** With no item to find again, the walk starts over from where it was put, once. */
+  async function reposition({ position }: PlaceRule): Promise<PlaceVerdict> {
+    if (positioned) return stop("placeLost");
+    positioned = true;
+    heard.length = 0;
+    const verdict = await position();
+    return verdict === "stop" ? stop("browseModeNotEstablished") : verdict;
+  }
+
+  async function restore(): Promise<PlaceVerdict> {
+    if (!place) return "ready";
+    const chain = place.regain ? [...place.regain.before, ...heard] : [];
+    const verdict = chain.length > 0 ? await regain(place.regain!, chain) : await reposition(place);
+    if (verdict === "ready") place.tally.regained += 1;
+    return verdict;
+  }
+
+  return { restore, stopped: () => stopped };
 }
 
 /**
@@ -2754,9 +3023,10 @@ async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "dea
     // The share is taken BEFORE the anchor, so the ~3s an anchor costs is charged to the type that needs it.
     const deadline = budget.take(label);
     // See EXTRA_SWEEPS: only a sweep whose elements can CONTAIN an earlier sweep's pays for the anchor.
-    if ("anchorFirst" in sweep && sweep.anchorFirst) await anchorToTop(startDialogHold(`sweep:${label}`, rest.diag).shouldHold);
+    const anchorFirst = "anchorFirst" in sweep && sweep.anchorFirst ? () => anchorToTop(startDialogHold(`sweep:${label}`, rest.diag).shouldHold) : undefined;
+    await anchorFirst?.();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
-      { ...rest, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, census: censusCountOf(label as SweepLabel, plan.census) } : {}) });
+      { ...rest, restart: anchorFirst, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, census: censusCountOf(label as SweepLabel, plan.census) } : {}) });
   }
   return found;
 }
