@@ -4,9 +4,10 @@
 
 Page 18182 is the one compared page whose Tab walk ends `left-page`, on Edge's own "Search tabs" button. The worker then
 loaded the page again, which did not bring the keyboard back to it, and pressed NVDA+F5 to refresh NVDA's buffer.
-NVDA has no script for that key outside a browse-mode document, so Edge took F5 and reloaded the page. The tab stops
-were counted in the middle of that reload (0), and the next navigation interrupted it. The requests of the interrupted
-document stayed in the frozen guard's in-flight list, so every later idle wait ran to its limit.
+NVDA has no script for that key outside a browse-mode document, so Edge took F5 and reloaded the page, and a count of
+tab stops taken during that reload read 0. The next navigation interrupted it. The requests of the interrupted document
+stayed in the frozen guard's in-flight list, so every later idle wait ran to its limit. That last step was shown with a
+replay in local Chromium when the fix was planned; the box captures show only the idle waits timing out.
 
 Worker 0.30.12 (capture protocol 54) asks before it presses the key, checks `performance.timeOrigin` after it, waits for
 tab stops that stand still after a reload, and drops a replaced document's requests.
@@ -40,7 +41,7 @@ In all six:
 
 ### The same reading on the old release
 
-The 11 captures of 18182 kept from the fourth comparison (worker 0.30.10, several boxes) fail it: all 11 met a reload
+The 11 captures of 18182 kept from the fourth comparison (worker 0.30.10, on `a11y-worker-7` and `a11y-worker-9`) fail it: all 11 met a reload
 that ended with 0 tab stops or a `pageState` with 0 links, all 11 had an idle wait time out, and in all 11 the refreshes
 after the walk say `refreshed: false`. Four of our NVDA's 7 did not find the route change.
 
@@ -53,7 +54,7 @@ The raw records are in `~/.local/share/a11ign/a11-943-captures` on the agents ho
 
 ## What this does not show
 
-- Why NVDA's mode read `null` at the refreshes after the walk on the old release. The six captures pressed the key there,
+- Why our NVDA's mode read `null` at the refreshes after the walk on the old release. The six captures pressed the key there,
   and the marks do not say whether the page first had to be brought to the front.
 - No capture met a page that stayed empty, so the report of one is held by the tests only
   (`src/empty-after-reload-chromium.test.ts`, `src/walk-start-reload.test.ts`).
@@ -72,4 +73,5 @@ answered on the manifest, with no trial. A smoke run of 18100 and 18114 on the b
 done, both with status 200, no error, that worker code and structure found.
 
 Our NVDA was taken off with `own-nvda.yml -e own_nvda_state=absent`. The first two runs failed with access denied on
-`IAccessible2proxy.dll`, while the trial worker was still up; the run after the put-back deploy removed it.
+`IAccessible2proxy.dll`, while the trial worker was still up; the run after the put-back deploy removed it. Why the file
+was held was not looked at.
