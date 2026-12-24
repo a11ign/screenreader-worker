@@ -14,8 +14,13 @@
  *
  * A frozen-page capture (A11-697) prepares the page after it settles, and a feed loads more in that scroll pass (18135: 10 results
  * become 20). The reload prepares the page the same way (A11-782), in the order the first load used: settle, prepare, calm.
+ *
+ * A reload succeeds only with content that stands still (A11-943): where the load had tab stops, the count must be above 0
+ * and equal in two reads `IDLE_QUIET_MS` apart within `IDLE_MAX_MS`. Equal to the load's count is not asked: healthy reloads
+ * of 18182 hold 289 or 290 against 311.
  */
 import { lastMark, type CaptureDiagnostics } from "./capture-pure.ts";
+import { IDLE_MAX_MS, IDLE_QUIET_MS } from "./frozen-page.ts";
 
 /** What the capture read of the page right after it settled and was calmed: how many tab stops, at which URL. */
 export type TabbableAtLoad = { count: number | null; url: string | null };
@@ -28,6 +33,8 @@ export type WalkStartReload = {
   reloaded: boolean;
   /** Why the reload did not happen or did not finish. `null` when it was not needed or it worked. */
   error: string | null;
+  /** Present when the reloaded page still held no tab stop at the limit, where the load had some: it is not the page. */
+  stayedEmpty?: true;
 };
 
 /** Everything the reload touches outside this file, so a test can script it. */
@@ -41,8 +48,13 @@ export type WalkStartReloadSeams = {
   calm: () => Promise<{ error?: string | null }>;
   installFocusListener: () => Promise<{ installed: boolean; error?: string }>;
   installDialogWatch: () => Promise<{ installed: boolean; error?: string }>;
-  /** Asks NVDA to rebuild its browse buffer for the new document (a no-op the capture marks when the window was launched, not reused). */
-  refreshBuffer: () => Promise<unknown>;
+  /**
+   * Asks NVDA to rebuild its browse buffer for the new document (a no-op the capture marks when the window was launched, not
+   * reused). `documentReplaced` when the key reloaded the page instead (A11-943).
+   */
+  refreshBuffer: () => Promise<{ documentReplaced?: boolean | null } | void>;
+  sleep: (ms: number) => Promise<unknown>;
+  now: () => number;
 };
 
 /** True when both counts were read and they differ. An unreadable count is not a difference: there is nothing to compare. */
@@ -70,9 +82,11 @@ const reloadRecord = (fields: Partial<WalkStartReload> & Pick<WalkStartReload, "
 /** The message of a thrown value. */
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Loads `url` again, settles, prepares and calms the page, and puts back the two page-side listeners a load removes. Returns why the preparation failed, or `null`; throws what else failed. */
-async function reloadAndCalm(url: string, seams: WalkStartReloadSeams) {
-  await seams.navigate(url);
+/**
+ * Settles, prepares and calms the loaded document, and puts back the two page-side listeners a load removes. Returns why the
+ * preparation failed, or `null`; throws what else failed.
+ */
+async function makeReady(seams: WalkStartReloadSeams) {
   await seams.settle();
   // A preparation that fails is recorded, not fatal: the page is still loaded, and the listeners below must go back on it.
   const prepareError = await seams.prepare().then(() => null, (error: unknown) => `the reloaded page could not be prepared: ${messageOf(error)}`);
@@ -81,8 +95,40 @@ async function reloadAndCalm(url: string, seams: WalkStartReloadSeams) {
   const listener = await seams.installFocusListener();
   if (!listener.installed) throw new Error(`the focus-event listener was not reinstalled${listener.error ? `: ${listener.error}` : ""}`);
   await seams.installDialogWatch();
-  await seams.refreshBuffer();
   return prepareError;
+}
+
+/** Loads `url` again, makes it ready and refreshes NVDA's buffer; answers as `makeReady` does. */
+async function reloadAndCalm(url: string, seams: WalkStartReloadSeams) {
+  await seams.navigate(url);
+  const prepareError = await makeReady(seams);
+  const refreshed = await seams.refreshBuffer();
+  // The key replaced the document: make the new one ready. No second key press, as NVDA builds a new buffer for it (A11-943).
+  return refreshed?.documentReplaced ? makeReady(seams) : prepareError;
+}
+
+/** Reads the tab-stop count until it is above 0 and equal twice in a row, or the limit; answers the last read. */
+async function waitForContent(seams: WalkStartReloadSeams): Promise<{ count: number | null; still: boolean }> {
+  const startedAt = seams.now();
+  let previous = await seams.tabbableCount();
+  for (;;) {
+    await seams.sleep(IDLE_QUIET_MS);
+    const count = await seams.tabbableCount();
+    if (count !== null && count > 0 && count === previous) return { count, still: true };
+    if (seams.now() - startedAt >= IDLE_MAX_MS) return { count, still: false };
+    previous = count;
+  }
+}
+
+/** What the record says of a reloaded page's content, where the load held `atLoad` tab stops. */
+async function reloadedContent(atLoad: number | null, seams: WalkStartReloadSeams): Promise<Pick<WalkStartReload, "afterReload" | "stayedEmpty"> & { why: string | null }> {
+  if (!atLoad) return { afterReload: await seams.tabbableCount(), why: null };
+  const { count, still } = await waitForContent(seams);
+  if (still) return { afterReload: count, why: null };
+  const limit = `${IDLE_MAX_MS / 1000} s`;
+  if (count === 0) return { afterReload: count, stayedEmpty: true, why: `the reloaded page held 0 tab stops after ${limit}, where the load held ${atLoad}` };
+  const seen = count === null ? "could not be counted" : `did not stand still (last ${count})`;
+  return { afterReload: count, why: `the reloaded page's tab stops ${seen} within ${limit}, where the load held ${atLoad}` };
 }
 
 /**
@@ -102,9 +148,24 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
     return reloadRecord({ ...counts, error: messageOf(error) });
   }
   const landed = await seams.currentPageUrl();
-  const afterReload = await seams.tabbableCount();
   if (landed !== atLoad.url) {
+    const afterReload = await seams.tabbableCount();
     return reloadRecord({ ...counts, afterReload, reloaded: true, error: `the page landed on ${landed ?? "no readable URL"}, not on ${atLoad.url}` });
   }
-  return reloadRecord({ ...counts, afterReload, reloaded: true, error: prepareError });
+  const { why, ...content } = await reloadedContent(counts.atLoad, seams);
+  return reloadRecord({ ...counts, ...content, reloaded: true, error: why ?? prepareError });
+}
+
+/** The marks that carry a reload's record; `keyboardReturn` carries it as `reload`. */
+const RELOAD_MARKS = ["walkStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"];
+
+/** Why the page is not to be read as the page: the last reload that ran left it empty (A11-943). `null` otherwise. */
+export function emptyPageLeftBy({ entries }: Pick<CaptureDiagnostics, "entries">): string | null {
+  let why: string | null = null;
+  for (const entry of entries as ({ event?: string; reload?: WalkStartReload } & Partial<WalkStartReload>)[]) {
+    if (!RELOAD_MARKS.includes(String(entry.event))) continue;
+    const reload = entry.reload ?? entry;
+    if (reload.reloaded) why = reload.stayedEmpty ? reload.error ?? null : null;
+  }
+  return why;
 }

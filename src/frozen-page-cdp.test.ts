@@ -145,7 +145,12 @@ test("two captures of one frozen page agree: same page text, same blocked list, 
     assert.match(first.text, /lazy content loaded/, "the scroll pass must bring the lazy section in");
     assert.match(first.text, /now=1796083200000 iso=2026-12-01T00:00:00.000Z/, "Date reads the frozen instant while the page loads");
     const blockedOf = (run: typeof first) => (run.marks.find((m) => m.event === "frozenPageBlocked")!.detail as { count: number; requests: unknown[] });
-    assert.deepEqual(blockedOf(first), blockedOf(second));
+    // The navigation list carries its own times and loader ids (A11-943): where each went is what agrees.
+    const agreeing = (run: typeof first) => {
+      const { navigations, ...rest } = blockedOf(run) as ReturnType<typeof blockedOf> & { navigations: { origin: string; path: string }[] };
+      return { ...rest, navigations: navigations.map(({ origin, path }) => ({ origin, path })) };
+    };
+    assert.deepEqual(agreeing(first), agreeing(second));
     const byPath = (list: { path: string }[]) => [...list].sort((a, b) => a.path.localeCompare(b.path));
     assert.deepEqual(byPath(blockedOf(first).requests as { path: string }[]), [
       { origin: "http://10.255.255.1:81", path: "/beacon", type: "XHR" },
@@ -205,5 +210,57 @@ test("a page that sets top.location to another host stays on the frozen page, an
     assert.equal(idle.timedOut, false, "a blocked navigation is not left in flight, so the network goes idle");
   } finally {
     await copy.close();
+  }
+});
+
+/** `/slow.js` is answered the first time and never again, so a reload has a request open until something ends it. */
+async function halfLoading() {
+  let served = 0;
+  let asked: () => void = () => undefined;
+  const stuck = new Promise<void>((resolve) => { asked = resolve; });
+  const server: Server = createServer((req, res) => {
+    if (req.url === "/slow.js") {
+      served += 1;
+      if (served > 1) { asked(); return; }
+      res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); res.end(""); return;
+    }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/" ? '<p>one</p><script src="/slow.js"></script>' : "<p>two</p>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    stuck,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}
+
+test("a reload interrupted by a navigation leaves nothing in flight: the next preparation goes idle (A11-943)", { skip: SKIP, timeout: 120_000 }, async () => {
+  const web = await halfLoading();
+  const browser = await launch("127.0.0.1");
+  const marks: { event: string; detail?: Record<string, unknown> }[] = [];
+  try {
+    const guard = await openFrozenGuard({ port: browser.port, host: "127.0.0.1", clock: DEFAULT_FROZEN_CLOCK, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
+    const targets = await (await fetch(`http://127.0.0.1:${browser.port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
+    const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+    await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
+    let id = 0;
+    const send = (method: string, params: object = {}) => { id += 1; socket.send(JSON.stringify({ id, method, params })); };
+    send("Page.navigate", { url: web.url });
+    await guard.prepare();
+    send("Page.reload");
+    await web.stuck;
+    send("Page.navigate", { url: `${web.url}two` });
+    marks.length = 0;
+    await guard.prepare();
+    socket.close();
+    await guard.close();
+    const idle = marks.find((m) => m.event === "frozenPage")!.detail!.idle as { timedOut: boolean };
+    assert.equal(idle.timedOut, false);
+    const { navigations } = marks.find((m) => m.event === "frozenPageBlocked")!.detail as { navigations: { path: string }[] };
+    assert.deepEqual(navigations.map((n) => n.path), ["/", "/", "/two"], "each document the main frame took: the load, the reload, the navigation");
+  } finally {
+    await browser.stop();
+    await web.close();
   }
 });
