@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
-import { dialogPage, launch, MESSAGE, navigate, SKIP } from "./js-dialog-chromium-harness.ts";
+import { dialogPage, launch, MESSAGE, navigate, SKIP, until } from "./js-dialog-chromium-harness.ts";
 
 async function raceAgainstDialog(watch: ReturnType<typeof createJsDialogWatch>) {
   const startedAt = Date.now();
@@ -45,24 +45,36 @@ test("a page that confirms on load fails the capture within 30 s, naming the dia
 });
 
 // PINNED OBSERVATION (A11-737's plan, "Key decisions"): Chromium does NOT re-report a dialog that was already open when
-// `Page.enable` runs. Read with a raw probe: `Target.attachToTarget` and `Page.enable` both reply, and no
-// `Page.javascriptDialogOpening` follows. This is why every launch opens a blank page and navigates only after the watch
+// `Page.enable` runs. Read with a raw probe: `Target.attachToTarget` replies, `Page.enable` gets no reply while the
+// dialog is open, and no `Page.javascriptDialogOpening` follows. So the watch stays quiet and leaves only its
+// `jsDialogWatchFailed` mark. This is why every launch opens a blank page and navigates only after the watch
 // has attached (A11-879, `openPage` and `openFrozenPage`), and no launch puts the page on the browser's command line.
 // If a later Chromium starts reporting it, this test fails.
+//
+// The dialog is known to be open because a first DevTools client, on the page target, was sent
+// `Page.javascriptDialogOpening` and has not been sent `Page.javascriptDialogClosed`. That client stays connected: a
+// launch with the page on the command line cannot show this in the headless shell, which with no client that enabled
+// `Page` answers `confirm()` with `false` by itself, leaving no dialog open.
 test("a dialog already open when the watch attaches is NOT re-reported by Chromium", { skip: SKIP, timeout: 60_000 }, async () => {
   const page = await dialogPage();
-  const browser = await launch(page.url);
+  const browser = await launch();
   const marks: { event: string; info?: Record<string, unknown> }[] = [];
   const watch = createJsDialogWatch({ mark: (event, info) => marks.push({ event, info }) });
   try {
-    await new Promise((resolve) => setTimeout(resolve, 1_500)); // the dialog is open before anything attaches
+    const observer = await navigate(browser.port, page.url);
+    await until("Chromium to report the dialog open", 20_000, async () => observer.events.includes("Page.javascriptDialogOpening"));
     await watch.attach(browser.port);
     const quiet = await Promise.race([
       watch.failure.then(() => "rejected", () => "rejected"),
       new Promise<string>((resolve) => setTimeout(() => resolve("quiet"), 3_000)),
     ]);
     assert.equal(quiet, "quiet", "Chromium reported a dialog that was open before Page.enable: widen the watch's guarantee");
-    assert.deepEqual(marks.filter((m) => m.event === "jsDialog"), []);
+    assert.equal(observer.events.includes("Page.javascriptDialogClosed"), false, "the dialog was open throughout");
+    assert.deepEqual(
+      marks.map((m) => [m.event, m.info?.error]), [["jsDialogWatchFailed", "CDP: no reply to Page.enable"]],
+      "the watch reached the page's Page.enable, which the open dialog leaves unanswered, and marked no dialog",
+    );
+    observer.close(); // only now: closing it can dismiss the dialog
   } finally {
     watch.end();
     await browser.stop();
