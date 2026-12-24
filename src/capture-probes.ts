@@ -70,6 +70,7 @@ import {
   nvda, ensureGuidepup, refuseForeignWindow, waitForPageToSettle,
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
+import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 
@@ -4273,13 +4274,22 @@ async function focusedAfterTab(kind: string): Promise<{ nextFocusAfter: string |
 }
 
 /** @param {string} kind */
-async function firstHeadingFromTop(kind: string, diag: Diag) {
-  await anchorToTop(startDialogHold(kind, diag).shouldHold);
-  const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || []).length;
-  await withTimeout(nvda.perform(nvda.keyboardCommands.moveToNextHeading), NAV_TIMEOUT_MS, kind)
+async function firstHeadingFromTop(kind: "before" | "after", diag: Diag) {
+  const label = kind === "before" ? "routeChangeHeadingBefore" : "routeChangeHeadingAfter";
+  const phrases = async () => (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || [];
+  const heardSince = (log: unknown[], from: number) => log.slice(from).map((x) => String(x).trim()).filter(Boolean).join(" | ");
+  const atStart = (await phrases()).length;
+  await anchorToTop(startDialogHold(label, diag).shouldHold);
+  const anchored = await phrases();
+  await withTimeout(nvda.perform(nvda.keyboardCommands.moveToNextHeading), NAV_TIMEOUT_MS, label)
     .catch(() => undefined);
-  const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || [];
-  return log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean).join(" | ");
+  const heading = heardSince(await phrases(), anchored.length);
+  // A11-933: `h` searches on from where Control+Home left the caret, so what stood there decides what it finds.
+  // `top` is what the whole anchor said: its Escape, where one was sent, and its Control+Home.
+  const firstLink = await withTimeout(readFirstLink(), QUERY_TIMEOUT_MS, `${label}FirstLink`)
+    .catch((error): FirstLinkRead => ({ read: false, error: errMsg(error) }));
+  diag.mark("headingFromTop", { kind, top: heardSince(anchored, atStart), heading, firstLink });
+  return heading;
 }
 
 /**
@@ -5522,7 +5532,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
   const mark = (fields: Record<string, unknown>) => diag.mark("routeChange", fields);
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    const headingBefore = await firstHeadingFromTop("routeChangeHeadingBefore", diag);
+    const headingBefore = await firstHeadingFromTop("before", diag);
     await anchorToTop(startDialogHold("routeChange", diag).shouldHold);
     const titleBefore = await currentTitle(diag);
 
@@ -5568,7 +5578,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     // What actually distinguishes the failure is whether the VIEW MOVED while the title stood still. It
     // also disposes of this probe's real false-positive risk: if the first link was a skip link or a plain
     // fragment jump, the heading does not change either, and the rule correctly makes no claim.
-    const headingAfter = await firstHeadingFromTop("routeChangeHeadingAfter", diag);
+    const headingAfter = await firstHeadingFromTop("after", diag);
     const result = {
       control,
       titleBefore,
