@@ -5442,6 +5442,8 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
     // was already open before this probe took its first census. `docs/capture-probe-incidents.md`.
     const before = await structuralCensus();
     const { onFocus, control, revealedAt, tabs } = await walkToReveal({ interaction, deadline });
+    // A11-903: no Tab at all means the deadline stopped the walk before it asked anything.
+    if (tabs === 0) { mark({ skipped: "deadline", startedFrom, focusReset }); return null; }
     if (!onFocus) {
       // NOTHING FOCUSABLE is not "nothing appeared" — the question was never asked. Kept apart for the
       // same reason every absence in this file is, and `tabs` says which of the two it was.
