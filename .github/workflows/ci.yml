@@ -132,8 +132,15 @@ jobs:
           persist-credentials: false
       - name: Does the change touch what the release installs from?
         id: touched
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           set -euo pipefail
+          if [ "$DRAFT" = true ]; then
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+            echo "a draft: the release dry run waits for ready_for_review"
+            exit 0
+          fi
           changed=$(git diff --name-only HEAD^1 HEAD)
           echo "changed paths:"
           echo "$changed"
