@@ -42,7 +42,8 @@ import { spawn } from "node:child_process";
 import { setMaxListeners } from "node:events";
 import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
-import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
+import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
@@ -426,6 +427,13 @@ export function endCaptureUrls() {
   captureUrls.resolved = null;
 }
 
+/**
+ * How long `Page.enable` gets to be answered before the navigation goes ahead without it. The renderer answers it and the browser
+ * process answers `Page.navigate`, so sent together the new page can load before this socket is subscribed to page events (A11-924).
+ * Bounded because a page stuck in a script or a dialog answers nothing, and can still be navigated away from.
+ */
+const PAGE_ENABLE_TIMEOUT_MS = 5_000;
+
 /** Counts navigations and capture ends, so one that was abandoned cannot write into a later capture's state (A11-879). */
 let navigations = 0;
 
@@ -462,26 +470,32 @@ export async function navigateExisting(url: string) {
   // is taken no later than its `loadEventFired` -- outside that window a `frameNavigated` is just the
   // browser reporting where a target sits, which is the value `sameDocument`'s comment refuses to trust.
   // Rooted inside it, the chain is the redirect trail of a navigation we ourselves caused.
-  const events: { method?: string; params?: { frame?: { url?: string; parentId?: string; }; }; }[] = [];
+  const events: { method?: string; params?: { frameId?: string; frame?: { url?: string; parentId?: string; }; }; }[] = [];
+  // Deaf until `Page.navigate` is about to be sent: a load event heard before that belongs to the page being left.
+  let forwardToLoadWait: (message: (typeof events)[number]) => void = () => undefined;
   socket.addEventListener("message", (event) => {
     try {
-      events.push(JSON.parse(String(event.data)));
+      const message = JSON.parse(String(event.data));
+      events.push(message);
+      forwardToLoadWait(message);
     } catch (error) {
       void error; // not a frame we can read; the resolver treats absence as "no redirect seen"
     }
   });
+  const closed = rejectsWhenClosed(socket);
   try {
     await once(socket, "open", CDP_READY_TIMEOUT_MS);
     // The reset that used to be here is now the first statement of this function -- see the comment
     // there. `resolvedNavigationUrl` returns the REQUESTED url when nothing redirected, so this value
     // never becomes null on its own: after a capture of page A it holds A until something clears it.
+    await Promise.race([enablePageEvents(socket), closed]);
+    // The wait above can outlast the capture, and the window it would re-point is then the next capture's.
+    if (mine !== navigations) throw new Error("CDP: the navigation was abandoned before it was sent");
     // A11-726: `Page.loadEventFired` alone never comes for a page whose blocked navigation cancelled it; see navigation-load.ts.
     let frameId: (id: string | null) => void = () => undefined;
     const navigatedFrameId = new Promise<string | null>((resolve) => { frameId = resolve; });
     const loaded = waitForNavigationLoaded({
-      socket: { onMessage: (listener) => socket.addEventListener("message", (event) => {
-        try { listener(JSON.parse(String(event.data))); } catch (error) { void error; /* not a frame we can read */ }
-      }) },
+      socket: { onMessage: (listener) => { forwardToLoadWait = listener; } },
       navigatedFrameId,
       readDocument: async () => {
         const read = await evaluateOn(socket, 3, "({ readyState: document.readyState, href: location.href })");
@@ -491,14 +505,14 @@ export async function navigateExisting(url: string) {
       timeoutMs: NAVIGATE_TIMEOUT_MS,
     });
     loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
-    socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
+    events.length = 0; // the redirect trail and the load that ends it are this navigation's only
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
     waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
     const resolveUrl = () => {
       if (mine === navigations) captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
     };
     try {
-      const { loadedBy } = await loaded;
+      const { loadedBy } = await Promise.race([loaded, closed]);
       resolveUrl();
       return { loadedBy };
     } catch (error) {
@@ -2522,6 +2536,23 @@ export async function currentPageUrl() {
   } catch {
     return null;
   }
+}
+
+/** Sends `Page.enable` and waits for its reply. No reply, or a refused one, leaves the navigation to go ahead. */
+async function enablePageEvents(socket: WebSocket): Promise<void> {
+  const reply = waitForResult(socket, 1, PAGE_ENABLE_TIMEOUT_MS);
+  socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
+  try { await reply; } catch (error) { void error; /* navigate anyway: the load wait has its own limit */ }
+}
+
+/** Never resolves: rejects when the socket closes, so a dead browser is not waited for as a slow page. */
+function rejectsWhenClosed(socket: WebSocket): Promise<never> {
+  const closed = new Promise<never>((_resolve, reject) => {
+    // `browser-lost`, so the worker retakes it on a fresh browser, as it does one lost later in the capture.
+    socket.addEventListener("close", () => reject(captureFault(FAULT.BROWSER_LOST, CONNECTION_CLOSED)), { once: true });
+  });
+  closed.catch(() => undefined); // our own close, after the navigation, has nobody waiting
+  return closed;
 }
 
 /** `Runtime.evaluate` of a by-value expression on an open socket, answering null when it fails (A11-726: a failed read keeps the load wait going). */

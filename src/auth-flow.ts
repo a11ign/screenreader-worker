@@ -41,6 +41,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 import { CDP_READY_TIMEOUT_MS } from "./browser-session.ts";
+import { CONNECTION_CLOSED } from "./navigation-load.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { parseTotpSecret } from "./otpauth.ts";
@@ -1548,15 +1549,42 @@ export async function purgeSession(driver: AuthDriver, url: string) {
 // The CDP driver: the browser protocol on the worker's own loopback DevTools port.
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Starts one wait, given how to settle it; returns how to stop listening for it. */
+type Subscribe = (ok: (value: Untyped) => void, fail: (error: Error) => void) => () => void;
+
+/**
+ * The waits on one socket. Each ends by its own answer, by its time limit, or by the connection closing, whichever is first:
+ * a closed connection answers nothing more, so what is waiting on it fails now instead of at its limit (A11-924).
+ */
+function waitsOn(socket: WebSocket) {
+  const waiting: Set<(error: Error) => void> = new Set();
+  let closed: Error | null = null;
+  socket.addEventListener("close", () => {
+    const error = new Error(CONNECTION_CLOSED);
+    closed = error;
+    for (const fail of waiting) fail(error);
+  });
+  return (ms: number, timedOut: string, subscribe: Subscribe) => new Promise<Untyped>((resolve, reject) => {
+    if (closed) { reject(closed); return; }
+    let unsubscribe: () => void = () => undefined;
+    const done = () => { clearTimeout(timeout); waiting.delete(fail); unsubscribe(); };
+    const fail = (error: Error) => { done(); reject(error); };
+    const timeout = setTimeout(() => fail(new Error(timedOut)), ms);
+    waiting.add(fail);
+    unsubscribe = subscribe((value) => { done(); resolve(value); }, fail);
+  });
+}
+
 /**
  * @param {string} webSocketUrl
- * @returns {Promise<{ send: (method: string, params?: object) => Promise<any>, waitFor: (method: string, ms: number) => Promise<any>, close: () => void }>}
+ * @returns {Promise<{ send: (method: string, params?: object, replyMs?: number) => Promise<any>, waitFor: (method: string, ms: number) => Promise<any>, close: () => void }>}
  */
-function openSession(webSocketUrl: string): Promise<{ send: (method: string, params?: object) => Promise<Untyped>; waitFor: (method: string, ms: number) => Promise<Untyped>; close: () => void; }> {
+function openSession(webSocketUrl: string): Promise<{ send: (method: string, params?: object, replyMs?: number) => Promise<Untyped>; waitFor: (method: string, ms: number) => Promise<Untyped>; close: () => void; }> {
   const socket = new WebSocket(webSocketUrl);
   let nextId = 1;
   const pending: Map<number, { resolve: (value: Untyped) => void; reject: (error: Error) => void; }> = new Map();
   const listeners: Set<(message: Untyped) => void> = new Set();
+  const waitOn = waitsOn(socket);
   socket.addEventListener("message", (event) => {
     let message;
     try { message = JSON.parse(String(event.data)); } catch (error) { void error; return; }
@@ -1575,24 +1603,16 @@ function openSession(webSocketUrl: string): Promise<{ send: (method: string, par
     socket.addEventListener("open", () => {
       clearTimeout(timer);
       resolve({
-        send: (method, params = {}) => new Promise((ok, fail) => {
+        send: (method, params = {}, replyMs = CDP_CALL_TIMEOUT_MS) => waitOn(replyMs, `CDP: no reply to ${method}`, (ok, fail) => {
           const id = nextId++;
-          const timeout = setTimeout(() => { pending.delete(id); fail(new Error(`CDP: no reply to ${method}`)); }, CDP_CALL_TIMEOUT_MS);
-          pending.set(id, {
-            resolve: (value) => { clearTimeout(timeout); ok(value); },
-            reject: (error) => { clearTimeout(timeout); fail(error); },
-          });
+          pending.set(id, { resolve: ok, reject: fail });
           socket.send(JSON.stringify({ id, method, params }));
+          return () => pending.delete(id);
         }),
-        waitFor: (method, ms) => new Promise((ok, fail) => {
-          const timeout = setTimeout(() => { listeners.delete(listener); fail(new Error(`CDP: no ${method} within ${ms} ms`)); }, ms);
-          const listener = (message: Untyped) => {
-            if (message.method !== method) return;
-            clearTimeout(timeout);
-            listeners.delete(listener);
-            ok(message.params);
-          };
+        waitFor: (method, ms) => waitOn(ms, `CDP: no ${method} within ${ms} ms`, (ok) => {
+          const listener = (message: Untyped) => { if (message.method === method) ok(message.params); };
           listeners.add(listener);
+          return () => listeners.delete(listener);
         }),
         close: () => { try { socket.close(); } catch (error) { void error; } },
       });
@@ -1663,6 +1683,17 @@ const CHOOSE_OPTION_FUNCTION = `function (wanted) {
   return true;
 }`;
 
+/** What the driver needs switched on. A session that will not do it is closed here: nobody else is handed it to close. */
+async function enableDomains(session: Awaited<ReturnType<typeof openSession>>) {
+  try {
+    await session.send("Page.enable");
+    await session.send("DOM.enable");
+  } catch (error) {
+    session.close(); // an open socket keeps its process alive
+    throw error;
+  }
+}
+
 /**
  * The browser protocol behind `AuthDriver`. Every action goes through fixed protocol calls or a FIXED function
  * declaration handed its arguments as data (`Runtime.callFunctionOn`'s `arguments`), so nothing a flow says is ever
@@ -1675,8 +1706,7 @@ const CHOOSE_OPTION_FUNCTION = `function (wanted) {
  */
 export async function openCdpDriver({ port, readyTimeoutMs = CDP_READY_TIMEOUT_MS }: { port: number; readyTimeoutMs?: number; }): Promise<AuthDriver> {
   const session = await openSession(await pageSocketUrl(port, readyTimeoutMs));
-  await session.send("Page.enable");
-  await session.send("DOM.enable");
+  await enableDomains(session);
   const objectOf = async (backendNodeId: number) =>
     (await session.send("DOM.resolveNode", { backendNodeId })).object.objectId;
   const callOn = async (handle: number, functionDeclaration: string, args: unknown[] = []) =>
@@ -1687,7 +1717,8 @@ export async function openCdpDriver({ port, readyTimeoutMs = CDP_READY_TIMEOUT_M
     async navigate(url) {
       const loaded = session.waitFor("Page.loadEventFired", NAVIGATE_TIMEOUT_MS);
       loaded.catch(() => undefined);
-      const { errorText } = await session.send("Page.navigate", { url });
+      // Chromium replies once the server has answered, so this call gets the navigation's own limit and not an ordinary one's.
+      const { errorText } = await session.send("Page.navigate", { url }, NAVIGATE_TIMEOUT_MS);
       if (errorText) return { ok: false, error: errorText };
       try { await loaded; } catch (error) { return { ok: false, error: (error as Error).message }; }
       return { ok: true };

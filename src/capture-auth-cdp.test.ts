@@ -122,7 +122,8 @@ async function launch(startUrl: string): Promise<() => Promise<void>> {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return async () => {
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    // A browser already stopped, which a signal leaves with no exit code, has no `exit` left to wait for.
+    const exited = new Promise<void>((resolve) => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once("exit", () => resolve()); });
     child.kill("SIGKILL");
     await exited;
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -195,7 +196,8 @@ test("a purge that cannot run is RECORDED and does not throw: it runs in a final
     const authentication = await beginAuthentication({ plan: validateAuthRequest({ login: LOGIN }, url), url, diag, env: ENV });
     await stop(); // the browser goes away under it
     await authentication.end();
-    assert.ok(marks.some((m) => m.event === "authPurgeFailed"), "the failure is on the record");
+    const failed = marks.find((m) => m.event === "authPurgeFailed");
+    assert.match(String(failed?.detail?.error), /CDP: the browser closed the connection/, "the failure is on the record, and says the browser was gone");
     await authentication.end(); // idempotent
-  } finally { await web.close(); }
+  } finally { await stop(); await web.close(); }
 });

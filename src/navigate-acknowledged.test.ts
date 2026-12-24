@@ -4,14 +4,35 @@ import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 import { endCaptureUrls, lastResolvedPageUrl, navigateExisting } from "./browser-session.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
+import { isLocallyRecoverable } from "./worker-recovery.ts";
 
-async function navigateWithReply(reply: ((id: number) => object) | null, whileWaiting: () => void = () => undefined) {
+interface Browser {
+  /** The reply to `Page.navigate`; null is a server that never answers. */
+  reply: ((id: number) => object) | null;
+  /** How long after `Page.enable` it is answered; null is never. */
+  enableAfterMs?: number | null;
+  /** Events the browser has for this socket before it answers `Page.enable`. */
+  beforeEnabled?: object[];
+  /** Events that follow the reply to `Page.navigate`. */
+  afterNavigate?: object[];
+  whileWaiting?: (socket: EventTarget) => void;
+}
+
+/** What was sent, and when on the faked clock; `settledAfterMs` is when the navigation ended. */
+async function navigateAgainst({ reply, enableAfterMs = 0, beforeEnabled = [], afterNavigate = [], whileWaiting = () => undefined }: Browser) {
+  const sent: { method: string; atMs: number }[] = [];
+  const sockets: EventTarget[] = [];
+  let startedAt = 0;
   class FakeSocket extends EventTarget {
-    constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+    constructor() { super(); sockets.push(this); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+    hear(message: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) })); }
     send(text: string) {
       const { id, method } = JSON.parse(text) as { id: number; method: string };
-      if (method !== "Page.navigate" || !reply) return;
-      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply(id)) })));
+      sent.push({ method, atMs: Date.now() - startedAt });
+      if (method === "Page.enable" && enableAfterMs !== null) {
+        setTimeout(() => { for (const event of beforeEnabled) this.hear(event); this.hear({ id, result: {} }); }, enableAfterMs);
+      }
+      if (method === "Page.navigate" && reply) queueMicrotask(() => { this.hear(reply(id)); for (const event of afterNavigate) this.hear(event); });
     }
     close() { /* nothing to close */ }
   }
@@ -20,17 +41,22 @@ async function navigateWithReply(reply: ((id: number) => object) | null, whileWa
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   rs.useFakeTimers();
   try {
-    const outcome = navigateExisting("http://127.0.0.1:1/page").then(() => null, (e: Error) => e);
+    startedAt = Date.now();
+    let settledAfterMs = -1;
+    const outcome = navigateExisting("http://127.0.0.1:1/page").then(() => null, (e: Error) => e).finally(() => { settledAfterMs = Date.now() - startedAt; });
     await rs.advanceTimersByTimeAsync(1_000);
-    whileWaiting();
+    whileWaiting(sockets[0]);
     await rs.advanceTimersByTimeAsync(40_000);
-    return await outcome;
+    const error = await outcome;
+    return { error, sent, settledAfterMs };
   } finally {
     rs.useRealTimers();
     globalThis.fetch = saved.fetch;
     globalThis.WebSocket = saved.socket;
   }
 }
+
+const navigateWithReply = async (reply: Browser["reply"], whileWaiting?: () => void) => (await navigateAgainst({ reply, whileWaiting })).error;
 
 const accepted = (id: number) => ({ id, result: { frameId: "f" } });
 
@@ -54,3 +80,40 @@ test("a navigation still waiting when its capture ended records no landing addre
   await navigateWithReply(accepted, endCaptureUrls);
   assert.equal(lastResolvedPageUrl(), null);
 });
+
+const methodsAndTimes = (sent: { method: string; atMs: number }[]) => sent.map(({ method, atMs }) => `${method}@${atMs}`);
+
+test("Page.navigate is not sent until Page.enable is answered", async () => {
+  const { sent } = await navigateAgainst({ reply: accepted, enableAfterMs: 800 });
+  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@800"]);
+});
+
+test("a Page.enable that is never answered holds Page.navigate for 5 s and no longer", async () => {
+  const { sent } = await navigateAgainst({ reply: accepted, enableAfterMs: null });
+  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@5000"]);
+});
+
+test("a load event of the page being left, heard before Page.navigate is sent, is not this navigation's", async () => {
+  const redirect = { method: "Page.frameNavigated", params: { frame: { url: "http://127.0.0.1:1/landed" } } };
+  const load = { method: "Page.loadEventFired" };
+  const { error } = await navigateAgainst({ reply: accepted, beforeEnabled: [load] });
+  assert.ok(error instanceof NavigationLoadTimeout, String(error));
+  await navigateAgainst({ reply: accepted, beforeEnabled: [load], afterNavigate: [redirect, load] });
+  assert.equal(lastResolvedPageUrl(), "http://127.0.0.1:1/landed");
+});
+
+test("a capture that ends while Page.enable is unanswered leaves the window alone", async () => {
+  const { sent, error } = await navigateAgainst({ reply: accepted, enableAfterMs: null, whileWaiting: endCaptureUrls });
+  assert.deepEqual(sent.map((s) => s.method), ["Page.enable"]);
+  assert.match(String(error), /abandoned before it was sent/);
+});
+
+for (const [when, enableAfterMs] of [["the reply to Page.enable", null], ["the load event", 0]] as const) {
+  test(`a connection that closes while ${when} is awaited fails at once, and is not a slow page`, async () => {
+    const { error, settledAfterMs } = await navigateAgainst({ reply: accepted, enableAfterMs, whileWaiting: (socket) => socket.dispatchEvent(new Event("close")) });
+    assert.equal(error?.message, "CDP: the browser closed the connection");
+    assert.ok(!(error instanceof NavigationLoadTimeout));
+    assert.ok(isLocallyRecoverable(error), "the worker retakes a lost browser");
+    assert.equal(settledAfterMs, 1_000);
+  });
+}
