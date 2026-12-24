@@ -7,6 +7,6 @@ tests behind the other half of the done-when still pass. The Chromium file skips
 Acceptance:
 
 ```bash
-test "$(grep -c '^| `fj-.*311 of 311, no error | 105 | true |$' docs/empty-page-after-reload-a11-943.md)" = 6
+grep -c '^| `fj-.*311 of 311, no error | 105 | true |$' docs/empty-page-after-reload-a11-943.md | grep -x 6
 pnpm exec rstest run src/empty-after-reload-chromium.test.ts src/walk-start-reload.test.ts
 ```
