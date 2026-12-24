@@ -24,8 +24,12 @@ const world = rs.hoisted(() => {
     /** Tab past the last stop puts the keyboard in the browser's toolbar, where NVDA's keys then go. A load gives it back. */
     toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false, frontGivesKeyboard: false,
     loadLandsElsewhere: false,
+    /** A loaded page holds nothing, and stays so until a load after `emptyLoads` of them. */
+    emptyLoads: 0, empty: false,
+    /** NVDA+F5 presses. */
+    refreshes: 0,
   };
-  const elements = (): Element[] => [
+  const elements = (): Element[] => state.empty ? [] : [
     { type: "heading", say: () => "Title, heading, level 1" },
     ...(state.menu === "none" ? [] : [{
       type: "formField" as const, say: () => `Menu, button, ${state.open ? "expanded" : "collapsed"}`,
@@ -70,6 +74,7 @@ const world = rs.hoisted(() => {
       refreshBrowseDocument: "refresh", toggleBetweenBrowseAndFocusMode: "toggle",
     } as Record<string, string>,
     perform: async (command: string) => {
+      if (command === "refresh") state.refreshes += 1;
       if (state.inToolbar) return;
       // A11-913: this page never leaves NVDA in focus mode, so NVDA+F5 is always answered.
       if (command === "refresh") { say("Refreshed"); return; }
@@ -113,12 +118,13 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, ...over,
     });
   };
   const load = async () => {
     if (state.navigationFails) throw new Error("navigation timed out");
     state.navigations += 1;
+    state.empty = state.navigations <= state.emptyLoads;
     Object.assign(state, { open: false, submitted: false, url: URL, caret: -1, focus: -1, opensAfterTheRead: false });
     if (!state.loadLeavesKeyboard) state.inToolbar = false;
     if (state.loadLandsElsewhere) state.url = "http://elsewhere.example/";
@@ -170,7 +176,11 @@ rs.mock("./browser-session.ts", () => {
     navigateExisting: () => world.load(),
     installDialogWatch: async () => ({ installed: true }),
     focusedElementIdentity: async () => ({ inPage: !world.state.inToolbar, identity: `stop ${world.state.focus}`, pageAnswered: true }),
-    tabbableCount: async () => world.tabbable().length,
+    tabbableCount: async () => {
+      // An empty page is polled to its limit: the clock is moved on rather than waited for.
+      if (world.state.empty) { const now = Date.now(); Date.now = () => now + 6_000; }
+      return world.tabbable().length;
+    },
     bringPageToFront: async () => { if (world.state.frontGivesKeyboard) world.state.inToolbar = false; },
     calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
@@ -192,16 +202,16 @@ rs.mock("./browser-session.ts", () => {
 
 import { createDiagnostics } from "./capture-pure.ts";
 import { finishDialogWatch } from "./capture-core.ts";
-import { navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
+import { liveRefreshSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
-async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined) {
+async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined, moreAtLoad = 0) {
   world.reset(page);
   const diag = createDiagnostics();
   const mark = diag.mark.bind(diag);
   diag.mark = (event, detail) => { mark(event, detail); onMark(event); };
-  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length + moreAtLoad, url: world.URL });
   const result = await navigateByStructureThenAudit({
     deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, ...options,
   });
@@ -435,6 +445,80 @@ test("a walk that stays in the page asks for the keyboard nowhere", async () => 
   assert.equal(world.state.navigations, 0);
 });
 
+// --- a reload that leaves the page empty (A11-943) ----------------------------------------------------------------------
+
+/** A capture whose page a probe changed before the walk, so the walk loads it again; the load's count is one more than now. */
+async function captureWithAReloadBeforeTheWalk(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, moreAtLoad = 1) {
+  const clock = Date.now;
+  try {
+    return await capture(page, options, (event) => {
+      // The clock moved by the empty page's polls is put back before anything else reads it.
+      if (["walkStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"].includes(event)) Date.now = clock;
+    }, moreAtLoad);
+  } finally {
+    Date.now = clock;
+  }
+}
+
+test("a page that stayed empty is not walked or route-probed, and `observed` says why instead of no-tabbable", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeNavigation: true, probeArrows: true });
+  assert.equal(result.marks("walkStartReload")[0]!.stayedEmpty, true);
+  assert.equal(result.marks("focusOrder").length, 0);
+  assert.equal(result.acts, 0);
+  const observed = result.observed as Record<string, { asked: boolean; why?: string }>;
+  for (const channel of ["focusOrder", "routeChange", "arrowNavigation"]) {
+    assert.equal(observed[channel]!.asked, false, channel);
+    assert.match(observed[channel]!.why!, /held 0 tab stops after 10 s/, channel);
+  }
+});
+
+test("a page that the next reload fills again is pressed and route-probed, though the walk stays not run", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 1 }, { probeNavigation: true });
+  assert.equal(result.marks("pressStartReload")[0]!.error, null);
+  assert.equal(result.observed.focusOrder!.asked, false);
+  // The fake browser does not carry the route probe through, so what is asked is only that the empty page no longer holds it back.
+  assert.doesNotMatch((result.observed.routeChange as { why?: string }).why ?? "", /held 0 tab stops/);
+});
+
+test("focus-first, the page stayed empty: the sweeps after the walk do not read it as the page", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeOrder: "focus-first" });
+  assert.equal(result.marks("sweep").length, 0);
+  assert.match((result.observed.headings as { why?: string }).why!, /held 0 tab stops/);
+});
+
+// Counts that match at the walk, so the first load is the one each of these names.
+const whyOf = (result: Awaited<ReturnType<typeof capture>>, channel: string) => (result.observed as Record<string, { why?: string }>)[channel]?.why ?? "";
+
+test("an empty page before the presses: nothing is pressed or route-probed, and both say why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeNavigation: true, probeTyping: true }, 0);
+  assert.equal(result.marks("pressStartReload")[0]!.stayedEmpty, true);
+  assert.equal(result.acts, 0);
+  for (const channel of ["formChanges", "routeChange"]) assert.match(whyOf(result, channel), /held 0 tab stops/, channel);
+});
+
+test("an empty page after the presses: the route-change probe is not run, and says why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99, submit: true }, { probeNavigation: true }, 0);
+  assert.equal(result.marks("afterPressReload")[0]!.stayedEmpty, true);
+  assert.match(whyOf(result, "routeChange"), /held 0 tab stops/);
+});
+
+test("an empty page after a walk that left it: no key probe runs, and each says why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99, toolbarAtEnd: true }, { probeArrows: true, probeNavigation: true }, 0);
+  assert.equal((result.marks("keyboardReturn")[0]!.reload as { stayedEmpty?: boolean }).stayedEmpty, true);
+  for (const channel of ["arrowNavigation", "routeChange"]) assert.match(whyOf(result, channel), /held 0 tab stops/, channel);
+});
+
+test("the browse-mode ask does not press NVDA+F5 while the page lacks the keyboard", async () => {
+  const perform = (command: unknown) => world.nvda.perform(command as string);
+  const ask = () => liveRefreshSeams("ask", createDiagnostics(), perform).refresh();
+  world.reset({ inToolbar: true });
+  await ask();
+  assert.equal(world.state.refreshes, 0);
+  world.reset({ inToolbar: true, frontGivesKeyboard: true });
+  await ask();
+  assert.equal(world.state.refreshes, 1);
+});
+
 // --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------
 
 const RELOAD: WalkStartReload = { atLoad: 3, atWalk: 3, afterReload: null, reloaded: false, error: null };
@@ -490,7 +574,7 @@ test("a forced reload loads a page whose tab-stop count did not change", async (
   const seams = {
     tabbableCount: async () => 3, currentPageUrl: async () => world.URL, navigate: async () => { calls.push("navigate"); },
     settle: async () => undefined, prepare: async () => undefined, calm: async () => ({ error: null }),
-    installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), refreshBuffer: async () => undefined,
+    installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), refreshBuffer: async () => undefined, sleep: async () => undefined, now: () => 0,
   };
   await reloadBeforeWalk({ count: 3, url: world.URL }, seams);
   assert.deepEqual(calls, []);

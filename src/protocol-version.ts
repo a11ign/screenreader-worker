@@ -402,4 +402,10 @@
  *
  * A bump: a v52 capture may lack items and say `complete`, have `dialogEvents: null`, or read a question never put as asked.
  */
-export const CAPTURE_PROTOCOL_VERSION = 53;
+/**
+ * 53 -> 54, A11-943: NVDA+F5 is pressed only where NVDA can take it (outside, the browser reloaded the page), a reload
+ * succeeds only with content that stands still, and a page that stayed empty is not walked or route-probed.
+ *
+ * A bump: a v53 capture may hold readings of an empty page as readings of the page.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 54;

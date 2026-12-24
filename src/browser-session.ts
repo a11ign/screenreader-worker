@@ -2344,6 +2344,21 @@ export async function tabStopCount(): Promise<number | null> {
   return pageNumber(TAB_STOP_COUNT_EXPRESSION);
 }
 
+/** `performance.timeOrigin`, which differs once the document is replaced (A11-943). Null when unreadable. */
+export async function documentOrigin(): Promise<number | null> {
+  return pageNumber("performance.timeOrigin");
+}
+
+/** `false` only when the page says it does not hold the keyboard (A11-943); an unreadable page is not a "no". */
+export async function pageHoldsKeyboard(): Promise<boolean> {
+  try {
+    return (await evaluateOnPageTarget("document.hasFocus()")).value !== false;
+  } catch (error) {
+    void error; // no answer is not "the keyboard is elsewhere"
+    return true;
+  }
+}
+
 async function pageNumber(expression: string): Promise<number | null> {
   try {
     const { value } = await evaluateOnPageTarget(expression);

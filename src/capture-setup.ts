@@ -47,8 +47,9 @@ import {
 import {
   readOpenDialog,
   browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls,
+  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard,
 } from "./browser-session.ts";
+import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
@@ -721,37 +722,58 @@ export async function focusBrowserWindow(maxWaitMs: number, diag: Diag) {
  * remedy, because this command needs the NVDA modifier and only `perform` can send it. A failure is recorded
  * rather than thrown: a refresh that did not happen must not fail a capture that may be perfectly fine.
  *
- * In focus mode NVDA has no script for the key, so it reaches the page. NVDA's mode is deliberately NOT changed
+ * In focus mode NVDA has no script for the key, so the browser gets F5 too. NVDA's mode is deliberately NOT changed
  * first (A11-903): guidepup's is not either, and leaving focus mode here made our read of 18181 start differently
  * from guidepup's. The read-through that follows checks the mode.
+ *
+ * F5 at the browser RELOADS the page (A11-943), so the key goes through `pressRefreshKey`: never outside a browse- or
+ * focus-mode document, and a document it replaced anyway is waited for, and reported to the caller.
  */
 /** @param {Diag} diag */
-export async function refreshBrowseBuffer(diag: Diag) {
+export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplaced: boolean | null }> {
   // Always mark, even when there is nothing to do. A silent skip and a silent success are the same
   // absence in the evidence, and that is how this remedy sat here as dead code: the mark was inside the
   // guard, so "the flag was false" was indistinguishable from "the refresh never ran at all".
   if (!navigatedExistingWindow) {
     diag.mark("browseBufferFresh", { reason: "a new window was launched, so NVDA built its buffer here" });
-    return;
+    return { documentReplaced: false };
   }
   await ensureGuidepup();
   try {
-    await withTimeout(
-      nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), refreshBoundMs(), "refreshBrowseDocument");
-    // Wait for NVDA to finish REBUILDING, not merely for speech to pause. `_loadBufferDone` announces
-    // "Refreshed" and then reports the document, and on a large DOM that arrives long after any quiet window
-    // would have expired — the old 5 s settle returned while the buffer was still filling, which is precisely
-    // how a capture came to read a document NVDA had not finished loading.
-    const rebuilt = await waitForBufferReady(diag);
-    // The rebuild's announcement must land HERE rather than in the read-through, where `sweepStepFromSpeech`
-    // would read new speech as proof of movement.
-    await waitForSpeechQuiet("browseRefreshSettle");
-    diag.mark("browseBufferRefreshed", {
-      reason: "navigated an already-open window", ready: rebuilt.ready, refreshed: rebuilt.refreshed,
+    const { readingMode } = nvda;
+    const { pressed, why, documentReplaced, answer } = await pressRefreshKey({
+      holdsKeyboard: pageHoldsKeyboard,
+      bringToFront: bringPageToFront,
+      readingMode: readingMode && (() => withTimeout(readingMode.current(), refreshBoundMs(), "readingMode")),
+      documentOrigin,
+      press: () => pressAndAwaitBuffer(diag),
     });
+    // Its own name when no key went: readers count a `browseBufferRefreshed` mark as a refresh.
+    diag.mark(pressed ? "browseBufferRefreshed" : "browseBufferRefreshSkipped", {
+      reason: "navigated an already-open window", pressed, why, documentReplaced,
+      ready: answer?.ready ?? null, refreshed: answer?.refreshed ?? false,
+    });
+    if (documentReplaced) await waitForPageToSettle(diag);
+    return { documentReplaced };
   } catch (error) {
     diag.mark("browseBufferRefreshFailed", { error: errMsg(error) });
+    return { documentReplaced: null };
   }
+}
+
+/** NVDA+F5, then wait for the buffer it asks for. */
+async function pressAndAwaitBuffer(diag: Diag) {
+  await withTimeout(
+    nvda.perform(nvda.keyboardCommands.refreshBrowseDocument), refreshBoundMs(), "refreshBrowseDocument");
+  // Wait for NVDA to finish REBUILDING, not merely for speech to pause. `_loadBufferDone` announces
+  // "Refreshed" and then reports the document, and on a large DOM that arrives long after any quiet window
+  // would have expired — the old 5 s settle returned while the buffer was still filling, which is precisely
+  // how a capture came to read a document NVDA had not finished loading.
+  const rebuilt = await waitForBufferReady(diag);
+  // The rebuild's announcement must land HERE rather than in the read-through, where `sweepStepFromSpeech`
+  // would read new speech as proof of movement.
+  await waitForSpeechQuiet("browseRefreshSettle");
+  return rebuilt;
 }
 
 /**

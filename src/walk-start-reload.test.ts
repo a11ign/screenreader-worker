@@ -1,7 +1,7 @@
 /** The walk starts from the page as it loaded (A11-762). Scripted seams: no browser, no NVDA. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 
 const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
 
@@ -9,8 +9,10 @@ const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
 function seams(counts: (number | null)[], over: Partial<WalkStartReloadSeams> = {}) {
   const calls: string[] = [];
   const reads = [...counts];
+  let last: number | null = null;
+  let clock = 0;
   const s: WalkStartReloadSeams = {
-    tabbableCount: async () => reads.shift() ?? null,
+    tabbableCount: async () => { if (reads.length) last = reads.shift()!; return last; },
     currentPageUrl: async () => URL_AT_LOAD,
     navigate: async (url) => { calls.push(`navigate ${url}`); },
     settle: async () => { calls.push("settle"); },
@@ -19,6 +21,8 @@ function seams(counts: (number | null)[], over: Partial<WalkStartReloadSeams> = 
     installFocusListener: async () => { calls.push("focus-listener"); return { installed: true }; },
     installDialogWatch: async () => { calls.push("dialog-watch"); return { installed: true }; },
     refreshBuffer: async () => { calls.push("refresh-buffer"); },
+    sleep: async (ms) => { clock += ms; },
+    now: () => clock,
     ...over,
   };
   return { s, calls };
@@ -100,4 +104,53 @@ test("a frozen capture's guard preparation reaches the walk's reload; a plain ca
   assert.equal(prepared, 1);
   assert.equal(await preparationFor(null)(), undefined);
   assert.equal(prepared, 1);
+});
+
+test("a reloaded page that is still filling is read once it stands still (A11-943)", async () => {
+  const { s } = seams([217, 0, 0, 290, 290]);
+  const record = await reloadBeforeWalk({ count: 311, url: URL_AT_LOAD }, s);
+  assert.deepEqual(record, { atLoad: 311, atWalk: 217, afterReload: 290, reloaded: true, error: null });
+});
+
+test("a reloaded page that stays empty is not a success: the error says so at the limit (A11-943)", async () => {
+  const { s } = seams([0]);
+  const record = await reloadBeforeWalk({ count: 311, url: URL_AT_LOAD }, s);
+  assert.equal(record.error, "the reloaded page held 0 tab stops after 10 s, where the load held 311");
+  assert.equal(record.stayedEmpty, true);
+  assert.equal(record.afterReload, 0);
+  assert.equal(s.now(), 10_000);
+});
+
+test("a count that never stands still, or cannot be read, is an error but not an empty page (A11-943)", async () => {
+  let n = 0;
+  const moving = await reloadBeforeWalk({ count: 311, url: URL_AT_LOAD }, seams([], { tabbableCount: async () => ++n }).s);
+  assert.match(moving.error ?? "", /did not stand still \(last \d+\) within 10 s, where the load held 311/);
+  assert.equal(moving.stayedEmpty, undefined);
+  const unread = await reloadBeforeWalk({ count: 311, url: URL_AT_LOAD }, seams([217, null]).s);
+  assert.match(unread.error ?? "", /could not be counted within 10 s/);
+});
+
+test("a load that held no tab stop waits for none (A11-943)", async () => {
+  const { s } = seams([3, 0]);
+  const record = await reloadBeforeWalk({ count: 0, url: URL_AT_LOAD }, s);
+  assert.equal(record.error, null);
+  assert.equal(s.now(), 0);
+});
+
+test("a key that replaced the document: it is made ready again once, with no second key (A11-943)", async () => {
+  let pressed = 0;
+  const { s, calls } = seams([217, 278], { refreshBuffer: async () => { pressed += 1; calls.push("refresh-buffer"); return { documentReplaced: true }; } });
+  await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
+  const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch"];
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready]);
+  assert.equal(pressed, 1);
+});
+
+test("an empty page is remembered until a later reload fills it (A11-943)", () => {
+  const empty = { event: "walkStartReload", reloaded: true, stayedEmpty: true, error: "empty" };
+  assert.equal(emptyPageLeftBy({ entries: [] }), null);
+  assert.equal(emptyPageLeftBy({ entries: [empty] }), "empty");
+  assert.equal(emptyPageLeftBy({ entries: [empty, { event: "pressStartReload", reloaded: false, error: null }] }), "empty");
+  assert.equal(emptyPageLeftBy({ entries: [empty, { event: "pressStartReload", reloaded: true, error: null }] }), null);
+  assert.equal(emptyPageLeftBy({ entries: [{ event: "keyboardReturn", reload: empty }] }), "empty");
 });

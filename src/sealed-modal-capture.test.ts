@@ -46,6 +46,8 @@ const world = rs.hoisted(() => {
     tabStops: 1,
     /** What the read-through returns. */
     transcript: ["A page", "Accept, button"],
+    /** NVDA+F5 reaches the browser, which replaces the document. */
+    keyReloads: false,
     /** The order of the steps around the entry. */
     steps: [] as string[],
   };
@@ -82,7 +84,7 @@ rs.mock("./capture-setup.ts", () => ({
   errMsg: (error: Error) => error.message,
   anchorToTop: (hold?: () => Promise<boolean>) => anchorWith({ press: (key) => world.nvda.press(key), settle: async () => undefined }, hold),
   waitForSpeechQuiet: async (label: string) => { if (label.startsWith("sealedModal")) world.state.steps.push(label); return { quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }; },
-  refreshBrowseBuffer: async () => { world.state.steps.push("buffer"); },
+  refreshBrowseBuffer: async () => { world.state.steps.push("buffer"); return { documentReplaced: world.state.keyReloads }; },
   refuseForeignWindow: async () => undefined,
   waitForPageToSettle: async () => undefined,
   reportedTitle: async () => "A page",
@@ -176,7 +178,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, emptyWalk: false, tabStops: 1, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];
@@ -323,4 +325,12 @@ test("an empty walk's reason asks what Tab can reach, not what the walk's select
 
 test("the capture itself refuses a transcript of only blank lines (A11-903)", async () => {
   await assert.rejects(capture({ transcript: ["blank", "blank"] }, {}), { code: "read-only-blank" });
+});
+
+test("a refresh key that replaced the document at the first anchor gets the focus listener and dialog watch back (A11-943)", async () => {
+  const installs = async (keyReloads: boolean) => {
+    const { marks } = await capture({ dialog: false, keyReloads }, { probeFocus: false });
+    return marksOf(marks, "dialogWatchInstall").length;
+  };
+  assert.deepEqual([await installs(false), await installs(true)], [1, 2]);
 });

@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Empties after a reload</title>
+<body>
+<a href="#one">One</a>
+<button>Two</button>
+<input aria-label="Three">
+<script>
+  // A11-943: the first load shows its content. Every later load of the tab starts empty, and fills again after 1.5 s unless
+  // the address says `?stays`.
+  const loads = Number(sessionStorage.getItem("loads") ?? 0);
+  sessionStorage.setItem("loads", loads + 1);
+  if (loads > 0) {
+    const content = [...document.body.children].filter((el) => el.localName !== "script");
+    content.forEach((el) => el.remove());
+    if (!location.search.includes("stays")) setTimeout(() => document.body.append(...content), 1500);
+  }
+</script>

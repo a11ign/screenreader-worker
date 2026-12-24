@@ -311,9 +311,37 @@ async function openSession(url: string, onEvent: (message: Untyped) => void): Pr
 
 export type NavigationBlocked = { origin: string; path: string; frame: "top" | "frame" };
 export type UnguardedTarget = { type: string; origin: string };
+/** One document the main frame took, as `frozenPageBlocked` lists it (A11-943): never a query string. */
+export type MainNavigation = { at: string; loaderId: string; origin: string; path: string };
 
 /** Target types that run their own requests and are guarded: frames, and the three kinds of worker. */
 const GUARDED_TARGET_TYPES = new Set(["iframe", "worker", "shared_worker", "service_worker"]);
+
+/**
+ * The main frame's documents (A11-943). A document that was replaced takes its unfinished requests with it: a reload
+ * interrupted by a navigation reports no end for them, so they stayed in flight for ever and every later idle wait ran to
+ * its limit. `forget` drops those of `sessionId` that are not the new document's.
+ */
+function watchDocuments(forget: (sessionId: string | undefined, loaderId: string) => void) {
+  const navigations: MainNavigation[] = [];
+  /** The main frame's id per session, so a blocked document says whether the top window tried to leave. */
+  const topFrameId = new Map<string, string>();
+  const topFrame = (sessionId: string | undefined, frameId: string) => { topFrameId.set(sessionId ?? "", frameId); };
+  return {
+    navigations: () => navigations,
+    topFrame,
+    isTop: (sessionId: string | undefined, frameId: unknown) => Boolean(frameId) && frameId === topFrameId.get(sessionId ?? ""),
+    took: (frame: Untyped, sessionId?: string) => {
+      if (!frame || frame.parentId) return;
+      topFrame(sessionId, String(frame.id));
+      const loaderId = String(frame.loaderId ?? "");
+      forget(sessionId, loaderId);
+      if (navigations.length >= BLOCKED_LIST_CAP) return;
+      const { origin, path } = blockedRequestOf(String(frame.url ?? ""), "Document");
+      navigations.push({ at: new Date().toISOString(), loaderId, origin, path });
+    },
+  };
+}
 
 /**
  * What the network did, on every session (the page's and each attached frame's or worker's): which requests were
@@ -326,10 +354,11 @@ function watchNetwork(host: string) {
   const blocked: BlockedRequest[] = [];
   const navigationsBlocked: NavigationBlocked[] = [];
   const counted = new Set<string>();
-  const known = new Map<string, { url: string; type: string }>();
+  const known = new Map<string, { url: string; type: string; loaderId: string }>();
+  const documents = watchDocuments((sessionId, loaderId) => {
+    for (const key of inFlight) if (key.startsWith(keyOf(sessionId, "")) && known.get(key)?.loaderId !== loaderId) inFlight.delete(key);
+  });
   const inFlight = new Set<string>();
-  /** The main frame's id per session, so a blocked document says whether the top window tried to leave. */
-  const topFrameId = new Map<string, string>();
   const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
   const note = (key: string, url: string, type: string) => {
     if (counted.has(key)) return;
@@ -348,7 +377,7 @@ function watchNetwork(host: string) {
       const { origin, path } = blockedRequestOf(url, type);
       inFlight.delete(keyOf(sessionId, String(p.networkId ?? p.requestId))); // a 204 navigation ends with no network event
       inFlight.delete(keyOf(sessionId, String(p.requestId)));
-      if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: p.frameId && p.frameId === topFrameId.get(sessionId ?? "") ? "top" : "frame" });
+      if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: documents.isTop(sessionId, p.frameId) ? "top" : "frame" });
       reply?.("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 204, responseHeaders: [] }, sessionId).catch(() => undefined);
       return;
     }
@@ -363,7 +392,7 @@ function watchNetwork(host: string) {
   };
   const sent = (p: Untyped, sessionId?: string) => {
     const key = keyOf(sessionId, p.requestId);
-    known.set(key, { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other") });
+    known.set(key, { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other"), loaderId: String(p.loaderId ?? "") });
     inFlight.add(key);
   };
   const handlers: Record<string, (p: Untyped, sessionId?: string) => void> = {
@@ -371,7 +400,7 @@ function watchNetwork(host: string) {
     "Network.requestWillBeSent": sent,
     "Network.loadingFinished": (p, sessionId) => { inFlight.delete(keyOf(sessionId, p.requestId)); },
     "Network.loadingFailed": failed,
-    "Page.frameNavigated": (p, sessionId) => { if (!p.frame?.parentId) topFrameId.set(sessionId ?? "", String(p.frame.id)); },
+    "Page.frameNavigated": (p, sessionId) => documents.took(p.frame, sessionId),
   };
   return {
     /** The session's `send`, once there is one: the guard answers paused requests through it. */
@@ -389,10 +418,11 @@ function watchNetwork(host: string) {
     /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
     forgetSession: (sessionId: string) => { for (const key of inFlight) if (key.startsWith(`${sessionId}:`)) inFlight.delete(key); },
     /** The page's main frame, known before its first navigation. */
-    topFrame: (sessionId: string | undefined, frameId: string) => { topFrameId.set(sessionId ?? "", frameId); },
+    topFrame: documents.topFrame,
     handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}, message.sessionId),
     blocked: () => blocked,
     navigationsBlocked: () => navigationsBlocked,
+    navigations: documents.navigations,
     inFlight: () => inFlight.size,
   };
 }
@@ -475,6 +505,7 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     targets: targets!.targets(),
     navigationsBlocked: network.navigationsBlocked(),
     unguardedTargets: targets!.unguarded(),
+    navigations: network.navigations(),
   });
   const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
   const seams: PreparationSeams = {

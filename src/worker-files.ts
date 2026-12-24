@@ -44,6 +44,8 @@ export const WORKER_FILES = [
   "settled-focus.ts",
   // A11-915: a quick-navigation press that a page field cannot receive; `capture-probes.ts` imports it.
   "quick-nav-press.ts",
+  // A11-943: the refresh key's guard; `capture-probes.ts` and `capture-setup.ts` import it.
+  "browse-buffer-refresh.ts",
   // A11-913: NVDA's proof of browse mode after a probe; `capture-probes.ts` and `capture-setup.ts` import it.
   "browse-mode-proof.ts",
   "capture-pure.ts",
