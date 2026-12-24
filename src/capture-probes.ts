@@ -33,7 +33,7 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch,
+  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch, keepDialogWatchLog,
   focusedElementIdentity, tabbableCount, tabStopCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
@@ -1782,7 +1782,8 @@ async function readFirstElement(commands: { prev: object, next: object }, ctx: S
   return back.stop === "exhausted" ? { head: "notFirst" } : { head: "unknown", headStop: back.stop };
 }
 
-const placeField = (place: PlaceTally, keys: KeysCancelled | null) => ((keys?.count ?? 0) > 0 ? { place } : {});
+const placeField = (place: PlaceTally, keys: KeysCancelled | null) =>
+  ((keys?.count ?? 0) > 0 || place.regained + place.steps > 0 || place.lost ? { place } : {});
 const sweptAgainTotals = ({ sweptAgain }: PlaceTally, { startedAt, trips }: { startedAt: number, trips: number }) =>
   (sweptAgain ? { totalMs: Date.now() - startedAt, totalTrips: trips } : {});
 
@@ -1992,8 +1993,9 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     prevSplit, nextSplit,
     settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
     keysCancelled, // A11-915: `null` when the page had no key listener (the input watch did not install)
-    // A11-918: present only when a key was cancelled. `regained`: places had again; `steps`: the unrecorded keys that took;
-    // `sweptAgain`: the kind was walked a second time; `lost`: the list kept still lost its place, so it is incomplete.
+    // A11-918: present only when a key was cancelled or a place was had again or lost. `regained`: places had again;
+    // `steps`: the unrecorded keys that took; `sweptAgain`: the kind was walked a second time; `lost`: the list kept
+    // still lost its place, so it is incomplete.
     ...placeField(place, keysCancelled),
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
@@ -2215,13 +2217,15 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean }> => {
-    if (focusTypesIntoPage(await read(false)) === "clear") return { allowed: true, checked: false };
+  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; onField: boolean }> => {
+    const found = focusTypesIntoPage(await read(false));
+    if (found === "clear") return { allowed: true, checked: false, onField: false };
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
     const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
       { holdReadFocus: io.readFocus });
-    return { allowed: again.established && !again.escapeHeld, checked: true };
+    // A field with the focus took NVDA's cursor with it (A11-918). A read that could not say (`unknown`) is no sign of that.
+    return { allowed: again.established && !again.escapeHeld, checked: true, onField: found === "types" };
   };
   return Object.assign(mayPress, { waits: () => ({ ...waits }), read });
 }
@@ -2285,10 +2289,10 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
     beforeKey: async () => {
       if (!established) return false;
-      const { allowed, checked } = await mayPress();
+      const { allowed, checked, onField } = await mayPress();
       established = allowed;
       rebase ||= checked;
-      moved ||= checked && (presser?.cancelled() ?? 0) > 0;
+      moved ||= onField;
       return allowed;
     },
   };
@@ -2697,7 +2701,7 @@ type SweepIo = {
   press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, moved?: boolean) => Promise<boolean>,
   /** A11-918: one armed send that is not repeated, for the keys that read back to a lost place. */
   pressOnce?: (send: () => Promise<unknown>) => Promise<"ready" | "cancelled" | "stop">,
-  /** A11-918: true once after `beforeKey` checked browse mode in a sweep that had a key cancelled: the cursor may have moved. */
+  /** A11-918: true once after `beforeKey` found the focus on a field: the cursor went with it. */
   consumeMoved?: () => boolean,
   /** A11-915: disarm the listener and say what it cancelled. Absent when the page has none. */
   endKeyCancel?: () => Promise<KeysCancelled>,
@@ -4877,10 +4881,27 @@ export const KEY_NOT_PRESSED = Symbol("keyNotPressed");
 /** The `skipped` of that probe's mark, and the `why` of its channel in `observed`. */
 const KEY_NOT_PRESSED_WHY = "focus stayed in a field, so the probe pressed no key to reach its control";
 
-/** `asked` alone would read as "the page answered nothing" for a probe whose control was never reached (A11-913). */
-export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly { event?: string; skipped?: unknown }[]) {
-  for (const { event, skipped } of entries) {
-    if (event && skipped === KEY_NOT_PRESSED_WHY) observed[event] = notObserved(KEY_NOT_PRESSED_WHY);
+/** The probes that mark themselves under their channel's name. The sweeps and the walk record how they ended. */
+const PROBE_CHANNELS = ["dialogEscape", "arrowNavigation", "typedFeedback", "focusContext", "focusReveal", "routeChange"];
+
+type ProbeMark = { event?: string; skipped?: unknown; error?: unknown };
+
+/** Why this probe's mark says the page was never asked, or `undefined` when it was. */
+function whyNotAsked({ skipped, error }: ProbeMark): string | undefined {
+  if (skipped === KEY_NOT_PRESSED_WHY) return KEY_NOT_PRESSED_WHY;
+  if (skipped === "deadline") return "the capture ran out of time before the probe could ask the page";
+  return error === undefined ? undefined : `the probe threw before it could answer: ${String(error)}`;
+}
+
+/**
+ * `asked` alone would read as "the page answered nothing" for a probe that never got an answer: its control was not
+ * reached, its time ran out or it threw (A11-913). A probe's LAST mark speaks for it: an earlier attempt's is not this one's.
+ */
+export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly ProbeMark[]) {
+  const last = new Map(entries.map((entry) => [entry.event, entry]));
+  for (const channel of PROBE_CHANNELS) {
+    const why = whyNotAsked(last.get(channel) ?? {});
+    if (why) observed[channel] = notObserved(why);
   }
 }
 
@@ -5438,6 +5459,8 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
     // was already open before this probe took its first census. `docs/capture-probe-incidents.md`.
     const before = await structuralCensus();
     const { onFocus, control, revealedAt, tabs } = await walkToReveal({ interaction, deadline });
+    // A11-903: no Tab at all means the deadline stopped the walk before it asked anything.
+    if (tabs === 0) { mark({ skipped: "deadline", startedFrom, focusReset }); return null; }
     if (!onFocus) {
       // NOTHING FOCUSABLE is not "nothing appeared" — the question was never asked. Kept apart for the
       // same reason every absence in this file is, and `tabs` says which of the two it was.
@@ -5494,7 +5517,7 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
 }
 
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
-async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
+export async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   if (sealedModalName(diag.entries ?? []) !== null) return null; // A11-819: it activates a link; `markReadInModal` says why
   const mark = (fields: Record<string, unknown>) => diag.mark("routeChange", fields);
   try {
@@ -5522,6 +5545,8 @@ async function probeRouteChange({ interaction, deadline, diag }: { interaction: 
     // already did to reach the page. Naming the target makes that reviewable after the fact instead of
     // taken on trust, and it is the field to read first if a capture ever does something surprising.
     mark({ activating: control.slice(0, 120) });
+    // A11-903: the link may load another document, and the dialog watch and its log go with this one.
+    await keepDialogWatchLog();
 
     const activation = await activateAndCaptureDelta(control, interaction, "route");
     // FIRST, before anything moves the caret. This reading is where focus went as a RESULT of the

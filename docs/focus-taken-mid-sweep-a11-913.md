@@ -101,7 +101,7 @@ forward again to the last item and repeats the key. A walk that has read nothing
 that a whole forward walk follows is left as it was. A kind that loses its place is swept once more from its start; if that
 loses it too, the list kept ends `placeLost` and is not complete. Each sweep that had a key cancelled says so on its mark
 (`place`: `regained`, `steps`, `sweptAgain`, `lost`). A sweep in which only the focus read found the field (`keyBlocked`),
-with no key cancelled, is unchanged.
+with no key cancelled, goes back to its place the same way, since the cursor went to the field either way.
 
 Not measured: no released worker holds this, so it has not run on a real NVDA. The tests model its cursor from the two
 records above.

@@ -62,7 +62,16 @@ jobs:
       # (#3179). They run before the tests so a style or type failure reads red without waiting for the suite.
       - run: pnpm run lint
       - run: pnpm run typecheck
+      # The real-Chromium tests skip themselves where no browser can be driven, so CI installs one and then reads the run's own report: a
+      # skipped browser test fails here instead of reading green (A11-925). Not on a draft, whose run stays the quick one: `ready_for_review`
+      # starts the full run.
+      - if: github.event.pull_request.draft != true
+        run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test
+        env:
+          A11Y_RSTEST_SUMMARY_FILE: ${{ runner.temp }}/rstest-summary.json
+      - if: github.event.pull_request.draft != true
+        run: node --import tsx scripts/browser-tests-ran.ts "${{ runner.temp }}/rstest-summary.json"
       # A full run must leave the tree as it found it. `--ignored` matters: `worker.log` is ignored, so plain
       # `git status` stays clean even when the tests still write it (A11-806).
       - name: A full test run leaves the working tree clean
@@ -123,8 +132,15 @@ jobs:
           persist-credentials: false
       - name: Does the change touch what the release installs from?
         id: touched
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           set -euo pipefail
+          if [ "$DRAFT" = true ]; then
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+            echo "a draft: the release dry run waits for ready_for_review"
+            exit 0
+          fi
           changed=$(git diff --name-only HEAD^1 HEAD)
           echo "changed paths:"
           echo "$changed"

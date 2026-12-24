@@ -6,10 +6,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-type Job = { if?: string; needs?: string[]; steps: { env?: Record<string, string>; run?: string }[] };
+type Job = { if?: string; needs?: string[]; steps: { id?: string; env?: Record<string, string>; run?: string }[] };
 type Workflow = { on: { pull_request: { types: string[] } }; jobs: Record<string, Job> };
 
 const CI = parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as Workflow;
@@ -34,4 +36,14 @@ test("gate accepts the skipped Windows job on a draft only", () => {
   assert.equal(gatePasses("success", { draft: false }), true);
   assert.equal(gatePasses("failure", { draft: true }), false);
   assert.equal(gatePasses("cancelled", { draft: true }), false);
+});
+
+test("the release dry run does no work on a draft", () => {
+  const touched = CI.jobs["release-dry-run"]!.steps.find((step) => step.id === "touched")!;
+  assert.equal(touched.env?.DRAFT, "${{ github.event.pull_request.draft == true }}");
+  const output = join(mkdtempSync(join(tmpdir(), "worker-dry-run-")), "output");
+  const run = spawnSync("bash", ["-ec", touched.run!], { env: { ...process.env, DRAFT: "true", GITHUB_OUTPUT: output } });
+  assert.equal(run.status, 0);
+  assert.equal(readFileSync(output, "utf8"), "touched=false\n");
+  rmSync(dirname(output), { recursive: true });
 });

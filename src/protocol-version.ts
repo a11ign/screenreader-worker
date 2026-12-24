@@ -395,4 +395,11 @@
  *
  * A bump: a v51 capture whose sweep had a cancelled key may lack items and still say `complete`.
  */
-export const CAPTURE_PROTOCOL_VERSION = 52;
+/**
+ * 52 -> 53. A11-918: a sweep goes back to its place after a field took the focus with no key cancelled, too. A11-903:
+ * `dialogEvents` survives a route-change link that loads a new document, and a focus reveal out of time is `skipped`.
+ * A11-913: a probe that ran out of time or threw is `asked: false` in `observed`.
+ *
+ * A bump: a v52 capture may lack items and say `complete`, have `dialogEvents: null`, or read a question never put as asked.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 53;

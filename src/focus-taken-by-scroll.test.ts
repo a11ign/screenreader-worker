@@ -116,8 +116,30 @@ test("when focus stays in the field the landing key is not pressed, and the mark
 test("a probe whose control was never reached is recorded as not asked, not as a page with nothing to say", () => {
   const why = "focus stayed in a field, so the probe pressed no key to reach its control";
   const observed: Parameters<typeof recordLandingsNotMade>[0] = { typedFeedback: { asked: true }, arrowNavigation: { asked: true } };
-  recordLandingsNotMade(observed, [{ event: "typedFeedback", skipped: why }, { event: "arrowNavigation", skipped: "deadline" }]);
+  recordLandingsNotMade(observed, [{ event: "typedFeedback", skipped: why }, { event: "arrowNavigation" }]);
   assert.deepEqual(observed, { typedFeedback: { asked: false, why }, arrowNavigation: { asked: true } });
+});
+
+test("a probe that stopped on the deadline or threw is recorded as not asked, by its last mark (A11-913)", () => {
+  const asked = () => ({ asked: true });
+  const observed: Parameters<typeof recordLandingsNotMade>[0] = {
+    dialogEscape: asked(), arrowNavigation: asked(), focusReveal: asked(), routeChange: asked(), typedFeedback: asked(), focusOrder: asked(),
+  };
+  recordLandingsNotMade(observed, [
+    { event: "dialogEscape", skipped: "deadline" },
+    { event: "arrowNavigation", error: "arrowNav timed out" },
+    { event: "focusReveal", skipped: "deadline" },
+    { event: "routeChange", activating: "About, link" } as { event: string },
+    { event: "routeChange", error: "socket closed" },
+    { event: "typedFeedback", error: "an earlier attempt's" }, { event: "typedFeedback" },
+    { event: "focusOrder", error: "the walk records its own stop" },
+  ]);
+  const late = { asked: false, why: "the capture ran out of time before the probe could ask the page" };
+  const threw = (error: string) => ({ asked: false, why: `the probe threw before it could answer: ${error}` });
+  assert.deepEqual(observed, {
+    dialogEscape: late, arrowNavigation: threw("arrowNav timed out"), focusReveal: late, routeChange: threw("socket closed"),
+    typedFeedback: asked(), focusOrder: asked(),
+  });
 });
 
 test("what a sweep's reads waited for the page is counted: how many, in all, and the longest (A11-913)", async () => {

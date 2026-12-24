@@ -16,6 +16,7 @@ const world = rs.hoisted(() => {
     keys: [] as string[],
     escapes: 0,
     tabs: 0,
+    onCensus: () => {},
   };
   const nvda = {
     keyboardCommands: { reportCurrentFocus: "reportCurrentFocus" },
@@ -51,7 +52,7 @@ rs.mock("./browser-session.ts", () => ({
   // The hold reads focus too (A11-820): a link here, which does not type.
   openPageSession: () => ({ evaluate: async () => ({ hasFocus: true, crossOrigin: false, tag: "a", type: "", role: "", editable: false }), close: () => undefined }),
   resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
-  structuralCensus: async () => ({ formControl: 3, link: 0, graphic: 0, heading: 0, landmark: 0 }),
+  structuralCensus: async () => { world.state.onCensus(); return { formControl: 3, link: 0, graphic: 0, heading: 0, landmark: 0 }; },
   documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
 }));
 
@@ -113,4 +114,23 @@ test("a modal a probe opened itself is closed by the probe's Escape, as before",
   assert.equal(world.state.dialog.open, false);
   assert.ok(world.state.escapes >= 1);
   assert.equal(marksOf(run.diag, "focusContextEscapeHeld").length, 0);
+});
+
+// A11-903: the walk that pressed no Tab asked the page nothing.
+test("focusReveal whose deadline passed before its first Tab says it was skipped, not that nothing is focusable", async () => {
+  const run = capture({ open: false, name: null });
+  const clock = rs.spyOn(Date, "now");
+  let now = 0;
+  clock.mockImplementation(() => now);
+  // The time runs out after the probe's own deadline check and before the walk's: the baseline census is between them.
+  world.state.onCensus = () => { now = 10; };
+  try {
+    assert.equal(await probeFocusReveal({ ...run, deadline: 5 }), null);
+  } finally {
+    clock.mockRestore();
+    world.state.onCensus = () => {};
+  }
+  assert.equal(world.state.tabs, 0);
+  assert.equal(marksOf(run.diag, "focusReveal")[0]?.skipped, "deadline");
+  assert.equal(marksOf(run.diag, "focusReveal")[0]?.why, undefined);
 });
