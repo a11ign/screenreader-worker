@@ -4881,10 +4881,27 @@ export const KEY_NOT_PRESSED = Symbol("keyNotPressed");
 /** The `skipped` of that probe's mark, and the `why` of its channel in `observed`. */
 const KEY_NOT_PRESSED_WHY = "focus stayed in a field, so the probe pressed no key to reach its control";
 
-/** `asked` alone would read as "the page answered nothing" for a probe whose control was never reached (A11-913). */
-export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly { event?: string; skipped?: unknown }[]) {
-  for (const { event, skipped } of entries) {
-    if (event && skipped === KEY_NOT_PRESSED_WHY) observed[event] = notObserved(KEY_NOT_PRESSED_WHY);
+/** The probes that mark themselves under their channel's name. The sweeps and the walk record how they ended. */
+const PROBE_CHANNELS = ["dialogEscape", "arrowNavigation", "typedFeedback", "focusContext", "focusReveal", "routeChange"];
+
+type ProbeMark = { event?: string; skipped?: unknown; error?: unknown };
+
+/** Why this probe's mark says the page was never asked, or `undefined` when it was. */
+function whyNotAsked({ skipped, error }: ProbeMark): string | undefined {
+  if (skipped === KEY_NOT_PRESSED_WHY) return KEY_NOT_PRESSED_WHY;
+  if (skipped === "deadline") return "the capture ran out of time before the probe could ask the page";
+  return error === undefined ? undefined : `the probe threw before it could answer: ${String(error)}`;
+}
+
+/**
+ * `asked` alone would read as "the page answered nothing" for a probe that never got an answer: its control was not
+ * reached, its time ran out or it threw (A11-913). A probe's LAST mark speaks for it: an earlier attempt's is not this one's.
+ */
+export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly ProbeMark[]) {
+  const last = new Map(entries.map((entry) => [entry.event, entry]));
+  for (const channel of PROBE_CHANNELS) {
+    const why = whyNotAsked(last.get(channel) ?? {});
+    if (why) observed[channel] = notObserved(why);
   }
 }
 
