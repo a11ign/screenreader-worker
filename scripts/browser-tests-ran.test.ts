@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { problems, type Report } from "./browser-tests-ran.ts";
 
-type Step = { run?: string; env?: Record<string, string> };
+type Step = { if?: string; run?: string; env?: Record<string, string> };
 
 const CI = parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: { checks: { steps: Step[] } } };
 const STEPS = CI.jobs.checks.steps;
@@ -19,6 +19,11 @@ test("checks installs Chromium before the tests, and judges the report of that s
   assert.ok(install >= 0 && install < tests && tests < judge, `install ${install}, tests ${tests}, judge ${judge}`);
   const path = STEPS[tests]!.env?.A11Y_RSTEST_SUMMARY_FILE;
   assert.ok(path && STEPS[judge]!.run!.includes(`"${path}"`), "the judge reads the file the test run writes");
+});
+
+test("a draft runs neither the install nor the judge, and every other run has both", () => {
+  const guards = STEPS.filter((step) => /playwright install|browser-tests-ran/.test(step.run ?? "")).map((step) => step.if);
+  assert.deepEqual(guards, ["github.event.pull_request.draft != true", "github.event.pull_request.draft != true"]);
 });
 
 test("a skipped browser test fails, and a passed one or a LIVE one does not", () => {
