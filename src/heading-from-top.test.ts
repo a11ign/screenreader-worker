@@ -19,7 +19,8 @@ const fake = rs.hoisted(() => {
       // No link to follow, so the probe stops after its first heading read.
       state.log.push(command === "heading" ? state.heading : "no next link");
     },
-    spokenPhraseLog: async () => [...state.log],
+    // guidepup hands out its live array, so a later key grows a log already read (A11-933). Ours hands out a copy.
+    spokenPhraseLog: async () => state.log,
   };
   return { state, nvda };
 });

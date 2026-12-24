@@ -4276,7 +4276,8 @@ async function focusedAfterTab(kind: string): Promise<{ nextFocusAfter: string |
 /** @param {string} kind */
 async function firstHeadingFromTop(kind: "before" | "after", diag: Diag) {
   const label = kind === "before" ? "routeChangeHeadingBefore" : "routeChangeHeadingAfter";
-  const phrases = async () => (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || [];
+  // A copy: guidepup hands out its live array, which `h` would grow under a length read after it (A11-933).
+  const phrases = async () => [...((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || [])];
   const heardSince = (log: unknown[], from: number) => log.slice(from).map((x) => String(x).trim()).filter(Boolean).join(" | ");
   const atStart = (await phrases()).length;
   await anchorToTop(startDialogHold(label, diag).shouldHold);
