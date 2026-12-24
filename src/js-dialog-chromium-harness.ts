@@ -90,16 +90,24 @@ export async function dialogPage() {
 }
 
 
-/** A page-target socket that navigates, as `navigateExisting` does; never answers a dialog. */
-export async function navigate(port: number, url: string): Promise<{ close: () => void; calls: string[] }> {
+/**
+ * A page-target socket that navigates, as `navigateExisting` does; never answers a dialog. `events` collects the method
+ * names of the CDP events the socket receives, so a test can wait for one.
+ */
+export async function navigate(port: number, url: string): Promise<{ close: () => void; calls: string[]; events: string[] }> {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
   const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
   await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
   const calls: string[] = [];
+  const events: string[] = [];
+  socket.addEventListener("message", (event) => {
+    const { method } = JSON.parse(String(event.data));
+    if (method) events.push(method);
+  });
   const call = (method: string, params: object = {}) => { calls.push(method); socket.send(JSON.stringify({ id: calls.length, method, params })); };
   call("Page.enable");
   call("Page.navigate", { url });
-  return { close: () => socket.close(), calls };
+  return { close: () => socket.close(), calls, events };
 }
 
 
