@@ -1,11 +1,11 @@
-# A11-933: the heading probe records guidepup's heading again
+# A11-933, step 1: a silent Enter or Tab waits for its speech, and the heading probe says where it started
 
-0.30.9 recorded `headingBefore` and `headingAfter` as `""` for guidepup: `firstHeadingFromTop` kept the array
-`spokenPhraseLog()` returned, which guidepup goes on appending to, and read its length after `h`. It now takes a copy.
-The test's fake hands out its live array, as guidepup does, and fails without the fix.
+In our own NVDA backend a Tab, Enter or Space that saw its browser event and an empty speech queue, but heard nothing,
+now waits for a first phrase until 500 ms after `scriptDone`. For both backends the route-change probe marks
+`headingFromTop`: what the anchor read, what `h` said, and the page's own first link.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/heading-from-top.test.ts
+pnpm exec rstest run src/own-nvda/session.test.ts src/heading-from-top.test.ts
 ```
