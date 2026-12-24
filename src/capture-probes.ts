@@ -1782,7 +1782,8 @@ async function readFirstElement(commands: { prev: object, next: object }, ctx: S
   return back.stop === "exhausted" ? { head: "notFirst" } : { head: "unknown", headStop: back.stop };
 }
 
-const placeField = (place: PlaceTally, keys: KeysCancelled | null) => ((keys?.count ?? 0) > 0 ? { place } : {});
+const placeField = (place: PlaceTally, keys: KeysCancelled | null) =>
+  ((keys?.count ?? 0) > 0 || place.regained + place.steps > 0 || place.lost ? { place } : {});
 const sweptAgainTotals = ({ sweptAgain }: PlaceTally, { startedAt, trips }: { startedAt: number, trips: number }) =>
   (sweptAgain ? { totalMs: Date.now() - startedAt, totalTrips: trips } : {});
 
@@ -1992,8 +1993,9 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     prevSplit, nextSplit,
     settleWaits: sweepIo.settleWaits?.(), // A11-913: within the two splits, the waits for a scroll to rest
     keysCancelled, // A11-915: `null` when the page had no key listener (the input watch did not install)
-    // A11-918: present only when a key was cancelled. `regained`: places had again; `steps`: the unrecorded keys that took;
-    // `sweptAgain`: the kind was walked a second time; `lost`: the list kept still lost its place, so it is incomplete.
+    // A11-918: present only when a key was cancelled or a place was had again or lost. `regained`: places had again;
+    // `steps`: the unrecorded keys that took; `sweptAgain`: the kind was walked a second time; `lost`: the list kept
+    // still lost its place, so it is incomplete.
     ...placeField(place, keysCancelled),
     // WHY each direction stopped. Without this, an empty sweep and a truncated one are the same
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
@@ -2215,13 +2217,15 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean }> => {
-    if (focusTypesIntoPage(await read(false)) === "clear") return { allowed: true, checked: false };
+  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; onField: boolean }> => {
+    const found = focusTypesIntoPage(await read(false));
+    if (found === "clear") return { allowed: true, checked: false, onField: false };
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
     const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
       { holdReadFocus: io.readFocus });
-    return { allowed: again.established && !again.escapeHeld, checked: true };
+    // A field with the focus took NVDA's cursor with it (A11-918). A read that could not say (`unknown`) is no sign of that.
+    return { allowed: again.established && !again.escapeHeld, checked: true, onField: found === "types" };
   };
   return Object.assign(mayPress, { waits: () => ({ ...waits }), read });
 }
@@ -2285,10 +2289,10 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
     beforeKey: async () => {
       if (!established) return false;
-      const { allowed, checked } = await mayPress();
+      const { allowed, checked, onField } = await mayPress();
       established = allowed;
       rebase ||= checked;
-      moved ||= checked && (presser?.cancelled() ?? 0) > 0;
+      moved ||= onField;
       return allowed;
     },
   };
@@ -2697,7 +2701,7 @@ type SweepIo = {
   press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, moved?: boolean) => Promise<boolean>,
   /** A11-918: one armed send that is not repeated, for the keys that read back to a lost place. */
   pressOnce?: (send: () => Promise<unknown>) => Promise<"ready" | "cancelled" | "stop">,
-  /** A11-918: true once after `beforeKey` checked browse mode in a sweep that had a key cancelled: the cursor may have moved. */
+  /** A11-918: true once after `beforeKey` found the focus on a field: the cursor went with it. */
   consumeMoved?: () => boolean,
   /** A11-915: disarm the listener and say what it cancelled. Absent when the page has none. */
   endKeyCancel?: () => Promise<KeysCancelled>,

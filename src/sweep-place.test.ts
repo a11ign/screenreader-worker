@@ -265,18 +265,19 @@ test("no cancelled key: the listener changes no key, no row, no stop and no fiel
   assert.equal(listened.mark.place, undefined);
 });
 
-test("a field the focus read finds, with no key cancelled, presses the same keys as before", async () => {
+test("a field the focus read finds, with no key cancelled, moves the cursor too, and no item is skipped", async () => {
   const page = world(FIELDS);
   const perform = page.perform;
   let taken = false;
   page.perform = async (command) => {
     await perform(command);
-    if (!taken && page.state.at === 5) { taken = true; page.take(SEARCH); }
+    // The read before the next key finds the field: the cursor is on it and no key was cancelled.
+    if (!taken && page.state.at === 5) { taken = true; Object.assign(page.state, { focus: field, at: SEARCH }); }
   };
   const swept = await sweep(page);
-  // Today's keys: the repeat goes on from the field (`keyBlocked` alone is out of scope), then the tail step and one forward.
-  assert.deepEqual(swept.keys, ["prev", "prev", "prev", "prev", "prev", "prev", "prev", "next"]);
-  assert.equal(swept.mark.place, undefined);
+  assert.equal(swept.list.length, 7);
+  assert.equal(swept.observed.complete, true);
+  assert.deepEqual(swept.mark.place, { regained: 1, steps: 5, sweptAgain: false, lost: false });
 });
 
 test("a second loss elsewhere is not taken for the first one by a single name or a container suffix", async () => {

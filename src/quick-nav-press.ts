@@ -84,5 +84,5 @@ export function quickNavPresser(listener: KeyListener, recheck: () => Promise<bo
     return { ...tally };
   }
 
-  return { press, pressOnce, finish, cancelled: () => tally.count };
+  return { press, pressOnce, finish };
 }
