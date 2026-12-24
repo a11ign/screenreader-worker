@@ -448,13 +448,13 @@ test("a walk that stays in the page asks for the keyboard nowhere", async () => 
 // --- a reload that leaves the page empty (A11-943) ----------------------------------------------------------------------
 
 /** A capture whose page a probe changed before the walk, so the walk loads it again; the load's count is one more than now. */
-async function captureWithAReloadBeforeTheWalk(page: Partial<typeof world.state>, options: Record<string, unknown> = {}) {
+async function captureWithAReloadBeforeTheWalk(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, moreAtLoad = 1) {
   const clock = Date.now;
   try {
     return await capture(page, options, (event) => {
       // The clock moved by the empty page's polls is put back before anything else reads it.
-      if (event === "walkStartReload" || event === "pressStartReload") Date.now = clock;
-    }, 1);
+      if (["walkStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"].includes(event)) Date.now = clock;
+    }, moreAtLoad);
   } finally {
     Date.now = clock;
   }
@@ -484,6 +484,28 @@ test("focus-first, the page stayed empty: the sweeps after the walk do not read 
   const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeOrder: "focus-first" });
   assert.equal(result.marks("sweep").length, 0);
   assert.match((result.observed.headings as { why?: string }).why!, /held 0 tab stops/);
+});
+
+// Counts that match at the walk, so the first load is the one each of these names.
+const whyOf = (result: Awaited<ReturnType<typeof capture>>, channel: string) => (result.observed as Record<string, { why?: string }>)[channel]?.why ?? "";
+
+test("an empty page before the presses: nothing is pressed or route-probed, and both say why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeNavigation: true, probeTyping: true }, 0);
+  assert.equal(result.marks("pressStartReload")[0]!.stayedEmpty, true);
+  assert.equal(result.acts, 0);
+  for (const channel of ["formChanges", "routeChange"]) assert.match(whyOf(result, channel), /held 0 tab stops/, channel);
+});
+
+test("an empty page after the presses: the route-change probe is not run, and says why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99, submit: true }, { probeNavigation: true }, 0);
+  assert.equal(result.marks("afterPressReload")[0]!.stayedEmpty, true);
+  assert.match(whyOf(result, "routeChange"), /held 0 tab stops/);
+});
+
+test("an empty page after a walk that left it: no key probe runs, and each says why", async () => {
+  const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99, toolbarAtEnd: true }, { probeArrows: true, probeNavigation: true }, 0);
+  assert.equal((result.marks("keyboardReturn")[0]!.reload as { stayedEmpty?: boolean }).stayedEmpty, true);
+  for (const channel of ["arrowNavigation", "routeChange"]) assert.match(whyOf(result, channel), /held 0 tab stops/, channel);
 });
 
 test("the browse-mode ask does not press NVDA+F5 while the page lacks the keyboard", async () => {

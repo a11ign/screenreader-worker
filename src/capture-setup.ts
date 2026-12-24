@@ -722,12 +722,12 @@ export async function focusBrowserWindow(maxWaitMs: number, diag: Diag) {
  * remedy, because this command needs the NVDA modifier and only `perform` can send it. A failure is recorded
  * rather than thrown: a refresh that did not happen must not fail a capture that may be perfectly fine.
  *
- * In focus mode NVDA has no script for the key, so it reaches the page. NVDA's mode is deliberately NOT changed
+ * In focus mode NVDA has no script for the key, so the browser gets F5 too. NVDA's mode is deliberately NOT changed
  * first (A11-903): guidepup's is not either, and leaving focus mode here made our read of 18181 start differently
  * from guidepup's. The read-through that follows checks the mode.
  *
- * Outside any browse- or focus-mode document the key reaches the BROWSER, which reloads the page (A11-943), so it goes
- * through `pressRefreshKey`. A document it replaced anyway is waited for, and reported to the caller.
+ * F5 at the browser RELOADS the page (A11-943), so the key goes through `pressRefreshKey`: never outside a browse- or
+ * focus-mode document, and a document it replaced anyway is waited for, and reported to the caller.
  */
 /** @param {Diag} diag */
 export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplaced: boolean | null }> {
@@ -748,7 +748,8 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
       documentOrigin,
       press: () => pressAndAwaitBuffer(diag),
     });
-    diag.mark("browseBufferRefreshed", {
+    // Its own name when no key went: readers count a `browseBufferRefreshed` mark as a refresh.
+    diag.mark(pressed ? "browseBufferRefreshed" : "browseBufferRefreshSkipped", {
       reason: "navigated an already-open window", pressed, why, documentReplaced,
       ready: answer?.ready ?? null, refreshed: answer?.refreshed ?? false,
     });

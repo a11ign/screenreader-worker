@@ -71,7 +71,7 @@ import {
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
-import { preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams, emptyPageLeftBy } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 

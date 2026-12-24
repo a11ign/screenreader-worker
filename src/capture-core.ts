@@ -527,7 +527,11 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // neither the benchmark nor capture-check saw it.
   // Rebuild the buffer BEFORE anchoring, so Ctrl+Home lands in the new document rather than moving to the
   // top of the previous one — which is what made the fault produce a first line from the page before.
-  await refreshBrowseBuffer(diag);
+  // A11-943: a key that reloaded the page took the two listeners just installed with it.
+  if ((await refreshBrowseBuffer(diag))?.documentReplaced) {
+    await installFocusEventListenerBeforeFirstFocus(opts, diag);
+    diag.mark("dialogWatchInstall", await installDialogWatch());
+  }
   // A11-820: this Escape closed a `showModal()` dialog before anything was read, so it is held for the dialog the capture began in.
   await anchorToTop(escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce },
     (fields) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields })).shouldHold);

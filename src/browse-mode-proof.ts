@@ -52,7 +52,7 @@ const MAX_ASKS = 3;
 export const hearingFor = (ms: number) => ({ capture: true, captureOptions: { initialTimeout: ms } });
 
 export type RefreshSeams = {
-  /** NVDA+F5, hearing its answer. In focus mode NVDA has no script for it, so it reaches the page. */
+  /** NVDA+F5, hearing its answer. In focus mode NVDA has no script for it, so the browser gets F5. */
   refresh: () => Promise<unknown>;
   /** Press nothing and log what is said meanwhile. */
   listen: () => Promise<unknown>;
