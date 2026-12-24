@@ -50,7 +50,7 @@ const DIALOG_RULES_SOURCE = `  const nameOf = (el) => {
     .filter((el) => el.isConnected && !el.closest("[aria-hidden='true']") && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
 `;
 
-/** The observer, the listeners and the `collect` that takes them off again: page source, run after the watch's state is set up. */
+/** The observer, the listeners, `peek`, and the `collect` that takes them off again: page source, run after the watch's state is set up. */
 const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates class or style would otherwise scan the whole document on every frame.
   const MIN_GAP = 50;
   let lastScan = never;
@@ -68,18 +68,23 @@ const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates 
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
   const poll = FRAME ? setInterval(() => scan(), ${FRAME_SCAN_MS}) : null;
+  const peek = () => {
+    sync();
+    for (const info of present.values()) entered.set(info.id, info.entered);
+    for (const entry of log) entry.focusMovedIn = entered.get(entry.id) === true;
+    return log;
+  };
   window.__a11yDialogWatch = {
     now: clock,
+    peek,
     collect: () => {
       if (pending !== null) clearTimeout(pending);
       if (poll !== null) clearInterval(poll);
-      sync();
-      for (const info of present.values()) entered.set(info.id, info.entered);
+      peek();
       observer.disconnect();
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("scroll", onScroll, { capture: true });
-      for (const entry of log) entry.focusMovedIn = entered.get(entry.id) === true;
       return log;
     },
   };
@@ -159,6 +164,12 @@ export const COLLECT_DIALOG_WATCH_EXPRESSION = `(() => {
   if (!watch) return { entries: null, error: "not installed" };
   try { const entries = watch.collect(); delete window.__a11yDialogWatch; return { entries, nowMs: watch.now() }; }
   catch (error) { delete window.__a11yDialogWatch; return { entries: null, error: String(error && error.message || error) }; }
+})()`;
+
+/** The log so far, the watch left on: for a press that may load another document (A11-903). */
+export const PEEK_DIALOG_WATCH_EXPRESSION = `(() => {
+  const watch = window.__a11yDialogWatch;
+  return watch ? { entries: watch.peek(), nowMs: watch.now() } : { entries: null };
 })()`;
 
 /** A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. */

@@ -33,7 +33,7 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch,
+  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch, keepDialogWatchLog,
   focusedElementIdentity, tabbableCount, tabStopCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
@@ -5498,7 +5498,7 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
 }
 
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
-async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
+export async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   if (sealedModalName(diag.entries ?? []) !== null) return null; // A11-819: it activates a link; `markReadInModal` says why
   const mark = (fields: Record<string, unknown>) => diag.mark("routeChange", fields);
   try {
@@ -5526,6 +5526,8 @@ async function probeRouteChange({ interaction, deadline, diag }: { interaction: 
     // already did to reach the page. Naming the target makes that reviewable after the fact instead of
     // taken on trust, and it is the field to read first if a capture ever does something surprising.
     mark({ activating: control.slice(0, 120) });
+    // A11-903: the link may load another document, and the dialog watch and its log go with this one.
+    await keepDialogWatchLog();
 
     const activation = await activateAndCaptureDelta(control, interaction, "route");
     // FIRST, before anything moves the caret. This reading is where focus went as a RESULT of the

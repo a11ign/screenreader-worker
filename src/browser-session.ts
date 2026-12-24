@@ -45,7 +45,7 @@ import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
@@ -1968,6 +1968,7 @@ export async function installDialogWatch(openSession: typeof openPageSession = o
   try {
     await dialogFrames?.stop();
     dialogFrames = null;
+    keptDialogLog = null;
     const { value, targetMatch } = await evaluateOnPageTarget(INSTALL_DIALOG_WATCH_EXPRESSION);
     const installed = !!value?.installed || !!value?.already;
     if (installed) dialogFrames = await startDialogFrameWatch(openSession);
@@ -1977,12 +1978,26 @@ export async function installDialogWatch(openSession: typeof openPageSession = o
   }
 }
 
-/** The top document's log, read and removed in one round trip. */
+/** The page's entries, moved onto the worker's clock. */
+const watchedEntries = (value: Untyped): DialogWatchEntry[] | null => (value?.entries as DialogWatchEntry[] | null | undefined)
+  ?.map((entry) => ({ ...entry, atEpochMs: onWorkerClock(entry.atEpochMs, value.nowMs) })) ?? null;
+
+/** A11-903: the top document's log as it stood before a press that may load another document, which takes the watch with it. */
+let keptDialogLog: DialogWatchEntry[] | null = null;
+
+/** Keeps a copy of the top document's log, the watch left on. A failure keeps nothing: the collect then says what it could read. */
+export async function keepDialogWatchLog(): Promise<void> {
+  keptDialogLog = await evaluateOnPageTarget(PEEK_DIALOG_WATCH_EXPRESSION).then(({ value }) => watchedEntries(value), () => null);
+}
+
+/** The top document's log, read and removed in one round trip. On a document that was never watched, the kept one. */
 async function collectTopDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+  const kept = keptDialogLog;
+  keptDialogLog = null;
   try {
     const { value, targetMatch } = await evaluateOnPageTarget(COLLECT_DIALOG_WATCH_EXPRESSION);
-    const entries = (value?.entries as DialogWatchEntry[] | null | undefined)
-      ?.map((entry) => ({ ...entry, atEpochMs: onWorkerClock(entry.atEpochMs, value.nowMs) })) ?? null;
+    const entries = watchedEntries(value);
+    if (!entries && kept && value?.error === "not installed") return { entries: kept, targetMatch };
     return { entries, targetMatch, error: value?.error };
   } catch (error) {
     return { entries: null, targetMatch: null, error: (error as Error).message };
