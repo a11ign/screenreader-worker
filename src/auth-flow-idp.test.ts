@@ -717,8 +717,10 @@ test("the CDP driver's url() is the page's full address, query and all, and move
       : "<!doctype html><title>x</title><h1>Account</h1>");
   });
   const port = await listening(site);
-  const driver = await openCdpDriver({ port: (browser as { port: number }).port });
+  let driver: Awaited<ReturnType<typeof openCdpDriver>> | undefined;
   try {
+    // Inside the `try`: an open that fails must still stop the browser and the site, or the run never ends.
+    driver = await openCdpDriver({ port: (browser as { port: number }).port });
     assert.ok(driver.url, "the shipped driver says where the page is");
     await driver.navigate(`http://127.0.0.1:${port}/account?tab=1`);
     assert.equal(await driver.url?.(), `http://127.0.0.1:${port}/account?tab=1`);
@@ -734,7 +736,7 @@ test("the CDP driver's url() is the page's full address, query and all, and move
     while (Date.now() < deadline && !String(await driver.url?.()).includes("/submitted")) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(String(await driver.url?.()).includes("/submitted"), "Enter submitted the form");
   } finally {
-    await driver.close();
+    await driver?.close();
     await new Promise<void>((resolve) => { site.close(() => resolve()); site.closeAllConnections(); });
     await (browser as { stop: () => Promise<void> }).stop();
   }

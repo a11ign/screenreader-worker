@@ -12,6 +12,9 @@ import { addressesSamePage } from "./capture-pure.ts";
 
 export const NAVIGATE_TIMEOUT_MS = 30_000;
 
+/** What both DevTools clients say when the browser is gone. */
+export const CONNECTION_CLOSED = "CDP: the browser closed the connection";
+
 export type LoadedBy = "load-event" | "stopped-complete";
 
 /** Neither signal came in time. A type, so a caller tells a slow page from a failed navigation without reading words. */

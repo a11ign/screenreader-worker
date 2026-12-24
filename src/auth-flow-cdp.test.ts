@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rs } from "@rstest/core";
 
 import { openCdpDriver, purgeSession, runSteps, signIn, validateAuthRequest, withLoadedState } from "./auth-flow.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
@@ -363,7 +364,7 @@ const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
  * A browser stand-in that speaks just enough of the protocol for `openCdpDriver` to finish: `/json/list` naming one page,
  * and a WebSocket that answers every command with an empty result. It starts NOT listening; `listen()` opens the port.
  */
-async function lateBrowser(listResponse: { status: number } = { status: 200 }) {
+async function lateBrowser(listResponse: { status: number } = { status: 200 }, dropsOn?: string, refuses?: string) {
   const port = await freePort();
   const sockets = new Set<Socket>();
   const asked: string[] = [];
@@ -379,16 +380,23 @@ async function lateBrowser(listResponse: { status: number } = { status: 200 }) {
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.on("data", (frame: Buffer) => {
       // A client frame is masked and, for these commands, shorter than 126 bytes.
+      if ((frame[0] & 0x0f) === 0x8) { socket.destroy(); return; } // the client's close frame
       const length = frame[1] & 0x7f;
       const mask = frame.subarray(2, 6);
       const text = Buffer.from(frame.subarray(6, 6 + length).map((byte, index) => byte ^ mask[index % 4])).toString();
-      const reply = Buffer.from(JSON.stringify({ id: JSON.parse(text).id, result: {} }));
+      const { id, method } = JSON.parse(text) as { id: number; method: string };
+      if (method === dropsOn) { socket.destroy(); return; }
+      const reply = Buffer.from(JSON.stringify(method === refuses ? { id, error: { message: "refused" } } : { id, result: {} }));
       socket.write(Buffer.concat([Buffer.from([0x81, reply.length]), reply]));
     });
     socket.on("error", () => undefined);
+    socket.on("close", () => sockets.delete(socket));
   });
   return {
     port, asked,
+    open: () => sockets.size,
+    /** The browser dies: every connection goes, with nothing said on it. */
+    die: () => { for (const socket of sockets) socket.destroy(); },
     listen: () => new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve)),
     close: () => new Promise<void>((resolve) => {
       for (const socket of sockets) socket.destroy();
@@ -454,4 +462,80 @@ test("only a REFUSED connection is retried: a listener that drops the connection
     assert.ok(Date.now() - started < 2_000, "it did not wait for a bound");
     assert.equal(dropped.length, 1, "and asked exactly once");
   } finally { await new Promise<void>((resolve) => { server.close(() => resolve()); }); }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// WHAT `CDP: no reply to Page.navigate` HID (A11-924): a browser that had gone, and a server slower than an ordinary call's limit.
+
+const CLOSED = /^CDP: the browser closed the connection$/;
+
+for (const [when, dropsOn] of [["under a pending Page.navigate", "Page.navigate"], ["before the call", undefined]] as const) {
+  test(`a browser that closes the connection ${when} fails at once, and says so`, { timeout: 30_000 }, async () => {
+    const browser = await lateBrowser({ status: 200 }, dropsOn);
+    await browser.listen();
+    try {
+      const driver = await openCdpDriver({ port: browser.port });
+      if (!dropsOn) { browser.die(); await new Promise((resolve) => setTimeout(resolve, 200)); }
+      const started = Date.now();
+      await assert.rejects(driver.navigate("http://127.0.0.1:1/page"), { message: CLOSED });
+      assert.ok(Date.now() - started < 2_000, "it did not wait for a limit");
+      await driver.close();
+    } finally { await browser.close(); }
+  });
+}
+
+/** A stand-in socket on a faked clock: `Page.navigate` is answered, and the page loads, after `answerAfterMs`; null is never. */
+async function navigateAnsweredAfter(answerAfterMs: number | null, closesAfterReply = false) {
+  class FakeSocket extends EventTarget {
+    constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+    hear(message: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) })); }
+    send(text: string) {
+      const { id, method } = JSON.parse(text) as { id: number; method: string };
+      if (method !== "Page.navigate") return queueMicrotask(() => this.hear({ id, result: {} }));
+      if (answerAfterMs === null) return;
+      setTimeout(() => {
+        this.hear({ id, result: {} });
+        if (closesAfterReply) this.dispatchEvent(new Event("close"));
+        else this.hear({ method: "Page.loadEventFired", params: {} });
+      }, answerAfterMs);
+    }
+    close() { /* nothing to close */ }
+  }
+  const saved = { fetch: globalThis.fetch, socket: globalThis.WebSocket };
+  globalThis.fetch = (async () => new Response(JSON.stringify([{ type: "page", url: "about:blank", webSocketDebuggerUrl: "ws://fake" }]))) as typeof fetch;
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  rs.useFakeTimers();
+  try {
+    // The open is inside what the clock is advanced under: awaited on its own it could never time out, and would not end.
+    const outcome = openCdpDriver({ port: 1 }).then((driver) => driver.navigate("http://127.0.0.1:1/page")).catch((error: Error) => error.message);
+    await rs.advanceTimersByTimeAsync(40_000);
+    return await outcome;
+  } finally {
+    rs.useRealTimers();
+    globalThis.fetch = saved.fetch;
+    globalThis.WebSocket = saved.socket;
+  }
+}
+
+test("a server that answers after 20 s is inside the navigation's 30 s, and the page loads", async () => {
+  assert.deepEqual(await navigateAnsweredAfter(20_000), { ok: true });
+});
+
+test("a Page.navigate that is never answered still fails, naming the call", async () => {
+  assert.equal(await navigateAnsweredAfter(null), "CDP: no reply to Page.navigate");
+});
+
+test("a connection that closes while the load event is awaited is reported as the failed navigation", async () => {
+  assert.deepEqual(await navigateAnsweredAfter(1_000, true), { ok: false, error: "CDP: the browser closed the connection" });
+});
+
+test("a driver that cannot be opened closes its socket, so nothing is left to keep the process alive", { timeout: 30_000 }, async () => {
+  const browser = await lateBrowser({ status: 200 }, undefined, "DOM.enable");
+  await browser.listen();
+  try {
+    await assert.rejects(openCdpDriver({ port: browser.port }), { message: "CDP error: refused" });
+    const deadline = Date.now() + 2_000;
+    while (browser.open() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(browser.open(), 0);
+  } finally { await browser.close(); }
 });
