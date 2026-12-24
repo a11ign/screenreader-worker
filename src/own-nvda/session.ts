@@ -8,6 +8,8 @@
  *   document (a dialog) speak from browser events, so they wait for the event and then for NVDA's queue to empty
  *   (`settled`), within a window for the kind. No event in the window is a silent step, once NVDA's main thread has
  *   answered a ping.
+ * - A Tab, an Enter or a Space that saw its event and an empty queue but heard nothing waits on for a first phrase,
+ *   up to `firstSpeechMs` after `scriptDone`: NVDA has spoken as late as 366 ms after such a key.
  * - A page load waits for the buffer, within the page budget.
  *
  * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
@@ -42,6 +44,8 @@ export const STEP_BOUNDS = {
    */
   tabMs: 1_000,
   activationMs: 1_000,
+  /** From `scriptDone`, for a Tab or an activation that has heard nothing: the wait guidepup has for a first phrase. */
+  firstSpeechMs: 500,
   /** Typing and plain keys in focus mode: guidepup's own wait for a first phrase, which lost none. */
   fieldMs: 500,
   /** The worker's own budget for a document to become readable. */
@@ -83,6 +87,8 @@ interface Step {
   id: number;
   kind: Kind;
   gestureAt: number;
+  /** When this process read the key's `scriptDone`, on its own clock. */
+  scriptDoneAt: number;
   utterances: Utterance[];
   cancels: number;
   sounds: string[];
@@ -97,7 +103,7 @@ interface Step {
 
 /** What the capture's diagnostics carry of this backend. */
 export interface OwnNvdaRecord {
-  steps: Omit<Step, "events" | "gestureAt" | "id">[];
+  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id">[];
   /** Speech that arrived after its step had ended, with its cause. */
   late: (Utterance & { afterStep: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
@@ -397,7 +403,7 @@ class Session {
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, utterances: [], cancels: 0, sounds: [], events: new Set() };
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Set() };
     this.current = step;
     let record: OwnNvdaRecord["steps"][number];
     try {
@@ -434,6 +440,7 @@ class Session {
     if (!gesture) await this.missed(FAULT.OWN_NVDA_NO_GESTURE, `no gesture for ${step.key} in ${this.bounds.gestureMs} ms`);
     const done = await this.until((event) => event.type === "scriptDone" && event.commandId === step.id, this.bounds.scriptMs);
     if (!done) await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no scriptDone for ${step.key} in ${this.bounds.scriptMs} ms`);
+    step.scriptDoneAt = Date.now();
   }
 
   /** What a step waits for after its marker. */
@@ -456,6 +463,13 @@ class Session {
     step.endedBy = settled ? "event" : "window";
     if (!settled) await this.ping();
     if (this.buffer.state === "loading") await this.untilPageLoaded(step, this.bounds.loadingAfterKeyMs);
+    // After the load, which has its own budget: what is left of this wait by then is all a silent step still gets.
+    if (settled && step.kind !== "field") await this.untilFirstSpeech(step);
+  }
+
+  private async untilFirstSpeech(step: Step): Promise<void> {
+    const left = step.scriptDoneAt + this.bounds.firstSpeechMs - Date.now();
+    if (step.utterances.length === 0 && left > 0) await this.until(() => step.utterances.length > 0, left);
   }
 
   /**

@@ -9,10 +9,10 @@ const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion:
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, tabMs: 120, activationMs: 120, fieldMs: 60, pageMs: 200, pingMs: 60,
   modeQuietMs: 40, modeSettleMs: 200, modeDocumentMs: 150 };
 
-async function started(reply?: FakeAddon["reply"]) {
+async function started(reply?: FakeAddon["reply"], bounds: Partial<StepBounds> = BOUNDS) {
   const addon = new FakeAddon();
   if (reply) addon.reply = reply;
-  const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS });
+  const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds });
   await session.start();
   return { addon, session };
 }
@@ -126,6 +126,38 @@ describe("when a step ends", () => {
     await session.perform(session.keyboardCommands.refreshBrowseDocument!);
     expect(session.record().steps[0]).toMatchObject({ endedBy: "page-budget" });
     expect(session.fault()).toBeNull();
+  });
+});
+
+describe("a Tab or an activation that has heard nothing yet (A11-933)", () => {
+  /** The product's own bounds: the wait under test is one of them. */
+  const atProductBounds = async (reply: FakeAddon["reply"]) => (await started(reply, {})).session;
+
+  async function timed(run: Promise<unknown>): Promise<number> {
+    const startedAt = Date.now();
+    await run;
+    return Date.now() - startedAt;
+  }
+
+  test.each([["Enter", "stateChange", 248], ["Tab", "gainFocus", 349]])(
+    "%s: speech that follows the event and the empty queue is the step's phrase", async (key, name, afterMs) => {
+      const session = await atProductBounds(() => [gesture, scriptDone, nvdaEvent(name), settled, { ...speech(["expanded"], "event"), afterMs }]);
+      await session.press(key);
+      expect(await session.spokenPhraseLog()).toEqual(["expanded"]);
+      expect(session.record().late).toEqual([]);
+    });
+
+  test("a Tab with an event and no speech ends 500 ms after scriptDone, silent", async () => {
+    const session = await atProductBounds(() => [gesture, scriptDone, nvdaEvent("gainFocus"), settled]);
+    const took = await timed(session.press("Tab"));
+    expect(took).toBeGreaterThanOrEqual(495);
+    expect(took).toBeLessThan(950);
+    expect(await session.spokenPhraseLog()).toEqual([""]);
+  });
+
+  test("a step that has spoken ends at the empty queue, without the wait", async () => {
+    const session = await atProductBounds(() => [gesture, speech(["Home", "link"], "event"), scriptDone, nvdaEvent("gainFocus"), settled]);
+    expect(await timed(session.press("Tab"))).toBeLessThan(400);
   });
 });
 
