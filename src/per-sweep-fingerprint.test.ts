@@ -26,7 +26,8 @@ test("the fingerprint is taken inside collectByType, so ONE line covers every sw
     "collectByType must fingerprint the document before walking it");
   // BEFORE the walk, not after: a fingerprint taken afterwards describes wherever the sweep ended up,
   // which is the defect #699 fixed for the census one level up.
-  assert.ok(body.indexOf("seams.pageState") < body.indexOf("sweepInDirection"),
+  const walks = body.indexOf("walkKindTwiceIfLost("); // A11-918: both directions, on either try, are under this call
+  assert.ok(walks >= 0 && body.indexOf("seams.pageState") < walks,
     "the fingerprint must be taken BEFORE the sweep walks, or it describes where the sweep arrived");
 });
 

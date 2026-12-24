@@ -30,7 +30,7 @@ test("the scope is read BEFORE either direction walks", () => {
   // `censusBeforeNavigating`, and as `walkedUrl` in the tab walk.
   const body = bodyOf("async function collectByType(");
   const read = body.indexOf("seams.pageState(`sweep:${ctx.label}`");
-  const walks = body.indexOf("sweepInDirection(commands.prev");
+  const walks = body.indexOf("walkKindTwiceIfLost("); // A11-918: both directions, on either try, are under this call
   assert.ok(read >= 0, "collectByType must fingerprint the document before walking it");
   assert.ok(read < walks, "the scope must be read before the first direction walks");
 });

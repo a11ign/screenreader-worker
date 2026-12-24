@@ -19,8 +19,16 @@ export type KeysCancelled = { count: number; pressedAgain: number; late: number;
 export type KeyListener = Pick<InputWatch, "setKeyCancel" | "cancelledKeys" | "flush">;
 
 /**
- * `press` is `false` when the sweep must stop: the listener could not be armed, browse mode could not be had again, or
- * the last repeat was cancelled. `finish` disarms and returns the tally. One presser for one sweep.
+ * What `beforeRepeat` made of getting the sweep's place back (A11-918): `ready`, send the key; `cancelled`, one of its own
+ * keys was cancelled; `moved`, a check of browse mode moved the cursor again; `stop`, the sweep must end.
+ */
+export type PlaceVerdict = "ready" | "cancelled" | "moved" | "stop";
+
+/**
+ * `press` is `false` when the sweep must stop: the listener could not be armed, browse mode could not be had again, the
+ * place could not be had, or the last repeat was cancelled. `moved`: the cursor was moved before the first send, so
+ * `beforeRepeat` runs before that one too. `pressOnce` is one send that is never repeated. `finish` disarms and returns
+ * the tally. One presser for one sweep.
  */
 export function quickNavPresser(listener: KeyListener, recheck: () => Promise<boolean>) {
   const tally: KeysCancelled = { count: 0, pressedAgain: 0, late: 0, gaveUp: false };
@@ -39,21 +47,34 @@ export function quickNavPresser(listener: KeyListener, recheck: () => Promise<bo
   };
   const arm = () => listener.setKeyCancel(true).then(() => true, () => false);
 
-  async function press(send: () => Promise<unknown>, beforeRepeat: () => Promise<void>): Promise<boolean> {
+  async function pressOnce(send: () => Promise<unknown>): Promise<"ready" | "cancelled" | "stop"> {
+    if (!(await arm())) return "stop";
+    await send();
+    await listener.flush().catch(() => undefined); // a report that has not arrived is caught as late
+    return newlyCancelled() === 0 ? "ready" : "cancelled";
+  }
+
+  /** The `lost`th time this key's place is lost. A `moved` cursor was already checked. */
+  async function mayTryAgain(lost: number, verdict: PlaceVerdict): Promise<boolean> {
+    if (lost > MAX_REPRESSES) {
+      tally.gaveUp = verdict === "cancelled";
+      return false;
+    }
+    return verdict === "moved" || recheck();
+  }
+
+  async function press(send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, moved = false): Promise<boolean> {
     // The row read before a late cancellation cannot be trusted, so the sweep stops there.
     if (noteLate() > 0) return false;
-    for (let sent = 0; ; sent += 1) {
-      if (!(await arm())) return false;
-      await send();
-      tally.pressedAgain += sent > 0 ? 1 : 0;
-      await listener.flush().catch(() => undefined); // a report that has not arrived is caught as late
-      if (newlyCancelled() === 0) return true;
-      if (sent === MAX_REPRESSES) {
-        tally.gaveUp = true;
-        return false;
+    let lost = 0;
+    for (let restore = moved; ; restore = true) {
+      let verdict: PlaceVerdict = (restore ? await beforeRepeat() : undefined) ?? "ready";
+      if (verdict === "ready") {
+        if (lost > 0) tally.pressedAgain += 1;
+        verdict = await pressOnce(send);
+        if (verdict === "ready") return true;
       }
-      if (!(await recheck())) return false;
-      await beforeRepeat();
+      if (verdict === "stop" || !(await mayTryAgain(lost += 1, verdict))) return false;
     }
   }
 
@@ -63,5 +84,5 @@ export function quickNavPresser(listener: KeyListener, recheck: () => Promise<bo
     return { ...tally };
   }
 
-  return { press, finish };
+  return { press, pressOnce, finish, cancelled: () => tally.count };
 }

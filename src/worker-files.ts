@@ -52,6 +52,8 @@ export const WORKER_FILES = [
   "sweep-walk-plan.ts",
   // Where a forward walk from the top meets the backward one (A11-804); `capture-probes.ts` imports it, so the guest runs it. Guidepup-free.
   "sweep-meeting.ts",
+  // Whether a sweep has found its place again after a cancelled key (A11-918); `capture-probes.ts` imports it. Guidepup-free.
+  "sweep-place.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
   "tab-walk.ts",
   // A11-726: a focus read that degrades to "unread", and a navigation load that does not need the load event. `capture-probes.ts` and

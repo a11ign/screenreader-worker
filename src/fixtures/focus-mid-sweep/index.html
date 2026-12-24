@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- A11-918. `focus-after-read` with headings BETWEEN the search field and the heading that brings the scroll to the top,
+     which that page has none of: when the focus moves NVDA's cursor to the field, those are what a repeated key skips.
+     The first four headings sit close together near the top, so reading the fourth, going up, scrolls to the top.
+     `window.focusPending` as there; `?nofocus` leaves the focus call out, for the list to compare with. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticker search, focus in mid-sweep</title>
+<style>
+  html { scroll-behavior: smooth; }
+  body { font-family: sans-serif; margin: 0 2rem; }
+  h1, h2 { font-size: 1rem; margin: 0.5rem 0; }
+  section { min-height: 60vh; }
+</style>
+</head>
+<body>
+<header><h1>Stickers</h1></header>
+<form role="search" onsubmit="return false"><label for="q">Search Emojis or Stickers</label> <input id="q" name="keyword" type="text"></form>
+<main>
+  <h2>Animals</h2>
+  <h2>Food</h2>
+  <h2>Weather</h2>
+  <h2>Travel</h2>
+  <section><h2>Sport</h2><p>Balls and bats.</p></section>
+  <section><h2>Music</h2><p>Drums and pipes.</p></section>
+  <section><h2>Space</h2><p>Moons and stars.</p></section>
+</main>
+<script>
+  // Longer than a settled read takes after the scroll is at rest (six still frames, then two).
+  const FOCUS_AFTER_MS = 600;
+  const field = document.getElementById("q");
+  let atTop = false;
+  window.focusPending = false;
+  const look = () => {
+    const now = window.scrollY === 0;
+    if (now && !atTop && !location.search.includes("nofocus")) {
+      window.focusPending = true;
+      setTimeout(() => { field.focus(); window.focusPending = false; }, FOCUS_AFTER_MS);
+    }
+    atTop = now;
+  };
+  addEventListener("scroll", look);
+  look();
+</script>
+</body>
+</html>

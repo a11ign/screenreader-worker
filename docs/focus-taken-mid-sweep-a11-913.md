@@ -80,8 +80,31 @@ The same work found that the input watch had only ever watched the document it w
 `Page.addScriptToEvaluateOnNewDocument` without `Page.enable` and never runs it. `startInputWatch` now enables `Page`,
 so input typed into a later document fails the capture as `page-typed-into`.
 
-Not measured: no released worker holds this, so it has not run on a real NVDA. When a page focuses a field NVDA may
-move its reading position there, and the repeated key would then start from that field.
+### The repeated key started from the field (A11-918)
+
+**NVDA's browse cursor moves to the field the page focused**, and the blur and Escape of the re-check do not take it
+back. The two records of `:19027` show it (worker 0.30.5), the backward form-field sweep:
+
+| | rows, in order |
+| -- | -- |
+| job `fj-20261223T154252Z-0518ba`, no cancelled key | Resume snow; Shake; **game die; Search edit**; button; combo box; En English |
+| job `fj-20261223T154249Z-39e80e`, one cancelled key | Resume snow; Shake; button; combo box; En English |
+
+The key was cancelled while the search input had the focus. Had the cursor stayed on "Shake", the repeat would have read
+"game die". It read "button", the item directly before the search edit, and quick navigation skips the element the cursor
+is on. So a gap appears when the focused field lies ahead of the last item read, and the list still said `complete`.
+
+**Fixed:** before the repeat the sweep goes back to its place (`src/sweep-place.ts`). It presses the opposite command,
+recording nothing, until what it hears proves where it is: every item read back to the document's edge, a run long enough
+to rule out a coincidence (`sweep-meeting.ts`), or, the second time at one item, the same names as the first. Then it reads
+forward again to the last item and repeats the key. A walk that has read nothing is positioned again, once. A backward walk
+that a whole forward walk follows is left as it was. A kind that loses its place is swept once more from its start; if that
+loses it too, the list kept ends `placeLost` and is not complete. Each sweep that had a key cancelled says so on its mark
+(`place`: `regained`, `steps`, `sweptAgain`, `lost`). A sweep in which only the focus read found the field (`keyBlocked`),
+with no key cancelled, is unchanged.
+
+Not measured: no released worker holds this, so it has not run on a real NVDA. The tests model its cursor from the two
+records above.
 
 ## Not measured
 
