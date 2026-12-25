@@ -125,11 +125,11 @@ test("a frozen page's Back control stays on the page: the launch's blank page is
     try {
       opened = await openFrozenPage(url, diag as never, { app, frozenPage: { clock: "2026-01-01T00:00:00.000Z" } });
       const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
-      assert.equal(await cdp.evaluate("history.length"), 1);
       // From a timer: called directly, a Back that leaves the page ends the DevTools reply with an error.
       await cdp.evaluate("void setTimeout(() => history.back(), 50)");
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(await cdp.evaluate("location.href"), url);
+      assert.equal(await cdp.evaluate("history.length"), 1);
       cdp.close();
     } finally {
       await opened?.guard.close();
