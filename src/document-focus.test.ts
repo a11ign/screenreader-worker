@@ -1,0 +1,95 @@
+// A11-973: our NVDA gets into the page's document, or the capture says why not. The add-on is a fake: these prove what the
+// worker asks and decides, not what NVDA answers.
+import { describe, expect, test } from "@rstest/core";
+import { createDiagnostics } from "./capture-pure.ts";
+import { faultCode, FAULT } from "./capture-faults.ts";
+import { ensureDocumentFocus } from "./document-focus.ts";
+import { buffer, FakeAddon, focusRetaken, nvdaEvent, settled, type Reply } from "./own-nvda/fake-addon.ts";
+import { ownNvdaSession, type StepBounds } from "./own-nvda/session.ts";
+import { isLocallyRecoverable } from "./worker-recovery.ts";
+
+const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
+const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, pageMs: 200, pingMs: 60, refocusMs: 80 };
+
+/** The document NVDA gets once its focus is taken into the page. */
+const intoTheDocument: Reply[] = [focusRetaken(true, "Page", "DOCUMENT"), nvdaEvent("gainFocus"), { ...buffer("ready"), mode: "browse", afterMs: 20 }, { ...settled, afterMs: 20 }];
+
+async function capture(focus?: FakeAddon["focus"], mode: FakeAddon["mode"] = null) {
+  const addon = new FakeAddon();
+  addon.mode = mode;
+  if (focus) addon.focus = focus;
+  const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS });
+  await session.start();
+  const diag = createDiagnostics();
+  let brought = 0;
+  const error = await ensureDocumentFocus(session, diag, async () => { brought += 1; }).then(() => null, (thrown: Error) => thrown);
+  const mark = diag.entries.find((entry) => entry.event === "documentFocus") as Record<string, unknown> | undefined;
+  return { addon, session, error, mark, brought: () => brought };
+}
+
+describe("NVDA without a document", () => {
+  test("a focus outside the page is taken again, and the capture goes on with a ready buffer", async () => {
+    const { addon, error, mark, brought } = await capture(() => intoTheDocument);
+    expect(error).toBeNull();
+    expect(addon.focusAsked).toBe(1);
+    expect(brought()).toBe(0);
+    expect(mark).toMatchObject({ asked: true, ended: "taken again", answers: [{ inDocument: true, mode: "browse", source: { role: "DOCUMENT", name: "Page" } }] });
+  });
+
+  test("the page is brought to the front before the second question", async () => {
+    const { addon, error, mark, brought } = await capture((question) => (question === 1 ? [focusRetaken(false)] : intoTheDocument));
+    expect(error).toBeNull();
+    expect([addon.focusAsked, brought()]).toEqual([2, 1]);
+    expect(mark).toMatchObject({ ended: "taken again" });
+  });
+
+  test("two answers outside the page fail the capture by name, with no key pressed, and a fresh NVDA is tried", async () => {
+    const { addon, error, mark } = await capture(() => [focusRetaken(false, "Edge", "PANE")]);
+    expect(faultCode(error)).toBe(FAULT.OWN_NVDA_NO_DOCUMENT);
+    expect(error!.message).toContain('PANE "Edge"');
+    expect(isLocallyRecoverable(error)).toBe(true);
+    expect(addon.focusAsked).toBe(2);
+    expect(addon.keys).toEqual([]); // no NVDA+F5, Escape or Control+Home
+    expect(mark).toMatchObject({ ended: "none" });
+  });
+
+  test("an answer with no object at all fails too", async () => {
+    const { error } = await capture(() => [focusRetaken(false, null)]);
+    expect(error!.message).toContain("no object at all");
+  });
+
+  test("a focus inside the page with no mode is the page's own, and the capture goes on, marked", async () => {
+    const { addon, error, mark } = await capture(() => [focusRetaken(true, "app", "APPLICATION")]);
+    expect(error).toBeNull();
+    expect(addon.focusAsked).toBe(2);
+    expect(mark).toMatchObject({ ended: "none, in the page" });
+  });
+});
+
+describe("a capture that has its document", () => {
+  test("asks nothing, and says so in the mark", async () => {
+    const { addon, error, mark } = await capture(undefined, "browse");
+    expect(error).toBeNull();
+    expect(addon.focusAsked).toBe(0);
+    expect(mark).toMatchObject({ asked: false, answers: [], ended: "had one" });
+  });
+
+  test("guidepup is asked nothing and has no mark", async () => {
+    const diag = createDiagnostics();
+    await ensureDocumentFocus({}, diag, async () => { throw new Error("brought to the front"); });
+    expect(diag.entries).toEqual([]);
+  });
+});
+
+test("an add-on without focusCommand is refused, whether or not it has a document", async () => {
+  for (const mode of ["browse", null] as const) {
+    const addon = new FakeAddon();
+    addon.sendsFocusCommand = false;
+    addon.mode = mode;
+    const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS });
+    await session.start();
+    const error = await ensureDocumentFocus(session, createDiagnostics(), async () => {}).catch((thrown: Error) => thrown);
+    expect(faultCode(error)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+    expect(addon.focusAsked).toBe(0);
+  }
+});

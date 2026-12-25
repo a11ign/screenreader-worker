@@ -15,6 +15,7 @@ export interface SourceObject {
   how?: string;
   role?: string | null;
   name?: string | null;
+  states?: string[];
 }
 
 /** One event: the fields every event has, and those of its type that the worker reads. */
@@ -32,7 +33,8 @@ export interface StreamEvent {
   strings?: string[];
   text?: string;
   trigger?: { kind: string; name?: string; key?: string; commandId?: number | null };
-  source?: SourceObject;
+  /** `null` on a `focusRetaken` that found no object. */
+  source?: SourceObject | null;
   name?: string;
   state?: string;
   document?: number | null;
@@ -42,6 +44,8 @@ export interface StreamEvent {
   count?: number;
   where?: string;
   message?: string;
+  /** `focusRetaken` (A11-973): whether `source` is a web document or inside one. */
+  inDocument?: boolean;
 }
 
 export class AddonClientError extends Error {}
@@ -90,6 +94,11 @@ export class AddonClient {
 
   sendKey(key: string, id: number): void {
     this.send({ type: "key", key, id });
+  }
+
+  /** Ask NVDA to take its focus again (A11-973), answered with a `focusRetaken` that carries the id. No key is pressed. */
+  sendFocus(id: number): void {
+    this.send({ type: "focus", id });
   }
 
   /** Answered with `pong` from NVDA's main thread. */

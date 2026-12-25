@@ -75,6 +75,9 @@ export const WORKER_FILES = [
   "capture-events.ts",
   "dialog-watch.ts",
   "buffer-quiet.ts",
+  // A11-973: our NVDA's document check and the route probe's wait; `capture-setup.ts` and `capture-probes.ts` import them.
+  "document-focus.ts",
+  "route-document.ts",
   "press-rest.ts",
   // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
   "dialog-frame-watch.ts",

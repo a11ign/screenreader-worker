@@ -62,7 +62,7 @@ import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -524,6 +524,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // regardless, so the earlier one was pure cost: measured at ~3s of a 15.8s capture, since
   // each anchorToTop is two keystroke round trips plus a settle.
   const documentTitle = await waitForDocument(diag);
+  // A11-973: a title is the window's, not proof that NVDA is in the page. Before everything that needs the document.
+  await markDocumentFocus(diag);
   // A11-819: after NVDA has named the document, so it hears the move, and before the listener, the buffer and the first anchor.
   // Marked on EVERY capture: the Escape hold, the probes and `observed` all go by this mark.
   await enterAndMarkSealedModal(diag, "sealedModal");

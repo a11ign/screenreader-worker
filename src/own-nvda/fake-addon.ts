@@ -16,6 +16,9 @@ export const speech = (strings: string[], trigger: "key" | "event" | "unknown" =
 export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
 export const sound = (file: string): Reply => ({ type: "sound", file });
 export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
+/** The answer to a `focus` question, with its id. `name` null: no object was found. */
+export const focusRetaken = (inDocument: boolean, name: string | null = "", role = "REGION"): Reply =>
+  ({ type: "focusRetaken", reason: "a client asked", inDocument, source: name === null ? null : { how: "focus", role, states: [], name } });
 export const bufferChange = (document = 1): Reply => ({ type: "bufferChange", document, count: 1, ms: null });
 
 const MODE_EVENTS = ["scriptDone", "buffer", "pong"];
@@ -33,6 +36,11 @@ export class FakeAddon {
   sendsMode = true;
   /** An add-on from before `bufferChanges` in its `hello`. */
   sendsBufferChanges = true;
+  /** An add-on from before `focusCommand` in its `hello`. */
+  sendsFocusCommand = true;
+  /** What each `focus` question is answered with, the `focusRetaken` first. `focusAsked` counts the questions. */
+  focus: (question: number) => Reply[] = () => [focusRetaken(true)];
+  focusAsked = 0;
   reply: (key: string) => Reply[] = () => says();
   private seq = 0;
   private lastCommandId = 0;
@@ -54,7 +62,7 @@ export class FakeAddon {
   channel(unread = ""): AddonChannel {
     this.socket = this.newSocket();
     this.socket.pause();
-    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}) }, unread };
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}) }, unread };
   }
 
   /** As `startOwnNvda` would hand it over. */
@@ -97,11 +105,18 @@ export class FakeAddon {
       if (this.answersPings) setImmediate(() => this.send({ type: "pong", id: message.id }));
       return;
     }
+    if (message.type === "focus") {
+      this.focusAsked += 1;
+      for (const event of this.focus(this.focusAsked)) this.later(event.type === "focusRetaken" ? { ...event, id: message.id } : event);
+      return;
+    }
     this.keys.push(message.key as string);
     this.lastCommandId = message.id;
-    for (const event of this.reply(message.key as string)) {
-      if (event.afterMs) setTimeout(() => this.send({ ...event }), event.afterMs);
-      else setImmediate(() => this.send({ ...event }));
-    }
+    for (const event of this.reply(message.key as string)) this.later(event);
+  }
+
+  private later(event: Reply): void {
+    if (event.afterMs) setTimeout(() => this.send({ ...event }), event.afterMs);
+    else setImmediate(() => this.send({ ...event }));
   }
 }

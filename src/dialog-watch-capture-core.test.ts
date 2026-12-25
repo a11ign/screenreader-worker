@@ -30,6 +30,7 @@ rs.mock("./capture-setup.ts", () => ({
   refreshBrowseBuffer: async () => undefined,
   anchorToTop: async () => undefined,
   markBufferQuiet: async () => undefined,
+  markDocumentFocus: async () => undefined,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => ["Title", "heading, Shop"],
   stopAndCleanup: async () => undefined,
