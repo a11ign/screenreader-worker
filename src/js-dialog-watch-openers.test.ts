@@ -16,7 +16,7 @@ import * as browserSession from "./browser-session.ts" with { rstest: "importAct
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => ({
-  order: [] as string[], args: [] as string[], launchFails: false, offersPage: true,
+  order: [] as string[], args: [] as string[], launchFails: false, offersPage: true, forgets: true,
   navigate: null as null | (() => Promise<{ loadedBy: string }>),
 }));
 
@@ -36,7 +36,7 @@ rs.mock("./browser-session.ts", () => ({
     return standInReusable();
   },
   waitForPageTarget: async () => world.offersPage,
-  forgetLaunchPage: async () => true,
+  forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },
 }));
 rs.mock("./frozen-page.ts", () => ({
@@ -66,7 +66,7 @@ async function withStandInBrowser(run: (app: typeof BROWSERS.edge) => Promise<vo
   process.env.A11Y_EDGE_PROFILE = join(root, "profile");
   world.order.length = 0;
   marks.length = 0;
-  Object.assign(world, { args: [], launchFails: false, offersPage: true, navigate: null });
+  Object.assign(world, { args: [], launchFails: false, offersPage: true, forgets: true, navigate: null });
   try { await run({ ...BROWSERS.edge, exes: () => [exe] }); }
   finally {
     if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
@@ -78,19 +78,43 @@ const opts = { skip: process.platform === "win32", timeout: 60_000 };
 test("openFrozenPage opens the guard, then attaches the watch, THEN navigates", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never, jsDialogWatch: watch });
-    assert.deepEqual(steps(), ["guard", `attach:${browserSession.CDP_PORT}`, "navigate"]);
+    assert.deepEqual(steps(), ["guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
   });
 });
 
 test("openFrozenPage without a watch is the order it always was", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never });
-    assert.deepEqual(steps(), ["guard", "navigate"]);
+    assert.deepEqual(steps(), ["guard", "navigate", "forget"]);
   });
 });
 
 const PAGE = "http://127.0.0.1:1/page";
-const WATCHED = [`attach:${browserSession.CDP_PORT}`, "navigate"];
+const WATCHED = [`attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
+
+test("a frozen open whose history reset is refused is marked with the URL, and the capture goes on", opts, async () => {
+  await withStandInBrowser(async (app) => {
+    world.forgets = false;
+    const opened = await openFrozenPage(PAGE, diag, { app, frozenPage: {} as never });
+    assert.ok(opened.browser && opened.guard, "the browser and the guard are handed to the capture");
+    assert.equal(marks.find((m) => m.event === "launchPageKeptInHistory")?.detail?.url, PAGE);
+    assert.ok(!marks.some((m) => m.event === "browserClosed"));
+  });
+});
+
+for (const [name, error] of [
+  ["is refused", new Error("CDP listed no page target to navigate")],
+  ["has no load event", new NavigationLoadTimeout("CDP: no Page.loadEventFired within 30000ms")],
+] as const) {
+  test(`a frozen navigation that ${name} fails the open and asks for no history reset`, opts, async () => {
+    await withStandInBrowser(async (app) => {
+      world.navigate = async () => { throw error; };
+      await assert.rejects(() => openFrozenPage(PAGE, diag, { app, frozenPage: {} as never }), error);
+      assert.equal(world.order.includes("forget"), false);
+      assert.ok(world.order.includes("mark:browserClosed"), "the browser was closed");
+    });
+  });
+}
 
 test("a clean one-shot launch opens a blank page, attaches the watch, THEN navigates, and NVDA's buffer is refreshed", opts, async () => {
   await withStandInBrowser(async (app) => {
@@ -111,7 +135,7 @@ test("a reusable launch opens a blank page and is watched before it navigates, a
 
     world.order.length = 0;
     await openPage(PAGE, diag, { reuse: true, app, jsDialogWatch: watch });
-    assert.deepEqual(steps(), WATCHED);
+    assert.deepEqual(steps(), WATCHED.filter((step) => step !== "forget"), "no launch, so no launch page to drop");
   });
 });
 

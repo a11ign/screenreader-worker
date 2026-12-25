@@ -1,5 +1,5 @@
 /**
- * THE REAL `openPage` AGAINST A REAL CHROMIUM, FROM A COLD LAUNCH (A11-879).
+ * THE REAL `openPage` AND `openFrozenPage` AGAINST A REAL CHROMIUM, FROM A COLD LAUNCH (A11-879, A11-953).
  *
  * Nothing on the DevTools side is stubbed: the clean start, the blank launch, the watch and `navigateExisting` are the
  * worker's own. No screen reader runs here, so this says nothing about what NVDA reads.
@@ -19,7 +19,7 @@ import { rs } from "@rstest/core";
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it.
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 20_000)); });
 
-import { openPage } from "./capture-setup.ts";
+import { openFrozenPage, openPage } from "./capture-setup.ts";
 import { BROWSERS } from "./browsers.ts";
 import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
@@ -109,6 +109,31 @@ test("a page showing content whose load event has not come after 30 s is marked 
       cdp.close();
     } finally {
       await killAndWait(browser);
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+});
+
+test("a frozen page's Back control stays on the page: the launch's blank page is not in the history", opts, async () => {
+  const server = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<h1>frozen</h1>"); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const diag = { mark: () => undefined };
+  await withChromium(async (app) => {
+    let opened: Awaited<ReturnType<typeof openFrozenPage>> | null = null;
+    try {
+      opened = await openFrozenPage(url, diag as never, { app, frozenPage: { clock: "2026-01-01T00:00:00.000Z" } });
+      const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
+      // From a timer: called directly, a Back that leaves the page ends the DevTools reply with an error.
+      await cdp.evaluate("void setTimeout(() => history.back(), 50)");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(await cdp.evaluate("location.href"), url);
+      assert.equal(await cdp.evaluate("history.length"), 1);
+      cdp.close();
+    } finally {
+      await opened?.guard.close();
+      await killAndWait(opened?.browser ?? null);
       server.close();
       server.closeAllConnections();
     }

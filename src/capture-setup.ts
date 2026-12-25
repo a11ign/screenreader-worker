@@ -501,9 +501,14 @@ async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDia
     }
     diag.mark("pageLoadTimedOut", { url, error: errMsg(error) });
   }
-  if (!await forgetLaunchPage()) diag.mark("launchPageKeptInHistory", { url });
+  await dropLaunchPage(url, diag);
   navigatedExistingWindow = true;
   return browser;
+}
+
+/** After the navigation only: the reset keeps the current entry, so any earlier it would keep the blank page. */
+async function dropLaunchPage(url: string, diag: Diag) {
+  if (!await forgetLaunchPage()) diag.mark("launchPageKeptInHistory", { url });
 }
 
 /** `openPage` runs before `captureWithNvda`'s clean-up block, so it closes what it launched itself. */
@@ -538,6 +543,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
     const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     diag.mark("pageLoaded", { loadedBy });
+    await dropLaunchPage(url, diag);
     navigatedExistingWindow = true;
   } catch (error) {
     await guard?.close();
