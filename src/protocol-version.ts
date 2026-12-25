@@ -408,4 +408,9 @@
  *
  * A bump: a v53 capture may hold readings of an empty page as readings of the page.
  */
-export const CAPTURE_PROTOCOL_VERSION = 54;
+/**
+ * 54 -> 55, A11-953: a frozen-page capture's window history no longer holds the blank page its launch opened on.
+ *
+ * A bump: a v54 frozen capture may have left the page through a Back control.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 55;
