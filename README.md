@@ -48,11 +48,13 @@ that long after each key
 and Control+Home, once a capture, it waits until NVDA has not updated the focused document's buffer for 6 s, or 12 s have
 passed since the wait began. The `bufferQuiet` mark says `endedBy` (`quiet` or `ceiling`), `waitedMs`, `changes`,
 `lastChangeMs` and the buffer's state at the end. It needs a build whose add-on's `hello` says `bufferChanges`; an older one
-fails with `own-nvda-build-outdated`. guidepup waits for nothing and has no such mark.
+fails with `own-nvda-build-outdated`. A modal that opened during the wait (`modalOpened`) is not closed by the Escape that
+follows, unless focus types. The wait counts against the capture's `maxMs`. guidepup waits for nothing and has no such mark.
 
 Before each press of the press step an `own` capture also lets a scroll end: while anything in the top document scrolled
 in the last 250 ms it waits, at most 1 s, and the `pressWalk` mark's `rests` says how many presses waited (`count`), for how
-long (`ms`), and how often the page could not be asked (`unread`). `ownPressAtOnce: true` leaves the wait out, for a
+long (`ms`), and how often the page could not be asked (`unread`: it did not answer in time, or it is a document with no
+dialog watch, such as one a press loaded, where nothing rests). `ownPressAtOnce: true` leaves the wait out, for a
 recording that shows what it is for; it is a 400 without `"own"` or when it is not a boolean.
 
 With either backend, the `dialogWatch` mark's `opened` says, for each dialog that opened after the page loaded, what

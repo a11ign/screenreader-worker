@@ -97,7 +97,7 @@ test("a scroll before a dialog is in the dialogWatch mark, and dialogEvents keep
   try {
     const { cdp, startedAtMs } = await open(browser.port, page.url);
     await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend",
-      '<div id="box" class="car ousel" style="overflow:auto;height:50px"><div style="height:500px">tall</div></div><div style="height:3000px"></div>')`);
+      '<form id="box" class="car ousel" style="display:block;overflow:auto;height:50px"><input name="getAttribute"><div style="height:500px">tall</div></form><div style="height:3000px"></div>')`);
     await cdp.evaluate(INSTALL_DIALOG_WATCH_EXPRESSION);
     const sinceScroll = async () => (await cdp.send("Runtime.evaluate", { expression: SINCE_SCROLL_EXPRESSION, returnByValue: true, awaitPromise: true })).result.value;
     assert.deepEqual(await sinceScroll(), { sinceMs: null });
@@ -119,7 +119,7 @@ test("a scroll before a dialog is in the dialogWatch mark, and dialogEvents keep
     assert.deepEqual(Object.keys(events![0]!).sort(), ["atMs", "event", "focusMovedIn", "modal", "name", "role", "step", "trigger"]);
     assert.equal(events![0]!.trigger, "scroll");
     const opened = marks[0]!.opened![0]!;
-    assert.deepEqual(opened.scrolls.map((s) => [s.target, s.y]), [["div#box.car.ousel", 40], ["document", 300]]);
+    assert.deepEqual(opened.scrolls.map((s) => [s.target, s.y]), [["form#box.car.ousel", 40], ["document", 300]]);
     assert.ok(opened.scrolls.every((s) => s.atEpochMs >= scrolledFrom - 5 && s.atEpochMs <= opened.atEpochMs));
     assert.ok(opened.sinceScrollMs >= 0 && opened.sinceScrollMs <= 250, `${opened.sinceScrollMs}`);
     assert.equal(opened.sinceKeyMs, null);

@@ -13,7 +13,7 @@ const PAGE_LOG_LIMIT = 500;
 export const TRIGGER_WINDOW_MS = 250;
 /** A11-969: how far back an opened dialog's entry looks for scrolls, and how many it keeps, the newest. */
 export const SCROLL_LOG_MS = 2_000;
-export const SCROLL_LOG_LIMIT = 120;
+export const SCROLL_LOG_LIMIT = 300;
 
 /**
  * A11-969: what led up to a dialog's opening, as milliseconds before the entry's time, so no clock has to be converted.
@@ -77,8 +77,9 @@ const SCROLL_LOG_SOURCE = `  const scrolls = [];
     last.scroll = clock();
     const el = event.target;
     const whole = el === document;
-    const target = whole ? "document" : (el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") +
-      (el.getAttribute("class") ? "." + el.getAttribute("class").trim().split(/\\s+/).join(".") : "")).slice(0, 80);
+    // A form's control named "getAttribute" stands in for the method, so it is not called off the element.
+    const classes = whole ? "" : (Element.prototype.getAttribute.call(el, "class") || "").trim();
+    const target = whole ? "document" : (el.localName + (el.id ? "#" + el.id : "") + (classes ? "." + classes.split(/\\s+/).join(".") : "")).slice(0, 80);
     scrolls.push({ at: last.scroll, target, x: Math.round(whole ? window.scrollX : el.scrollLeft), y: Math.round(whole ? window.scrollY : el.scrollTop) });
     if (scrolls.length > ${SCROLL_LOG_LIMIT}) scrolls.shift();
   };

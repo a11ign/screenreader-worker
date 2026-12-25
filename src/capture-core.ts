@@ -53,7 +53,7 @@ import {
 } from "./capture-pure.ts";
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure } from "./browser-session.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
@@ -62,7 +62,7 @@ import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, waitForBufferQuiet, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -167,6 +167,20 @@ export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof r
 async function readFocusOnce(): Promise<FocusDescriptor> {
   const session = openPageSession();
   try { return await session.evaluate(FOCUS_DESCRIPTOR_EXPRESSION) as FocusDescriptor; } finally { session.close(); }
+}
+
+/**
+ * The first anchor's Escape: held for the dialog the capture began in (A11-820), and for a modal that opened while our NVDA
+ * waited for a quiet buffer (A11-969), unless focus types, or cannot be read, as for the first.
+ */
+function firstAnchorHold(diag: Diag, modalOpenedInWait: boolean): () => Promise<boolean> {
+  const record = (fields: Record<string, unknown>) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields });
+  if (!modalOpenedInWait) return escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce }, record).shouldHold;
+  return async () => {
+    if (focusTypesIntoPage(await readFocusOnce().catch(() => null)) !== "clear") return false;
+    record({ escapeHeldForDialogOfTheWait: true });
+    return true;
+  };
 }
 
 /** A11-743: the Tab walk's clock, from the last `walkPresses` mark; `null` when no walk ran. */
@@ -537,10 +551,9 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     diag.mark("dialogWatchInstall", await installDialogWatch());
   }
   // A11-969: our NVDA reads once the page's buffer is quiet, so the first line is from the page as it is then.
-  await waitForBufferQuiet(diag);
+  const waited = await markBufferQuiet(diag);
   // A11-820: this Escape closed a `showModal()` dialog before anything was read, so it is held for the dialog the capture began in.
-  await anchorToTop(escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce },
-    (fields) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields })).shouldHold);
+  await anchorToTop(firstAnchorHold(diag, !!waited?.modalOpened));
   await recordStartupHealth(diag);
   const transcript = await readWithRetry({
     steps, navStrategy, deadline, diag,

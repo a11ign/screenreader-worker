@@ -13,6 +13,8 @@ import { buffer, bufferChange, FakeAddon } from "./own-nvda/fake-addon.ts";
 
 /** Keys and calls of one capture, in order, from either backend. */
 const calls = rs.hoisted(() => [] as string[]);
+/** A modal the page opens during our NVDA's wait, when a test asks for one. */
+const page = rs.hoisted(() => ({ opensInWait: false, modalOpen: false }));
 
 rs.mock("@guidepup/guidepup", () => ({
   nvda: {
@@ -29,7 +31,7 @@ rs.mock("./own-nvda/session.ts", () => ({
     start: async () => undefined, stop: async () => undefined, beginCapture: () => undefined, record: () => ({}), fault: () => null,
     getSettings: () => null, spokenPhraseLog: async () => [], lastSpokenPhrase: async () => "", clearSpokenPhraseLog: async () => undefined,
     press: async (key: string) => { calls.push(key); },
-    quietBuffer: async () => { calls.push("wait"); return { endedBy: "quiet", waitedMs: 6000, changes: 0, lastChangeMs: null, buffer: "ready" }; },
+    quietBuffer: async () => { calls.push("wait"); page.modalOpen = page.opensInWait; return { endedBy: "quiet", waitedMs: 6000, changes: 0, lastChangeMs: null, buffer: "ready" }; },
   }),
 }));
 rs.mock("./capture-setup.ts", () => ({
@@ -63,10 +65,10 @@ rs.mock("./browser-session.ts", () => ({
   calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
   endCaptureUrls: () => undefined, installFocusEventLog: async () => undefined, tabbableCount: async () => 1,
-  currentPageUrl: async () => "http://127.0.0.1/", readOpenDialog: async () => null,
+  currentPageUrl: async () => "http://127.0.0.1/", readOpenDialog: async () => ({ open: page.modalOpen, name: page.modalOpen ? "Join our list" : null }),
   installDialogWatch: async () => ({ installed: false, targetMatch: null }),
   collectDialogWatch: async () => ({ entries: [], targetMatch: "matched" }),
-  openPageSession: () => ({ evaluate: async () => ({}), close: () => undefined }),
+  openPageSession: () => ({ evaluate: async () => ({ hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false }), close: () => undefined }),
 }));
 
 const dir = mkdtempSync(join(tmpdir(), "own-nvda-"));
@@ -154,6 +156,7 @@ describe("the wait for a quiet buffer", () => {
 
 async function capture(screenReaderBackend: "own" | "guidepup") {
   calls.length = 0;
+  page.modalOpen = false;
   const result = await captureWithNvda("http://127.0.0.1/", { screenReaderBackend });
   const marks = result.diagnostics as { event: string; endedBy?: string; waitedMs?: number }[];
   return { calls: [...calls], waits: marks.filter((mark) => mark.event === "bufferQuiet") };
@@ -164,6 +167,17 @@ describe("where a capture waits", () => {
     const own = await capture("own");
     expect(own.calls).toEqual(["refresh", "wait", "Escape", "Control+Home"]);
     expect(own.waits).toMatchObject([{ endedBy: "quiet", waitedMs: 6000 }]);
+  });
+
+  test("a modal that opened during the wait is not closed by the first anchor's Escape", async () => {
+    page.opensInWait = true;
+    try {
+      const own = await capture("own");
+      expect(own.calls).toEqual(["refresh", "wait", "Control+Home"]);
+      expect(own.waits).toMatchObject([{ modalOpened: true }]);
+    } finally {
+      page.opensInWait = false;
+    }
   });
 
   test("guidepup: no wait, no key and no mark", async () => {

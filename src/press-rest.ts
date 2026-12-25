@@ -26,12 +26,19 @@ export interface RestIo {
   now?: () => number;
 }
 
+/** The page's answer, or `undefined` when it gives none within `ms`: a stalled page never makes a rest longer than its limit. */
+async function answeredWithin(answer: Promise<number | null | undefined>, ms: number) {
+  const given = new AbortController();
+  const late = sleepFor(Math.max(0, ms), undefined, { signal: given.signal }).catch(() => undefined);
+  return Promise.race([answer, late]).finally(() => given.abort());
+}
+
 /** Waits until nothing has scrolled for more than `TRIGGER_WINDOW_MS`, or `SCROLL_MAX_MS` passed, and tallies a wait it made. */
 export async function restAfterScroll({ sinceScrollMs, sleep = sleepFor, now = Date.now }: RestIo): Promise<void> {
   const start = now();
   let rested = false;
   for (;;) {
-    const since = await sinceScrollMs();
+    const since = await answeredWithin(sinceScrollMs(), start + SCROLL_MAX_MS - now());
     if (since === undefined) tally.unread += 1;
     const left = start + SCROLL_MAX_MS - now();
     if (since === undefined || since === null || since > TRIGGER_WINDOW_MS || left <= 0) break;

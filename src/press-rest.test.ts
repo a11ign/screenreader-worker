@@ -28,3 +28,11 @@ test("a page that never stops scrolling is pressed after 1 s", async () => {
 test("a page that cannot be asked is not waited for, and is counted", async () => {
   assert.deepEqual(await rest(() => undefined), { waited: 0, tally: { count: 0, ms: 0, unread: 1 } });
 });
+
+test("a page that does not answer is not waited for past the limit", { timeout: 5_000 }, async () => {
+  const rests = restsFromNow();
+  const from = Date.now();
+  await restAfterScroll({ sinceScrollMs: () => new Promise(() => undefined) });
+  assert.ok(Date.now() - from < SCROLL_MAX_MS + 500);
+  assert.equal(rests().unread, 1);
+});
