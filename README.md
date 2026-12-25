@@ -44,6 +44,21 @@ with `NVDA+space` up to three times, and marks what it found as `readMode`; NVDA
 that long after each key
 (typed text counts as one); it is a 400 without `"own"`.
 
+**An `own` capture reads once the page's buffer is quiet** (A11-969). After the buffer refresh and before the first Escape
+and Control+Home, once a capture, it waits until NVDA has not updated the focused document's buffer for 6 s, or 12 s have
+passed since the wait began. The `bufferQuiet` mark says `endedBy` (`quiet` or `ceiling`), `waitedMs`, `changes`,
+`lastChangeMs` and the buffer's state at the end. It needs a build whose add-on's `hello` says `bufferChanges`; an older one
+fails with `own-nvda-build-outdated`. guidepup waits for nothing and has no such mark.
+
+Before each press of the press step an `own` capture also lets a scroll end: while anything in the top document scrolled
+in the last 250 ms it waits, at most 1 s, and the `pressWalk` mark's `rests` says how many presses waited (`count`), for how
+long (`ms`), and how often the page could not be asked (`unread`). `ownPressAtOnce: true` leaves the wait out, for a
+recording that shows what it is for; it is a 400 without `"own"` or when it is not a boolean.
+
+With either backend, the `dialogWatch` mark's `opened` says, for each dialog that opened after the page loaded, what
+scrolled in the 2 s before it (when, which element, its position) and how long before it the last scroll, key and focus
+came. Each step of `ownNvdaRecord` has `sentAtEpochMs`, on the same clock. `dialogEvents` is unchanged.
+
 With either backend, a read-through that heard only `blank` is anchored and read once more, and then fails with
 `read-only-blank`.
 

@@ -12,7 +12,7 @@
  * A top document that loads again takes its own watch with it, and the capture's `dialogEvents` is then `null`, whatever the
  * frames reported: nothing here has to tell its frames going away from a dialog closing.
  */
-import { dialogWatchExpression, onWorkerClock, COLLECT_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";
+import { dialogWatchExpression, onWorkerClock, COLLECT_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry, SCROLL_LOG_LIMIT } from "./dialog-watch.ts";
 import { DIALOG_ROLES, DIALOG_TRIGGERS, type DialogTrigger } from "./capture-events.ts";
 
 /** The function each document reports through. */
@@ -44,6 +44,7 @@ export function joinFrameReports(reports: readonly (FrameWatchReport | null | un
 
 type FrameDialog = {
   role: DialogWatchEntry["role"]; name: string | null; modal: boolean; atEpochMs: number; trigger: DialogTrigger; entered: boolean;
+  before?: DialogWatchEntry["before"];
   /** Set once it was there while its frame was hidden: what opens it then is the frame being shown, not the page inside. */
   heldHidden: boolean;
   /** The open instance's entry number; `null` while it is not counted as open. */
@@ -58,16 +59,16 @@ function createFrameLog() {
   const log: DialogWatchEntry[] = [];
   const entered = new Set<number>();
   let instances = 0;
-  const push = (kind: DialogWatchEntry["kind"], dialog: FrameDialog, { atEpochMs, trigger }: Moment) => {
+  const push = (kind: DialogWatchEntry["kind"], dialog: FrameDialog, { atEpochMs, trigger }: Moment, before?: DialogWatchEntry["before"]) => {
     if (log.length >= FRAME_LOG_LIMIT) return;
-    log.push({ kind, id: dialog.openAs!, role: dialog.role, name: dialog.name, modal: dialog.modal, atEpochMs, trigger, focusMovedIn: null, inFrame: true });
+    log.push({ kind, id: dialog.openAs!, role: dialog.role, name: dialog.name, modal: dialog.modal, atEpochMs, trigger, focusMovedIn: null, inFrame: true, ...(before ? { before } : {}) });
   };
   const noteEntered = (dialog: FrameDialog) => { if (dialog.entered && dialog.openAs !== null) entered.add(dialog.openAs); };
   return {
     open(dialog: FrameDialog, atEpochMs: number) {
       dialog.openAs = instances++;
       noteEntered(dialog);
-      push("opened", dialog, dialog.heldHidden ? { atEpochMs, trigger: "unknown" } : dialog);
+      push("opened", dialog, dialog.heldHidden ? { atEpochMs, trigger: "unknown" } : dialog, dialog.heldHidden ? undefined : dialog.before);
     },
     close(dialog: FrameDialog, atEpochMs: number, trigger: DialogTrigger = "unknown") {
       if (dialog.openAs === null) return;
@@ -297,6 +298,15 @@ async function subscribe(state: WatchState, sessionId?: string) {
   await session.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
 }
 
+/** A11-969: the report's `before`, held to its shape and bounded, as the page can call the binding with anything. */
+function beforeReport(before: any): DialogWatchEntry["before"] {
+  if (!Array.isArray(before?.scrolls)) return undefined;
+  const ms = (value: unknown) => (Number.isFinite(value) ? (value as number) : null);
+  const scrolls = before.scrolls.slice(-SCROLL_LOG_LIMIT).flatMap((s: any) => [s?.msBefore, s?.x, s?.y].every(Number.isFinite)
+    ? [{ msBefore: s.msBefore as number, target: String(s.target).slice(0, NAME_LIMIT), x: s.x as number, y: s.y as number }] : []);
+  return { scrolls, scrollMsBefore: ms(before.scrollMsBefore), keyMsBefore: ms(before.keyMsBefore), focusMsBefore: ms(before.focusMsBefore) };
+}
+
 /**
  * A dialog report as the watch sends it, on the worker's clock; `null` for anything else. The page can call the binding too,
  * and what it makes up must still be a `DialogEvent`.
@@ -306,7 +316,9 @@ function dialogReport(message: any) {
   const wellFormed = Number.isInteger(id) && DIALOG_ROLES.includes(role) && DIALOG_TRIGGERS.includes(trigger)
     && (name === null || typeof name === "string") && typeof modal === "boolean" && Number.isFinite(atEpochMs) && Number.isFinite(sentAtMs);
   if (!wellFormed) return null;
+  const before = beforeReport(message.before);
   return {
+    ...(before ? { before } : {}),
     kind, id: id as number, role: role as DialogWatchEntry["role"], name: name?.slice(0, NAME_LIMIT) ?? null, modal: modal as boolean,
     atEpochMs: onWorkerClock(atEpochMs, sentAtMs), trigger: trigger as DialogTrigger, entered: focusMovedIn === true,
   };

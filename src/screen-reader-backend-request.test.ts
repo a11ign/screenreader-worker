@@ -10,13 +10,14 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ pauses: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
+const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number }) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean }) => {
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);
+    world.atOnce.push(opts.ownPressAtOnce);
     await world.held;
     return { transcript: ["a heading"], diagnostics: [] };
   },
@@ -35,7 +36,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { Object.assign(world, { pauses: [], asked: [], warmUps: 0, held: null }); });
+beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], asked: [], warmUps: 0, held: null }); });
 
 async function capture(fields: Record<string, unknown>) {
   const response = await fetch(`${base}/capture`, {
@@ -79,6 +80,24 @@ test.each([
   const { status, body } = await capture(fields);
   expect(status).toBe(400);
   expect(body.error).toContain("ownStepPauseMs");
+  expect(world.asked).toEqual([]);
+});
+
+test.each([[undefined, false], [false, false], [true, true]])("ownPressAtOnce %s reaches our NVDA's capture as %s", async (sent, atOnce) => {
+  const { status } = await capture({ screenReaderBackend: "own", ownPressAtOnce: sent });
+  expect(status).toBe(200);
+  expect(world.atOnce).toEqual([atOnce]);
+});
+
+test.each([
+  ["without our NVDA", { ownPressAtOnce: true }],
+  ["with guidepup", { screenReaderBackend: "guidepup", ownPressAtOnce: false }],
+  ["a string", { screenReaderBackend: "own", ownPressAtOnce: "true" }],
+  ["a number", { screenReaderBackend: "own", ownPressAtOnce: 1 }],
+])("ownPressAtOnce %s is a 400, and no capture starts", async (_name, fields) => {
+  const { status, body } = await capture(fields);
+  expect(status).toBe(400);
+  expect(body.error).toContain("ownPressAtOnce");
   expect(world.asked).toEqual([]);
 });
 

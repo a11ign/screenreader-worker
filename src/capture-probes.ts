@@ -33,10 +33,12 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch, keepDialogWatchLog,
+  msSinceScroll, installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch, keepDialogWatchLog,
   focusedElementIdentity, tabbableCount, tabStopCount, bringPageToFront, calmPage, waitForScrollToSettle,
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
+import { restAfterScroll, restsFromNow, type RestTally } from "./press-rest.ts";
+import { restsBeforePress } from "./screen-reader-backend.ts";
 import {
   guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
   type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
@@ -253,6 +255,8 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             deadline: number, diag: Diag, label: string, trips: Trips,
   /** The press step walks the form fields as their sweep does, but is no sweep of the page: its own walk type and mark (A11-808). */
   walkAs?: string, markAs?: string,
+            /** A11-969: further fields of the walk's mark, read when it is made. */
+            markAlso?: () => object,
             observed?: Record<string, Observation>, observedAs?: string,
             trace?: string[], ended?: () => boolean,
             /** A11-710: how much of the capture's budget was held back from this sweep for the Tab walk; 0 when none was. */
@@ -922,6 +926,13 @@ function walkStartReloadSeams(diag: Diag, prepare: () => Promise<unknown>): Walk
 /** The stops that leave fields below them unread. `budget` and `cap` are not here: the sweep stopped at them too. */
 const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseModeNotEstablished", "placeLost", "silent"];
 
+/** A11-969: what the `pressWalk` mark adds of the rests taken during the walk; nothing for a capture that never rests. */
+function restsMark(): (() => { rests: RestTally }) | undefined {
+  if (!restsBeforePress()) return undefined;
+  const rests = restsFromNow();
+  return () => ({ rests: rests() });
+}
+
 /**
  * The form fields, walked once more from the document's end so that each can be pressed where the cursor stands on it.
  * Answers why the walk ended early, or `null`.
@@ -936,7 +947,7 @@ async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended }: {
     await restoreTopDocumentFocus(); // the Tab walk and the probes after it can leave focus inside a frame or a dialog
     if (!(await establishBrowseMode(diag))) return NO_KEYBOARD;
     await collectByType({ prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, {
-      label: "press", walkAs: "formField", markAs: "pressWalk", onItem: offer, deadline: stopsAt, diag, trips, ended, observed,
+      label: "press", walkAs: "formField", markAs: "pressWalk", markAlso: restsMark(), onItem: offer, deadline: stopsAt, diag, trips, ended, observed,
       ...(plan?.fromCensus ? { maxSteps: plan.caps.formField } : {}),
     });
     const stop = observed.press?.stop;
@@ -1990,6 +2001,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = kept.walked;
   ctx.diag.mark(ctx.markAs ?? "sweep", {
     type: ctx.label,
+    ...ctx.markAlso?.(),
     found: out.length,
     prevMs: afterPrev - kept.startedAt,
     nextMs: endedAt - afterPrev,
@@ -3858,6 +3870,8 @@ function chooseProbe(phrase: string, ctx: Record<string, Untyped>) {
 async function operateControl(phrase: string, ctx: Record<string, Untyped>) {
   const probe = chooseProbe(phrase, ctx);
   if (!probe) return undefined;
+  // A11-969: before our NVDA's first key of this press, let a scroll end, so what the press opens is not put down to it.
+  if (restsBeforePress()) await restAfterScroll({ sinceScrollMs: msSinceScroll });
   // The Escape below is not held for the start dialog (A11-820): this is the press step, after every reading.
   try {
     return await withTypingWindow<unknown>("operateControl", probe as () => Promise<unknown>);

@@ -46,7 +46,7 @@ import { captureFault, FAULT } from "./capture-faults.ts";
 import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 
@@ -1990,6 +1990,12 @@ export async function installDialogWatch(openSession: typeof openPageSession = o
   } catch (error) {
     return { installed: false, targetMatch: null, error: (error as Error).message };
   }
+}
+
+/** A11-969: milliseconds since anything in the top document scrolled, `null` for never, `undefined` when it could not be asked. */
+export async function msSinceScroll(): Promise<number | null | undefined> {
+  return evaluateOnPageTarget(SINCE_SCROLL_EXPRESSION, { awaitPromise: true })
+    .then(({ value }) => (value ? value.sinceMs as number | null : undefined), () => undefined);
 }
 
 /** The page's entries, moved onto the worker's clock. */

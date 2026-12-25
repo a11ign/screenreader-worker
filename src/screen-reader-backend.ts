@@ -35,6 +35,17 @@ export function requestedStepPause(value: unknown, backend: ScreenReaderBackend)
 }
 
 /**
+ * The request's `ownPressAtOnce` (A11-969): leave out the rest our NVDA's capture takes before a press, for the recording
+ * that shows what the rest is for. Refused for guidepup, which never rests.
+ */
+export function requestedPressAtOnce(value: unknown, backend: ScreenReaderBackend): boolean {
+  if (value === undefined || value === null) return false;
+  if (backend !== "own") throw new Error('ownPressAtOnce needs screenReaderBackend "own"');
+  if (typeof value === "boolean") return value;
+  throw new Error(`ownPressAtOnce is true or false, got ${JSON.stringify(value)}`);
+}
+
+/**
  * Where our NVDA is unpacked (`A11Y_OWN_NVDA_DIR`, else `%LOCALAPPDATA%\\a11ign\\own-nvda`) and where its sessions
  * write. Refused by name where it is not installed.
  */
@@ -68,12 +79,17 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 
 /** Our NVDA's session while it is the one this capture reads with; `null` for guidepup. A worker runs one capture at a time. */
 let reading: OwnSession | null = null;
-/** The pause this capture's request asked for; our session is given it as the capture starts to read with it. */
-let stepPauseMs = 0;
+/** What this capture's request asked of our session, which is given it as the capture starts to read with it. */
+let requested = { stepPauseMs: 0, pressAtOnce: false };
+
+/** Whether this capture rests before a press (`press-rest.ts`): our NVDA reads it, and the request did not say `ownPressAtOnce`. */
+export function restsBeforePress(): boolean {
+  return reading !== null && !requested.pressAtOnce;
+}
 
 export function readingWith(own: OwnSession | null): void {
   reading = own;
-  own?.beginCapture({ stepPauseMs });
+  own?.beginCapture(requested);
 }
 
 /** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */
@@ -90,9 +106,9 @@ export function screenReaderFault(): Error | null {
  * As a capture begins: nothing of an earlier capture's screen reader is this one's, and `own` on a worker without our
  * NVDA is refused before a browser is opened for it.
  */
-export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0): void {
+export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false): void {
   readingWith(null);
-  stepPauseMs = ownStepPauseMs;
+  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce };
   if (backend === "own") ownNvdaInstall();
 }
 

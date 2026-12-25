@@ -4,8 +4,11 @@
  * `navigateByStructureThenAudit` runs as in production, over a fake NVDA and a fake page with a menu. Only the screen
  * reader and the browser reads are stubbed, so what a list or the Tab walk holds is what the real order of presses left.
  */
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { rs } from "@rstest/core";
 
 // eslint-disable-next-line max-lines-per-function -- one fake page and screen reader, which `rs.hoisted` needs in one closure
@@ -28,6 +31,8 @@ const world = rs.hoisted(() => {
     emptyLoads: 0, empty: false,
     /** NVDA+F5 presses. */
     refreshes: 0,
+    /** A11-969: what the page answers, in turn, when asked how long ago it scrolled; past the end, never. */
+    sinceScroll: [] as number[], scrollsAsked: 0,
   };
   const elements = (): Element[] => state.empty ? [] : [
     { type: "heading", say: () => "Title, heading, level 1" },
@@ -118,7 +123,7 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, ...over,
     });
   };
   const load = async () => {
@@ -184,6 +189,7 @@ rs.mock("./browser-session.ts", () => {
     bringPageToFront: async () => { if (world.state.frontGivesKeyboard) world.state.inToolbar = false; },
     calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
+    msSinceScroll: async () => { world.state.scrollsAsked += 1; return world.state.sinceScroll.shift() ?? null; },
     installLiveTextLog: async () => undefined,
     readLiveTexts: async () => [],
     openPageSession: () => ({
@@ -201,6 +207,7 @@ rs.mock("./browser-session.ts", () => {
 });
 
 import { createDiagnostics } from "./capture-pure.ts";
+import { forBackend, readingWith } from "./screen-reader-backend.ts";
 import { finishDialogWatch } from "./capture-core.ts";
 import { liveRefreshSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
@@ -591,4 +598,34 @@ test("`runProbeSequence` runs the comparison and then the presses, after both re
   const push = (name: string) => async () => { calls.push(name); };
   await runProbeSequence({ probeOrder: undefined, diag: createDiagnostics(), runSweep: push("sweep"), runFocus: push("focus"), compare: push("compare"), runPress: push("press") }, io);
   assert.deepEqual(calls, ["sweep", "focus", "compare", "press"]);
+});
+
+const install = mkdtempSync(join(tmpdir(), "own-nvda-"));
+writeFileSync(join(install, "nvda.exe"), "");
+process.env.A11Y_OWN_NVDA_DIR = install;
+after(() => rmSync(install, { recursive: true, force: true }));
+
+/** A capture read by `backend`, on a page that had just scrolled when the first press asked. */
+async function pressed(backend: "guidepup" | "own", pressAtOnce = false) {
+  forBackend(backend, 0, pressAtOnce);
+  if (backend === "own") readingWith({ beginCapture: () => undefined } as never);
+  try {
+    const result = await capture({ menu: "at-once", sinceScroll: [200] });
+    return { asked: world.state.scrollsAsked, rests: result.marks("pressWalk")[0]!.rests as { count: number; ms: number; unread: number } | undefined };
+  } finally {
+    forBackend("guidepup");
+  }
+}
+
+test("our NVDA rests before a press that follows a scroll, and the pressWalk mark says how often and how long", async () => {
+  const own = await pressed("own");
+  assert.ok(own.asked >= 2, `asked ${own.asked} times`);
+  assert.equal(own.rests?.count, 1);
+  assert.ok(own.rests!.ms >= 50, `rested ${own.rests!.ms} ms`);
+  assert.equal(own.rests!.unread, 0);
+});
+
+test("ownPressAtOnce leaves the rest out, and guidepup never rests", async () => {
+  assert.deepEqual(await pressed("own", true), { asked: 0, rests: undefined });
+  assert.deepEqual(await pressed("guidepup"), { asked: 0, rests: undefined });
 });

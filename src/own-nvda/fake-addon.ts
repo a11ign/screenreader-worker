@@ -16,6 +16,7 @@ export const speech = (strings: string[], trigger: "key" | "event" | "unknown" =
 export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
 export const sound = (file: string): Reply => ({ type: "sound", file });
 export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
+export const bufferChange = (document = 1): Reply => ({ type: "bufferChange", document, count: 1, ms: null });
 
 const MODE_EVENTS = ["scriptDone", "buffer", "pong"];
 
@@ -30,6 +31,8 @@ export class FakeAddon {
   mode: "browse" | "focus" | null = "browse";
   /** An add-on from before `mode`. */
   sendsMode = true;
+  /** An add-on from before `bufferChanges` in its `hello`. */
+  sendsBufferChanges = true;
   reply: (key: string) => Reply[] = () => says();
   private seq = 0;
   private lastCommandId = 0;
@@ -51,7 +54,7 @@ export class FakeAddon {
   channel(unread = ""): AddonChannel {
     this.socket = this.newSocket();
     this.socket.pause();
-    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello" }, unread };
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}) }, unread };
   }
 
   /** As `startOwnNvda` would hand it over. */

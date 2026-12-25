@@ -56,13 +56,13 @@ import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure } from "./browser-session.ts";
-import { dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
+import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, waitForBufferQuiet, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -192,7 +192,9 @@ export async function finishDialogWatch(
   const entries = joinDialogLogs(carried.map((mark) => mark.entries ?? null), collected.entries);
   const { events, dropped } = dialogEventsFromWatch(entries, walkClockFrom(diag.entries), captureStartEpochMs);
   const frames = joinFrameReports([...carried.map((mark) => mark.frames), "frames" in collected ? collected.frames : null]);
-  diag.mark("dialogWatch", { entryCount: entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null, frames });
+  const opened = beforeDialogs(entries); // A11-969: in the mark only, so `dialogEvents` keeps its shape
+  diag.mark("dialogWatch", { entryCount: entries?.length ?? null, dropped, targetMatch: collected.targetMatch, error: collected.error ?? null, frames,
+    ...(opened.length ? { opened } : {}) });
   return events;
 }
 
@@ -245,6 +247,8 @@ export async function captureWithNvda(url: string, opts: {
     screenReaderBackend?: ScreenReaderBackend;
     /** A11-903: how long our NVDA's session waits after each key, in ms. */
     ownStepPauseMs?: number;
+    /** A11-969: our NVDA's capture presses without resting after a scroll. */
+    ownPressAtOnce?: boolean;
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
@@ -257,7 +261,7 @@ export async function captureWithNvda(url: string, opts: {
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
-  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs);
+  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce);
   let guard: FrozenGuard | null = null;
   let browser;
   if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage, jsDialogWatch: opts.jsDialogWatch }));
@@ -532,6 +536,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     await installFocusEventListenerBeforeFirstFocus(opts, diag);
     diag.mark("dialogWatchInstall", await installDialogWatch());
   }
+  // A11-969: our NVDA reads once the page's buffer is quiet, so the first line is from the page as it is then.
+  await waitForBufferQuiet(diag);
   // A11-820: this Escape closed a `showModal()` dialog before anything was read, so it is held for the dialog the capture began in.
   await anchorToTop(escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce },
     (fields) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields })).shouldHold);

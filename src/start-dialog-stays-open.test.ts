@@ -74,6 +74,7 @@ rs.mock("./capture-setup.ts", () => ({
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
   anchorToTop: (hold?: () => Promise<boolean>) => anchorWith({ press: (key) => world.nvda.press(key), settle: async () => undefined }, hold),
+  waitForBufferQuiet: async () => undefined,
   waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
   refreshBrowseBuffer: async () => undefined,
   refuseForeignWindow: async () => undefined,

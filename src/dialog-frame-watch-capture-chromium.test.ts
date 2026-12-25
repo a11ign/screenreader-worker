@@ -42,6 +42,7 @@ rs.mock("./capture-setup.ts", () => ({
   requestedPageTitle: async () => null,
   refreshBrowseBuffer: async () => undefined,
   anchorToTop: async () => undefined,
+  waitForBufferQuiet: async () => undefined,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => ["Title", "heading, Shop"],
   stopAndCleanup: async () => undefined,
@@ -79,6 +80,9 @@ test("the real capture returns dialogOpened at step 3 for a modal in a cross-sit
     const frames = result.diagnostics.find((mark) => mark.event === "dialogWatch")?.frames;
     assert.equal(frames?.failed, 0);
     assert.ok(frames!.watched >= 1);
+    // A11-969: a frame's dialog says what led up to it too, through the report that holds it to its shape.
+    const mark = result.diagnostics.find((one) => one.event === "dialogWatch") as { opened?: { name: string; scrolls: unknown[] }[] };
+    assert.deepEqual(mark.opened?.map((one) => [one.name, one.scrolls]), [["Join our list", []]]);
   } finally {
     await browser.stop();
     await site.close();

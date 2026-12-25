@@ -83,6 +83,7 @@ rs.mock("./capture-setup.ts", () => ({
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
   anchorToTop: (hold?: () => Promise<boolean>) => anchorWith({ press: (key) => world.nvda.press(key), settle: async () => undefined }, hold),
+  waitForBufferQuiet: async () => undefined,
   waitForSpeechQuiet: async (label: string) => { if (label.startsWith("sealedModal")) world.state.steps.push(label); return { quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }; },
   refreshBrowseBuffer: async () => { world.state.steps.push("buffer"); return { documentReplaced: world.state.keyReloads }; },
   refuseForeignWindow: async () => undefined,

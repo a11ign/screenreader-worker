@@ -28,10 +28,14 @@ export interface ReadingModeControl {
   leaveFocusMode(): Promise<void>;
 }
 
+import type { BufferQuietWait } from "./buffer-quiet.ts";
+
 export interface ScreenReaderSession {
   readonly keyboardCommands: Record<string, Command>;
   /** Absent where the backend cannot say, as guidepup cannot: nothing is asked of it. */
   readonly readingMode?: ReadingModeControl;
+  /** Wait until the page's buffer is quiet (A11-969). Absent where the backend cannot say, as guidepup cannot. */
+  readonly quietBuffer?: () => Promise<BufferQuietWait>;
   start(options?: Options): Promise<void>;
   stop(options?: Options): Promise<void>;
   press(key: string, options?: Options): Promise<unknown>;

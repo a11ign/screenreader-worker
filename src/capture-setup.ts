@@ -767,6 +767,14 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
   }
 }
 
+/**
+ * A11-969: before the read-through, wait for the page's buffer to be quiet, and record how the wait ended. Only our NVDA can
+ * say; for guidepup nothing is asked and nothing is marked. A fault of the session fails the capture.
+ */
+export async function waitForBufferQuiet(diag: Diag): Promise<void> {
+  if (nvda.quietBuffer) diag.mark("bufferQuiet", { ...(await nvda.quietBuffer()) });
+}
+
 /** NVDA+F5, then wait for the buffer it asks for. */
 async function pressAndAwaitBuffer(diag: Diag) {
   await withTimeout(
