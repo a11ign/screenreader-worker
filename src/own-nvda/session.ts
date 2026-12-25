@@ -25,6 +25,7 @@
  */
 import { setTimeout as sleep, setImmediate as yieldToIo } from "node:timers/promises";
 import { captureFault, FAULT } from "../capture-faults.ts";
+import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietWait } from "../buffer-quiet.ts";
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import { errorText } from "../error-text.ts";
 import type { Command, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
@@ -61,6 +62,9 @@ export const STEP_BOUNDS = {
   modeSettleMs: 3_000,
   /** How long a document that can say its mode is waited for. */
   modeDocumentMs: 5_000,
+  /** The wait for a quiet buffer before the read-through (A11-969). */
+  bufferQuietMs: BUFFER_QUIET.quietMs,
+  bufferCeilingMs: BUFFER_QUIET.ceilingMs,
 };
 
 export type StepBounds = typeof STEP_BOUNDS;
@@ -87,6 +91,8 @@ interface Step {
   id: number;
   kind: Kind;
   gestureAt: number;
+  /** When the key was sent, on the worker's clock in epoch ms: the clock of the `dialogWatch` mark's scrolls (A11-969). */
+  sentAtEpochMs: number;
   /** When this process read the key's `scriptDone`, on its own clock. */
   scriptDoneAt: number;
   utterances: Utterance[];
@@ -108,13 +114,17 @@ export interface OwnNvdaRecord {
   late: (Utterance & { afterStep: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
   stepPauseMs: number;
+  /** The request left out the rest before a press (`ownPressAtOnce`, A11-969). */
+  pressAtOnce: boolean;
   /** Why the add-on could not read the mode, when it could not: it then says `null`, as for no document. */
   modeErrors: string[];
 }
 
+export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean };
+
 export interface OwnSession extends ScreenReaderSession {
   /** Forget the previous capture's record and take this one's pause. The phrase log is cleared by the worker's own reset. */
-  beginCapture(options?: { stepPauseMs?: number }): void;
+  beginCapture(options?: CaptureOptions): void;
   record(): OwnNvdaRecord;
   /** The fault that ended this session, as the error to fail the capture with; `null` when there is none. */
   fault(): Error | null;
@@ -131,8 +141,8 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, utterances, cancels, sounds, endedBy, windowMs }: Step, mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
-  return { key, kind, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}) };
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs }: Step, mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
+  return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}) };
 }
 
 const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
@@ -154,6 +164,7 @@ class Session {
   /** A mode sound between two steps: what NVDA last reported may no longer hold. */
   private modeInDoubt = false;
   private stepPauseMs = 0;
+  private pressAtOnce = false;
   /** The next key is not sent before this: the request's pause after the last one. */
   private pausedUntil = 0;
   private modeErrors: string[] = [];
@@ -204,8 +215,9 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture({ stepPauseMs = 0 }: { stepPauseMs?: number } = {}): void {
+  beginCapture({ stepPauseMs = 0, pressAtOnce = false }: CaptureOptions = {}): void {
     this.stepPauseMs = stepPauseMs;
+    this.pressAtOnce = pressAtOnce;
     this.steps = [];
     this.late = [];
     this.modeErrors = [];
@@ -213,7 +225,7 @@ class Session {
   }
 
   record(): OwnNvdaRecord {
-    return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, modeErrors: this.modeErrors };
+    return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors };
   }
 
   fault(): Error | null {
@@ -281,6 +293,19 @@ class Session {
         if (this.mode !== null || Date.now() >= deadline) return this.mode;
         await this.until(isNews, deadline - Date.now());
       }
+    });
+  }
+
+  /** An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page. */
+  quietBuffer(): Promise<BufferQuietWait> {
+    return this.serially(async () => {
+      if (this.connected().nvda.channel.hello.bufferChanges !== true) {
+        this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, "our NVDA does not report buffer changes: install the build this worker was made for");
+      }
+      this.takeArrived(); // an update from before the wait is not one during it
+      const ofThisBuffer = (event: StreamEvent) => event.type === "buffer" || (event.type === "bufferChange" && event.document === this.buffer.document);
+      return waitForQuietBuffer({ buffer: () => this.buffer, next: (ms) => this.until(ofThisBuffer, ms) },
+        { quietMs: this.bounds.bufferQuietMs, ceilingMs: this.bounds.bufferCeilingMs });
     });
   }
 
@@ -403,10 +428,11 @@ class Session {
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Set() };
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Set() };
     this.current = step;
     let record: OwnNvdaRecord["steps"][number];
     try {
+      step.sentAtEpochMs = Date.now();
       this.send(() => client.sendKey(key, step.id));
       await this.marker(step);
       await this.settle(step);
@@ -511,6 +537,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
   const perform = (command: Command) => session.press((command as OwnCommand).key);
   return {
     keyboardCommands: OWN_KEYBOARD_COMMANDS,
+    quietBuffer: () => session.quietBuffer(),
     readingMode: {
       current: () => session.settledMode(),
       leaveFocusMode: async () => {

@@ -62,10 +62,10 @@ describe("what the screen reader says of a capture", () => {
     const session = sessionWith(null);
     forBackend("guidepup", 500);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500 });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false });
     forBackend(undefined);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0 });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false });
   });
 
   test("a fault the phases swallowed fails the capture", async () => {

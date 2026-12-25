@@ -366,3 +366,14 @@ describe("asked which mode it is in", () => {
     expect(await codeOf(session.press("h"))).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 });
+
+test("each step of the record says when its key was sent, on the worker's clock, and whether the capture presses at once (A11-969)", async () => {
+  const { session } = await started();
+  session.beginCapture({ pressAtOnce: true });
+  const from = Date.now();
+  await session.press("h");
+  const [step] = session.record().steps;
+  expect(step!.sentAtEpochMs).toBeGreaterThanOrEqual(from);
+  expect(step!.sentAtEpochMs).toBeLessThanOrEqual(Date.now());
+  expect(session.record().pressAtOnce).toBe(true);
+});

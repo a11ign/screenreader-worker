@@ -1,4 +1,4 @@
-{"v":2,"seq":1,"t":1000.0,"type":"hello","nvda":"2026.3.2","wallClock":1766318400.0,"commands":true,"settleMs":150}
+{"v":2,"seq":1,"t":1000.0,"type":"hello","nvda":"2026.3.2","wallClock":1766318400.0,"commands":true,"settleMs":150,"bufferChanges":true}
 {"v":2,"seq":2,"t":1100.5,"type":"gesture","key":"tab","isModifier":false,"commandId":7}
 {"v":2,"seq":3,"t":1112.25,"type":"cancel"}
 {"v":2,"seq":4,"t":1113.0,"type":"scriptDone","commandId":7,"after":2,"mode":"browse"}
@@ -7,12 +7,14 @@
 {"v":2,"seq":7,"t":1232.5,"type":"event","name":"gainFocus","source":{"how":"event","role":"LINK","states":["FOCUSABLE","FOCUSED"],"name":"Home","ms":0.2}}
 {"v":2,"seq":8,"t":1232.6,"type":"buffer","state":"ready","document":1,"mode":"browse"}
 {"v":2,"seq":9,"t":1232.8,"type":"sound","file":"browseMode.wav"}
-{"v":2,"seq":10,"t":1233.0,"type":"settled","after":2}
-{"v":2,"seq":11,"t":1240.0,"type":"synthSpeak","indexes":[41]}
-{"v":2,"seq":12,"t":1385.0,"type":"idle","after":2,"commandId":7,"settleMs":150}
-{"v":2,"seq":13,"t":1500.0,"type":"index","index":41}
-{"v":2,"seq":14,"t":1500.5,"type":"audioDone"}
-{"v":2,"seq":15,"t":1600.0,"type":"pong","id":3,"mode":null}
-{"v":2,"seq":16,"t":2500.0,"type":"heartbeat"}
-{"v":2,"seq":19,"t":2600.0,"type":"dropped","count":3,"fromSeq":17,"toSeq":19}
-{"v":2,"seq":20,"t":2700.0,"type":"error","where":"command","message":"commands are off in the add-on's settings","commandId":8}
+{"v":2,"seq":10,"t":1232.9,"type":"bufferChange","document":1,"count":1,"ms":null}
+{"v":2,"seq":11,"t":1233.0,"type":"settled","after":2}
+{"v":2,"seq":12,"t":1240.0,"type":"synthSpeak","indexes":[41]}
+{"v":2,"seq":13,"t":1385.0,"type":"idle","after":2,"commandId":7,"settleMs":150}
+{"v":2,"seq":14,"t":1500.0,"type":"index","index":41}
+{"v":2,"seq":15,"t":1500.5,"type":"audioDone"}
+{"v":2,"seq":16,"t":1600.0,"type":"pong","id":3,"mode":null}
+{"v":2,"seq":17,"t":2500.0,"type":"heartbeat"}
+{"v":2,"seq":20,"t":2600.0,"type":"dropped","count":3,"fromSeq":18,"toSeq":20}
+{"v":2,"seq":21,"t":2700.0,"type":"error","where":"command","message":"commands are off in the add-on's settings","commandId":8}
+{"v":2,"seq":22,"t":2800.0,"type":"focusRetaken","reason":"setting it was cancelled"}

@@ -767,6 +767,22 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
   }
 }
 
+/**
+ * A11-969: before the read-through, wait for the page's buffer to be quiet, and record how the wait ended. Only our NVDA can
+ * say; for guidepup nothing is asked and nothing is marked. A fault of the session fails the capture.
+ *
+ * `modalOpened`: a modal that was not open as the wait began is open as it ends. The first anchor's Escape would close it
+ * before anything read it, so that anchor is told.
+ */
+export async function markBufferQuiet(diag: Diag): Promise<{ modalOpened: boolean }> {
+  if (!nvda.quietBuffer) return { modalOpened: false };
+  const before = await readOpenDialog();
+  const wait = await nvda.quietBuffer();
+  const modalOpened = before?.open === false && (await readOpenDialog())?.open === true;
+  diag.mark("bufferQuiet", { ...wait, modalOpened });
+  return { modalOpened };
+}
+
 /** NVDA+F5, then wait for the buffer it asks for. */
 async function pressAndAwaitBuffer(diag: Diag) {
   await withTimeout(

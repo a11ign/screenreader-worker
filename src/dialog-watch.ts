@@ -11,6 +11,18 @@ export const DIALOG_EVENT_LIMIT = 50;
 const PAGE_LOG_LIMIT = 500;
 /** An input this close before a dialog appears is the guess for its trigger. */
 export const TRIGGER_WINDOW_MS = 250;
+/** A11-969: how far back an opened dialog's entry looks for scrolls, and how many it keeps, the newest. */
+export const SCROLL_LOG_MS = 2_000;
+export const SCROLL_LOG_LIMIT = 300;
+
+/**
+ * A11-969: what led up to a dialog's opening, as milliseconds before the entry's time, so no clock has to be converted.
+ * `null` where the document never saw one. Diagnostics only: a `DialogEvent` does not carry it.
+ */
+export type BeforeDialog = {
+  scrolls: { msBefore: number; target: string; x: number; y: number }[];
+  scrollMsBefore: number | null; keyMsBefore: number | null; focusMsBefore: number | null;
+};
 
 /** How often a frame's watch looks without a mutation to tell it to. */
 const FRAME_SCAN_MS = 100;
@@ -21,6 +33,8 @@ export type DialogWatchEntry = {
   atEpochMs: number; trigger: DialogTrigger; focusMovedIn: boolean | null;
   /** Set on an entry from a frame (A11-867): the top document's entries take the event limit first. */
   inFrame?: true;
+  /** On an `opened` entry whose dialog was not there at load. */
+  before?: BeforeDialog;
 };
 
 /**
@@ -50,6 +64,27 @@ const DIALOG_RULES_SOURCE = `  const nameOf = (el) => {
     .filter((el) => el.isConnected && !el.closest("[aria-hidden='true']") && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
 `;
 
+/** A11-969: every scroller's events, and what led up to a moment: page source, run after the watch's state is set up. */
+const SCROLL_LOG_SOURCE = `  const scrolls = [];
+  const beforeAt = (now) => {
+    const since = (at) => at === never ? null : now - at;
+    return {
+      scrolls: scrolls.filter((s) => now - s.at <= ${SCROLL_LOG_MS}).map(({ at, ...s }) => ({ msBefore: now - at, ...s })),
+      scrollMsBefore: since(last.scroll), keyMsBefore: since(last.key), focusMsBefore: since(last.focusin),
+    };
+  };
+  const onScroll = (event) => {
+    last.scroll = clock();
+    const el = event.target;
+    const whole = el === document;
+    // A form's control named "getAttribute" stands in for the method, so it is not called off the element.
+    const classes = whole ? "" : (Element.prototype.getAttribute.call(el, "class") || "").trim();
+    const target = whole ? "document" : (el.localName + (el.id ? "#" + el.id : "") + (classes ? "." + classes.split(/\\s+/).join(".") : "")).slice(0, 80);
+    scrolls.push({ at: last.scroll, target, x: Math.round(whole ? window.scrollX : el.scrollLeft), y: Math.round(whole ? window.scrollY : el.scrollTop) });
+    if (scrolls.length > ${SCROLL_LOG_LIMIT}) scrolls.shift();
+  };
+`;
+
 /** The observer, the listeners, `peek`, and the `collect` that takes them off again: page source, run after the watch's state is set up. */
 const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates class or style would otherwise scan the whole document on every frame.
   const MIN_GAP = 50;
@@ -76,6 +111,7 @@ const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates 
   };
   window.__a11yDialogWatch = {
     now: clock,
+    sinceScroll: () => last.scroll === never ? null : clock() - last.scroll,
     peek,
     collect: () => {
       if (pending !== null) clearTimeout(pending);
@@ -117,7 +153,7 @@ export function dialogWatchExpression(frame: FrameDialogWatch | null = null): st
   const idOf = (el) => { if (!ids.has(el)) ids.set(el, nextId++); return ids.get(el); };
   const present = new Map();
   const entered = new Map();
-${DIALOG_RULES_SOURCE}  const triggerAt = (now) => {
+${DIALOG_RULES_SOURCE}${SCROLL_LOG_SOURCE}  const triggerAt = (now) => {
     if (now - last.focusin <= WINDOW && now - last.tab <= WINDOW) return "focus";
     if (now - last.key <= WINDOW) return "key";
     if (now - last.scroll <= WINDOW) return "scroll";
@@ -140,7 +176,8 @@ ${DIALOG_RULES_SOURCE}  const triggerAt = (now) => {
       const info = { id: idOf(el), role: el.getAttribute("role") === "alertdialog" ? "alertdialog" : "dialog", name: nameOf(el), modal: isModal(el),
         entered: holdsFocus(el, document.activeElement) };
       present.set(el, info);
-      push({ kind: "opened", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: trigger || triggerAt(now), focusMovedIn: FRAME ? info.entered : null });
+      push({ kind: "opened", id: info.id, role: info.role, name: info.name, modal: info.modal, atEpochMs: now, trigger: trigger || triggerAt(now), focusMovedIn: FRAME ? info.entered : null,
+        ...(!trigger && log.length < ${DIALOG_EVENT_LIMIT} ? { before: beforeAt(now) } : {}) });
     }
     for (const [el, info] of [...present]) {
       if (current.has(el)) continue;
@@ -151,7 +188,6 @@ ${DIALOG_RULES_SOURCE}  const triggerAt = (now) => {
   };
   const onFocusIn = (event) => { last.focusin = clock(); markEntered(event.target); };
   const onKeyDown = (event) => { last.key = clock(); if (event.key === "Tab") last.tab = last.key; };
-  const onScroll = () => { last.scroll = clock(); };
 ${OBSERVE_SOURCE}  return { installed: true };
 })()`;
 }
@@ -171,6 +207,16 @@ export const PEEK_DIALOG_WATCH_EXPRESSION = `(() => {
   const watch = window.__a11yDialogWatch;
   return watch ? { entries: watch.peek(), nowMs: watch.now() } : { entries: null };
 })()`;
+
+/**
+ * A11-969: whether anything scrolled lately, `{ sinceMs }` (`null` for never), or `null` with no watch on the document. A scroll
+ * event is sent with the next frame, so two frames are let pass first; a page that draws none is asked after 100 ms.
+ */
+export const SINCE_SCROLL_EXPRESSION = `new Promise((resolve) => {
+  const answer = () => resolve(window.__a11yDialogWatch ? { sinceMs: window.__a11yDialogWatch.sinceScroll() } : null);
+  requestAnimationFrame(() => requestAnimationFrame(answer));
+  setTimeout(answer, 100);
+})`;
 
 /** A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. */
 export const onWorkerClock = (atMs: number, pageNowMs: number, now: number = Date.now()): number => now - (pageNowMs - atMs);
@@ -214,6 +260,18 @@ export function dialogEventsFromWatch(
     role: entry.role, name: entry.name, modal: entry.modal, focusMovedIn: entry.focusMovedIn, trigger: entry.trigger,
   }));
   return { events, dropped: entries.length - events.length };
+}
+
+/**
+ * A11-969: for each opened dialog that says what led up to it, the scrolls of the `SCROLL_LOG_MS` before it and how long before
+ * it the last scroll, key and focus came. Times are epoch ms on the worker's clock, as `ownNvdaRecord`'s `sentAtEpochMs`.
+ */
+export function beforeDialogs(entries: readonly DialogWatchEntry[] | null) {
+  return withinLimit(entries ?? []).flatMap(({ name, atEpochMs, trigger, before }) => before ? [{
+    name, atEpochMs, trigger,
+    sinceScrollMs: before.scrollMsBefore, sinceKeyMs: before.keyMsBefore, sinceFocusMs: before.focusMsBefore,
+    scrolls: before.scrolls.map(({ msBefore, ...scroll }) => ({ atEpochMs: atEpochMs - msBefore, ...scroll })),
+  }] : []);
 }
 
 /** At most `DIALOG_EVENT_LIMIT` entries, in their order; the top document's first, so a busy frame never pushes one out. */

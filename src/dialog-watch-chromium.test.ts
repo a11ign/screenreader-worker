@@ -7,7 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { isDialogEvent } from "./capture-events.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, dialogEventsFromWatch } from "./dialog-watch.ts";
+import { finishDialogWatch } from "./capture-core.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, dialogEventsFromWatch } from "./dialog-watch.ts";
 import { cdpSeams, connect, fixturePage, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
 import { runTabWalk } from "./tab-walk.ts";
 
@@ -83,6 +84,45 @@ test("a page with no dialog records no events, and a role=dialog that stays hidd
     assert.deepEqual(second.entries.map((e: { kind: string }) => e.kind), ["opened", "closed"], "a dialog present at install is recorded as load, and closed when hidden");
     assert.equal(second.entries[0].trigger, "load");
     assert.equal((await cdp.evaluate(COLLECT_DIALOG_WATCH_EXPRESSION)).entries, null, "a second read finds nothing installed: null, never []");
+    cdp.close();
+  } finally {
+    await browser.stop();
+    await page.close();
+  }
+});
+
+test("a scroll before a dialog is in the dialogWatch mark, and dialogEvents keeps its shape", { skip: SKIP, timeout: 60_000 }, async () => {
+  const page = await fixturePage("dialog-mid-walk", "no-dialog.html");
+  const browser = await launch();
+  try {
+    const { cdp, startedAtMs } = await open(browser.port, page.url);
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend",
+      '<form id="box" class="car ousel" style="display:block;overflow:auto;height:50px"><input name="getAttribute"><div style="height:500px">tall</div></form><div style="height:3000px"></div>')`);
+    await cdp.evaluate(INSTALL_DIALOG_WATCH_EXPRESSION);
+    const sinceScroll = async () => (await cdp.send("Runtime.evaluate", { expression: SINCE_SCROLL_EXPRESSION, returnByValue: true, awaitPromise: true })).result.value;
+    assert.deepEqual(await sinceScroll(), { sinceMs: null });
+    const scrolledFrom = Date.now();
+    await cdp.evaluate("document.getElementById('box').scrollTop = 40");
+    await sinceScroll();
+    await cdp.evaluate("window.scrollTo(0, 300)");
+    const { sinceMs } = await sinceScroll();
+    assert.ok(sinceMs >= 0 && sinceMs <= 250, `the scroll just made is heard: ${sinceMs}`);
+    await cdp.evaluate("document.getElementById('late').removeAttribute('hidden')");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const { entries } = await cdp.evaluate(COLLECT_DIALOG_WATCH_EXPRESSION);
+    assert.equal(await sinceScroll(), null, "no watch: not `never scrolled`");
+
+    type Opened = { atEpochMs: number; sinceScrollMs: number; sinceKeyMs: number | null; scrolls: { atEpochMs: number; target: string; y: number }[] };
+    const marks: { event?: string; opened?: Opened[] }[] = [];
+    const diag = { entries: [], mark: (event: string, info: object) => { marks.push({ event, ...info }); } } as never;
+    const events = await finishDialogWatch(diag, startedAtMs, async () => ({ entries, targetMatch: "matched" }));
+    assert.deepEqual(Object.keys(events![0]!).sort(), ["atMs", "event", "focusMovedIn", "modal", "name", "role", "step", "trigger"]);
+    assert.equal(events![0]!.trigger, "scroll");
+    const opened = marks[0]!.opened![0]!;
+    assert.deepEqual(opened.scrolls.map((s) => [s.target, s.y]), [["form#box.car.ousel", 40], ["document", 300]]);
+    assert.ok(opened.scrolls.every((s) => s.atEpochMs >= scrolledFrom - 5 && s.atEpochMs <= opened.atEpochMs));
+    assert.ok(opened.sinceScrollMs >= 0 && opened.sinceScrollMs <= 250, `${opened.sinceScrollMs}`);
+    assert.equal(opened.sinceKeyMs, null);
     cdp.close();
   } finally {
     await browser.stop();
