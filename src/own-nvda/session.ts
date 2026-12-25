@@ -83,7 +83,7 @@ export type StepBounds = typeof STEP_BOUNDS;
 type Kind = "script" | "tab" | "activation" | "field" | "escape" | "page";
 
 /** The browser events that end a step of each waiting kind. */
-const ENDING_EVENTS: Record<"tab" | "activation" | "field" | "escape", readonly string[]> = {
+const ENDING_EVENTS: Record<Exclude<Kind, "script" | "page">, readonly string[]> = {
   tab: ["gainFocus"],
   escape: ["gainFocus"],
   activation: ["gainFocus", "valueChange", "stateChange", "documentLoadComplete", "liveRegionChange", "alert", "nameChange"],
@@ -330,10 +330,18 @@ class Session {
     return this.serially(async () => {
       this.requireBuild();
       this.takeArrived();
-      if (this.buffer.state === "loading") await this.until(() => this.buffer.state !== "loading", this.bounds.pageMs);
-      await this.ping();
-      return this.mode;
+      return this.loadedMode();
     });
+  }
+
+  /** The mode after everything already in NVDA's queue, a buffer it shows loading waited for within the page budget. */
+  private async loadedMode(): Promise<ReadingMode | null> {
+    await this.ping();
+    if (this.buffer.state === "loading") {
+      await this.until(() => this.buffer.state !== "loading", this.bounds.pageMs);
+      await this.ping();
+    }
+    return this.mode;
   }
 
   /** Ask for the focus again, and wait for the document that puts NVDA in, if it does (A11-973). */
@@ -345,11 +353,11 @@ class Session {
       this.send(() => client.sendFocus(id));
       const answer = await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
         ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
-      await this.until(() => this.mode !== null, this.bounds.refocusMs);
-      await this.ping();
       const { source } = answer;
+      // With no object the add-on queued no focus, so there is no document to wait for.
+      if (source) await this.until(() => this.mode !== null, this.bounds.refocusMs);
       return {
-        inDocument: answer.inDocument === true, mode: this.mode,
+        inDocument: answer.inDocument === true, mode: await this.loadedMode(),
         source: source ? { role: source.role ?? null, states: source.states ?? [], name: source.name ?? null } : null,
       };
     });
@@ -463,7 +471,7 @@ class Session {
         if (step) step.cancels += 1;
         break;
       case "event":
-        this.ran(event.name ?? "");
+        this.noteEvent(event.name ?? "");
         break;
       case "settled":
         this.queueEmpty = true;
@@ -478,7 +486,7 @@ class Session {
   }
 
   /** An NVDA event: the step's, and a load counted whether or not a step is under way. */
-  private ran(name: string): void {
+  private noteEvent(name: string): void {
     this.current?.events.add(name);
     if (name === "documentLoadComplete") this.loads += 1;
   }

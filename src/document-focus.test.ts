@@ -9,12 +9,12 @@ import { ownNvdaSession, type StepBounds } from "./own-nvda/session.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
-const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, pageMs: 200, pingMs: 60, refocusMs: 80 };
+const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, pageMs: 200, pingMs: 60, refocusMs: 150 };
 
 /** The document NVDA gets once its focus is taken into the page. */
 const intoTheDocument: Reply[] = [focusRetaken(true, "Page", "DOCUMENT"), nvdaEvent("gainFocus"), { ...buffer("ready"), mode: "browse", afterMs: 20 }, { ...settled, afterMs: 20 }];
 
-async function capture(focus?: FakeAddon["focus"], mode: FakeAddon["mode"] = null) {
+async function capture(focus?: FakeAddon["focus"], mode: FakeAddon["mode"] = null, frontOk = true) {
   const addon = new FakeAddon();
   addon.mode = mode;
   if (focus) addon.focus = focus;
@@ -22,7 +22,7 @@ async function capture(focus?: FakeAddon["focus"], mode: FakeAddon["mode"] = nul
   await session.start();
   const diag = createDiagnostics();
   let brought = 0;
-  const error = await ensureDocumentFocus(session, diag, async () => { brought += 1; }).then(() => null, (thrown: Error) => thrown);
+  const error = await ensureDocumentFocus(session, diag, async () => { brought += 1; return { ok: frontOk }; }).then(() => null, (thrown: Error) => thrown);
   const mark = diag.entries.find((entry) => entry.event === "documentFocus") as Record<string, unknown> | undefined;
   return { addon, session, error, mark, brought: () => brought };
 }
@@ -40,6 +40,19 @@ describe("NVDA without a document", () => {
     const { addon, error, mark, brought } = await capture((question) => (question === 1 ? [focusRetaken(false)] : intoTheDocument));
     expect(error).toBeNull();
     expect([addon.focusAsked, brought()]).toEqual([2, 1]);
+    expect(mark).toMatchObject({ ended: "taken again", broughtToFront: true });
+  });
+
+  test("a page that could not be brought to the front is not marked as brought", async () => {
+    const { mark } = await capture((question) => (question === 1 ? [focusRetaken(false)] : intoTheDocument), null, false);
+    expect(mark).toMatchObject({ broughtToFront: false });
+  });
+
+  test("a document still loading when the wait for its mode ends is waited for, and not read as none", async () => {
+    const loading: Reply[] = [focusRetaken(true, "Page", "DOCUMENT"), buffer("loading"),
+      { ...buffer("ready"), mode: "browse", afterMs: BOUNDS.refocusMs! + 40 }];
+    const { addon, mark } = await capture(() => loading);
+    expect(addon.focusAsked).toBe(1);
     expect(mark).toMatchObject({ ended: "taken again" });
   });
 
@@ -53,8 +66,10 @@ describe("NVDA without a document", () => {
     expect(mark).toMatchObject({ ended: "none" });
   });
 
-  test("an answer with no object at all fails too", async () => {
+  test("an answer with no object at all fails too, with no wait for a document it cannot give", async () => {
+    const startedAt = Date.now();
     const { error } = await capture(() => [focusRetaken(false, null)]);
+    expect(Date.now() - startedAt).toBeLessThan(BOUNDS.refocusMs! * 2);
     expect(error!.message).toContain("no object at all");
   });
 
@@ -88,7 +103,7 @@ test("an add-on without focusCommand is refused, whether or not it has a documen
     addon.mode = mode;
     const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS });
     await session.start();
-    const error = await ensureDocumentFocus(session, createDiagnostics(), async () => {}).catch((thrown: Error) => thrown);
+    const error = await ensureDocumentFocus(session, createDiagnostics(), async () => ({ ok: true })).catch((thrown: Error) => thrown);
     expect(faultCode(error)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
     expect(addon.focusAsked).toBe(0);
   }

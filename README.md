@@ -49,7 +49,7 @@ browser's window has whether or not NVDA is in the page. So once a capture, afte
 page, an NVDA with no browse or focus mode is asked to take its focus again, and up to 5 s is waited for a ready buffer;
 failing that the page is brought to the front and it is asked once more. No key is pressed. The `documentFocus` mark says
 whether anything was `asked`, each of the `answers` (`inDocument`, `source`, `mode`, `waitedMs`), `waitedMs`, whether the page
-was brought to the front, and how it `ended`: `had one`, `taken again`, `none, in the page` (the page put the focus where NVDA
+was `broughtToFront` (`null` when not tried), and how it `ended`: `had one`, `taken again`, `none, in the page` (the page put the focus where NVDA
 has no mode, such as an application region; the capture goes on) or `none`. `none` fails the capture with
 `own-nvda-no-document`, naming what NVDA's focus is on, after one retry with a fresh NVDA. It needs a build whose add-on's
 `hello` says `focusCommand`; an older one fails with `own-nvda-build-outdated`.

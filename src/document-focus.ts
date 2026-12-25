@@ -28,33 +28,45 @@ export interface DocumentFocusControl {
 
 type Ended = "had one" | "taken again" | "none, in the page" | "none";
 
+type Answered = FocusAnswer & { waitedMs: number };
+
 const named = (source: FocusAnswer["source"]) =>
   (source ? `${source.role ?? "an object of no role"} ${JSON.stringify(source.name ?? "")}` : "no object at all");
 
 export async function ensureDocumentFocus(
   { documentFocus }: Pick<ScreenReaderSession, "documentFocus">, diag: Pick<CaptureDiagnostics, "mark">,
-  bringToFront: () => Promise<unknown>,
+  bringToFront: () => Promise<{ ok: boolean }>,
 ): Promise<void> {
   if (!documentFocus) return;
   const startedAt = Date.now();
-  const answers: (FocusAnswer & { waitedMs: number })[] = [];
-  let broughtToFront = false;
-  let mode = await documentFocus.mode();
-  while (mode === null && answers.length < ASKS) {
-    if (answers.length > 0) { // the second time, in case the window was what kept NVDA out
-      await bringToFront();
-      broughtToFront = true;
-    }
-    const askedAt = Date.now();
-    const answer = await documentFocus.takeAgain();
-    answers.push({ ...answer, waitedMs: Date.now() - askedAt });
-    ({ mode } = answer);
-  }
+  const found = await documentFocus.mode();
+  const { answers, broughtToFront } = found === null ? await askForTheDocument(documentFocus, bringToFront) : { answers: [], broughtToFront: null };
   const last = answers.at(-1);
-  const ended: Ended = !last ? "had one" : mode !== null ? "taken again" : last.inDocument ? "none, in the page" : "none";
+  const ended = howItEnded(last);
   diag.mark("documentFocus", { asked: answers.length > 0, answers, broughtToFront, waitedMs: Date.now() - startedAt, ended });
   if (ended === "none") {
     throw captureFault(FAULT.OWN_NVDA_NO_DOCUMENT,
       `NVDA has no document: asked ${ASKS} times for its focus again, it is on ${named(last!.source)}, outside any web document`);
   }
+}
+
+/** Up to `ASKS` questions, until one puts NVDA in a mode; the page is brought to the front before each after the first. */
+async function askForTheDocument(documentFocus: DocumentFocusControl, bringToFront: () => Promise<{ ok: boolean }>) {
+  const answers: Answered[] = [];
+  let broughtToFront: boolean | null = null; // `null`: not tried
+  while (answers.length < ASKS && !answers.at(-1)?.mode) {
+    // In case the window was what kept NVDA out.
+    if (answers.length > 0) broughtToFront = (await bringToFront()).ok;
+    const askedAt = Date.now();
+    const answer = await documentFocus.takeAgain();
+    answers.push({ ...answer, waitedMs: Date.now() - askedAt });
+  }
+  return { answers, broughtToFront };
+}
+
+/** `last` is the last answer, absent when nothing was asked. */
+function howItEnded(last: Answered | undefined): Ended {
+  if (!last) return "had one";
+  if (last.mode) return "taken again";
+  return last.inDocument ? "none, in the page" : "none";
 }
