@@ -44,6 +44,24 @@ with `NVDA+space` up to three times, and marks what it found as `readMode`; NVDA
 that long after each key
 (typed text counts as one); it is a 400 without `"own"`.
 
+**An `own` capture makes sure NVDA is in the page** (A11-973). `documentReady` checks the window's title, which the
+browser's window has whether or not NVDA is in the page. So once a capture, after the title and before anything reads the
+page, an NVDA with no browse or focus mode is asked to take its focus again, and up to 5 s is waited for a ready buffer;
+failing that the page is brought to the front and it is asked once more. No key is pressed. The `documentFocus` mark says
+whether anything was `asked`, each of the `answers` (`inDocument`, `source`, `mode`, `waitedMs`), `waitedMs`, whether the page
+was `broughtToFront` (`null` when not tried), and how it `ended`: `had one`, `taken again`, `none, in the page` (the page put the focus where NVDA
+has no mode, such as an application region; the capture goes on) or `none`. `none` fails the capture with
+`own-nvda-no-document`, naming what NVDA's focus is on, after one retry with a fresh NVDA. It needs a build whose add-on's
+`hello` says `focusCommand`; an older one fails with `own-nvda-build-outdated`.
+
+**An `own` capture does not let a key overtake the page** (A11-973). In the route probe, when activating the first link
+replaced the page, Tab waits until NVDA has the new document ready and has run its `documentLoadComplete` (or 1 s has passed
+since it was ready), with NVDA's queue empty; after 5 s Tab is pressed anyway. The `routeDocument` mark says whether the page
+was `replaced` (`null` when its origin could not be read, and then nothing is waited for), how the wait ended (`endedBy`:
+`complete`, `ready`, `ceiling`, or `null` with no wait) and `waitedMs`. An Escape pressed in browse mode goes to the page,
+which may move the focus: it ends once NVDA has run a `gainFocus` and its queue is empty, or after 400 ms, and what NVDA says
+in that time is that Escape's step (kind `escape` in `ownNvdaRecord`). guidepup waits for none of this and has no such mark.
+
 **An `own` capture reads once the page's buffer is quiet** (A11-969). After the buffer refresh and before the first Escape
 and Control+Home, once a capture, it waits until NVDA has not updated the focused document's buffer for 6 s, or 12 s have
 passed since the wait began. The `bufferQuiet` mark says `endedBy` (`quiet` or `ceiling`), `waitedMs`, `changes`,

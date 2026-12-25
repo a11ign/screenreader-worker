@@ -31,6 +31,7 @@ rs.mock("./own-nvda/session.ts", () => ({
     start: async () => undefined, stop: async () => undefined, beginCapture: () => undefined, record: () => ({}), fault: () => null,
     getSettings: () => null, spokenPhraseLog: async () => [], lastSpokenPhrase: async () => "", clearSpokenPhraseLog: async () => undefined,
     press: async (key: string) => { calls.push(key); },
+    documentFocus: { mode: async () => { calls.push("document"); return "browse"; } },
     quietBuffer: async () => { calls.push("wait"); page.modalOpen = page.opensInWait; return { endedBy: "quiet", waitedMs: 6000, changes: 0, lastChangeMs: null, buffer: "ready" }; },
   }),
 }));
@@ -163,9 +164,9 @@ async function capture(screenReaderBackend: "own" | "guidepup") {
 }
 
 describe("where a capture waits", () => {
-  test("our NVDA: after the refresh and before Escape and Control+Home, and marked", async () => {
+  test("our NVDA: after the refresh and before Escape and Control+Home, and marked; the document is asked about first (A11-973)", async () => {
     const own = await capture("own");
-    expect(own.calls).toEqual(["refresh", "wait", "Escape", "Control+Home"]);
+    expect(own.calls).toEqual(["document", "refresh", "wait", "Escape", "Control+Home"]);
     expect(own.waits).toMatchObject([{ endedBy: "quiet", waitedMs: 6000 }]);
   });
 
@@ -173,7 +174,7 @@ describe("where a capture waits", () => {
     page.opensInWait = true;
     try {
       const own = await capture("own");
-      expect(own.calls).toEqual(["refresh", "wait", "Control+Home"]);
+      expect(own.calls).toEqual(["document", "refresh", "wait", "Control+Home"]);
       expect(own.waits).toMatchObject([{ modalOpened: true }]);
     } finally {
       page.opensInWait = false;

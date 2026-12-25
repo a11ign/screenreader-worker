@@ -89,3 +89,11 @@ test("#1497 WIRING: the route probe's focus read goes through readFocusAfterTab,
   assert.match(source, /\.\.\.\(focusAfter\.unmeasured \? \{ nextFocusAfterUnmeasured: focusAfter\.unmeasured \} : \{\}\)/,
     "and a reason for no reading is recorded on the routeChange mark instead of vanishing");
 });
+
+test("A11-973 WIRING: the route probe's activation goes through withNewDocument, so the Tab after it waits for a reloaded page", () => {
+  // Read as text for the reason above. What withNewDocument waits for is `route-document.test.ts`'s.
+  const source = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
+  const activation = source.indexOf("const activation = await withNewDocument(() => activateAndCaptureDelta(control, interaction, \"route\"),");
+  assert.ok(activation >= 0, "the route probe activates its link outside withNewDocument");
+  assert.ok(source.indexOf("await focusedAfterTab(\"routeChangeFocusAfter\")") > activation, "and Tab is pressed after it");
+});

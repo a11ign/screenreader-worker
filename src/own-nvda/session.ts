@@ -11,6 +11,8 @@
  * - A Tab, an Enter or a Space that saw its event and an empty queue but heard nothing waits on for a first phrase,
  *   up to `firstSpeechMs` after `scriptDone`: NVDA has spoken as late as 366 ms after such a key.
  * - A page load waits for the buffer, within the page budget.
+ * - An Escape in browse mode goes to the page, which may answer by moving the focus: it waits for `gainFocus` and the empty
+ *   queue, at most `escapeMs`, so the next key does not overtake that answer (A11-973).
  *
  * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
@@ -27,7 +29,9 @@ import { setTimeout as sleep, setImmediate as yieldToIo } from "node:timers/prom
 import { captureFault, FAULT } from "../capture-faults.ts";
 import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietWait } from "../buffer-quiet.ts";
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
+import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
+import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
 import { characterKey, nvdaKey, OWN_KEYBOARD_COMMANDS, type OwnCommand } from "./keys.ts";
@@ -45,6 +49,8 @@ export const STEP_BOUNDS = {
    */
   tabMs: 1_000,
   activationMs: 1_000,
+  /** From `scriptDone` of a browse-mode Escape: the latest focus seen to follow one came 328 ms after it (A11-973). */
+  escapeMs: 400,
   /** From `scriptDone`, for a Tab or an activation that has heard nothing: the wait guidepup has for a first phrase. */
   firstSpeechMs: 500,
   /** Typing and plain keys in focus mode: guidepup's own wait for a first phrase, which lost none. */
@@ -65,15 +71,21 @@ export const STEP_BOUNDS = {
   /** The wait for a quiet buffer before the read-through (A11-969). */
   bufferQuietMs: BUFFER_QUIET.quietMs,
   bufferCeilingMs: BUFFER_QUIET.ceilingMs,
+  /** After the focus is asked for again, how long its document's ready buffer is waited for (A11-973). */
+  refocusMs: 5_000,
+  /** After a key replaced the page: the most its new document is waited for, and of that, for its load to complete. */
+  routeCeilingMs: 5_000,
+  routeCompleteMs: 1_000,
 };
 
 export type StepBounds = typeof STEP_BOUNDS;
 
-type Kind = "script" | "tab" | "activation" | "field" | "page";
+type Kind = "script" | "tab" | "activation" | "field" | "escape" | "page";
 
 /** The browser events that end a step of each waiting kind. */
-const ENDING_EVENTS: Record<"tab" | "activation" | "field", readonly string[]> = {
+const ENDING_EVENTS: Record<Exclude<Kind, "script" | "page">, readonly string[]> = {
   tab: ["gainFocus"],
+  escape: ["gainFocus"],
   activation: ["gainFocus", "valueChange", "stateChange", "documentLoadComplete", "liveRegionChange", "alert", "nameChange"],
   field: ["typedCharacter", "valueChange", "gainFocus", "stateChange", "nameChange"],
 };
@@ -171,6 +183,10 @@ class Session {
   /** NVDA last reported no document under the focus: a dialog, where keys are the application's. */
   private outsideDocument = false;
   private buffer: { state: string; document: number | null } = { state: "none", document: null };
+  /** How many `documentLoadComplete` events NVDA has run. */
+  private loads = 0;
+  /** The add-on has said NVDA's queue is empty since the last news from it. */
+  private queueEmpty = false;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly options: OwnNvdaOptions;
   private readonly startNvda: (options: OwnNvdaOptions) => Promise<OwnNvda>;
@@ -199,6 +215,8 @@ class Session {
       this.modeInDoubt = false;
       this.outsideDocument = false;
       this.buffer = { state: "none", document: null };
+      this.loads = 0;
+      this.queueEmpty = false;
       this.log = [];
     });
   }
@@ -296,12 +314,88 @@ class Session {
     });
   }
 
-  /** An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page. */
+  /**
+   * An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page.
+   * One that lacks `focusCommand` cannot be asked for its focus, which would only show on the capture that needs it.
+   */
+  private requireBuild(): void {
+    const { hello } = this.connected().nvda.channel;
+    const lacks = hello.bufferChanges !== true ? "report buffer changes"
+      : hello.focusCommand !== true ? "take its focus again when asked" : null;
+    if (lacks) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, `our NVDA does not ${lacks}: install the build this worker was made for`);
+  }
+
+  /** The mode NVDA is in now, `null` when its focus is in no document; a document still loading is waited for. */
+  documentMode(): Promise<ReadingMode | null> {
+    return this.serially(async () => {
+      this.requireBuild();
+      this.takeArrived();
+      return this.loadedMode();
+    });
+  }
+
+  /** The mode after everything already in NVDA's queue, a buffer it shows loading waited for within the page budget. */
+  private async loadedMode(): Promise<ReadingMode | null> {
+    await this.ping();
+    if (this.buffer.state === "loading") {
+      await this.until(() => this.buffer.state !== "loading", this.bounds.pageMs);
+      await this.ping();
+    }
+    return this.mode;
+  }
+
+  /** Ask for the focus again, and wait for the document that puts NVDA in, if it does (A11-973). */
+  takeFocusAgain(): Promise<FocusAnswer> {
+    return this.serially(async () => {
+      this.takeArrived();
+      const { client } = this.connected();
+      const id = ++this.nextId;
+      this.send(() => client.sendFocus(id));
+      const answer = await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
+        ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
+      const { source } = answer;
+      // With no object the add-on queued no focus, so there is no document to wait for.
+      if (source) await this.until(() => this.mode !== null, this.bounds.refocusMs);
+      return {
+        inDocument: answer.inDocument === true, mode: await this.loadedMode(),
+        source: source ? { role: source.role ?? null, states: source.states ?? [], name: source.name ?? null } : null,
+      };
+    });
+  }
+
+  /** Where NVDA's documents stand, to be read before the key that may replace the page. */
+  documentMark(): Promise<RouteDocumentMark> {
+    return this.serially(async () => {
+      this.takeArrived();
+      return { document: this.buffer.document, loads: this.loads };
+    });
+  }
+
+  /**
+   * A document newer than `before`'s, ready, its load complete and NVDA's queue empty. What arrived since `before` counts,
+   * whoever read it. A load not completed `routeCompleteMs` after the ready buffer is not waited for longer.
+   */
+  newDocument(before: RouteDocumentMark): Promise<RouteDocumentEnd> {
+    return this.serially(async () => {
+      const deadline = Date.now() + this.bounds.routeCeilingMs;
+      let readyAt: number | null = null;
+      for (;;) {
+        this.takeArrived();
+        const ready = this.buffer.state === "ready" && this.buffer.document !== before.document;
+        readyAt = ready ? readyAt ?? Date.now() : null;
+        const completed = ready && this.loads > before.loads;
+        const giveUpAt = readyAt === null ? deadline : readyAt + this.bounds.routeCompleteMs;
+        if (ready && this.queueEmpty && (completed || Date.now() >= giveUpAt)) return completed ? "complete" : "ready";
+        if (Date.now() >= deadline) return "ceiling";
+        const wakeAt = !completed && Date.now() < giveUpAt ? Math.min(deadline, giveUpAt) : deadline;
+        await this.until(() => true, wakeAt - Date.now());
+      }
+    });
+  }
+
   quietBuffer(): Promise<BufferQuietWait> {
     return this.serially(async () => {
-      if (this.connected().nvda.channel.hello.bufferChanges !== true) {
-        this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, "our NVDA does not report buffer changes: install the build this worker was made for");
-      }
+      this.requireBuild();
       this.takeArrived(); // an update from before the wait is not one during it
       const ofThisBuffer = (event: StreamEvent) => event.type === "buffer" || (event.type === "bufferChange" && event.document === this.buffer.document);
       return waitForQuietBuffer({ buffer: () => this.buffer, next: (ms) => this.until(ofThisBuffer, ms) },
@@ -319,6 +413,7 @@ class Session {
     if (name === "nvda+f5") return "page";
     if (name === "tab" || name === "shift+tab") return "tab";
     if (name === "enter" || name === "space" || name === "nvda+f7") return "activation"; // NVDA+F7 opens a dialog
+    if (name === "escape" && this.mode === "browse" && !this.outsideDocument) return "escape";
     if (name.startsWith("nvda+")) return "script";
     return this.mode === "focus" || this.outsideDocument ? "field" : "script";
   }
@@ -361,6 +456,7 @@ class Session {
   private observe(event: StreamEvent): void {
     const step = this.current;
     if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
+    if (isNews(event)) this.queueEmpty = false;
     switch (event.type) {
       case "speech":
         this.heard(event);
@@ -375,7 +471,10 @@ class Session {
         if (step) step.cancels += 1;
         break;
       case "event":
-        step?.events.add(event.name ?? "");
+        this.noteEvent(event.name ?? "");
+        break;
+      case "settled":
+        this.queueEmpty = true;
         break;
       case "dropped":
         this.fail(FAULT.OWN_NVDA_EVENTS_LOST, `the add-on lost ${event.count} events, so this step's record is not whole`);
@@ -384,6 +483,12 @@ class Session {
         this.errored(event);
         break;
     }
+  }
+
+  /** An NVDA event: the step's, and a load counted whether or not a step is under way. */
+  private noteEvent(name: string): void {
+    this.current?.events.add(name);
+    if (name === "documentLoadComplete") this.loads += 1;
   }
 
   /** A mode the add-on could not read is kept for the record; an error for this step's key is the key not pressed. */
@@ -490,7 +595,8 @@ class Session {
     if (!settled) await this.ping();
     if (this.buffer.state === "loading") await this.untilPageLoaded(step, this.bounds.loadingAfterKeyMs);
     // After the load, which has its own budget: what is left of this wait by then is all a silent step still gets.
-    if (settled && step.kind !== "field") await this.untilFirstSpeech(step);
+    // Not for an Escape the page answered with a silent focus either: its window is all it may cost.
+    if (settled && step.kind !== "field" && step.kind !== "escape") await this.untilFirstSpeech(step);
   }
 
   private async untilFirstSpeech(step: Step): Promise<void> {
@@ -538,6 +644,8 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
   return {
     keyboardCommands: OWN_KEYBOARD_COMMANDS,
     quietBuffer: () => session.quietBuffer(),
+    documentFocus: { mode: () => session.documentMode(), takeAgain: () => session.takeFocusAgain() },
+    routeDocument: { mark: () => session.documentMark(), waitForNew: (before) => session.newDocument(before) },
     readingMode: {
       current: () => session.settledMode(),
       leaveFocusMode: async () => {

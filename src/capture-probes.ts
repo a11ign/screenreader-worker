@@ -57,6 +57,7 @@ import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSW
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
+import { withNewDocument } from "./route-document.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { sameElement, watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
@@ -5602,7 +5603,9 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     // A11-903: the link may load another document, and the dialog watch and its log go with this one.
     await keepDialogWatchLog();
 
-    const activation = await activateAndCaptureDelta(control, interaction, "route");
+    // A11-973: a link that replaced the page is followed by a Tab only once NVDA has the new document.
+    const activation = await withNewDocument(() => activateAndCaptureDelta(control, interaction, "route"),
+      { nvda, documentOrigin: () => readDocumentOrigin().catch(() => null), diag });
     // FIRST, before anything moves the caret. This reading is where focus went as a RESULT of the
     // activation, and every other measurement below rewinds to the top of the document to take its own —
     // `firstHeadingFromTop` and `reportedTitle` both anchor. Taken afterwards it recorded the first link on

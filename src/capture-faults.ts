@@ -34,13 +34,18 @@ export const FAULT = {
   OWN_NVDA_FROZEN: "own-nvda-frozen",
   /** The add-on's buffer overflowed, so events are missing from a step. */
   OWN_NVDA_EVENTS_LOST: "own-nvda-events-lost",
-  /** Our NVDA's add-on sends no queued strings, so its build is older than this worker; a retry meets the same build. */
+  /** Our NVDA's add-on lacks something this worker reads or asks (queued strings, mode, buffer changes, focus), so its build is older than this worker; a retry meets the same build. */
   OWN_NVDA_BUILD_OUTDATED: "own-nvda-build-outdated",
   /**
    * Our NVDA stayed in focus mode through every toggle back to browse mode, so a read-through would move inside one
    * field (A11-903). NOT in `RECOVERABLE`: a fresh NVDA is not known to help.
    */
   OWN_NVDA_FOCUS_MODE: "own-nvda-focus-mode",
+  /**
+   * Our NVDA has no browse or focus mode, and asked twice for its focus again it names one outside any web document: it
+   * would read something that is not the page (A11-973). In `RECOVERABLE`: the state arises as NVDA starts.
+   */
+  OWN_NVDA_NO_DOCUMENT: "own-nvda-no-document",
   /**
    * NVDA was not proven to be back in browse mode after the dialog, arrow or typing probe, so the next
    * quick-navigation key could be typed into the page (A11-913). Either backend; nothing was typed. NOT in
