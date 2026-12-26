@@ -484,14 +484,16 @@ describe("what an activation after that silence logs and records", () => {
     expect(addon.keys).toEqual(["enter", "tab"]);
     expect(await session.spokenPhraseLog()).toEqual(["late", "late"]);
     expect(session.record().steps.map((step) => step.preparation)).toEqual([undefined, undefined]);
-    expect(session.record().steps.map((step) => step.endingEvent?.name)).toEqual(["gainFocus", undefined]);
   });
 
-  test("the record names the event that ended the step, and when it ran after the key", async () => {
-    const { record } = await activating([answered], [{ ...gesture, t: 1_000 }, scriptDone,
+  test("the record names the event that ended an activation, and when it ran after the key; a Tab has none", async () => {
+    const { addon, session, record } = await activating([answered], [{ ...gesture, t: 1_000 }, scriptDone,
       { ...nvdaEvent("focusEntered"), t: 1_010 }, { ...nvdaEvent("stateChange"), t: 1_040 },
       { ...nvdaEvent("gainFocus"), t: 1_070 }, settled]);
     expect(record.steps[0]!.endingEvent).toEqual({ name: "stateChange", ms: 40 });
+    addon.reply = () => [gesture, scriptDone, nvdaEvent("gainFocus"), settled];
+    await session.press("Tab");
+    expect(session.record().steps[1]!.endingEvent).toBeUndefined();
   });
 
   test.each([
