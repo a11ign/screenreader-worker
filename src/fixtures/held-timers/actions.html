@@ -1,0 +1,10 @@
+<!doctype html>
+<title>actions</title>
+<style>body { margin: 0; } #box { margin: 0; width: 30px; height: 30px; }</style>
+<input id="box" type="checkbox">
+<input id="field">
+<script>
+  // One click focuses, clicks and changes the box (A11-985). Each tick is 100 ms of the page's clock.
+  window.ticks = 0;
+  setInterval(() => { ticks++; }, 100);
+</script>

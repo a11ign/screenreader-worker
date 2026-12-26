@@ -1,7 +1,7 @@
 // Real-page check for A11-974: node scripts/held-pages-check.ts <url> [<url>...] [--dump <dir>]
 // Does a page stand still under `frozenPage.holdTimers`? Each URL is opened STARTS times, each time in a NEW Chromium as a
 // capture does, and reloaded once. It prints a hash of the accessibility tree when the hold ended and WATCH_MS later, and
-// what the `timersHeld` mark says. Exit 1 unless every first load of a URL gives one hash and every reload gives one.
+// what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one.
 // Not part of `pnpm test`: it needs the page server. Linux Chromium without NVDA: it says nothing about what NVDA reads.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -56,14 +56,15 @@ async function oneStart(url: string, label: string) {
     const reload = await readTwice(page, `${label}-reload`);
     await guard.close();
     page.close();
-    const documents = marks.find((mark) => mark.event === "timersHeld")!.detail.documents as HeldDocument[];
-    return { first, reload, documents: documents.filter((d) => d.wait !== "notWaited") };
+    const held = marks.find((mark) => mark.event === "timersHeld")!.detail;
+    const documents = held.documents as HeldDocument[];
+    return { first, reload, verdict: `void ${held.void} ${held.voidReasons.join(",")}`, documents: documents.filter((d) => d.wait !== "notWaited") };
   } finally {
     await browser.stop();
   }
 }
 
-const summary = (d: HeldDocument) => `${d.path} ${d.wait} parked i${d.parked.intervals}/c${d.parked.chains}/f${d.parked.frameLoops}/t${d.parked.timeouts}`
+const summary = (d: HeldDocument) => `${d.path} ${d.wait} moved ${d.movedMs}ms waiting i${d.parked.intervals}/c${d.parked.chains}/f${d.parked.frameLoops}/t${d.parked.timeouts}`
   + ` unprompted ${d.changes.unprompted.count}${d.changes.unprompted.first.map((c) => ` [+${c.msAfterHold}ms ${c.kind} ${c.attribute ?? ""} ${c.element}${c.text ? " text" : ""}]`).slice(0, 4).join("")}`;
 
 let failed = false;
@@ -72,7 +73,7 @@ for (const url of args) {
   for (let start = 1; start <= STARTS; start++) {
     const run = await oneStart(url, `${new URL(url).port}-${start}`);
     runs.push(run);
-    console.log(`${url} start ${start}: load ${run.first.at}/${run.first.later} reload ${run.reload.at}/${run.reload.later}`);
+    console.log(`${url} start ${start}: load ${run.first.at}/${run.first.later} reload ${run.reload.at}/${run.reload.later} ${run.verdict}`);
     for (const document of run.documents) console.log(`    ${summary(document)}`);
   }
   const distinct = (pick: (run: (typeof runs)[number]) => { at: string; later: string }) => new Set(runs.flatMap((run) => [pick(run).at, pick(run).later])).size;

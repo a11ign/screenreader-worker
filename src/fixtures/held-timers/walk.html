@@ -1,0 +1,22 @@
+<!doctype html>
+<title>walk</title>
+<style>
+  @keyframes drift { from { margin-left: 0px; } to { margin-left: 100px; } }
+  #drift { animation: drift 7s linear infinite; }
+</style>
+<p id="slogan">slogan 0</p>
+<p id="slide">slide 0</p>
+<p id="menu">closed</p>
+<p id="drift">drifting</p>
+<button>one</button><button>two</button><button>three</button><button>four</button><button>five</button><button>six</button>
+<script>
+  // A rotating slogan, a carousel driven by frames, and timers started by focus (A11-985).
+  let slogans = 0, slides = 0, opened = 0, since = performance.now();
+  setInterval(() => { document.getElementById("slogan").textContent = "slogan " + (++slogans); }, 1300);
+  requestAnimationFrame(function turn(time) {
+    if (time - since >= 1700) { since = time; document.getElementById("slide").textContent = "slide " + (++slides); }
+    requestAnimationFrame(turn);
+  });
+  document.addEventListener("focusin", () => setTimeout(() => { document.getElementById("menu").textContent = "opened " + (++opened); }, 700));
+</script>
+<script src="slow.js"></script>

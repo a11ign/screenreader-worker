@@ -17,6 +17,7 @@
  * calls back in at exactly one place, `navigateByStructureThenAudit`, to run this whole phase; nothing
  * here calls back into `capture-core.ts`.
  */
+import { typeBoundMs } from "./page-clock-session.ts";
 import {
   crossCheckStructure, dedupeKey, elementsListRowName, MIN_CONTROL_NAME_LEN, probeKindFor,
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
@@ -4920,7 +4921,7 @@ async function sendFillKeys(fill: { action: string; text?: string; option?: stri
     await withTimeout(nvda.press("Control+a"), NAV_TIMEOUT_MS, label).catch(() => undefined);
     await withTimeout(nvda.press("Delete"), NAV_TIMEOUT_MS, label).catch(() => undefined);
     if (fill.text !== "") {
-      await withTimeout(nvda.type(String(fill.text)), NAV_TIMEOUT_MS, label).catch(() => undefined);
+      await withTimeout(nvda.type(String(fill.text)), typeBoundMs(String(fill.text), NAV_TIMEOUT_MS), label).catch(() => undefined);
     }
   } else if (fill.action === "toggle") {
     // Space toggles a checkbox and selects a radio. The config says which STATE it wants, and the
@@ -4932,7 +4933,7 @@ async function sendFillKeys(fill: { action: string; text?: string; option?: stri
     // Typing the option's first characters is how a combo box is driven from the keyboard, and it is
     // what a keyboard user does. Arrowing blindly would depend on the option ORDER, which is a fact
     // about the page rather than about the config.
-    await withTimeout(nvda.type(String(fill.option)), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    await withTimeout(nvda.type(String(fill.option)), typeBoundMs(String(fill.option), NAV_TIMEOUT_MS), label).catch(() => undefined);
     await withTimeout(nvda.press("Enter"), NAV_TIMEOUT_MS, label).catch(() => undefined);
   }
 }
@@ -5228,7 +5229,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // announcement is necessarily behind them in the queue.
     let titleAfter = "";
     const log = await typeInWindow(TYPED_PROBE_TEXT, {
-      type: () => withTimeout(nvda.type(TYPED_PROBE_TEXT), NAV_TIMEOUT_MS, "typing").catch(() => undefined),
+      type: () => withTimeout(nvda.type(TYPED_PROBE_TEXT), typeBoundMs(TYPED_PROBE_TEXT, NAV_TIMEOUT_MS), "typing").catch(() => undefined),
       // The title AFTER the speech has settled, or it races the page's own announcement and returns the OLD title on
       // a page that did change context -- reporting conformance for the failure.
       heard: async () => {

@@ -54,6 +54,8 @@ import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
+import { heldMoves } from "./held-timers.ts";
+import { withPageClock } from "./page-clock-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
 import { ensureDocumentFocus } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
@@ -129,7 +131,8 @@ async function selectScreenReader(wanted: ScreenReaderBackend, diag: Diag) {
   }
   if (wanted === "own") ownNvda ??= ownNvdaSession(ownNvdaInstall());
   const own = wanted === "own" ? ownNvda : null;
-  nvda = own ?? guidepupNvda;
+  // A11-985: a held page's clock moves with the inputs, for either backend. With no hold this is the session itself.
+  nvda = withPageClock(own ?? guidepupNvda, heldMoves);
   readingWith(own);
 }
 

@@ -84,36 +84,49 @@ With either backend, a read-through that heard only `blank` is anchored and read
 
 ## Holding a page still (`frozenPage.holdTimers`), for experiments
 
-A request may carry `"frozenPage": { "holdTimers": true }` (A11-974). It is for experiments that must not depend on the
-moment a page is read. **No reference capture uses it**, and a held page says whether two readers agree, not what a
-visitor hears. Absent or `false` is off and changes nothing; any other value is a 400.
+A request may carry `"frozenPage": { "holdTimers": true }` (A11-974, A11-985). It is for experiments that must not
+depend on the moment a page is read. **No reference capture uses it**, and a held page says whether two readers agree,
+not what a visitor hears. Absent or `false` is off and changes nothing; any other value is a 400.
 
 Three words that are three different things: a **frozen** page is served from a copy with a fixed clock, a **calmed**
-page has its CSS animations paused, and a **held** page has had its script timers parked.
+page has its CSS animations paused, and a **held** page has its scripts run on a clock of its own.
 
-**The rule.** Every timer the page starts gets 2 s of its own page time, counted from what it asks for and not from the
-clock, so a slow and a fast machine stop at the same place. Delays and animation frames are counted apart, 2 s of each:
-a wait followed by a fade would otherwise end on a frame more or less.
+**The clock.** `setTimeout`, `setInterval`, `requestAnimationFrame`, `Date`, `performance.now` and `Event.timeStamp`
+read one page clock. It starts at `frozenPage.clock` and stands still until the worker moves it:
 
-| what the page starts | what happens |
+| when | page time |
 |---|---|
-| a timer or frame from a script, a scroll handler or a network answer | it starts a family with 2 s of page time |
-| a timer or frame started by another's callback, or in the promises it resolves | it has what the family has left: the delay asked, at least 4 ms, 16 ms a frame |
-| an interval | each turn costs its delay |
-| anything that would pass the 2 s, a first timeout longer than 2 s included | parked: never run, and counted; its id still clears |
-| a one-shot started within 1 s of a trusted key, click, focus or input event, not by a timer (a script's own `focus()`, `autofocus` and focus during the load are not one) | it runs, whatever its delay, and what it starts has 2 s |
+| before the reading: after the load and network idle, then after the scroll pass | 2,000 ms, then 1,000 ms |
+| for each input the page sees, however long the reader takes between them | 1,000 ms |
+| for a document nobody prepares (opened by a link or the route probe), after its `load` | 2,000 ms |
 
-The preparation ends by calming the page and waiting until no timer is left to run (at most 10 s). The worker's own page
-scripts get the real timers. **Not held:** workers, frames in another process, `requestIdleCallback`, a loop over
-`postMessage`, video, and what a network message moves. A frame loop that runs longer than 2 s is stopped after 125
-frames, so what it has drawn by then depends on the machine's frame rate.
+A zero delay runs without the clock moving; one started by a timer's callback is at least 1 ms later, and an interval
+turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`). The browser itself is
+never paused. At every 100 ms of a move, a CSS animation or transition with an end is finished, and an endless one stands
+at the page's clock.
 
-**The mark, `timersHeld`,** written when the guard closes: for each document of the main frame and its same-process
-frames its origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what was parked (intervals,
-chains, frame loops, single timeouts, the first 20 delays); how many one-shots ran after an input; and the DOM changes
-after the wait, `unprompted` apart from `afterInput` (within 1 s of an input), each with a count and the first 20 (time,
-kind, element, whether text changed; no page text). It also counts workers and out-of-process frames. A capture counts
-as held **only by this mark**: a worker that predates the option ignores it silently.
+**An input** is one trusted key press (held keys and a modifier alone are none), or a trusted click, `input` or focus with
+no key down, whose events that arrive together are one. The page's own `focus()` and `autofocus` are none, nor is the
+same element focused again (a window coming back), and a key only NVDA sees is none. A click, `input`, Enter,
+Space (outside a text field) or Escape moves the page at once; Tab, arrows and other focus moves do so after the screen reader's key call has
+returned, so it has spoken the stop as it was at the press. The worker's own page scripts get the real timers and
+`performance`.
+
+The clock stands still during the scroll pass, so lazy content that a scroll handler loads from its own timer or frame is
+not brought in (what an `IntersectionObserver` or the browser loads is).
+
+**Not on the clock:** workers, frames in another process, `requestIdleCallback`, loops over `postMessage`, video, and what
+a network message moves by itself.
+
+**The mark, `timersHeld`,** written when the guard closes. For each document of the main frame and its same-process
+frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what still waits on its clock
+(`parked`: intervals, chains, frame loops, single timeouts, the first 20 delays); `movedMs`, `inputs`, `spunMs`;
+`ranAfterInput` (callbacks run in inputs' moves); and the DOM changes after the preparation, `unprompted` apart from
+`afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). For the
+capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
+workers and out-of-process frames. **A capture with `void: true` is not to be counted:** a move reached its real-time
+ceiling (`ceiling`: 10 s for the opening, 2 s for an input), or the page made over 1,000 unprompted changes
+(`keptChanging`). A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 

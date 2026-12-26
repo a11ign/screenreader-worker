@@ -1,0 +1,16 @@
+<!doctype html>
+<title>css</title>
+<style>
+  @keyframes slide { from { width: 10px; } to { width: 200px; } }
+  #finite { width: 1px; animation: slide 30s linear forwards; }
+  #endless { width: 1px; animation: slide 7s linear infinite; }
+  #moved { width: 10px; transition: width 30s linear; }
+  #moved.on { width: 300px; }
+</style>
+<div id="finite">a</div><div id="endless">b</div><div id="moved">c</div>
+<script>
+  window.ended = [];
+  for (const type of ["animationend", "transitionend"]) addEventListener(type, (event) => ended.push(type + " " + event.target.id));
+  setTimeout(() => document.getElementById("moved").classList.add("on"), 500);
+</script>
+<script src="slow.js"></script>
