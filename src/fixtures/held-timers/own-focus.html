@@ -1,0 +1,15 @@
+<!doctype html>
+<title>own focus</title>
+<input id="auto" autofocus>
+<input id="scripted">
+<ul id="list"><li>one</li><li>two</li></ul>
+<script>
+  // The page focusing its own field is not somebody using it: these stay parked.
+  window.ran = [];
+  document.getElementById("scripted").focus();
+  setTimeout(() => ran.push("after focus()"), 5000);
+  addEventListener("load", () => setTimeout(() => ran.push("on load"), 5000));
+  // What the browser reads as no delay at all.
+  setTimeout(() => ran.push("infinity"), Infinity);
+  setTimeout(() => ran.push("huge"), 3e9);
+</script>

@@ -276,3 +276,39 @@ test("LIVE: the real page's search field stays empty through the focus read and 
     assert.deepEqual(unexpectedInput(watch.entries()), []);
   } finally { await page.stop(); }
 });
+
+test("the focus read names the element: the same one again, another, a reload, a shadow root and a frame (A11-981)", { skip, timeout: 60_000 }, async () => {
+  await served(async (url) => {
+    const page = await open(url);
+    const identity = async (focus: string) => {
+      await page.evaluate(focus);
+      return (await page.evaluate(FOCUS_DESCRIPTOR_EXPRESSION)).identity as string | null;
+    };
+    const q = "document.getElementById('q').focus()";
+    try {
+      assert.equal(await identity("document.activeElement?.blur()"), null, "only the body has the focus");
+      const first = await identity(q);
+      assert.equal(typeof first, "string");
+      assert.equal(await identity(q), first, "the same field, read twice");
+      assert.equal(await identity(`document.activeElement.blur(); ${q}`), first, "the same field, focused again");
+      const other = await identity("document.body.append(Object.assign(document.createElement('input'), { id: 'other' })); document.getElementById('other').focus()");
+      assert.equal(typeof other, "string");
+      assert.notEqual(other, first);
+      const shadowed = await identity(`const host = document.createElement('div'); document.body.append(host);
+        host.attachShadow({ mode: 'open' }).innerHTML = '<input><input>'; host.shadowRoot.querySelector('input').focus()`);
+      assert.equal(typeof shadowed, "string");
+      assert.notEqual(shadowed, await identity("document.querySelector('div:last-of-type').shadowRoot.querySelectorAll('input')[1].focus()"), "two fields in one shadow root");
+      await page.evaluate(`const frame = document.createElement('iframe'); document.body.append(frame);
+        frame.contentDocument.body.innerHTML = '<input>';`);
+      const framed = await identity("document.querySelector('iframe').contentDocument.querySelector('input').focus()");
+      assert.equal(typeof framed, "string");
+      assert.ok(![first, other, shadowed].includes(framed));
+      const moved = await identity(`document.body.append(document.getElementById('q')); ${q}`);
+      assert.notEqual(moved, first, "the same element, moved to another place in the document");
+      await page.navigate(`${url}?again`);
+      const reloaded = await identity(q);
+      assert.equal(typeof reloaded, "string");
+      assert.notEqual(reloaded, first, "a new document's field, though its counter starts again");
+    } finally { await page.stop(); }
+  });
+});

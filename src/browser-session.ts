@@ -49,6 +49,7 @@ import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOUR
 import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
+import { withRealTimers } from "./held-timers.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
 // modelling it is a job of its own. Named once here so the boundary is greppable and `no-explicit-any` still bites everywhere else.
@@ -1813,7 +1814,7 @@ async function evaluateOnPageTarget(expression: string, { awaitPromise = false }
   try {
     await once(socket, "open", CDP_READY_TIMEOUT_MS);
     const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
-    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true, ...(awaitPromise ? { awaitPromise: true } : {}) } }));
+    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: withRealTimers(expression), returnByValue: true, ...(awaitPromise ? { awaitPromise: true } : {}) } }));
     return {
       value: (await result)?.result?.value, targetMatch: target.targetMatch, targetUrl: target.url,
       expectedUrl: captureUrls.expected, candidates: target.candidates,
@@ -2808,7 +2809,7 @@ export async function formInputCensus(): Promise<{
       socket.send(JSON.stringify({
         id: 1,
         method: "Runtime.evaluate",
-        params: { expression: FORM_INPUT_CENSUS_EXPRESSION, returnByValue: true, awaitPromise: true },
+        params: { expression: withRealTimers(FORM_INPUT_CENSUS_EXPRESSION), returnByValue: true, awaitPromise: true },
       }));
       const value = (await result)?.result?.value;
       return {

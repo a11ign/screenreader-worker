@@ -109,6 +109,31 @@ Not measured: this has not been run on a real NVDA. The tests model its cursor f
 follows focus into a cross-origin frame is an inference no record shows; where it does not, going back costs some
 unrecorded keys and still proves the place.
 
+### The read back set off the next steal (A11-981)
+
+With the fix above (worker 0.30.7) the backward graphic sweep of `:19027` listed 18 of 19 and ended
+`browseModeNotEstablished`: the first graphic on the page, the navigation logo, was missing.
+
+| source | items | `keysCancelled` | `place` |
+| -- | -- | -- | -- |
+| jobs `fj-20261224T101259Z-22935e` and `fj-20261224T101301Z-20d24b` | 18 | `count` 4, `pressedAgain` 3, `gaveUp` | `regained` 3, `steps` 57 |
+| the model in `src/sweep-place.test.ts`, before the fix | 18 | the same | the same |
+| the model, with the fix | 19, complete | `count` 2, `pressedAgain` 2 | `regained` 2, `steps` 20 |
+
+Reading the second graphic brings the page to its top, and the page focuses its search field, between the first graphic
+and the second. To prove its place the sweep read 10 items away and 9 back, 19 steps, which left the top and came back to
+it, so the page took the focus again, until the key had used its four sends. That arriving at the top is what makes the
+page take the focus is the reading that fits these records, not a measured fact: no record holds the scroll position.
+
+**Fixed:** a path of one name is proof the second time when **the same element** took the focus both times. The first
+read back proved, with a long run, that one step from that field is the last item read. So the same field and the same
+announcement after one step is the same place, and the sweep never leaves the top. The focus read names the element
+(`identity`, in `src/browse-mode-guard.ts`); tag and type are not enough, since two text inputs read the same. The name
+covers the element's place in the document, so a field the page moved elsewhere is another one, and only a native or
+editable field has one. With no identity, or another one, the whole read back is made as before. The first loss at an item is unchanged.
+
+Not measured: it has not run on a real NVDA or on the real page.
+
 ## Not measured
 
 No released worker holds the second attempt or the proof, so neither has run on a real NVDA. Unmeasured: how long

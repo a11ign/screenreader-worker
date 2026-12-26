@@ -16,6 +16,9 @@ export type Proof = {
   path?: string[];
 };
 
+/** The path of an earlier proof at the same item, and whether the field that took the focus then took it this time. */
+export type KnownPath = { path: readonly string[]; sameField: boolean };
+
 /** Do the steps from `start` on follow `chain` downwards from index `from`, one for one? */
 function follows(heard: readonly string[], start: number, chain: readonly string[], from: number): boolean {
   return heard.slice(start).every((phrase, step) => from - step >= 0 && sameElement(phrase, chain[from - step]));
@@ -28,14 +31,15 @@ function runStart(chain: readonly string[], heard: readonly string[]): number {
 
 /**
  * The same steps as the first time, announcement for announcement: they were heard the same way from the same place, so a
- * container suffix is no match, and a path of one name is no proof.
+ * container suffix is no match. A path of one name is proof only from the same field (A11-981): two items can share a
+ * name, but the cursor went to the same element both times.
  */
-const repeatsPath = (heard: readonly string[], path: readonly string[]) =>
-  distinctNames(path) > 1 && heard.length === path.length && heard.every((phrase, step) => phrase === path[step]);
+const repeatsPath = (heard: readonly string[], { path, sameField }: KnownPath) =>
+  (sameField || distinctNames(path) > 1) && heard.length === path.length && heard.every((phrase, step) => phrase === path[step]);
 
 /** The second loss at one item (stops short of going past it), or a run too long to be a coincidence. */
-export function proveOnTheWay(chain: readonly string[], heard: readonly string[], knownPath?: readonly string[]): Proof | null {
-  if (knownPath && repeatsPath(heard, knownPath)) return { back: [], mayStartLater: false, path: [...knownPath] };
+export function proveOnTheWay(chain: readonly string[], heard: readonly string[], known?: KnownPath): Proof | null {
+  if (known && repeatsPath(heard, known)) return { back: [], mayStartLater: false, path: [...known.path] };
   const start = runStart(chain, heard);
   if (start < 0) return null;
   const run = heard.length - start;

@@ -3,9 +3,13 @@
 // field gets the launch arguments it always got.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 
 import { BROWSERS, browserArgs } from "./browsers.ts";
+import { functionWithRealTimers, withRealTimers } from "./held-timers.ts";
+import { CAPTURE_PROTOCOL_VERSION } from "./protocol-version.ts";
+import { settledFocusExpression } from "./settled-focus.ts";
 import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
   blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, resolverRuleSwitch,
@@ -182,4 +186,24 @@ test("the scroll pass is capped by steps, and says it did not reach the bottom",
   const result = await scrollPass(seams);
   assert.equal(result.steps, SCROLL_MAX_STEPS);
   assert.equal(result.reachedBottom, false);
+});
+
+// ---- holding timers (A11-974) ----
+
+test("holdTimers is on only when true: absent or false is the value it always was, anything else is a 400 naming it", () => {
+  assert.deepEqual(validateFrozenPage({ holdTimers: true }), { clock: DEFAULT_FROZEN_CLOCK, holdTimers: true });
+  assert.deepEqual(validateFrozenPage({ holdTimers: true, clock: "2026-01-02T03:04:05Z" }), { clock: "2026-01-02T03:04:05.000Z", holdTimers: true });
+  assert.deepEqual(validateFrozenPage({ holdTimers: false }), { clock: DEFAULT_FROZEN_CLOCK });
+  for (const bad of ["yes", 1, null, {}]) assert.throws(() => validateFrozenPage({ holdTimers: bad }), /frozenPage\.holdTimers/, JSON.stringify(bad));
+});
+
+test("off changes nothing: the prelude is byte for byte what it was, and no page script of the worker's is wrapped", () => {
+  const hash = createHash("sha256").update(preludeSource(DEFAULT_FROZEN_CLOCK)).digest("hex");
+  assert.equal(hash, "5adbe42ecfe167f6486c97aed5e94322f2a8a799609d62ef5e131b67df8c4a1e");
+  assert.equal(preludeSource(DEFAULT_FROZEN_CLOCK, false), preludeSource(DEFAULT_FROZEN_CLOCK));
+  assert.notEqual(preludeSource(DEFAULT_FROZEN_CLOCK, true), preludeSource(DEFAULT_FROZEN_CLOCK));
+  for (const expression of ["1", settledFocusExpression(null, true)]) assert.equal(withRealTimers(expression), expression);
+  assert.equal(functionWithRealTimers("function () {}"), "function () {}");
+  assert.ok(!settledFocusExpression(null, true).includes("__a11yHeld"));
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 56);
 });

@@ -24,11 +24,18 @@ const TEXT_ENTRY_TYPES = new Set(["", "text", "search", "email", "url", "tel", "
 export type FocusDescriptor = {
   hasFocus: boolean; crossOrigin: boolean;
   tag: string | null; type: string | null; role: string | null; editable: boolean;
+  /** WHICH element it is, and where (A11-981): the same while one element of one document stays put; `null` for none. */
+  identity?: string | null;
 } | null;
 
 export type FocusVerdict = "types" | "clear" | "unknown";
 
-/** The deep active element, through open shadow roots and same-origin frames, as plain data. */
+/**
+ * The deep active element, through open shadow roots and same-origin frames, as plain data. Its `identity` comes from a
+ * `WeakMap` on the top window, so nothing is written on the page's elements, and carries the document's `timeOrigin`,
+ * so a count that starts again after a load matches no earlier one. It carries the element's place too (its index among
+ * its siblings, and each ancestor's): a page that moves its field elsewhere has moved where NVDA's cursor goes.
+ */
 export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
   let el = document.activeElement;
   let crossOrigin = false;
@@ -43,11 +50,26 @@ export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
     break;
   }
   const tag = el && el.tagName ? el.tagName.toLowerCase() : null;
+  let identity = null;
+  try {
+    if (el && !crossOrigin && tag !== "body") {
+      const known = window.__a11ignFocusIds || (window.__a11ignFocusIds = { of: new WeakMap(), count: 0 });
+      if (!known.of.has(el)) known.of.set(el, ++known.count);
+      let place = "";
+      for (let node = el; node; node = node.parentElement || node.getRootNode().host || node.ownerDocument.defaultView.frameElement) {
+        let index = 0;
+        for (let before = node.previousElementSibling; before; before = before.previousElementSibling) index += 1;
+        place = "/" + index + place;
+      }
+      identity = performance.timeOrigin + ":" + known.of.get(el) + place;
+    }
+  } catch (e) { identity = null; }
   return {
     hasFocus: document.hasFocus(), crossOrigin, tag,
     type: el && el.getAttribute ? (el.getAttribute("type") || "").toLowerCase() : null,
     role: el && el.getAttribute ? (el.getAttribute("role") || "").toLowerCase() : null,
     editable: Boolean(el && el.isContentEditable),
+    identity,
   };
 })()`;
 
@@ -65,6 +87,18 @@ export function focusTypesIntoPage(d: FocusDescriptor): FocusVerdict {
   if (d.tag === "textarea" || d.tag === "select") return "types";
   if (d.tag === "input") return TEXT_ENTRY_TYPES.has(d.type ?? "") ? "types" : "clear";
   return "clear";
+}
+
+const NATIVE_FIELD_TAGS = new Set(["input", "textarea", "select"]);
+
+/**
+ * WHICH field a key sent now would be typed into (A11-981); `null` when it would reach none, or the page did not say. Only
+ * a native or editable field has one, whatever its role: the read cannot see into a closed shadow root, whose host stands
+ * for all in it.
+ */
+export function typingFieldIdentity(d: FocusDescriptor): string | null {
+  if (!d || focusTypesIntoPage(d) !== "types") return null;
+  return d.editable || NATIVE_FIELD_TAGS.has(d.tag ?? "") ? d.identity ?? null : null;
 }
 
 /** The last browse/focus-mode announcement in some speech, or `null` when NVDA said neither. */
