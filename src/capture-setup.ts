@@ -58,7 +58,7 @@ import { guidepupSession } from "./guidepup-session.ts";
 import { heldMoves } from "./held-timers.ts";
 import { withPageClock } from "./page-clock-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
-import { ensureDocumentFocus } from "./document-focus.ts";
+import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
 import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -774,10 +774,7 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
 
 /** A11-973: our NVDA gets into the page's document, or the capture fails naming what its focus is on. */
 export async function markDocumentFocus(diag: Diag): Promise<void> {
-  await ensureDocumentFocus(nvda, diag, bringPageToFront, async () => {
-    const [page, windows] = await Promise.all([pageVisibility(), snapshotWindows()]);
-    return { page, windows };
-  });
+  await ensureDocumentFocus(nvda, diag, bringPageToFront, () => lookAtPageAndDesktop(pageVisibility, snapshotWindows));
 }
 
 /**

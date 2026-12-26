@@ -54,6 +54,23 @@ export async function ensureDocumentFocus(
   }
 }
 
+/** A browser that no longer answers would otherwise hold the fault back for a minute and more. */
+const PAGE_LOOK_MS = 5_000;
+
+/** The page and the desktop, each on its own: a page that cannot be asked does not lose the windows. */
+export async function lookAtPageAndDesktop(
+  askPage: () => Promise<unknown>, readWindows: () => Promise<unknown>, pageMs = PAGE_LOOK_MS,
+): Promise<{ page: unknown; windows: unknown }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<unknown>((resolve) => { timer = setTimeout(resolve, pageMs, { error: `no answer in ${pageMs} ms` }); });
+  try {
+    const [page, windows] = await Promise.all([Promise.race([askPage(), silent]), readWindows()]);
+    return { page, windows };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A look that fails is recorded as that, and the capture still fails for the document. */
 async function markNoDocument(diag: Pick<CaptureDiagnostics, "mark">, lookAround: () => Promise<Record<string, unknown>>) {
   try {

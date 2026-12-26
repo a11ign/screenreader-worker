@@ -3,7 +3,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { createDiagnostics } from "./capture-pure.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
-import { ensureDocumentFocus } from "./document-focus.ts";
+import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { buffer, FakeAddon, focusRetaken, nvdaEvent, settled, type Reply } from "./own-nvda/fake-addon.ts";
 import { ownNvdaSession, type StepBounds } from "./own-nvda/session.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
@@ -105,6 +105,18 @@ describe("what is recorded at a capture that gets no document (A11-990)", () => 
     const had = await capture(undefined, "browse");
     const inThePage = await capture(() => [focusRetaken(true, "app", "APPLICATION")]);
     expect([had.looks(), inThePage.looks()]).toEqual([0, 0]);
+  });
+});
+
+describe("the look itself (A11-990)", () => {
+  test("a page that never answers is let go, and the windows are still read", async () => {
+    const look = await lookAtPageAndDesktop(() => new Promise(() => {}), async () => ({ ok: true }), 20);
+    expect(look).toEqual({ page: { error: "no answer in 20 ms" }, windows: { ok: true } });
+  });
+
+  test("a page that answers is recorded as it answered", async () => {
+    const look = await lookAtPageAndDesktop(async () => ({ visibilityState: "hidden" }), async () => ({ ok: false }), 1_000);
+    expect(look).toEqual({ page: { visibilityState: "hidden" }, windows: { ok: false } });
   });
 });
 
