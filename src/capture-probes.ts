@@ -49,7 +49,7 @@ import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, typingFieldIdentity, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
 } from "./browse-mode-guard.ts";
-import { quickNavPresser, type KeyListener, type KeysCancelled, type PlaceVerdict } from "./quick-nav-press.ts";
+import { MAX_REPRESSES, quickNavPresser, type KeyListener, type KeysCancelled, type PlaceVerdict } from "./quick-nav-press.ts";
 import { proveAtEdge, proveOnTheWay, stepBack, type KnownPath, type Proof } from "./sweep-place.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
@@ -2245,15 +2245,18 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; onField: boolean; field?: string | null }> => {
-    const found = focusTypesIntoPage(await read(false));
-    if (found === "clear") return { allowed: true, checked: false, onField: false };
+  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; cursorMoved: boolean; field?: string | null }> => {
+    const focus = await read(false);
+    const found = focusTypesIntoPage(focus);
+    if (found === "clear") return { allowed: true, checked: false, cursorMoved: false };
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
     const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
       { holdReadFocus: io.readFocus });
-    // A field with the focus took NVDA's cursor with it (A11-918). A read that could not say (`unknown`) is no sign of that.
-    return { allowed: again.established && !again.escapeHeld, checked: true, onField: found === "types", field: again.field };
+    // A field with the focus took NVDA's cursor with it (A11-918), and a frame we cannot see into is taken to have done the
+    // same (A11-980). A read that failed says nothing about where the focus is, so it is no sign of that.
+    const cursorMoved = found === "types" || focus?.crossOrigin === true;
+    return { allowed: again.established && !again.escapeHeld, checked: true, cursorMoved, field: again.field };
   };
   return Object.assign(mayPress, { waits: () => ({ ...waits }), read });
 }
@@ -2311,8 +2314,8 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
       },
       endKeyCancel: presser.finish,
       pressOnce: presser.pressOnce,
-      consumeMoved: () => { const was = moved; moved = false; return was; },
     }),
+    consumeMoved: () => { const was = moved; moved = false; return was; },
     remedyHeld,
     modal,
     settleWaits: mayPress.waits,
@@ -2320,11 +2323,11 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     lostTo: () => lostTo,
     beforeKey: async () => {
       if (!established) return false;
-      const { allowed, checked, onField, field } = await mayPress();
+      const { allowed, checked, cursorMoved, field } = await mayPress();
       if (checked) lostTo = field ?? null;
       established = allowed;
       rebase ||= checked;
-      moved ||= onField;
+      moved ||= cursorMoved;
       return allowed;
     },
   };
@@ -2594,7 +2597,7 @@ async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule): 
     positioned = true;
     const verdict = await place.position();
     if (verdict === "ready") place.tally.regained += 1;
-    return verdict;
+    return readAgainUnlistened(io, "tailStep", verdict);
   };
   const send = () => io.perform(command, "tailStep").catch(() => undefined);
   const pressed = await pressKey(io, send, again, Boolean(io.consumeMoved?.()));
@@ -2606,8 +2609,31 @@ async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule): 
 /** Press a quick-navigation key through the sweep's key listener when it has one. `false`: the sweep must stop. */
 async function pressKey(io: SweepIo, send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict>, moved = false): Promise<boolean> {
   if (io.press) return io.press(send, beforeRepeat, moved);
+  if (moved && !(await placeHadUnlistened(beforeRepeat))) return false;
   await send();
   return true;
+}
+
+/**
+ * A11-980: with no listener the focus read before a key is all that keeps it out of a field, and getting the place back
+ * comes between the two. So the focus is read again: `moved` when the page took it on the way, `stop` when the key is refused.
+ */
+async function readAgainUnlistened(io: SweepIo, label: string, verdict: PlaceVerdict): Promise<PlaceVerdict> {
+  if (io.press || verdict !== "ready") return verdict;
+  if (await keyRefused(io, label)) return "stop";
+  return io.consumeMoved?.() ? "moved" : "ready";
+}
+
+/**
+ * A11-980: with no listener no key is cancelled, but the page can still move the cursor, so the place is had before the
+ * one send. `moved` again on the way back tries again, at most `MAX_REPRESSES` times.
+ */
+async function placeHadUnlistened(beforeRepeat: () => Promise<PlaceVerdict>): Promise<boolean> {
+  for (let repeats = 0; repeats <= MAX_REPRESSES; repeats += 1) {
+    const verdict = await beforeRepeat();
+    if (verdict !== "moved") return verdict === "ready";
+  }
+  return false;
 }
 
 /**
@@ -2733,7 +2759,7 @@ type SweepIo = {
   press?: (send: () => Promise<unknown>, beforeRepeat: () => Promise<PlaceVerdict | void>, moved?: boolean) => Promise<boolean>,
   /** A11-918: one armed send that is not repeated, for the keys that read back to a lost place. */
   pressOnce?: (send: () => Promise<unknown>) => Promise<"ready" | "cancelled" | "stop">,
-  /** A11-918: true once after `beforeKey` found the focus on a field: the cursor went with it. */
+  /** A11-918: true once after `beforeKey` found the focus on a field or in a cross-origin frame: the cursor went with it. */
   consumeMoved?: () => boolean,
   /** A11-981: WHICH field the latest browse-mode check mid-sweep found, so a second loss to it can be told. */
   lostTo?: () => string | null,
@@ -2836,7 +2862,7 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
       // A11-918: and before the repeat the walk goes back to its place.
       const moved = Boolean(io.consumeMoved?.());
       const pressed = await spendTrip(trips, "performMs", () => pressKey(io, () => io.perform(cmd, label), async () => {
-        const verdict = await keeper.restore();
+        const verdict = await readAgainUnlistened(io, label, await keeper.restore());
         seen = await speechLogLength(io, label, seen);
         return verdict;
       }, moved));

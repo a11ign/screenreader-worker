@@ -413,4 +413,10 @@
  *
  * A bump: a v54 frozen capture may have left the page through a Back control.
  */
-export const CAPTURE_PROTOCOL_VERSION = 55;
+/**
+ * 55 -> 56, A11-980: a sweep goes back to its place after the focus read found a field with no key listener installed,
+ * too, and after it found the focus in a cross-origin frame.
+ *
+ * A bump: a v55 capture whose sweep had either may lack items and still say `complete`.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 56;
