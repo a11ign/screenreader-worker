@@ -11,7 +11,7 @@ import { CALM_STYLE_ID } from "./clean-capture.ts";
 
 /** How many waiting delays and changes a document's record lists; the counts beside them are whole. */
 export const HELD_LIST_CAP = 20;
-/** A move runs this much page time, then waits for a real frame, so observers and layout keep up. */
+/** A move runs this much page time, then waits for a real frame (hidden: one real task), so observers keep up. */
 export const SLICE_MS = 100;
 /** The longest wait for that frame: a window that does not paint has none. */
 const FRAME_WAIT_MAX_MS = 100;

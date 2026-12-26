@@ -2,11 +2,13 @@
 // clock, and the wrappers around the worker's own page scripts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createContext, runInContext } from "node:vm";
 
 import {
   AFTER_SCROLL_MS, HELD_BINDING, HELD_LIST_CAP, OPENING_MS, PER_INPUT_MS, createHeldRecord, createPageClock,
   functionWithRealTimers, setHoldingTimers, withRealTimers,
 } from "./held-timers.ts";
+import { PAGE_KEY, pageClockSource } from "./page-clock.ts";
 
 const report = (contextId: number, payload: unknown, sessionId?: string) =>
   ({ method: "Runtime.bindingCalled", sessionId, params: { name: HELD_BINDING, executionContextId: contextId, payload: JSON.stringify(payload) } });
@@ -166,6 +168,47 @@ test("an opening that runs out over its slices, with no move at its ceiling, is 
   await held.open();
   const verdict = await held.finish();
   assert.deepEqual([verdict.voidReasons, verdict.ceilings], [["ceiling"], [{ path: null, input: null, why: "slow", realMs: 10_000, hidden: true }]]);
+});
+
+/** The prelude in a page whose frames and real timers never come: only what needs neither can end a move. */
+function frozenWindow() {
+  const listeners: Record<string, (() => void)[]> = {};
+  const page = createContext({ hidden: false });
+  runInContext(`
+    globalThis.Document = class { get hidden() { return globalThis.hidden; } };
+    globalThis.Event = class { get timeStamp() { return 0; } };
+    globalThis.document = Object.assign(new Document(), { getAnimations: () => [] });
+    globalThis.MessageChannel = class {
+      constructor() { this.port1 = {}; this.port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }; }
+    };
+  `, page);
+  Object.assign(page, {
+    performance: { now: () => 0, timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
+    location: { origin: "http://p", pathname: "/" },
+    setTimeout: () => 0, requestAnimationFrame: () => 0, queueMicrotask,
+    addEventListener: (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); },
+  });
+  runInContext(pageClockSource("2026-01-01T00:00:00Z"), page);
+  return {
+    advance: (ms: number) => page[PAGE_KEY].advance(ms, 2_000, true) as Promise<{ ceiling: boolean; movedMs: number }>,
+    visibility(hidden: boolean) {
+      page.hidden = hidden;
+      for (const listener of listeners.visibilitychange) listener();
+    },
+  };
+}
+
+test("a document hidden while a move waits for its frame ends that wait; a visible one goes on waiting", { timeout: 10_000 }, async () => {
+  const page = frozenWindow();
+  const ended: { ceiling: boolean; movedMs: number }[] = [];
+  void page.advance(1_000).then((result) => { ended.push(result); });
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  page.visibility(false);
+  await turn();
+  assert.equal(ended.length, 0, "no frame, and visible: still waiting");
+  page.visibility(true);
+  await turn();
+  assert.deepEqual(ended.map((one) => [one.ceiling, one.movedMs]), [[false, 1_000]]);
 });
 
 test("over 1,000 unprompted changes is a page that kept changing; 204 is not, and changes after input are not counted", async () => {

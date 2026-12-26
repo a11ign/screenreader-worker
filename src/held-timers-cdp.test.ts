@@ -425,7 +425,7 @@ test("a page hidden in the middle of a move ends it in time, whatever the page s
     assert.equal(await page.evaluate("document.visibilityState"), "hidden");
     const hiddenAt = await page.evaluate("window.hiddenAt") as number;
     assert.ok(hiddenAt > 3_000 && hiddenAt < 4_000, `hidden during the move, at ${hiddenAt}`);
-    assert.ok(tookMs < hold.INPUT_CEILING_MS, `the move took ${tookMs} ms`);
+assert.ok(tookMs < hold.INPUT_CEILING_MS, `the move took ${tookMs} ms`);
     const mark = await end();
     assert.deepEqual([mark.void, mark.ceilings, mark.clock.movedMs], [false, undefined, 4_000]);
   });
