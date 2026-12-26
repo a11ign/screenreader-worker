@@ -48,4 +48,5 @@ The window script runs only on Windows and no box has run it yet: a box runs onl
 ## Box 10
 
 Trials of 0.30.19 and then 0.30.20 with our NVDA. Put back afterwards: deployed with no trial, our NVDA removed, drift
-recorded.
+recorded. A guidepup capture of 18106 then read (`fj-20261226T100007Z-01726f`), and `fleet:status` showed the fleet on the
+manifest with no lease on box 10.
