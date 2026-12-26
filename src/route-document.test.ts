@@ -108,7 +108,8 @@ describe("an Escape in browse mode", () => {
     const { session } = await started(escape());
     const startedAt = Date.now();
     await session.press("Escape");
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(BOUNDS.escapeMs!);
+    // A Node timer can fire 1 ms short of its delay as 'Date.now' counts it (CI: 149 of 150).
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(BOUNDS.escapeMs! - 1);
     expect(Date.now() - startedAt).toBeLessThan(BOUNDS.escapeMs! + 100);
     expect(session.record().steps[0]).toMatchObject({ kind: "escape", endedBy: "window" });
   });

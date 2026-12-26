@@ -127,7 +127,8 @@ a network message moves by itself.
 **The mark, `timersHeld`,** written when the guard closes. For each document of the main frame and its same-process
 frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what still waits on its clock
 (`parked`: intervals, chains, frame loops, single timeouts, the first 20 delays); `movedMs`, `inputs`, `spunMs`;
-`ranAfterInput` (callbacks run in inputs' moves); and the DOM changes after the preparation, `unprompted` apart from
+`ranAfterInput` (callbacks run in inputs' moves), both counted as a move goes, so a document replaced before its move ends keeps
+what it had (A11-1012); and the DOM changes after the preparation, `unprompted` apart from
 `afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). For the
 capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
 workers and out-of-process frames. Each document's `hidden` is its last report; `visibility` (`count`, and the first 20 in

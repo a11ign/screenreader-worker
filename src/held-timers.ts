@@ -109,12 +109,21 @@ function noteVisibility(record: HeldDocument, hidden: boolean, atEpochMs: number
   if (record.visibility.first.length < HELD_LIST_CAP) record.visibility.first.push({ hidden, atEpochMs });
 }
 
+const positive = (value: unknown) => (Number.isFinite(value) && (value as number) > 0 ? (value as number) : 0);
+
+/** How far a move under way has got, and the input's callbacks run in it: kept though the move is never answered. */
+function noteMoved(record: HeldDocument, { ms, ran }: Untyped) {
+  record.movedMs += positive(ms);
+  record.ranAfterInput += positive(ran);
+}
+
 /** One report into its document's record. The page can call the binding too: what is not understood is dropped. */
 function note(record: HeldDocument, message: Untyped, { contextId, now, events }: { contextId: number; now: () => number; events?: HeldEvents }) {
   if (message.kind === "input") {
     record.inputs += 1;
     events?.input(message.activation === true);
-  } else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
+  } else if (message.kind === "moved") noteMoved(record, message);
+  else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
   else if (message.kind === "changed" && Array.isArray(message.first)) {
@@ -168,7 +177,7 @@ export type PageClockSeams = {
   sleep: (ms: number) => Promise<void>;
 };
 
-type Advanced = { ceiling: boolean; ran: number; movedMs: number; waiting: Parked; spunMs: number };
+type Advanced = { ceiling: boolean; movedMs: number; waiting: Parked; spunMs: number };
 
 const advanceExpression = (ms: number, ceilingMs: number, forInput: boolean) =>
   `globalThis.${PAGE_KEY}?.advance(${ms}, ${ceilingMs}, ${forInput})`;
@@ -189,10 +198,8 @@ async function moveDocument(seams: PageClockSeams, [contextId, document]: [numbe
   clearTimeout(timer);
   const result = answer === "silent" ? null : answer as Advanced | null | undefined;
   if (result) {
-    document.movedMs += result.movedMs;
     document.parked = result.waiting;
     document.spunMs = result.spunMs;
-    if (forInput) document.ranAfterInput += result.ran;
   }
   const ceiling = answer === "silent" || Boolean(result?.ceiling);
   if (ceiling) {
