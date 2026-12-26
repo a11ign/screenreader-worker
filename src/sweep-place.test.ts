@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 import { collectByType, guardedSweepIo, walkSweep, type CollectSeams } from "./capture-probes.ts";
-import type { CancelledKey, FocusDescriptor } from "./browse-mode-guard.ts";
+import { typingFieldIdentity, type CancelledKey, type FocusDescriptor } from "./browse-mode-guard.ts";
 
 // No NVDA here: the settle after an unrecorded key would poll a screen reader that is not there for its whole budget.
 rs.mock("./capture-setup.ts", () => ({
@@ -23,8 +23,8 @@ rs.mock("./capture-setup.ts", () => ({
   NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
 }));
 
-const body: FocusDescriptor = { hasFocus: true, crossOrigin: false, tag: "body", type: "", role: "", editable: false };
-const field: FocusDescriptor = { ...body, tag: "input", type: "text" };
+const body: NonNullable<FocusDescriptor> = { hasFocus: true, crossOrigin: false, tag: "body", type: "", role: "", editable: false };
+const field: NonNullable<FocusDescriptor> = { ...body, tag: "input", type: "text" };
 
 const PREV = { by: -1 };
 const NEXT = { by: 1 };
@@ -38,8 +38,12 @@ type Send = { n: number, key: string, at: number };
 /** Where the page puts the cursor when it takes the focus before this send; null when it does not. */
 type Takes = (send: Send) => number | null;
 
+/** The identity the page-side read gives the field focused by a take that puts the cursor at `to`; null when it gives none. */
+type Identify = (to: number) => string | null;
+const fieldByPlace: Identify = (to) => `field before ${to}`;
+
 /** The page and NVDA. The cursor is at an item's index, or between two; the document's end is past the last, its top before the first. */
-function world(names: string[], { takes = () => null, start = names.length, top = -1, end = names.length }: { takes?: Takes, start?: number, top?: number, end?: number } = {}) {
+function world(names: string[], { takes = () => null, start = names.length, top = -1, end = names.length, identify = fieldByPlace }: { takes?: Takes, start?: number, top?: number, end?: number, identify?: Identify } = {}) {
   const state = { focus: body, armed: false, sends: 0, at: start, log: [] as string[], keys: [] as string[], reached: 0 };
   const cancelled: CancelledKey[] = [];
   const keys = {
@@ -48,7 +52,7 @@ function world(names: string[], { takes = () => null, start = names.length, top 
     flush: async () => undefined,
   };
   const take = (to: number) => {
-    state.focus = field;
+    state.focus = { ...field, identity: identify(to) };
     state.at = to;
     state.log.push("Search, edit text, focus mode");
   };
@@ -315,4 +319,104 @@ test("a deadline on a second try that is not kept is still named as an overrun",
   const swept = await sweep(page, { deadline: Date.now() + 300, overrun });
   assert.equal(swept.observed.stop?.prev, "placeLost");
   assert.deepEqual(overrun, ["formField"]);
+});
+
+/** `:19027`'s graphics in document order, the reverse of the list job `fj-20261223T154249Z-39e80e` (worker 0.30.5) recorded. */
+const GRAPHICS = [
+  "content info landmark, Visit the Zedge Website in Your Browser, graphic, link",
+  "Download Zedge on the Apple App Store, graphic, link",
+  "Download Zedge on the Google Play Store, graphic, link",
+  "Zedge logo, graphic, link",
+  "Emojipedia Logo, graphic, visited, same page, link",
+  "main landmark, Draft Emoji List for 2027 slash 2028 Unveiled, graphic, link",
+  "10 Years of Emoji Gender Sequences: What Came Before and After, graphic, link",
+  "Where Can (And Can't) A Hedgehog Stargaze, graphic, link",
+  "Card Image, graphic, link",
+  "CTA image, graphic, link",
+  "Teddy Bear Holding Heart, graphic, link",
+  "Triceratops Smiling, graphic, link",
+  "Bunny Holding Carrot, graphic, link",
+  "Quokka Smiling, graphic, link",
+  "A Small Brown Platypus, graphic, link",
+  "Golden Retriever Smiling, graphic, link",
+  "Tiger With Heart, graphic, link",
+  "Emojipedia seasonal snow globe, region, Emojipedia logo, graphic, heading, Emojipedia, level 1",
+  "navigation landmark, Emojipedia logo, graphic, visited, same page, link",
+].reverse();
+
+/**
+ * The page brings itself to its top when the cursor arrives at the second graphic from below, and takes the focus before
+ * the next send; its search field lies between the first graphic and the second.
+ */
+function atEachTop(): Takes {
+  let below = false;
+  return ({ at }) => {
+    const arrived = below && at === 1;
+    below = at > 1;
+    return arrived ? 0.5 : null;
+  };
+}
+
+async function sweepGraphics(identify?: Identify) {
+  const page = world(GRAPHICS, { takes: atEachTop(), identify });
+  const swept = await sweep(page, { label: "graphic" });
+  assert.equal(page.state.reached, 0, "no key reached the page");
+  return swept;
+}
+
+/** What both 0.30.7 jobs recorded: each full read back sets off the next steal, until the key's sends are used up. */
+function assertGaveUp(swept: Awaited<ReturnType<typeof sweep>>) {
+  assert.equal(swept.list.length, 18);
+  assert.equal(swept.observed.complete, false);
+  assert.deepEqual(swept.mark.keysCancelled, { count: 4, pressedAgain: 3, late: 0, gaveUp: true });
+  assert.deepEqual(swept.mark.place, { regained: 3, steps: 57, sweptAgain: false, lost: false });
+}
+
+test("the :19027 graphics are all read: the same field the second time proves the place in one step (A11-981)", async () => {
+  const swept = await sweepGraphics(() => "the search field");
+  assert.deepEqual([...swept.list].sort(), [...GRAPHICS].sort());
+  assert.equal(swept.observed.complete, true);
+  assert.deepEqual(swept.mark.keysCancelled, { count: 2, pressedAgain: 2, late: 0, gaveUp: false });
+  assert.deepEqual(swept.mark.place, { regained: 2, steps: 20, sweptAgain: false, lost: false });
+});
+
+test("the same announcement after one step, from a different field, is no proof by itself", async () => {
+  let fields = 0;
+  assertGaveUp(await sweepGraphics(() => `field ${fields += 1}`));
+});
+
+test("a field with no identity is read back in full", async () => {
+  assertGaveUp(await sweepGraphics(() => null));
+});
+
+test("a check that reads no field does not keep the identity of the one before", async () => {
+  let losses = 0;
+  assertGaveUp(await sweepGraphics(() => ((losses += 1) === 2 ? null : "the search field")));
+});
+
+test("a first loss found by the focus read, with no key cancelled, names its field too", async () => {
+  const page = world(GRAPHICS, { takes: atEachTop(), identify: () => "the search field" });
+  const perform = page.perform;
+  let found = false;
+  page.perform = async (command) => {
+    const from = page.state.at;
+    await perform(command);
+    // The first time the page takes the focus is before the next read, which finds the field.
+    if (found || !(from > 1 && page.state.at === 1)) return;
+    found = true;
+    Object.assign(page.state, { focus: { ...field, identity: "the search field" }, at: 0.5 });
+  };
+  const swept = await sweep(page, { label: "graphic" });
+  assert.equal(swept.list.length, 19);
+  assert.equal(swept.observed.complete, true);
+  assert.deepEqual(swept.mark.keysCancelled, { count: 1, pressedAgain: 1, late: 0, gaveUp: false }, "only the second loss cancelled a key");
+  assert.deepEqual(swept.mark.place, { regained: 2, steps: 20, sweptAgain: false, lost: false });
+});
+
+test("a field's identity is not taken from an element no key would be typed into", () => {
+  assert.equal(typingFieldIdentity({ ...field, identity: "a" }), "a");
+  assert.equal(typingFieldIdentity({ ...body, tag: "x-search", identity: "a" }), null, "a closed shadow root's host");
+  assert.equal(typingFieldIdentity({ ...body, tag: "x-search", role: "combobox", identity: "a" }), null, "one that says it is a field");
+  assert.equal(typingFieldIdentity({ ...body, tag: "div", editable: true, identity: "a" }), "a");
+  assert.equal(typingFieldIdentity(field), null);
 });

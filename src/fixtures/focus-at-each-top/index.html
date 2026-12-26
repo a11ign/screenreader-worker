@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- A11-981. The search field is between the first and the second heading, and the page focuses it EACH TIME the scroll
+     arrives at the top: reading back far enough to leave the top brings the focus back on the return. The second heading
+     is in the first half of the window, so reading it scrolls to the top; every later one is a screen part further down.
+     The scroll is instant, so it has arrived before NVDA speaks and the next key meets the focused field.
+     `window.focusPending` as in `focus-after-read`; `?nofocus` leaves the focus call out, for the list to compare with. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticker search, focus at each top</title>
+<style>
+  body { font-family: sans-serif; margin: 0 2rem; }
+  h1, h2 { font-size: 1rem; margin: 0.5rem 0; }
+  section { min-height: 60vh; }
+  main { padding-top: 0; }
+</style>
+</head>
+<body>
+<header><h1>Stickers</h1></header>
+<form role="search" onsubmit="return false"><label for="q">Search Emojis or Stickers</label> <input id="q" name="keyword" type="text"></form>
+<main>
+  <section><h2>Animals</h2></section>
+  <section><h2>Food</h2></section>
+  <section><h2>Weather</h2></section>
+  <section><h2>Travel</h2></section>
+  <section><h2>Sport</h2></section>
+  <section><h2>Music</h2></section>
+  <section><h2>Space</h2></section>
+  <section><h2>Plants</h2></section>
+  <section><h2>Faces</h2></section>
+  <section><h2>Flags</h2></section>
+  <section><h2>Symbols</h2></section>
+  <section><h2>Objects</h2></section>
+</main>
+<script>
+  // Longer than a settled read takes after the scroll is at rest (six still frames, then two).
+  const FOCUS_AFTER_MS = 600;
+  const field = document.getElementById("q");
+  let atTop = false;
+  window.focusPending = false;
+  const look = () => {
+    const now = window.scrollY === 0;
+    if (now && !atTop && !location.search.includes("nofocus")) {
+      window.focusPending = true;
+      setTimeout(() => { field.focus(); window.focusPending = false; }, FOCUS_AFTER_MS);
+    }
+    atTop = now;
+  };
+  addEventListener("scroll", look);
+  look();
+</script>
+</body>
+</html>
