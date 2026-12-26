@@ -9,7 +9,7 @@
 
 import { CALM_PAGE_EXPRESSION, CALM_STYLE_ID } from "./clean-capture.ts";
 
-/** The page time one timer family has. Long enough for a page to finish building, short of a carousel's turn. */
+/** The page time a timer family has, in delays and again in frames. Long enough to finish building, short of a carousel's turn. */
 export const HELD_BUDGET_MS = 2_000;
 /** What a nested timeout or an interval turn costs at least, and what one animation frame costs. */
 const MIN_NESTED_MS = 4;
@@ -42,17 +42,37 @@ const STATE_SOURCE = `  const real = {};
   let current = null, running = false, lastInput = -Infinity;
   const channel = new MessageChannel();
   channel.port1.onmessage = () => { current = null; };
+  // A script's own focus is trusted too, and is not somebody using the page: it would let a carousel run.
+  let focusing = 0;
+  const ownFocus = (owner, name) => {
+    const original = owner && owner.prototype[name];
+    if (original) owner.prototype[name] = function (...args) {
+      focusing++;
+      try { return original.apply(this, args); } finally { focusing--; }
+    };
+  };
+  ownFocus(globalThis.HTMLElement, "focus");
+  ownFocus(globalThis.SVGElement, "focus");
+  ownFocus(globalThis.HTMLDialogElement, "show");
+  ownFocus(globalThis.HTMLDialogElement, "showModal");
   const onInput = (event) => {
     if (!event.isTrusted) return;
+    // Nor is what the page focuses while it loads, or by \`autofocus\`, before anything was pressed.
+    const unasked = lastInput === -Infinity && (document.readyState !== "complete" || event.target.autofocus === true);
+    if (event.type === "focusin" && (focusing > 0 || unasked)) return;
     const fromScript = event.type === "focusin" || event.type === "input"; // a script's own focus() is trusted too
     if (fromScript && current !== null) return;
     if (!fromScript) current = null;
     lastInput = performance.now();
   };
   for (const type of ["keydown", "keyup", "click", "focusin", "input"]) addEventListener(type, onInput, true);
+  // The browser's own events start their own families, even when they come before the message that ends the last one's.
+  for (const type of ["DOMContentLoaded", "load", "scroll"]) addEventListener(type, () => { if (!running) current = null; }, true);
   const answersInput = () => current === null && !running && performance.now() - lastInput < ${INPUT_WINDOW_MS};
-  const lineageAt = (spent, parent) => ({ spent, family: parent ? parent.family : { started: 0 } });
-  const fits = (lineage) => lineage.spent <= ${HELD_BUDGET_MS} && ++lineage.family.started <= ${FAMILY_TIMER_CAP};
+  // Timer delays and animation frames are counted apart: a wait and then a fade must not end on a frame more or less.
+  const lineageAt = (spent, frameTime, parent) => ({ spent, frameTime, family: parent ? parent.family : { started: 0 } });
+  const after = (parent, ms) => lineageAt((parent ? parent.spent : 0) + ms, parent ? parent.frameTime : 0, parent);
+  const fits = ({ spent, frameTime, family }) => Math.max(spent, frameTime) <= ${HELD_BUDGET_MS} && ++family.started <= ${FAMILY_TIMER_CAP};
   const park = (type, delay) => send({ kind: "parked", type, delay });
   /** A parked timer still has an id of its own that the page can clear. */
   const deadId = (set, clear) => { const id = set(() => {}); clear(id); return id; };
@@ -69,29 +89,31 @@ const STATE_SOURCE = `  const real = {};
 `;
 
 /** The page's timers, wrapped. */
-const TIMERS_SOURCE = `  globalThis.setTimeout = function (handler, delay, ...rest) {
-    const asked = Math.max(0, Number(delay) || 0);
+const TIMERS_SOURCE = `  // As the browser reads a delay: a 32-bit integer, so \`Infinity\` and 3e9 fire at once.
+  const delayOf = (delay) => Math.max(0, Number(delay) | 0);
+  globalThis.setTimeout = function (handler, delay, ...rest) {
+    const asked = delayOf(delay);
     const exempt = answersInput();
     const nested = current !== null;
-    const lineage = lineageAt((nested ? current.spent : 0) + (nested ? Math.max(asked, ${MIN_NESTED_MS}) : asked), current);
+    const lineage = after(current, nested ? Math.max(asked, ${MIN_NESTED_MS}) : asked);
     if (!exempt && !fits(lineage)) { park(nested ? "chains" : "timeouts", asked); return deadId(real.setTimeout, real.clearTimeout); }
     const id = real.setTimeout(function () {
       scheduled.delete(id);
       if (exempt) send({ kind: "ranAfterInput" });
-      run(exempt ? lineageAt(0, null) : lineage, handler, this, rest);
+      run(exempt ? lineageAt(0, 0, null) : lineage, handler, this, rest);
     }, asked);
     scheduled.set(id, true);
     return id;
   };
   globalThis.setInterval = function (handler, delay, ...rest) {
-    const asked = Math.max(0, Number(delay) || 0);
+    const asked = delayOf(delay);
     const step = Math.max(asked, ${MIN_NESTED_MS});
     const parent = current;
-    let lineage = lineageAt((parent ? parent.spent : 0) + step, parent);
+    let lineage = after(parent, step);
     if (!fits(lineage)) { park("intervals", asked); return deadId(real.setTimeout, real.clearTimeout); }
     const id = real.setInterval(function () {
       const turn = lineage;
-      lineage = lineageAt(turn.spent + step, turn);
+      lineage = after(turn, step);
       // Parked before the last turn runs, so a callback that clears or re-arms sees nothing of ours in the way.
       if (!fits(lineage)) { real.clearInterval(id); scheduled.delete(id); park("intervals", asked); }
       run(turn, handler, this, rest);
@@ -105,7 +127,7 @@ const TIMERS_SOURCE = `  globalThis.setTimeout = function (handler, delay, ...re
   if (real.requestAnimationFrame) {
     globalThis.requestAnimationFrame = function (handler) {
       if (typeof handler !== "function") return real.requestAnimationFrame(handler);
-      const lineage = lineageAt((current ? current.spent : 0) + ${FRAME_MS}, current);
+      const lineage = lineageAt(current ? current.spent : 0, (current ? current.frameTime : 0) + ${FRAME_MS}, current);
       if (!fits(lineage)) { park("frameLoops", ${FRAME_MS}); return deadId(real.requestAnimationFrame, real.cancelAnimationFrame); }
       const id = real.requestAnimationFrame((time) => { frames.delete(id); run(lineage, handler, globalThis, [time]); });
       frames.set(id, true);
@@ -129,8 +151,18 @@ const CHANGES_SOURCE = `  let heldAt = null;
     || [...record.addedNodes].some((node) => node.id === ${JSON.stringify(CALM_STYLE_ID)});
   const changedText = (record) => record.type === "characterData"
     || [...record.addedNodes, ...record.removedNodes].some((node) => (node.textContent || "").trim() !== "");
+  // A node put in and taken out again before anyone could read it (the worker's focus anchor is one) changed nothing.
+  const passing = (records) => {
+    const added = new Set(records.flatMap((record) => [...record.addedNodes]));
+    const gone = new Set(records.flatMap((record) => [...record.removedNodes]).filter((node) => added.has(node) && !node.isConnected));
+    return (record) => {
+      const nodes = [...record.addedNodes, ...record.removedNodes];
+      return nodes.length > 0 && nodes.every((node) => gone.has(node));
+    };
+  };
   const onChanges = (records) => {
-    const own = records.filter((record) => !isCalming(record));
+    const passed = passing(records);
+    const own = records.filter((record) => !isCalming(record) && !passed(record));
     if (!own.length) return;
     const bucket = performance.now() - lastInput < ${INPUT_WINDOW_MS} ? "afterInput" : "unprompted";
     const msAfterHold = Math.round(performance.now() - heldAt);

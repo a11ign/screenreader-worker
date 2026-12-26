@@ -92,7 +92,8 @@ Three words that are three different things: a **frozen** page is served from a 
 page has its CSS animations paused, and a **held** page has had its script timers parked.
 
 **The rule.** Every timer the page starts gets 2 s of its own page time, counted from what it asks for and not from the
-clock, so a slow and a fast machine stop at the same place.
+clock, so a slow and a fast machine stop at the same place. Delays and animation frames are counted apart, 2 s of each:
+a wait followed by a fade would otherwise end on a frame more or less.
 
 | what the page starts | what happens |
 |---|---|
@@ -100,7 +101,7 @@ clock, so a slow and a fast machine stop at the same place.
 | a timer or frame started by another's callback, or in the promises it resolves | it has what the family has left: the delay asked, at least 4 ms, 16 ms a frame |
 | an interval | each turn costs its delay |
 | anything that would pass the 2 s, a first timeout longer than 2 s included | parked: never run, and counted; its id still clears |
-| a one-shot started within 1 s of a trusted key, click, focus or input event, not by a timer | it runs, whatever its delay, and what it starts has 2 s |
+| a one-shot started within 1 s of a trusted key, click, focus or input event, not by a timer (a script's own `focus()`, `autofocus` and focus during the load are not one) | it runs, whatever its delay, and what it starts has 2 s |
 
 The preparation ends by calming the page and waiting until no timer is left to run (at most 10 s). The worker's own page
 scripts get the real timers. **Not held:** workers, frames in another process, `requestIdleCallback`, a loop over

@@ -1,6 +1,7 @@
 <!doctype html>
 <title>loops</title>
 <p id="out">none</p>
+<p id="word">first</p>
 <script>
   // Every repeating shape a page moves by (A11-974). Each counts into `counts`, read by the test.
   const counts = window.counts = { interval: 0, chain: 0, frames: 0, promise: 0, async: 0 };
@@ -9,6 +10,13 @@
   requestAnimationFrame(function frame() { counts.frames++; requestAnimationFrame(frame); });
   (function promised() { new Promise((resolve) => setTimeout(resolve, 100)).then(() => { counts.promise++; promised(); }); })();
   (async () => { for (;;) { await new Promise((resolve) => setTimeout(resolve, 200)); await null; counts.async++; } })();
+  // A wait and then a fade that ends on the clock, as 18107 has: 1500 ms and 500 ms of frames. The word always changes.
+  setTimeout(() => {
+    const start = performance.now();
+    requestAnimationFrame(function fade(now) {
+      if (now - start < 500) requestAnimationFrame(fade); else document.getElementById("word").textContent = "second";
+    });
+  }, 1500);
   // A carousel's shape: the first timeout is already past the page time there is.
   setTimeout(function turn() { document.getElementById("out").textContent = "turned"; setTimeout(turn, 5000); }, 5000);
 </script>

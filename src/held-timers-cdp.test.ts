@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { rs } from "@rstest/core";
 
-import { formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
+import { FOCUS_RESET_EXPRESSION, formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
 import { withRealTimers } from "./held-timers.ts";
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
@@ -93,6 +93,7 @@ test("an interval, a chain, a frame loop and a chain through a promise stop afte
         await pause(1_000);
         assert.deepEqual(await countsOf(page), COUNTS, "nothing moves once held");
         assert.equal(await page.evaluate("document.getElementById('out').textContent"), "none");
+        assert.equal(await page.evaluate("document.getElementById('word').textContent"), "second", "a wait and then a fade end the same way");
         const [document] = (await end()).documents;
         assert.equal(document.path, "/loops.html");
         assert.equal(document.wait, "still");
@@ -190,6 +191,34 @@ test("the worker's own page scripts keep the real timers: the scroll wait, the s
       assert.equal((await formInputCensus())?.total, 0);
     });
     assert.equal(withRealTimers("1"), "1", "the guard closed: nothing is wrapped");
+  } finally { await copy.close(); }
+});
+
+test("a page's own focus is not an input, and a delay the browser reads as none still fires", { skip: SKIP, timeout: 60_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}own-focus.html`, async ({ page, end }) => {
+      assert.deepEqual(await page.evaluate("ran"), ["infinity", "huge"]);
+      await page.evaluate("document.getElementById('scripted').focus(); setTimeout(() => ran.push('later'), 5000)");
+      const [document] = (await end()).documents;
+      assert.equal(document.parked.timeouts, 3);
+      assert.equal(document.ranAfterInput, 0);
+      assert.equal(document.wait, "still");
+    });
+  } finally { await copy.close(); }
+});
+
+test("the worker's focus anchor, gone as it came, is no change; a list the page reorders is", { skip: SKIP, timeout: 60_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}own-focus.html`, async ({ page, end }) => {
+      await page.evaluate(FOCUS_RESET_EXPRESSION);
+      await pause(100);
+      await page.evaluate("document.getElementById('list').append(document.querySelector('li'))");
+      await pause(100);
+      const [document] = (await end()).documents;
+      assert.deepEqual([...document.changes.unprompted.first, ...document.changes.afterInput.first].map((c) => c.element), ["ul#list", "ul#list"]);
+    });
   } finally { await copy.close(); }
 });
 
