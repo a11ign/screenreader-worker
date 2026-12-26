@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core"
 
 import { createDiagnostics } from "./capture-pure.ts";
 import { runProbeSequence } from "./capture-probes.ts";
-import { markWindowNavigatedByLogin, refreshBrowseBuffer, startScreenReader } from "./capture-setup.ts";
+import { markWindowNavigatedByLogin, nvda, refreshBrowseBuffer, startScreenReader } from "./capture-setup.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION } from "./browse-mode-guard.ts";
 import { refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { createNvdaModeModel } from "./fixtures/nvda-mode-model.ts";
@@ -31,6 +31,9 @@ const world = rs.hoisted(() => {
     frame: null as string | null,
     dialog: false,
     keyboard: true,
+    /** How long NVDA+F5 takes to come back, and whether a listen fails. */
+    keyMs: 0,
+    listenFails: false,
     installs: [] as string[],
   };
 });
@@ -48,13 +51,17 @@ rs.mock("@guidepup/guidepup", () => {
       start: async () => {}, stop: async () => {},
       press: async (key: string) => { world.keys.push(key); if (key === "Escape") world.model!.escape(); },
       perform: async (command: { name?: string }) => {
-        if (!command.name) return hear(); // the command with no key: a listen
+        if (!command.name) { // the command with no key: a listen
+          if (world.listenFails) throw new Error("the relay closed");
+          return hear();
+        }
         world.keys.push(command.name);
         if (command.name !== "refresh") return;
         const inBrowseMode = !world.model!.inFocusMode();
         // In focus mode NVDA has no script for the key: the browser takes it, and nothing is said.
         if (inBrowseMode) world.said = [...world.answer];
         if (inBrowseMode && world.keyReplaces) { world.origin += 1; focusField(); }
+        if (world.keyMs) await new Promise((resolve) => setTimeout(resolve, world.keyMs));
         hear();
       },
       spokenPhraseLog: async () => [...world.log],
@@ -94,7 +101,7 @@ beforeAll(async () => {
 beforeEach(() => {
   Object.assign(world, {
     model: createNvdaModeModel(), focus: "body", fieldKeepsFocus: false, keys: [], log: [], origin: 1, keyReplaces: false,
-    answer: ["Refreshed"], said: [], frame: null, dialog: false, keyboard: true, installs: [],
+    answer: ["Refreshed"], said: [], frame: null, dialog: false, keyboard: true, keyMs: 0, listenFails: false, installs: [],
   });
 });
 afterAll(() => { rs.restoreAllMocks(); });
@@ -198,8 +205,9 @@ test("in that restore, a confirmed first refresh gets no second key and no secon
 
 test("in that restore, a page without the keyboard gets no second key", TIMEOUT, async () => {
   world.frame = "iframe chat";
-  const { keys } = await capture({ searchFieldFocused: true, before: () => { world.keyboard = false; } });
+  const { keys, last } = await capture({ searchFieldFocused: true, before: () => { world.keyboard = false; } });
   expect(keys).not.toContain("refresh");
+  expect(last).toMatchObject({ event: "browseBufferRefreshSkipped", where: "beforeFirstSweep" });
   expect(keys).not.toContain("Control+End");
 });
 
@@ -222,4 +230,44 @@ test("a key after which the document could not be told apart installs nothing ag
     refresh: async () => ({ documentReplaced: null }), reinstallListeners: async () => { installed += 1; },
   });
   expect({ replaced, installed }).toEqual({ replaced: false, installed: 0 });
+});
+
+test("in that restore, an Escape held for the start dialog: no second key", TIMEOUT, async () => {
+  Object.assign(world, { frame: "iframe chat", dialog: true });
+  const { keys, last } = await capture({ searchFieldFocused: true, dialogAtStart: true });
+  expect(keys).not.toContain("refresh");
+  expect(last).toMatchObject({ event: "browseBufferRefreshSkipped", where: "beforeFirstSweep" });
+});
+
+test("a screen reader that says it is in focus mode gets no key, whatever the page's focus reads", TIMEOUT, async () => {
+  Object.assign(nvda, { readingMode: { current: async () => "focus" } });
+  try {
+    const diag = createDiagnostics();
+    diag.mark("browseBufferRefreshFailed", {});
+    await runProbeSequence({ probeOrder: undefined, diag, runSweep: async () => {}, runFocus: async () => {} });
+    expect(world.keys).not.toContain("refresh");
+    expect(diag.entries.find((mark) => mark.event === "browseBufferRefreshSkipped")).toMatchObject({ why: "browse mode is not established" });
+  } finally {
+    Object.assign(nvda, { readingMode: undefined });
+  }
+});
+
+test("a listen that fails leaves the key pressed, unconfirmed, with the document told apart", TIMEOUT, async () => {
+  Object.assign(world, { answer: ["Loading document...", "Refreshed"], listenFails: true });
+  const clock = rs.spyOn(Date, "now");
+  let ms = 0;
+  clock.mockImplementation(() => (ms += 10_000)); // the load's budget runs out after a few listens
+  try {
+    const { marks, last } = await capture({ searchFieldFocused: true });
+    expect(last).toMatchObject({ event: "browseBufferRefreshed", pressed: true, refreshed: false, documentReplaced: false });
+    expect(marks.some((mark) => mark.event === "browseRefreshListenFailed")).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("NVDA+F5 that comes back after a key's own bound is still heard", TIMEOUT, async () => {
+  world.keyMs = 7_000;
+  const { last } = await capture({ searchFieldFocused: true });
+  expect(last).toMatchObject({ event: "browseBufferRefreshed", refreshed: true });
 });

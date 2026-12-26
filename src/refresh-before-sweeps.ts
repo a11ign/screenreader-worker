@@ -5,6 +5,11 @@
  * puts the focus in a field on load it likely reaches the browser. After the read-through, with browse mode established,
  * NVDA can take it. Over seams, so it is tested without NVDA or a browser.
  */
+import type { ReadingMode } from "./screen-reader-session.ts";
+
+/** Where the second ask is made, as its marks name it. */
+export const BEFORE_FIRST_SWEEP = "beforeFirstSweep";
+
 type Mark = { event?: string; refreshed?: boolean; documentReplaced?: boolean | null };
 
 /** The marks that say what became of the buffer; the last of them is the one that counts. */
@@ -24,6 +29,8 @@ export type RefreshBeforeSweepsSeams = {
   entries: readonly object[];
   /** Whether NVDA is in browse mode with no Escape held back, so the key is NVDA's and not the browser's. */
   browseModeEstablished: boolean;
+  /** NVDA's mode, `null` when it cannot be told. Absent where the backend cannot say (guidepup). */
+  readingMode?: (() => Promise<ReadingMode | null>) | undefined;
   /** NVDA+F5 through `pressRefreshKey`, marked, with a replaced document waited for. */
   refresh: () => Promise<{ documentReplaced: boolean | null }>;
   /** What a replaced document took with it. */
@@ -34,9 +41,10 @@ export type RefreshBeforeSweepsSeams = {
 /** `true` when the key replaced the document, so the caller's browse mode no longer holds. */
 export async function refreshBeforeSweeps(seams: RefreshBeforeSweepsSeams): Promise<boolean> {
   if (!refreshNotConfirmed(seams.entries)) return false;
-  if (!seams.browseModeEstablished) {
+  // A clear page focus is not NVDA's mode: a menu item or a tab can hold it in focus mode.
+  if (!seams.browseModeEstablished || (await seams.readingMode?.().catch(() => null)) === "focus") {
     seams.mark("browseBufferRefreshSkipped", {
-      where: "beforeFirstSweep", pressed: false, why: "browse mode is not established", documentReplaced: false, refreshed: false,
+      where: BEFORE_FIRST_SWEEP, pressed: false, why: "browse mode is not established", documentReplaced: false, refreshed: false,
     });
     return false;
   }

@@ -740,8 +740,8 @@ export async function focusBrowserWindow(maxWaitMs: number, diag: Diag) {
  * F5 at the browser RELOADS the page (A11-943), so the key goes through `pressRefreshKey`: never outside a browse- or
  * focus-mode document, and a document it replaced anyway is waited for, and reported to the caller.
  *
- * `again` (A11-997) is the second ask, made before the first sweep where NVDA can take the key: it hears every phrase of
- * the answer, counts only what is said after the key, and its marks say where it was made.
+ * `again` (A11-997) is the second ask, made before the first sweep where NVDA can take the key: it hears more than the first
+ * phrase of the answer, counts only what is said after the key, and its marks say where it was made.
  */
 /** @param {Diag} diag */
 export async function refreshBrowseBuffer(diag: Diag, again?: { where: string }): Promise<{ documentReplaced: boolean | null }> {
@@ -760,7 +760,7 @@ export async function refreshBrowseBuffer(diag: Diag, again?: { where: string })
       bringToFront: bringPageToFront,
       readingMode: readingMode && (() => withTimeout(readingMode.current(), refreshBoundMs(), "readingMode")),
       documentOrigin,
-      press: (): Promise<{ ready: boolean | null; refreshed: boolean }> => (again ? pressAndHearAnswer() : pressAndAwaitBuffer(diag)),
+      press: (): Promise<{ ready: boolean | null; refreshed: boolean }> => (again ? pressAndHearAnswer(diag) : pressAndAwaitBuffer(diag)),
     });
     // Its own name when no key went: readers count a `browseBufferRefreshed` mark as a refresh.
     diag.mark(pressed ? "browseBufferRefreshed" : "browseBufferRefreshSkipped", {
@@ -816,16 +816,21 @@ async function pressAndAwaitBuffer(diag: Diag) {
 }
 
 /**
- * NVDA+F5, hearing every phrase it says (A11-997). guidepup logs only what is said during one of its actions, so while an
- * announced load goes on it is listened to; our NVDA's log fills by itself. `ready` is `null` when nothing shows a rebuild.
+ * NVDA+F5, hearing what it says in answer (A11-997). guidepup logs only what is said during one of its actions, so while an
+ * announced load goes on it is listened to; our NVDA's log fills by itself. A listen that fails leaves the key pressed and
+ * unconfirmed, so the document is still told apart. `ready` is `null` when nothing shows a rebuild.
  */
-async function pressAndHearAnswer(): Promise<{ ready: true | null; refreshed: boolean }> {
+async function pressAndHearAnswer(diag: Diag): Promise<{ ready: true | null; refreshed: boolean }> {
+  // guidepup stops speech, then waits for the first phrase, then for quiet: more than one key's own bound.
+  const boundMs = backend === "own" ? refreshBoundMs() : LOAD_LISTEN_MS + NAV_TIMEOUT_MS;
   const hear = (command: object, ms: number) =>
-    withTimeout(nvda.perform(command, hearingFor(ms)), refreshBoundMs(), "refreshBrowseDocument");
+    withTimeout(nvda.perform(command, hearingFor(ms)), boundMs, "refreshBrowseDocument");
+  const listen = () => (backend === "own" ? sleep(BUFFER_POLL_MS)
+    // A command with no key of its own: what is said while it waits is logged.
+    : hear({ keyCode: [] }, LOAD_LISTEN_MS).catch((error: unknown) => diag.mark("browseRefreshListenFailed", { error: errMsg(error) })));
   const mode = await askByRefresh({
     refresh: () => hear(nvda.keyboardCommands.refreshBrowseDocument, REFRESH_ANSWER_MS),
-    // A command with no key: guidepup presses nothing and logs what is said while it waits.
-    listen: () => (backend === "own" ? sleep(BUFFER_POLL_MS) : hear({ keyCode: [] }, LOAD_LISTEN_MS)),
+    listen,
     spokenLog: async () => ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "bufferLog")) || []).map(String),
     now: () => Date.now(),
   });

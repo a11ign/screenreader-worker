@@ -29,8 +29,10 @@ An idle box does not explain it: the page had the focus in its `input`, and a se
 The first NVDA+F5 is as it was (A11-903). After the read-through, before the first sweep, the key is pressed again when the
 first was not confirmed: `refreshed` is not true, `documentReplaced` is not `false`, or the key was skipped or failed.
 
-- It is pressed only with browse mode established and no Escape held for a start dialog; otherwise `browseBufferRefreshSkipped` says why.
-- Every phrase of the answer is heard, and only speech said after the key counts.
+- It is pressed only with browse mode established, no Escape held for a start dialog, and our NVDA not saying focus mode.
+  The same holds after a focus restore. guidepup cannot say its mode.
+- More than the first phrase of the answer is heard, and only speech said after the key counts. guidepup logs nothing
+  between two of its actions, so a phrase said there is lost.
 - Its mark is `browseBufferRefreshed` with `where: "beforeFirstSweep"`, the last buffer mark before the first sweep.
 - A replaced document is waited for, its listeners are installed again, and it is not a confirmed rebuild.
 - An unconfirmed second refresh does not fail the capture.

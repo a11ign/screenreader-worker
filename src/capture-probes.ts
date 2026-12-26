@@ -77,7 +77,7 @@ import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
-import { refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
+import { BEFORE_FIRST_SWEEP, refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -2515,8 +2515,9 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
   }
   const outcome = await restoreTopDocumentFocus();
   const established = await establishBrowseMode(diag);
-  // A11-997: the other way to the first sweep, so it asks for the buffer too. With no keyboard it presses nothing.
-  if (established && refreshNotConfirmed(diag.entries ?? [])) await anchorCaretAtEnd(firstStep, diag);
+  // A11-997: the other way to the first sweep, so it asks for the buffer too. Not established, it only marks the skip.
+  if (!established) await askForBufferAgain(false, diag);
+  else if (refreshNotConfirmed(diag.entries ?? [])) await anchorCaretAtEnd(firstStep, diag);
   diag.mark("focusRestore", { attempted: true, from: decision.from, blurred: outcome?.blurred ?? null });
   return decision.from;
 }
@@ -2571,7 +2572,7 @@ async function establishBrowseMode(diag: Diag): Promise<boolean> {
   // the state the pipeline already had rather than on a new one.
   await pressCaretToEnd();
   diag.mark("establishBrowseMode", { applied: others.length + (escaped ? 2 : 1), caretAnchored: true });
-  return true;
+  return escaped; // `false` too when the Escape was held for a dialog: NVDA may then still be in focus mode
 }
 
 /** The caret half of `establishBrowseMode`: `Control+End`, then wait for the speech to settle. */
@@ -2655,10 +2656,10 @@ async function placeHadUnlistened(beforeRepeat: () => Promise<PlaceVerdict>): Pr
  * @param {string} before the first step @param {Diag} diag
  */
 async function anchorCaretAtEnd(before: string, diag: Diag) {
-  const check = await runBrowseModeCheck("beforeFirstSweep", diag, LIVE_BROWSE_MODE_IO);
+  const check = await runBrowseModeCheck(BEFORE_FIRST_SWEEP, diag, LIVE_BROWSE_MODE_IO);
   const replaced = await askForBufferAgain(check.established && !check.escapeHeld, diag);
   // The new document has taken the focus again, so it is left again before the key.
-  if (replaced) await checkBrowseMode("beforeFirstSweep", diag);
+  if (replaced) await checkBrowseMode(BEFORE_FIRST_SWEEP, diag);
   await pressCaretToEnd();
   diag.mark("caretAnchored", { before, via: "Control+End" });
 }
@@ -2668,7 +2669,8 @@ function askForBufferAgain(browseModeEstablished: boolean, diag: Diag) {
   return refreshBeforeSweeps({
     entries: diag.entries ?? [], // a test's diag may only `mark`
     browseModeEstablished,
-    refresh: () => refreshBrowseBuffer(diag, { where: "beforeFirstSweep" }),
+    readingMode: nvda.readingMode && (() => withTimeout(nvda.readingMode!.current(), NAV_TIMEOUT_MS, "readingMode")),
+    refresh: () => refreshBrowseBuffer(diag, { where: BEFORE_FIRST_SWEEP }),
     reinstallListeners: () => reinstallPageListeners(diag),
     mark: (event, fields) => diag.mark(event, fields),
   });
