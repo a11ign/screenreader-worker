@@ -14,7 +14,9 @@ import { FOCUS_RESET_EXPRESSION, collectDialogWatch, formInputCensus, installDia
 import { CALM_PAGE_EXPRESSION } from "./clean-capture.ts";
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
 import * as hold from "./held-timers.ts";
-import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
+import { connect, fullChromiumPath, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
+import { withPageClock } from "./page-clock-session.ts";
+import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { settledFocusExpression } from "./settled-focus.ts";
 
 const world = rs.hoisted(() => {
@@ -53,8 +55,8 @@ type Held = {
 };
 
 /** A guard on a fresh browser with timers held, the page loaded and prepared. */
-async function withHeld(url: string, body: (held: Held) => Promise<void>) {
-  const browser = await launch("about:blank", world.port);
+async function withHeld(url: string, body: (held: Held) => Promise<void>, executable?: string) {
+  const browser = await launch("about:blank", world.port, [], executable);
   const marks: Mark[] = [];
   try {
     const guard = await openFrozenGuard({ port: browser.port, host: "127.0.0.1", clock: DEFAULT_FROZEN_CLOCK, holdTimers: true, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
@@ -365,3 +367,96 @@ test("off changes nothing on the wire: the guard's calls in their order, and no 
     assert.ok(on.calls.includes("Runtime.addBinding"));
   } finally { await copy.close(); }
 });
+
+// ---- a hidden page (A11-988) ------------------------------------------------------------------------------------
+// Full Chromium only: in the headless shell a new tab leaves its opener visible, and these would prove nothing.
+
+const FULL = await fullChromiumPath();
+const SKIP_FULL = SKIP ?? (FULL ? undefined : "no full Chromium is installed here (run `npx playwright install chromium`); the hidden-page tests were NOT exercised");
+/** A real reader's route probe waits this long for its key call. */
+const ROUTE_PROBE_MS = 5_000;
+
+/** The fixture held, its window focused: full Chromium gives focus late, and a late focus would count as an input. */
+async function withNewTab(body: (held: Held) => Promise<void>) {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}new-tab.html`, async (held) => {
+      await held.page.send("Page.bringToFront");
+      await until("the window's focus", 5_000, async () => (await held.page.evaluate("document.hasFocus()")) === true);
+      await body(held);
+    }, FULL!);
+  } finally { await copy.close(); }
+}
+
+const openTab = (page: Cdp) => page.send("Target.createTarget", { url: "about:blank" });
+
+test("a link that opens a new tab: the hidden page's move is paid within its ceiling, and the key call returns", { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+  await withNewTab(async ({ page, end }) => {
+    await page.evaluate("document.getElementById('away').focus()");
+    const session = withPageClock({ act: () => press(page, "Enter", 13, "\r") } as unknown as ScreenReaderSession, hold.heldMoves);
+    const start = Date.now();
+    await (session as unknown as { act: () => Promise<void> }).act();
+    const tookMs = Date.now() - start;
+    assert.equal(await page.evaluate("document.hidden"), true, "the new tab hid the page");
+    assert.ok(tookMs < ROUTE_PROBE_MS, `the key call took ${tookMs} ms`);
+    const counts = await page.evaluate("counts") as { interval: number; clicked: number };
+    const mark = await end();
+    assert.deepEqual([mark.void, mark.voidReasons, mark.ceilings], [false, [], undefined]);
+    assert.ok(mark.clock.inputs >= 1);
+    assert.equal(mark.clock.movedMs, 3_000 + 1_000 * mark.clock.inputs);
+    assert.equal(counts.interval, mark.clock.movedMs / 100);
+    assert.equal(counts.clicked, 1);
+    assert.equal(mark.documents[0].hidden, true);
+  });
+});
+
+test("a page hidden in the middle of a move ends it in time, whatever the page says of document.hidden", { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+  await withNewTab(async ({ page, end }) => {
+    await page.evaluate("Object.defineProperty(Document.prototype, 'hidden', { get: () => false }); 0");
+    await page.evaluate("addEventListener('visibilitychange', () => { window.hiddenAt = performance.now(); })");
+    await press(page, "a", 65, "a");
+    assert.deepEqual(await page.evaluate("[document.visibilityState, performance.now()]"), ["visible", 3_000]);
+    const start = Date.now();
+    const paid = pay();
+    await pause(40);
+    await openTab(page);
+    await paid;
+    const tookMs = Date.now() - start;
+    assert.equal(await page.evaluate("document.visibilityState"), "hidden");
+    const hiddenAt = await page.evaluate("window.hiddenAt") as number;
+    assert.ok(hiddenAt > 3_000 && hiddenAt < 4_000, `hidden during the move, at ${hiddenAt}`);
+assert.ok(tookMs < hold.INPUT_CEILING_MS, `the move took ${tookMs} ms`);
+    const mark = await end();
+    assert.deepEqual([mark.void, mark.ceilings, mark.clock.movedMs], [false, undefined, 4_000]);
+  });
+});
+
+/** An input owed on a page that is then hidden, with `script` waiting on its clock. */
+async function hiddenMoveOver(script: string) {
+  let mark: NonNullable<Mark["detail"]> | undefined;
+  await withNewTab(async ({ page, end }) => {
+    await page.evaluate(script);
+    await press(page, "a", 65, "a");
+    await openTab(page);
+    await until("the page hidden", 5_000, async () => (await page.evaluate("document.hidden")) === true);
+    await pay();
+    mark = await end();
+  });
+  return mark!;
+}
+
+const BUSY = "const busy = (ms) => { const from = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - from < ms); };";
+
+for (const [why, script] of [
+  ["silent", `{ ${BUSY} setTimeout(() => busy(4000), 50); }`],
+  ["slow", `{ ${BUSY} (function chain() { setTimeout(() => { busy(20); chain(); }, 1); })(); }`],
+]) {
+  test(`a hidden page that is ${why} past the ceiling is still void, and the mark says why`, { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+    const mark = await hiddenMoveOver(script);
+    assert.deepEqual([mark.void, mark.voidReasons], [true, ["ceiling"]]);
+    const [{ realMs, ...ceiling }] = mark.ceilings;
+    assert.equal(mark.ceilings.length, 1);
+    assert.deepEqual(ceiling, { path: "/new-tab.html", input: 1, why, hidden: true });
+    assert.ok(realMs >= hold.INPUT_CEILING_MS, `${realMs}`);
+  });
+}

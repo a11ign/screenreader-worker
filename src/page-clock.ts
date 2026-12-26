@@ -11,7 +11,7 @@ import { CALM_STYLE_ID } from "./clean-capture.ts";
 
 /** How many waiting delays and changes a document's record lists; the counts beside them are whole. */
 export const HELD_LIST_CAP = 20;
-/** A move runs this much page time, then waits for a real frame, so observers and layout keep up. */
+/** A move runs this much page time, then waits for a real frame (hidden: one real task), so observers keep up. */
 export const SLICE_MS = 100;
 /** The longest wait for that frame: a window that does not paint has none. */
 const FRAME_WAIT_MAX_MS = 100;
@@ -36,6 +36,9 @@ export const TIMER_NAMES = ["setTimeout", "clearTimeout", "setInterval", "clearI
 const clockSource = (clock: string) => `  const real = {};
   for (const name of ${JSON.stringify(TIMER_NAMES)}) if (typeof globalThis[name] === "function") real[name] = globalThis[name].bind(globalThis);
   const realNow = performance.now.bind(performance);
+  // The browser's own answer: a page that redefines 'document.hidden' cannot change a move.
+  const hiddenOf = Object.getOwnPropertyDescriptor(Document.prototype, "hidden").get;
+  const hidden = () => hiddenOf.call(document);
   real.performance = {
     now: realNow, timeOrigin: performance.timeOrigin,
     getEntriesByType: performance.getEntriesByType.bind(performance), getEntriesByName: performance.getEntriesByName.bind(performance),
@@ -237,10 +240,18 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       } catch (error) { void error; }
     }
   };
-  const realFrame = () => new Promise((resolve) => {
+  // A hidden page has no frames, and the browser runs its timers about once a second: there, one real task is the wait.
+  let endFrame = () => {};
+  const realFrame = () => hidden() ? realTask() : new Promise((resolve) => {
+    endFrame = resolve;
     real.requestAnimationFrame(() => real.setTimeout(resolve, 0));
     real.setTimeout(resolve, ${FRAME_WAIT_MAX_MS});
   });
+  addEventListener("visibilitychange", () => {
+    // Hidden with a frame under way: that frame never comes.
+    if (hidden()) endFrame();
+    send({ kind: "visibility", hidden: hidden() });
+  }, true);
   const waitingNow = () => {
     const counts = { intervals: 0, chains: 0, frameLoops: 0, timeouts: 0, delays: [] };
     for (const timer of waiting.values()) {
@@ -281,7 +292,7 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       new MutationObserver(onChanges).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     },
   } });
-  send({ kind: "document", origin: location.origin, path: location.pathname });
+  send({ kind: "document", origin: location.origin, path: location.pathname, hidden: hidden() });
   addEventListener("load", () => send({ kind: "loaded" }), { once: true });
 `;
 

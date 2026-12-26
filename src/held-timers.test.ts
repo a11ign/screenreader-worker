@@ -2,11 +2,13 @@
 // clock, and the wrappers around the worker's own page scripts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createContext, runInContext } from "node:vm";
 
 import {
   AFTER_SCROLL_MS, HELD_BINDING, HELD_LIST_CAP, OPENING_MS, PER_INPUT_MS, createHeldRecord, createPageClock,
   functionWithRealTimers, setHoldingTimers, withRealTimers,
 } from "./held-timers.ts";
+import { PAGE_KEY, pageClockSource } from "./page-clock.ts";
 
 const report = (contextId: number, payload: unknown, sessionId?: string) =>
   ({ method: "Runtime.bindingCalled", sessionId, params: { name: HELD_BINDING, executionContextId: contextId, payload: JSON.stringify(payload) } });
@@ -47,7 +49,7 @@ test("a report from another process, from no known document or that is not one i
   assert.deepEqual(record.live().map(([id]) => id), [3]);
 });
 
-type Answer = { ceiling?: boolean; movedMs?: number; silent?: boolean };
+type Answer = { ceiling?: boolean; movedMs?: number; silent?: boolean; takesMs?: number };
 
 /** A clock over one document that answers each move as `answer` says. */
 function clockOver(answer: (ms: number) => Answer = () => ({})) {
@@ -61,8 +63,8 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
       const asked = /advance\((\d+), (\d+), (\w+)\)/.exec(expression);
       if (!asked) return undefined;
       const [ms, forInput] = [Number(asked[1]), asked[3] === "true"];
-      const { ceiling = false, movedMs = ms, silent } = answer(ms);
-      t += 10;
+      const { ceiling = false, movedMs = ms, silent, takesMs = 10 } = answer(ms);
+      t += takesMs;
       moves.push(`${ms}${forInput ? " input" : ""}`);
       if (silent) return new Promise(() => {});
       return { ceiling, ran: 1, movedMs, spunMs: 0, waiting: { intervals: 1, chains: 0, frameLoops: 0, timeouts: 0, delays: [50] } };
@@ -126,6 +128,87 @@ test("a page that does not answer a move is let go at the ceiling, never waited 
   await held.open();
   held.input();
   assert.deepEqual((await held.finish()).voidReasons, ["ceiling"]);
+});
+
+test("a ceiling says why: slow or silent, which input, how long, and whether the document was hidden", { timeout: 10_000 }, async () => {
+  let answer: Answer = {};
+  const held = clockOver((ms) => (ms === PER_INPUT_MS ? answer : {}));
+  await held.open();
+  assert.equal("ceilings" in (await held.finish()), false, "none, so no field");
+  held.input();
+  await held.clock.pay();
+  held.input();
+  held.input();
+  answer = { ceiling: true, takesMs: 2_100 };
+  await held.clock.pay();
+  held.record.handle(report(7, { kind: "visibility", hidden: true }));
+  assert.equal(held.record.documents()[0].hidden, true);
+  answer = { silent: true };
+  held.input();
+  assert.deepEqual((await held.finish()).ceilings, [
+    { path: "/", input: 2, why: "slow", realMs: 2_100, hidden: false },
+    { path: "/", input: 3, why: "slow", realMs: 2_100, hidden: false },
+    { path: "/", input: 4, why: "silent", realMs: 10, hidden: true },
+  ]);
+  held.record.handle(report(7, { kind: "visibility", hidden: false }));
+  assert.equal(held.record.documents()[0].hidden, false);
+});
+
+test("an opening's ceilings have no input, and the list is capped", async () => {
+  const held = clockOver(() => ({ ceiling: true, movedMs: 40 }));
+  await held.open();
+  const { ceilings } = await held.finish();
+  assert.equal(ceilings?.length, HELD_LIST_CAP);
+  assert.deepEqual(ceilings?.[0], { path: "/", input: null, why: "slow", realMs: 10, hidden: false });
+});
+
+test("an opening that runs out over its slices, with no move at its ceiling, is one entry", async () => {
+  const held = clockOver(() => ({ takesMs: 400 }));
+  held.record.handle(report(7, { kind: "visibility", hidden: true }));
+  await held.open();
+  const verdict = await held.finish();
+  assert.deepEqual([verdict.voidReasons, verdict.ceilings], [["ceiling"], [{ path: null, input: null, why: "slow", realMs: 10_000, hidden: true }]]);
+});
+
+/** The prelude in a page whose frames and real timers never come: only what needs neither can end a move. */
+function frozenWindow() {
+  const listeners: Record<string, (() => void)[]> = {};
+  const page = createContext({ hidden: false });
+  runInContext(`
+    globalThis.Document = class { get hidden() { return globalThis.hidden; } };
+    globalThis.Event = class { get timeStamp() { return 0; } };
+    globalThis.document = Object.assign(new Document(), { getAnimations: () => [] });
+    globalThis.MessageChannel = class {
+      constructor() { this.port1 = {}; this.port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }; }
+    };
+  `, page);
+  Object.assign(page, {
+    performance: { now: () => 0, timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
+    location: { origin: "http://p", pathname: "/" },
+    setTimeout: () => 0, requestAnimationFrame: () => 0, queueMicrotask,
+    addEventListener: (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); },
+  });
+  runInContext(pageClockSource("2026-01-01T00:00:00Z"), page);
+  return {
+    advance: (ms: number) => page[PAGE_KEY].advance(ms, 2_000, true) as Promise<{ ceiling: boolean; movedMs: number }>,
+    visibility(hidden: boolean) {
+      page.hidden = hidden;
+      for (const listener of listeners.visibilitychange) listener();
+    },
+  };
+}
+
+test("a document hidden while a move waits for its frame ends that wait; a visible one goes on waiting", { timeout: 10_000 }, async () => {
+  const page = frozenWindow();
+  const ended: { ceiling: boolean; movedMs: number }[] = [];
+  void page.advance(1_000).then((result) => { ended.push(result); });
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  page.visibility(false);
+  await turn();
+  assert.equal(ended.length, 0, "no frame, and visible: still waiting");
+  page.visibility(true);
+  await turn();
+  assert.deepEqual(ended.map((one) => [one.ceiling, one.movedMs]), [[false, 1_000]]);
 });
 
 test("over 1,000 unprompted changes is a page that kept changing; 204 is not, and changes after input are not counted", async () => {
