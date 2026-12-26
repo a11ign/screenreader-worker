@@ -224,6 +224,21 @@ test("a focus in mid-sweep that takes the cursor to the field loses no heading (
   }, "focus-mid-sweep");
 });
 
+test("a field that takes focus each time the scroll arrives at the top loses no heading (A11-981)", { skip: SKIP, timeout: 150_000 }, async () => {
+  let untouched: string[] = [];
+  await onFixture("?nofocus", async (page) => { untouched = (await collectHeadings(page)).list; }, "focus-at-each-top");
+  await onFixture("", async (page) => {
+    const { list, observed, mark } = await collectHeadings(page);
+    assert.equal(untouched.length, 13);
+    assert.deepEqual(list, untouched);
+    assert.equal(observed.complete, true);
+    assert.ok(mark.keysCancelled.count >= 2, "the page took the focus again on the way back");
+    assert.equal(mark.keysCancelled.gaveUp, false);
+    assert.equal(mark.place.lost, false);
+    assert.equal(await fieldValue(page.cdp), "");
+  }, "focus-at-each-top");
+});
+
 /** What the page's `input` and `keydown` listeners saw, installed after the worker's, as a page's own would be. */
 const SEEN = "window.seen = []; addEventListener('keydown', (e) => window.seen.push(e.key), true)";
 

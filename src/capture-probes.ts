@@ -47,10 +47,10 @@ import { escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type E
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
-  unexpectedInput, pageTypedIntoMessage, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
+  unexpectedInput, pageTypedIntoMessage, typingFieldIdentity, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
 } from "./browse-mode-guard.ts";
 import { quickNavPresser, type KeyListener, type KeysCancelled, type PlaceVerdict } from "./quick-nav-press.ts";
-import { proveAtEdge, proveOnTheWay, stepBack, type Proof } from "./sweep-place.ts";
+import { proveAtEdge, proveOnTheWay, stepBack, type KnownPath, type Proof } from "./sweep-place.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
 import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
@@ -2222,7 +2222,10 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
   const hold = startDialogHold(where, diag, holdReadFocus);
   const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold }, undefined, options);
   diag.mark("browseModeCheck", { where, ...check });
-  return { established: check.established, escapeHeld: hold.held() > 0, keyboardLost: check.why === NO_KEYBOARD };
+  return {
+    established: check.established, escapeHeld: hold.held() > 0, keyboardLost: check.why === NO_KEYBOARD,
+    field: typingFieldIdentity(check.focusWas),
+  };
 }
 
 /**
@@ -2242,7 +2245,7 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; onField: boolean }> => {
+  const mayPress = async (): Promise<{ allowed: boolean; checked: boolean; onField: boolean; field?: string | null }> => {
     const found = focusTypesIntoPage(await read(false));
     if (found === "clear") return { allowed: true, checked: false, onField: false };
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
@@ -2250,7 +2253,7 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
       { holdReadFocus: io.readFocus });
     // A field with the focus took NVDA's cursor with it (A11-918). A read that could not say (`unknown`) is no sign of that.
-    return { allowed: again.established && !again.escapeHeld, checked: true, onField: found === "types" };
+    return { allowed: again.established && !again.escapeHeld, checked: true, onField: found === "types", field: again.field };
   };
   return Object.assign(mayPress, { waits: () => ({ ...waits }), read });
 }
@@ -2284,9 +2287,11 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   const mayPress = keyGuard(where, diag, io);
   let rebase = false;
   let moved = false;
+  let lostTo: string | null = null; // the field the latest check mid-sweep found, if it found one (A11-981)
   const recheck = async () => {
     const again = await runBrowseModeCheck(`${where}:keyCancelled`, diag, { ...io, readFocus: () => mayPress.read(true) },
       { holdReadFocus: io.readFocus, leaveFocusMode: true });
+    lostTo = again.field;
     return again.established && !again.escapeHeld;
   };
   const presser = io.keys ? quickNavPresser(io.keys, recheck) : null;
@@ -2312,9 +2317,11 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     modal,
     settleWaits: mayPress.waits,
     consumeRebase: () => { const was = rebase; rebase = false; return was; },
+    lostTo: () => lostTo,
     beforeKey: async () => {
       if (!established) return false;
-      const { allowed, checked, onField } = await mayPress();
+      const { allowed, checked, onField, field } = await mayPress();
+      if (checked) lostTo = field ?? null;
       established = allowed;
       rebase ||= checked;
       moved ||= onField;
@@ -2728,6 +2735,8 @@ type SweepIo = {
   pressOnce?: (send: () => Promise<unknown>) => Promise<"ready" | "cancelled" | "stop">,
   /** A11-918: true once after `beforeKey` found the focus on a field: the cursor went with it. */
   consumeMoved?: () => boolean,
+  /** A11-981: WHICH field the latest browse-mode check mid-sweep found, so a second loss to it can be told. */
+  lostTo?: () => string | null,
   /** A11-915: disarm the listener and say what it cancelled. Absent when the page has none. */
   endKeyCancel?: () => Promise<KeysCancelled>,
   /** A11-913: what the reads before this sweep's keys waited for the page. */
@@ -2920,7 +2929,7 @@ async function unrecordedStep(command: object, ctx: PlaceKeeperContext, stop: St
 }
 
 /** The other direction's command until what it hears proves where the cursor is; null when it cannot. */
-async function readAway({ opposite, atEdge, chain, knownPath }: NonNullable<PlaceRule["regain"]> & { chain: string[], knownPath: string[] | undefined },
+async function readAway({ opposite, atEdge, chain, known }: NonNullable<PlaceRule["regain"]> & { chain: string[], known: KnownPath | undefined },
   ctx: PlaceKeeperContext, stop: Stop): Promise<Proof | PlaceVerdict | null> {
   const away: string[] = [];
   while (away.length < ctx.limit) {
@@ -2928,7 +2937,7 @@ async function readAway({ opposite, atEdge, chain, knownPath }: NonNullable<Plac
     if (verdict) return verdict;
     if (phrase === null) return atEdge ? proveAtEdge(chain, away) : null;
     away.push(phrase);
-    const proof = proveOnTheWay(chain, away, knownPath);
+    const proof = proveOnTheWay(chain, away, known);
     if (proof) return proof;
   }
   return null;
@@ -2954,15 +2963,18 @@ function placeKeeper(ctx: PlaceKeeperContext) {
   const { place, heard } = ctx;
   let stopped: LostStop | null = null;
   let positioned = false;
-  /** By how many items had been read: what led from the field to the last of them the first time it was found again. */
-  const paths = new Map<number, string[]>();
+  /** By how many items had been read: what led from which field to the last of them when it was last proved. */
+  const paths = new Map<number, { path: string[], field: string | null }>();
   const stop: Stop = (why) => { stopped = why; return "stop"; };
 
   async function regain(rule: NonNullable<PlaceRule["regain"]>, chain: string[]): Promise<PlaceVerdict> {
-    const proof = await readAway({ ...rule, chain, knownPath: paths.get(chain.length) }, ctx, stop);
+    const field = ctx.io.lostTo?.() ?? null; // read first: a check on the way back may find another
+    const last = paths.get(chain.length);
+    const known = last && { path: last.path, sameField: field !== null && field === last.field };
+    const proof = await readAway({ ...rule, chain, known }, ctx, stop);
     if (typeof proof === "string") return proof;
     if (!proof) return stop("placeLost");
-    if (proof.path) paths.set(chain.length, proof.path);
+    if (proof.path) paths.set(chain.length, { path: proof.path, field });
     return readBack(proof, ctx, stop);
   }
 
