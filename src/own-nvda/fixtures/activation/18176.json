@@ -1,0 +1,30 @@
+{
+  "control": "The homepage, Vox, same page, link",
+  "guidepup": "Loading page",
+  "unprepared": {
+    "job": "fj-20261226T175921Z-2188bf",
+    "speech": [
+      {
+        "ms": 209,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      }
+    ]
+  },
+  "prepared": {
+    "job": "fj-20261226T182009Z-1a6121",
+    "speech": [
+      {
+        "ms": 217,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 355,
+        "phrase": "link, same page",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  }
+}

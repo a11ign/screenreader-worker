@@ -1,0 +1,19 @@
+{
+  "control": "Site, navigation landmark, Netlify, visited, same page, link",
+  "guidepup": "Where apps come to life Netlify",
+  "unprepared": {
+    "job": "fj-20261226T181849Z-14eb13",
+    "speech": []
+  },
+  "prepared": {
+    "modelled": true,
+    "job": null,
+    "speech": [
+      {
+        "ms": 200,
+        "phrase": "Where apps come to life Netlify",
+        "trigger": "unknown"
+      }
+    ]
+  }
+}

@@ -14,7 +14,13 @@
  * - An Escape in browse mode goes to the page, which may answer by moving the focus: it waits for `gainFocus` and the empty
  *   queue, at most `escapeMs`, so the next key does not overtake that answer (A11-973).
  *
+ * BEFORE AN ACTIVATION (`act()`, A11-1012) NVDA is brought to silence as guidepup does before every key: Control alone,
+ * then `cancel` (at most `cancelMs`), then `cancelSettleMs`, again while anything was spoken. It is no step: it adds
+ * nothing to the phrase log, and what is heard meanwhile is late. guidepup never gives up; this presses the key after
+ * `stopReadingMs`, which is past the 5 s the worker gives an Enter.
+ *
  * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
+ * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
  * is listed there as late and is in no step's phrase.
  *
@@ -53,6 +59,11 @@ export const STEP_BOUNDS = {
   escapeMs: 400,
   /** From `scriptDone`, for a Tab or an activation that has heard nothing: the wait guidepup has for a first phrase. */
   firstSpeechMs: 500,
+  /** Before `act()`'s key: guidepup's waits for NVDA's `cancel` after Control, and after that (`NVDAClient.#stopReading`). */
+  cancelMs: 1_000,
+  cancelSettleMs: 250,
+  /** The most that preparation takes on a page that never stops talking. */
+  stopReadingMs: 10_000,
   /** Typing and plain keys in focus mode: guidepup's own wait for a first phrase, which lost none. */
   fieldMs: 500,
   /** The worker's own budget for a document to become readable. */
@@ -110,13 +121,27 @@ interface Step {
   utterances: Utterance[];
   cancels: number;
   sounds: string[];
-  /** The browser events NVDA ran since the key. */
-  events: Set<string>;
+  /** The browser events NVDA ran since the key, each with when it first ran, in ms after the gesture. */
+  events: Map<string, number>;
+  /** The first of them that could end this step, for an activation: what NVDA saw when nothing was said. */
+  endingEvent?: { name: string; ms: number };
+  /** What was done before the key, for `act()`. */
+  preparation?: Preparation;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
   /** The mode NVDA was in when the step had ended. */
   mode?: ReadingMode | null;
+}
+
+/** How NVDA was brought to silence before an activation. */
+interface Preparation {
+  /** Control presses, and in how many NVDA's `cancel` came. */
+  rounds: number;
+  cancels: number;
+  ms: number;
+  /** Speech was still arriving after `stopReadingMs`, and the key was pressed over it. */
+  gaveUp: boolean;
 }
 
 /** What the capture's diagnostics carry of this backend. */
@@ -153,8 +178,10 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs }: Step, mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
-  return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}) };
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation }: Step,
+  mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
+  return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}),
+    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}) };
 }
 
 const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
@@ -163,12 +190,23 @@ const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
 const NEWS: readonly string[] = ["speech", "event", "buffer"];
 const isNews = (event: StreamEvent) => NEWS.includes(event.type);
 
+/** The first event NVDA ran since the key that could end an activation; `events` keeps them in the order they ran. */
+function endingEventOf({ events }: Step): Step["endingEvent"] {
+  const first = [...events].find(([name]) => ENDING_EVENTS.activation.includes(name));
+  return first && { name: first[0], ms: first[1] };
+}
+
 class Session {
   private running: Running | null = null;
   private log: string[] = [];
   private steps: OwnNvdaRecord["steps"] = [];
   private late: OwnNvdaRecord["late"] = [];
   private current: Step | null = null;
+  /** The key sent and not yet run, a step's or a preparation's: an add-on error for it is the key not pressed. */
+  private pressing: { key: string; id: number } | null = null;
+  /** Every speech and `cancel` since the session was made: a preparation asks whether either grew. */
+  private speechHeard = 0;
+  private cancelsHeard = 0;
   private failure: (Error & { code: string }) | null = null;
   private nextId = 0;
   private lastGestureAt = 0;
@@ -260,11 +298,56 @@ class Session {
     });
   }
 
+  /** Enter on what NVDA is on, from silence, and logged as guidepup logs it (A11-1012). */
+  act(): Promise<void> {
+    return this.serially(async () => {
+      await this.pause();
+      const preparation = await this.stopReading();
+      await this.step(nvdaKey("Enter"), () => "activation", { preparation });
+      this.pausedUntil = Date.now() + this.stepPauseMs;
+    });
+  }
+
+  /** guidepup's `#stopReading`: Control until a round in which nothing is spoken, within `stopReadingMs`. */
+  private async stopReading(): Promise<Preparation> {
+    const startedAt = Date.now();
+    let rounds = 0;
+    let cancels = 0;
+    let spoke = true;
+    this.takeArrived(); // what is already here is no part of the first round
+    while (spoke && Date.now() - startedAt < this.bounds.stopReadingMs) {
+      const speechBefore = this.speechHeard;
+      const cancelled = this.cancelsHeard;
+      await this.pressControl();
+      rounds += 1;
+      if (this.cancelsHeard > cancelled) cancels += 1;
+      await this.until(() => false, this.bounds.cancelSettleMs);
+      spoke = this.speechHeard > speechBefore;
+    }
+    return { rounds, cancels, ms: Date.now() - startedAt, gaveUp: spoke };
+  }
+
+  /** Control alone, and NVDA's `cancel` for it, which does not come when speech was already cancelled. */
+  private async pressControl(): Promise<void> {
+    const { client } = this.connected();
+    const sent = { key: "control", id: ++this.nextId };
+    const cancelled = this.cancelsHeard;
+    const cancelBy = Date.now() + this.bounds.cancelMs;
+    this.pressing = sent;
+    try {
+      this.send(() => client.sendKey(sent.key, sent.id));
+      await this.marker(sent);
+    } finally {
+      this.pressing = null;
+    }
+    if (this.cancelsHeard === cancelled) await this.until((event) => event.type === "cancel", cancelBy - Date.now());
+  }
+
   type(text: string): Promise<void> {
     return this.serially(async () => {
       await this.pause();
       // The record names no character: what was typed is the author's, and a field may hold a secret.
-      for (const character of text) await this.step(characterKey(character), () => this.kindOf(characterKey(character)), "typed");
+      for (const character of text) await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed" });
       this.pausedUntil = Date.now() + this.stepPauseMs;
     });
   }
@@ -458,6 +541,9 @@ class Session {
     if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
     if (isNews(event)) this.queueEmpty = false;
     switch (event.type) {
+      case "gesture":
+        this.pressed(event);
+        break;
       case "speech":
         this.heard(event);
         break;
@@ -468,10 +554,11 @@ class Session {
         this.bufferIs(event);
         break;
       case "cancel":
+        this.cancelsHeard += 1;
         if (step) step.cancels += 1;
         break;
       case "event":
-        this.noteEvent(event.name ?? "");
+        this.noteEvent(event);
         break;
       case "settled":
         this.queueEmpty = true;
@@ -485,17 +572,23 @@ class Session {
     }
   }
 
+  /** A step's own gesture is what its speech is timed from; a preparation's Control is no step's. */
+  private pressed({ commandId, t }: StreamEvent): void {
+    if (this.current && commandId === this.current.id) this.current.gestureAt = this.lastGestureAt = t;
+  }
+
   /** An NVDA event: the step's, and a load counted whether or not a step is under way. */
-  private noteEvent(name: string): void {
-    this.current?.events.add(name);
+  private noteEvent({ name = "", t }: StreamEvent): void {
+    const step = this.current;
+    if (step && !step.events.has(name)) step.events.set(name, Math.round(t - this.lastGestureAt));
     if (name === "documentLoadComplete") this.loads += 1;
   }
 
   /** A mode the add-on could not read is kept for the record; an error for this step's key is the key not pressed. */
   private errored({ where, commandId, message }: StreamEvent): void {
-    const step = this.current;
+    const sent = this.pressing;
     if (where === "mode") this.modeErrors.push(message ?? "");
-    else if (step && commandId === step.id) this.fail(FAULT.OWN_NVDA_NO_GESTURE, `NVDA did not press ${step.key}: ${message}`);
+    else if (sent && commandId === sent.id) this.fail(FAULT.OWN_NVDA_NO_GESTURE, `NVDA did not press ${sent.key}: ${message}`);
   }
 
   private modeIs(event: StreamEvent): void {
@@ -516,6 +609,7 @@ class Session {
   }
 
   private heard(event: StreamEvent): void {
+    this.speechHeard += 1;
     const step = this.current;
     // What NVDA was asked to say (`raw`) is not what guidepup logs, so there is nothing to fall back to.
     if (!event.strings) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, "our NVDA's speech has no queued strings: install the build this worker was made for");
@@ -528,25 +622,30 @@ class Session {
     else this.late.push({ ...utterance, afterStep: this.steps.length - 1 });
   }
 
-  private async step(key: string, kindNow: () => Kind, recordAs: string = key): Promise<void> {
+  private async step(key: string, kindNow: () => Kind,
+    { recordAs = key, preparation }: { recordAs?: string; preparation?: Preparation } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Set() };
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(),
+      ...(preparation ? { preparation } : {}) };
     this.current = step;
+    this.pressing = step;
     let record: OwnNvdaRecord["steps"][number];
     try {
       step.sentAtEpochMs = Date.now();
       this.send(() => client.sendKey(key, step.id));
       await this.marker(step);
+      step.scriptDoneAt = Date.now();
       await this.settle(step);
     } finally {
       this.current = null;
+      this.pressing = null;
       record = recorded(step, this.mode);
       this.steps.push(record);
     }
-    this.log.push(step.utterances[0]?.phrase ?? "");
+    this.log.push(this.logged(step));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
@@ -562,16 +661,17 @@ class Session {
   }
 
   /** The key's `gesture` and then its `scriptDone`, each in time or a fault. */
-  private async marker(step: Step): Promise<void> {
-    const gesture = await this.until((event) => {
-      const mine = event.type === "gesture" && event.commandId === step.id;
-      if (mine) step.gestureAt = this.lastGestureAt = event.t;
-      return mine;
-    }, this.bounds.gestureMs);
-    if (!gesture) await this.missed(FAULT.OWN_NVDA_NO_GESTURE, `no gesture for ${step.key} in ${this.bounds.gestureMs} ms`);
-    const done = await this.until((event) => event.type === "scriptDone" && event.commandId === step.id, this.bounds.scriptMs);
-    if (!done) await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no scriptDone for ${step.key} in ${this.bounds.scriptMs} ms`);
-    step.scriptDoneAt = Date.now();
+  private async marker({ key, id }: { key: string; id: number }): Promise<void> {
+    const gesture = await this.until((event) => event.type === "gesture" && event.commandId === id, this.bounds.gestureMs);
+    if (!gesture) await this.missed(FAULT.OWN_NVDA_NO_GESTURE, `no gesture for ${key} in ${this.bounds.gestureMs} ms`);
+    const done = await this.until((event) => event.type === "scriptDone" && event.commandId === id, this.bounds.scriptMs);
+    if (!done) await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no scriptDone for ${key} in ${this.bounds.scriptMs} ms`);
+  }
+
+  /** The step's phrase in the log: its first utterance, which after `act()` must have come within guidepup's reading. */
+  private logged({ utterances: [first], preparation }: Step): string {
+    if (!first || (preparation && first.ms > this.bounds.firstSpeechMs)) return "";
+    return first.phrase;
   }
 
   /** What a step waits for after its marker. */
@@ -593,10 +693,22 @@ class Session {
     const settled = arrived && !!(await this.until((event) => event.type === "settled", deadline - Date.now()));
     step.endedBy = settled ? "event" : "window";
     if (!settled) await this.ping();
-    if (this.buffer.state === "loading") await this.untilPageLoaded(step, this.bounds.loadingAfterKeyMs);
+    if (step.kind === "activation") step.endingEvent = endingEventOf(step);
+    if (this.buffer.state === "loading") await this.untilPageLoaded(step, this.loadBudget(step));
     // After the load, which has its own budget: what is left of this wait by then is all a silent step still gets.
     // Not for an Escape the page answered with a silent focus either: its window is all it may cost.
     if (settled && step.kind !== "field" && step.kind !== "escape") await this.untilFirstSpeech(step);
+  }
+
+  /**
+   * What an activation's page load is waited for. A preparation's time comes out of it, so that `act()` waits no longer
+   * in all than a key without one, and stays under the 5 s the worker gives an Enter.
+   */
+  private loadBudget({ preparation, sentAtEpochMs }: Step): number {
+    const { activationMs, loadingAfterKeyMs } = this.bounds;
+    if (!preparation) return loadingAfterKeyMs;
+    const spent = Date.now() - sentAtEpochMs + preparation.ms;
+    return Math.max(0, Math.min(loadingAfterKeyMs, activationMs + loadingAfterKeyMs - spent));
   }
 
   private async untilFirstSpeech(step: Step): Promise<void> {
@@ -659,7 +771,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
     press: (key) => session.press(key),
     perform,
     type: (text) => session.type(text),
-    act: () => session.press("Enter"),
+    act: () => session.act(),
     next: () => session.press("ArrowDown"),
     itemText: () => session.lastSpokenPhrase(),
     lastSpokenPhrase: () => session.lastSpokenPhrase(),

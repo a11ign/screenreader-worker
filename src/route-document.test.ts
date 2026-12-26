@@ -8,7 +8,8 @@ import { ownNvdaSession, type StepBounds } from "./own-nvda/session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, activationMs: 100, escapeMs: 150, firstSpeechMs: 40, tabMs: 60,
-  pageMs: 200, pingMs: 60, routeCeilingMs: 400, routeCompleteMs: 100 };
+  pageMs: 200, pingMs: 60, routeCeilingMs: 400, routeCompleteMs: 100,
+  cancelMs: 20, cancelSettleMs: 10 };
 
 async function started(reply: FakeAddon["reply"]) {
   const addon = new FakeAddon();
@@ -46,7 +47,7 @@ describe("the Tab after an activation that replaced the page", () => {
     expect(result).toBe("activated");
     expect(mark).toMatchObject({ replaced: true, endedBy: "complete" });
     expect(waitedMs).toBeGreaterThanOrEqual(175);
-    expect(keysBeforeTab).toEqual(["enter"]);
+    expect(keysBeforeTab).toEqual(["control", "enter"]);
   });
 
   test("events heard during the Enter count", async () => {
@@ -68,7 +69,7 @@ describe("the Tab after an activation that replaced the page", () => {
     const { addon, mark, waitedMs } = await route([nvdaEvent("gainFocus"), settled]);
     expect(mark).toMatchObject({ endedBy: "ceiling" });
     expect(waitedMs).toBeGreaterThanOrEqual(BOUNDS.routeCeilingMs!);
-    expect(addon.keys).toEqual(["enter", "tab"]);
+    expect(addon.keys).toEqual(["control", "enter", "tab"]);
   });
 
   test.each([

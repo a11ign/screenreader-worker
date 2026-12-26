@@ -1,0 +1,43 @@
+{
+  "control": "Announcement bar, Carousel, 1 of 2, Announcement, Announcement, region, Now Accepting HSA slash FSA, link",
+  "guidepup": "",
+  "busy": true,
+  "unprepared": {
+    "job": "fj-20261226T181911Z-08f4f5",
+    "speech": [
+      {
+        "ms": 275,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 277,
+        "phrase": "Loading complete",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 342,
+        "phrase": "Announcement, region",
+        "trigger": "event",
+        "event": "focusEntered"
+      },
+      {
+        "ms": 355,
+        "phrase": "link",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  },
+  "prepared": {
+    "modelled": true,
+    "job": null,
+    "speech": [
+      {
+        "ms": 275,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      }
+    ]
+  }
+}

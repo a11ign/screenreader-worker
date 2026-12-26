@@ -1,0 +1,46 @@
+{
+  "control": "W 3Schools Adventure App - i OS and Android, link",
+  "guidepup": "",
+  "unprepared": {
+    "job": "fj-20261226T181955Z-2fe1c8",
+    "speech": [
+      {
+        "ms": 198,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 311,
+        "phrase": "W 3Schools Adventure App - i OS and Android",
+        "trigger": "event",
+        "event": "gainFocus"
+      },
+      {
+        "ms": 336,
+        "phrase": "Loading complete",
+        "trigger": "unknown"
+      }
+    ]
+  },
+  "prepared": {
+    "job": "fj-20261226T181800Z-04ebe2",
+    "speech": [
+      {
+        "ms": 304,
+        "phrase": "W 3Schools Adventure App - i OS and Android",
+        "trigger": "event",
+        "event": "gainFocus"
+      },
+      {
+        "ms": 325,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 327,
+        "phrase": "Loading complete",
+        "trigger": "unknown"
+      }
+    ]
+  }
+}
