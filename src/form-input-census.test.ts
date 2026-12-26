@@ -277,6 +277,6 @@ test("#4361: only a pair in ONE form is examined; the earlier is the nearest ear
 
 test("#4361 WIRED: the expression is evaluated with awaitPromise, or the census would be a Promise object", () => {
   const source = readFileSync(fileURLToPath(new URL("./browser-session.ts", import.meta.url)), "utf8");
-  const call = source.slice(source.indexOf("expression: FORM_INPUT_CENSUS_EXPRESSION"));
+  const call = source.slice(source.indexOf("expression: withRealTimers(FORM_INPUT_CENSUS_EXPRESSION)"));
   assert.match(call.slice(0, call.indexOf("}")), /awaitPromise: true/);
 });

@@ -1,0 +1,17 @@
+<!doctype html>
+<title>input</title>
+<button id="b">menu</button>
+<div id="menu"></div>
+<script>
+  window.ran = [];
+  const counts = window.counts = { slide: 0, started: 0 };
+  document.getElementById("b").addEventListener("keydown", () => {
+    setTimeout(() => ran.push("short"), 100);
+    setTimeout(() => {
+      ran.push("long");
+      document.getElementById("menu").append("opened");
+      (function chain() { setTimeout(() => { counts.started++; chain(); }, 500); })();
+    }, 3000);
+    requestAnimationFrame(function slide() { if (++counts.slide < 10) requestAnimationFrame(slide); else ran.push("menu"); });
+  });
+</script>

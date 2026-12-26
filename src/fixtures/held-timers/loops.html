@@ -1,0 +1,15 @@
+<!doctype html>
+<title>loops</title>
+<p id="out">none</p>
+<script>
+  // Every repeating shape a page moves by (A11-974). Each counts into `counts`, read by the test.
+  const counts = window.counts = { interval: 0, chain: 0, frames: 0, promise: 0, async: 0 };
+  setInterval(() => { counts.interval++; }, 100);
+  (function chain() { setTimeout(() => { counts.chain++; chain(); }, 100); })();
+  requestAnimationFrame(function frame() { counts.frames++; requestAnimationFrame(frame); });
+  (function promised() { new Promise((resolve) => setTimeout(resolve, 100)).then(() => { counts.promise++; promised(); }); })();
+  (async () => { for (;;) { await new Promise((resolve) => setTimeout(resolve, 200)); await null; counts.async++; } })();
+  // A carousel's shape: the first timeout is already past the page time there is.
+  setTimeout(function turn() { document.getElementById("out").textContent = "turned"; setTimeout(turn, 5000); }, 5000);
+</script>
+<script src="slow.js"></script>

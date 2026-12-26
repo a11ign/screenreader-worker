@@ -10,6 +10,7 @@
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
 
+import { createTimerHold, heldTimersSource, setHoldingTimers, type HeldGuardSeams } from "./held-timers.ts";
 import { runawayIntervalRuleSource } from "./page-memory-rule.ts";
 
 /** The instant `Date` reads when a request names none. A calendar date, not "now": the same on every capture. */
@@ -30,7 +31,8 @@ export const SCROLL_MAX_MS = 20_000;
 export const SCROLL_STEP_IDLE_MAX_MS = 300;
 export const SCROLL_STEP_QUIET_MS = 100;
 
-export type FrozenPage = { clock: string };
+/** `holdTimers` is present only when true (A11-974): without it the value is what it always was. */
+export type FrozenPage = { clock: string; holdTimers?: true };
 
 /**
  * The request's `frozenPage`, validated at the boundary. Absent is `undefined` (the capture is not frozen); `{}` is
@@ -42,12 +44,14 @@ export function validateFrozenPage(raw: unknown): FrozenPage | undefined {
   if (typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("frozenPage must be an object, e.g. {} or { \"clock\": \"2026-12-01T00:00:00.000Z\" }");
   }
-  const clock = (raw as { clock?: unknown }).clock;
-  if (clock === undefined) return { clock: DEFAULT_FROZEN_CLOCK };
+  const { clock, holdTimers } = raw as { clock?: unknown; holdTimers?: unknown };
+  if (holdTimers !== undefined && typeof holdTimers !== "boolean") throw new Error("frozenPage.holdTimers must be true or false");
+  const held = holdTimers ? { holdTimers } : {};
+  if (clock === undefined) return { clock: DEFAULT_FROZEN_CLOCK, ...held };
   if (typeof clock !== "string" || Number.isNaN(Date.parse(clock))) {
     throw new Error("frozenPage.clock must be an ISO-8601 instant, e.g. 2026-12-01T00:00:00.000Z");
   }
-  return { clock: new Date(clock).toISOString() };
+  return { clock: new Date(clock).toISOString(), ...held };
 }
 
 /**
@@ -128,9 +132,12 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
  * - `performance.now` is left alone (A11-697 plan, Key decisions).
  *
+ * - With `holdTimers`, the page's timers get a fixed amount of page time (`held-timers.ts`).
+ *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
  */
-export function preludeSource(clock: string): string {
+export function preludeSource(clock: string, holdTimers = false): string {
+  const held = holdTimers ? `${heldTimersSource()}\n` : "";
   return `(() => {
   const perf = performance;
   const RealDate = Date;
@@ -175,7 +182,7 @@ export function preludeSource(clock: string): string {
     });
   }
 })();
-${runawayIntervalRuleSource()}`;
+${held}${runawayIntervalRuleSource()}`;
 }
 
 // ---- the preparation: network idle, then a scroll pass --------------------------------------------------------
@@ -478,24 +485,29 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
  * request is paused and either continued or failed, and the network is watched for what was blocked and what is in
  * flight. The socket stays open for the capture.
  */
-export async function openFrozenGuard({ port, host, clock, diag }: { port: number; host: string; clock: string; diag: Marker }): Promise<FrozenGuard> {
+export async function openFrozenGuard({ port, host, clock, holdTimers = false, diag }: { port: number; host: string; clock: string; holdTimers?: boolean; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
+  const held = holdTimers ? createTimerHold() : null;
+  setHoldingTimers(false);
   let targets: ReturnType<typeof guardTargets> | null = null;
   const session = await openSession(await pageSocketUrl(port), (message) => {
     network.handle(message);
     targets?.handle(message);
+    held?.handle(message);
   });
   const { send } = session;
   network.answerThrough(send);
   try {
     await send("Page.enable");
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock) });
+    await held?.install(send);
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock, holdTimers) });
     network.topFrame(undefined, String((await send("Page.getFrameTree")).frameTree?.frame?.id ?? ""));
     targets = guardTargets(send, network, host);
     await targets.start();
     await send("Network.enable");
     await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   } catch (error) {
+    setHoldingTimers(false);
     session.close();
     throw error;
   }
@@ -515,6 +527,7 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
     scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
     scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
   };
+  const heldSeams: HeldGuardSeams = { ...seams, send, targetsByType: () => targets!.targets().byType, mark: diag.mark };
   let closed = false;
   return {
     blocked: () => [...network.blocked()],
@@ -529,10 +542,12 @@ export async function openFrozenGuard({ port, host, clock, diag }: { port: numbe
         blocked: summarizeBlocked(network.blocked()),
         targets: targets!.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets!.unguarded(),
       });
+      await held?.holdStill(heldSeams);
     },
     async close() {
       if (closed) return;
       closed = true;
+      await held?.writeMark(heldSeams);
       diag.mark("frozenPageBlocked", guardRecord());
       session.close();
     },

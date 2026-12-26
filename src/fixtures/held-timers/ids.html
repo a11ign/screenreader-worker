@@ -1,0 +1,15 @@
+<!doctype html>
+<title>ids</title>
+<script>
+  window.ran = [];
+  const ran2 = (name) => () => ran.push(name);
+  const t = setTimeout(ran2("timeout"), 100), i = setInterval(ran2("interval"), 100), f = requestAnimationFrame(ran2("frame"));
+  clearTimeout(t); clearInterval(i); cancelAnimationFrame(f);
+  const parkedT = setTimeout(ran2("parkedTimeout"), 5000), parkedI = setInterval(ran2("parkedInterval"), 5000);
+  window.ids = [t, i, parkedT, parkedI];
+  clearTimeout(parkedT); clearInterval(parkedI);
+  setTimeout("window.ran.push('string')", 10);
+  // The runaway-interval rule (A11-700): one callback, at most 8 live intervals.
+  const same = () => {};
+  window.armed = Array.from({ length: 12 }, () => setInterval(same, 100));
+</script>
