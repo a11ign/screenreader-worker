@@ -11,7 +11,7 @@
  * graph a DAG: `capture-probes.ts` depends on this file, this file depends on neither of the other two.
  */
 import { activateVerified, focusExistingBrowserWindow } from "./window-focus.ts";
-import { NVDA_LOADING_RE, NVDA_REFRESHED_RE } from "./browse-mode-proof.ts";
+import { askByRefresh, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, REFRESH_ANSWER_MS } from "./browse-mode-proof.ts";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -739,9 +739,12 @@ export async function focusBrowserWindow(maxWaitMs: number, diag: Diag) {
  *
  * F5 at the browser RELOADS the page (A11-943), so the key goes through `pressRefreshKey`: never outside a browse- or
  * focus-mode document, and a document it replaced anyway is waited for, and reported to the caller.
+ *
+ * `again` (A11-997) is the second ask, made before the first sweep where NVDA can take the key: it hears more than the first
+ * phrase of the answer, counts only what is said after the key, and its marks say where it was made.
  */
 /** @param {Diag} diag */
-export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplaced: boolean | null }> {
+export async function refreshBrowseBuffer(diag: Diag, again?: { where: string }): Promise<{ documentReplaced: boolean | null }> {
   // Always mark, even when there is nothing to do. A silent skip and a silent success are the same
   // absence in the evidence, and that is how this remedy sat here as dead code: the mark was inside the
   // guard, so "the flag was false" was indistinguishable from "the refresh never ran at all".
@@ -757,17 +760,17 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
       bringToFront: bringPageToFront,
       readingMode: readingMode && (() => withTimeout(readingMode.current(), refreshBoundMs(), "readingMode")),
       documentOrigin,
-      press: () => pressAndAwaitBuffer(diag),
+      press: (): Promise<{ ready: boolean | null; refreshed: boolean }> => (again ? pressAndHearAnswer(diag) : pressAndAwaitBuffer(diag)),
     });
     // Its own name when no key went: readers count a `browseBufferRefreshed` mark as a refresh.
     diag.mark(pressed ? "browseBufferRefreshed" : "browseBufferRefreshSkipped", {
-      reason: "navigated an already-open window", pressed, why, documentReplaced,
+      reason: "navigated an already-open window", pressed, why, documentReplaced, ...again,
       ready: answer?.ready ?? null, refreshed: answer?.refreshed ?? false,
     });
     if (documentReplaced) await waitForPageToSettle(diag);
     return { documentReplaced };
   } catch (error) {
-    diag.mark("browseBufferRefreshFailed", { error: errMsg(error) });
+    diag.mark("browseBufferRefreshFailed", { error: errMsg(error), ...again });
     return { documentReplaced: null };
   }
 }
@@ -810,6 +813,30 @@ async function pressAndAwaitBuffer(diag: Diag) {
   // would read new speech as proof of movement.
   await waitForSpeechQuiet("browseRefreshSettle");
   return rebuilt;
+}
+
+/**
+ * NVDA+F5, hearing what it says in answer (A11-997). guidepup logs only what is said during one of its actions, so while an
+ * announced load goes on it is listened to; our NVDA's log fills by itself. A listen that fails leaves the key pressed and
+ * unconfirmed, so the document is still told apart. `ready` is `null` when nothing shows a rebuild.
+ */
+async function pressAndHearAnswer(diag: Diag): Promise<{ ready: true | null; refreshed: boolean }> {
+  // guidepup stops speech, then waits for the first phrase, then for quiet: more than one key's own bound.
+  const boundMs = backend === "own" ? refreshBoundMs() : LOAD_LISTEN_MS + NAV_TIMEOUT_MS;
+  const hear = (command: object, ms: number) =>
+    withTimeout(nvda.perform(command, hearingFor(ms)), boundMs, "refreshBrowseDocument");
+  const listen = () => (backend === "own" ? sleep(BUFFER_POLL_MS)
+    // A command with no key of its own: what is said while it waits is logged.
+    : hear({ keyCode: [] }, LOAD_LISTEN_MS).catch((error: unknown) => diag.mark("browseRefreshListenFailed", { error: errMsg(error) })));
+  const mode = await askByRefresh({
+    refresh: () => hear(nvda.keyboardCommands.refreshBrowseDocument, REFRESH_ANSWER_MS),
+    listen,
+    spokenLog: async () => ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "bufferLog")) || []).map(String),
+    now: () => Date.now(),
+  });
+  await waitForSpeechQuiet("browseRefreshSettle");
+  const refreshed = mode === "browse";
+  return { ready: refreshed || null, refreshed };
 }
 
 /**

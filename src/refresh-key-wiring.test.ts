@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createDiagnostics } from "./capture-pure.ts";
 import { markWindowNavigatedByLogin, refreshBrowseBuffer, startScreenReader } from "./capture-setup.ts";
 
-const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1], keys: 0, settleReads: 0 }));
+const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [] as string[], keyFails: false }));
 
 rs.mock("@guidepup/guidepup", () => ({ nvda: { keyboardCommands: {} }, windowsActivate: async () => undefined, windowsQuit: async () => undefined }));
 rs.mock("./own-nvda/session.ts", () => ({
@@ -15,8 +15,8 @@ rs.mock("./own-nvda/session.ts", () => ({
     start: async () => {}, stop: async () => {}, beginCapture: () => {},
     keyboardCommands: { refreshBrowseDocument: {} },
     readingMode: { current: async () => world.mode, leaveFocusMode: async () => {} },
-    perform: async () => { world.keys += 1; },
-    spokenPhraseLog: async () => ["Refreshed"],
+    perform: async () => { if (world.keyFails) throw new Error("no NVDA"); world.keys += 1; world.log.push(...world.answers.splice(0, 1)); },
+    spokenPhraseLog: async () => { const heard = [...world.log]; if (world.keys) world.log.push(...world.answers.splice(0, 1)); return heard; },
     getSettings: async () => null,
   }),
 }));
@@ -38,7 +38,7 @@ afterAll(() => {
   rs.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { Object.assign(world, { mode: "browse", origins: [1], keys: 0, settleReads: 0 }); });
+beforeEach(() => { Object.assign(world, { mode: "browse", origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [], keyFails: false }); });
 
 const refresh = async () => {
   const diag = createDiagnostics();
@@ -61,4 +61,19 @@ test("a key that replaced the document is marked, waited for and reported", { ti
   expect(result).toEqual({ documentReplaced: true });
   expect(marks).toEqual([expect.objectContaining({ event: "browseBufferRefreshed", pressed: true, documentReplaced: true })]);
   expect(world.settleReads).toBeGreaterThan(0);
+});
+
+test("A11-997: asked again, our NVDA's log fills by itself, so a load it announced is waited out with no other key", { timeout: 30_000 }, async () => {
+  world.answers = ["Loading document...", "Refreshed"];
+  const diag = createDiagnostics();
+  await refreshBrowseBuffer(diag, { where: "beforeFirstSweep" });
+  expect(world.keys).toBe(1);
+  expect(diag.entries.find((entry) => entry.event === "browseBufferRefreshed")).toMatchObject({ refreshed: true, where: "beforeFirstSweep" });
+});
+
+test("A11-997: a second ask that fails says where it was made", { timeout: 30_000 }, async () => {
+  world.keyFails = true;
+  const diag = createDiagnostics();
+  await refreshBrowseBuffer(diag, { where: "beforeFirstSweep" });
+  expect(diag.entries.find((entry) => entry.event === "browseBufferRefreshFailed")).toMatchObject({ error: "no NVDA", where: "beforeFirstSweep" });
 });
