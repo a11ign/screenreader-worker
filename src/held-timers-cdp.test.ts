@@ -1,5 +1,5 @@
-// HELD TIMERS AGAINST A REAL CHROMIUM (A11-974): every repeating shape stops after the same page time in two loads,
-// a timer that answers a key still runs, the worker's own page scripts keep the real timers, and off is off.
+// A HELD PAGE AGAINST A REAL CHROMIUM (A11-974, A11-985): its clock moves a fixed amount before the reading and for each
+// input, never with real time, the worker's own page scripts keep the real timers, and off is off.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
 import { test } from "node:test";
@@ -11,8 +11,9 @@ import { join } from "node:path";
 import { rs } from "@rstest/core";
 
 import { FOCUS_RESET_EXPRESSION, collectDialogWatch, formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
+import { CALM_PAGE_EXPRESSION } from "./clean-capture.ts";
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
-import { withRealTimers } from "./held-timers.ts";
+import * as hold from "./held-timers.ts";
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 import { settledFocusExpression } from "./settled-focus.ts";
 
@@ -76,52 +77,132 @@ async function withHeld(url: string, body: (held: Held) => Promise<void>) {
   }
 }
 
-const COUNTS = { interval: 20, chain: 20, frames: 125, promise: 20, async: 10 };
 const countsOf = (page: Cdp) => page.evaluate("window.counts");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const key = async (page: Cdp) => {
-  await page.evaluate("document.getElementById('b').focus()");
-  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "a", code: "KeyA", windowsVirtualKeyCode: 65 });
+/** What the session wrapper does once a key call has returned. Absent before A11-985, so the walk below can run there. */
+const pay = async () => { await hold.heldMoves?.()?.pay(); };
+const press = async (page: Cdp, key: string, code: number, text?: string) => {
+  await page.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code: key, windowsVirtualKeyCode: code, text });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: code });
 };
+const VISIBLE = "[...document.querySelectorAll('p')].slice(0, 3).map((p) => p.textContent).concat(document.activeElement.textContent.trim().slice(0, 9))";
+const CLOCKS = "[Date.now(), performance.now(), getComputedStyle(document.getElementById('drift')).marginLeft]";
 
-test("an interval, a chain, a frame loop and a chain through a promise stop after 2 s of page time, the same in two loads", { skip: SKIP, timeout: 90_000 }, async () => {
-  for (const slowMs of [0, 1_500]) {
+/** Six Tabs with a real `pauseMs` between them: the state at each key, and after each move. */
+async function walk(pauseMs: number, slowMs = 0) {
+  const copy = await site(slowMs);
+  const states: unknown[] = [];
+  const clocks: unknown[] = [];
+  try {
+    await withHeld(`${copy.url}walk.html`, async ({ page }) => {
+      const see = async () => { states.push(await page.evaluate(VISIBLE)); clocks.push(await page.evaluate(CLOCKS)); };
+      await see();
+      for (let tab = 0; tab < 6; tab++) {
+        await press(page, "Tab", 9);
+        await see();
+        await pay();
+        await see();
+        await pause(pauseMs);
+      }
+    });
+  } finally { await copy.close(); }
+  return { states, clocks };
+}
+
+test("a slogan, a carousel and what focus starts are the same at each input, for pauses of 0 and 500 ms and a slow load", { skip: SKIP, timeout: 120_000 }, async () => {
+  const fast = await walk(0);
+  const slow = await walk(500);
+  const late = await walk(0, 700);
+  assert.deepEqual(slow.states, fast.states);
+  assert.deepEqual(late.states, fast.states);
+  assert.deepEqual(slow.clocks, fast.clocks, "Date, performance.now and an endless animation too");
+  assert.deepEqual(late.clocks, fast.clocks);
+  assert.notDeepEqual(fast.states.at(-1), fast.states[0], "the inputs did move the page");
+});
+
+test("the five clocks agree after the opening and after each input, and stand still in between", { skip: SKIP, timeout: 90_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}clocks.html`, async ({ page, end }) => {
+      for (const [inputs, tenths] of [[0, 30], [1, 40], [2, 50]]) {
+        if (inputs) { await press(page, "a", 65, "a"); await pay(); }
+        const at = Array(5).fill(tenths);
+        assert.deepEqual(await page.evaluate("clocks()"), at, `after ${inputs} input(s)`);
+        await pause(1_000);
+        assert.deepEqual(await page.evaluate("clocks()"), at, "a real second moves nothing");
+      }
+      const mark = await end();
+      const [document] = mark.documents;
+      assert.deepEqual([document.wait, document.movedMs, document.inputs, document.ranAfterInput > 0], ["still", 5_000, 2, true]);
+      assert.deepEqual([document.parked.intervals, document.parked.chains, document.parked.frameLoops], [1, 1, 1]);
+      assert.deepEqual(mark.clock, { perInputMs: 1_000, beforeReadingMs: 3_000, movedMs: 5_000, inputs: 2 });
+      assert.deepEqual([mark.void, mark.voidReasons], [false, []]);
+    });
+  } finally { await copy.close(); }
+});
+
+test("a one-shot of 3 s started by a key runs at the third input, and an Enter is paid at once", { skip: SKIP, timeout: 90_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}input.html`, async ({ page }) => {
+      await page.evaluate("document.getElementById('b').focus()");
+      await press(page, "a", 65, "a");
+      await pay();
+      assert.deepEqual(await page.evaluate("ran"), ["short", "menu"]);
+      await page.evaluate("document.getElementById('b').blur()");
+      await press(page, "a", 65, "a");
+      await pay();
+      assert.deepEqual(await page.evaluate("ran"), ["short", "menu"]);
+      await press(page, "Enter", 13, "\r");
+      await until("the Enter's move, with nobody paying", 5_000, async () => (await page.evaluate("ran.includes('long')")) === true);
+    });
+  } finally { await copy.close(); }
+});
+
+test("one action with no key is one input, a refocus is none, and a space typed into a field waits for the call", { skip: SKIP, timeout: 90_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}actions.html`, async ({ page, end }) => {
+      const mouse = async (type: string) => page.send("Input.dispatchMouseEvent", { type, x: 15, y: 15, button: "left", clickCount: 1 });
+      await mouse("mousePressed");
+      await mouse("mouseReleased");
+      await pause(500);
+      // What a window that comes back does: a trusted focus on the element that had the focus already.
+      await page.evaluate("document.getElementById('box').blur()");
+      const { root } = await page.send("DOM.getDocument");
+      const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#box" });
+      await page.send("DOM.focus", { nodeId });
+      await pause(300);
+      await page.evaluate("document.getElementById('field').focus()");
+      await press(page, " ", 32, " ");
+      await pause(1_500);
+      assert.equal(await page.evaluate("ticks"), 40, "the click moved 1 s; the space has not moved anything yet");
+      await pay();
+      assert.equal(await page.evaluate("ticks"), 50);
+      const mark = await end();
+      assert.deepEqual([mark.clock.inputs, mark.clock.movedMs], [2, 5_000]);
+    });
+  } finally { await copy.close(); }
+});
+
+test("animations and transitions with an end are at it when the reading starts, calmed or not", { skip: SKIP, timeout: 90_000 }, async () => {
+  const seen: unknown[] = [];
+  const widths = "['finite', 'endless', 'moved'].map((id) => getComputedStyle(document.getElementById(id)).width)";
+  for (const slowMs of [0, 700]) {
     const copy = await site(slowMs);
     try {
-      await withHeld(`${copy.url}loops.html`, async ({ page, end }) => {
-        assert.deepEqual(await countsOf(page), COUNTS, `slow.js after ${slowMs} ms`);
-        await pause(1_000);
-        assert.deepEqual(await countsOf(page), COUNTS, "nothing moves once held");
-        assert.equal(await page.evaluate("document.getElementById('out').textContent"), "none");
-        assert.equal(await page.evaluate("document.getElementById('word').textContent"), "second", "a wait and then a fade end the same way");
-        const [document] = (await end()).documents;
-        assert.equal(document.path, "/loops.html");
-        assert.equal(document.wait, "still");
-        assert.deepEqual({ ...document.parked, delays: undefined }, { intervals: 1, chains: 3, frameLoops: 1, timeouts: 1, delays: undefined });
-        assert.ok(document.parked.delays.includes(5_000));
+      await withHeld(`${copy.url}css.html`, async ({ page }) => {
+        const before = await page.evaluate(widths) as string[];
+        assert.deepEqual([before[0], before[2]], ["200px", "300px"]);
+        assert.deepEqual((await page.evaluate("ended") as string[]).sort(), ["animationend finite", "transitionend moved"]);
+        await page.evaluate(CALM_PAGE_EXPRESSION);
+        await pause(100);
+        assert.deepEqual(await page.evaluate(widths), before);
+        seen.push(before);
       });
     } finally { await copy.close(); }
   }
-});
-
-test("a one-shot started by a key runs whatever its delay, with what it starts, and a menu slides open", { skip: SKIP, timeout: 90_000 }, async () => {
-  const copy = await site();
-  try {
-    await withHeld(`${copy.url}input.html`, async ({ page, end }) => {
-      await key(page);
-      await until("the 3 s timer", 8_000, async () => (await page.evaluate("ran.includes('long')")) === true);
-      assert.deepEqual(await page.evaluate("ran"), ["short", "menu", "long"]);
-      await pause(2_500);
-      assert.equal(await page.evaluate("counts.started"), 4, "what the one-shot started has its own 2 s");
-      await page.evaluate("document.body.append(document.createElement('hr'))");
-      await pause(200);
-      const [document] = (await end()).documents;
-      assert.equal(document.ranAfterInput, 2, "the key's two one-shots, not what they started");
-      assert.equal(document.changes.unprompted.first.at(-1).element, "body");
-      assert.equal(document.changes.unprompted.first.at(-1).text, false);
-      assert.ok(document.changes.unprompted.count >= 1);
-    });
-  } finally { await copy.close(); }
+  assert.deepEqual(seen[1], seen[0], "the endless one stands at the page's clock, however long the load");
 });
 
 test("a change within 1 s of a key is not unprompted; one without is", { skip: SKIP, timeout: 60_000 }, async () => {
@@ -130,7 +211,8 @@ test("a change within 1 s of a key is not unprompted; one without is", { skip: S
     await withHeld(`${copy.url}input.html`, async ({ page, end }) => {
       await page.evaluate("document.body.append('later')");
       await pause(100);
-      await key(page);
+      await page.evaluate("document.getElementById('b').focus()");
+      await press(page, "a", 65, "a");
       await page.evaluate("document.getElementById('menu').setAttribute('data-open', '')");
       await pause(100);
       const [document] = (await end()).documents;
@@ -155,22 +237,26 @@ test("clearing works on running and parked ids, and the runaway-interval rule st
   } finally { await copy.close(); }
 });
 
-test("a same-process frame, a reload and a document opened by a link are held too", { skip: SKIP, timeout: 90_000 }, async () => {
+test("a same-process frame and a reload are opened; a document nobody prepares gets 2 s after its load", { skip: SKIP, timeout: 90_000 }, async () => {
   const copy = await site();
   try {
-    await withHeld(`${copy.url}outer.html`, async ({ page, go, prepare, end }) => {
+    await withHeld(`${copy.url}outer.html`, async ({ page, go, end }) => {
       const framed = "document.querySelector('iframe').contentWindow.counts";
-      assert.deepEqual(await page.evaluate(framed), COUNTS);
+      assert.equal((await page.evaluate(framed) as { interval: number }).interval, 30);
+      const opening = async () => until("the opening of a document nobody prepares", 8_000,
+        async () => (await page.evaluate("counts.interval")) === 20);
       await go(`${copy.url}loops.html`, () => page.evaluate("document.getElementById('go').click()"));
-      await prepare();
-      assert.deepEqual(await countsOf(page), COUNTS, "the document a link opened");
+      await opening();
       await go(`${copy.url}loops.html`, () => page.send("Page.reload"));
-      await prepare();
-      assert.deepEqual(await countsOf(page), COUNTS, "the reloaded document");
-      await go(`${copy.url}input.html`);
+      await opening();
+      await pause(500);
+      assert.equal((await countsOf(page) as { interval: number }).interval, 20);
+      await page.evaluate("document.body.append('later')");
+      await pause(100);
       const mark = await end();
-      assert.deepEqual(mark.documents.map((d: { path: string; wait: string }) => [d.path, d.wait]),
-        [["/outer.html", "still"], ["/loops.html", "still"], ["/loops.html", "still"], ["/loops.html", "still"], ["/input.html", "notWaited"]]);
+      assert.equal(mark.documents.at(-1).changes.unprompted.count, 1, "a document nobody prepared is watched too");
+      assert.deepEqual(mark.documents.map((d: { path: string; wait: string; movedMs: number }) => [d.path, d.wait, d.movedMs]),
+        [["/outer.html", "still", 3_000], ["/loops.html", "still", 3_000], ["/loops.html", "notWaited", 2_000], ["/loops.html", "notWaited", 2_000]]);
       assert.equal(mark.workers, 0);
       assert.equal(mark.outOfProcessFrames, 0);
     });
@@ -181,9 +267,9 @@ test("the worker's own page scripts keep the real timers: the scroll wait, the s
   const copy = await site();
   try {
     await withHeld(`${copy.url}input.html`, async ({ page }) => {
-      const past = "new Promise((resolve) => setTimeout(() => resolve('ran'), 2500))";
-      const ran = await page.send("Runtime.evaluate", { expression: withRealTimers(past), awaitPromise: true, returnByValue: true, timeout: 6_000 });
-      assert.equal(ran.result.value, "ran", "a wait longer than the page time there is");
+      const past = "new Promise((resolve) => setTimeout(() => resolve(performance.now() > 0), 2500))";
+      const ran = await page.send("Runtime.evaluate", { expression: hold.withRealTimers(past), awaitPromise: true, returnByValue: true, timeout: 6_000 });
+      assert.equal(ran.result.value, true, "the real timer, on a clock the page's own does not move");
       assert.equal((await waitForScrollToSettle())?.timedOut, false);
       const settled = await page.send("Runtime.evaluate", { expression: settledFocusExpression(null, true), awaitPromise: true, returnByValue: true });
       assert.ok(settled.result.value.waitedMs < 1_000, "frames ran, so the wait did not reach its ceiling");
@@ -191,7 +277,7 @@ test("the worker's own page scripts keep the real timers: the scroll wait, the s
       assert.equal(await msSinceScroll(), null);
       assert.equal((await formInputCensus())?.total, 0);
     });
-    assert.equal(withRealTimers("1"), "1", "the guard closed: nothing is wrapped");
+    assert.equal(hold.withRealTimers("1"), "1", "the guard closed: nothing is wrapped");
   } finally { await copy.close(); }
 });
 
@@ -202,7 +288,7 @@ test("a page's own focus is not an input, and a delay the browser reads as none 
       assert.deepEqual(await page.evaluate("ran"), ["infinity", "huge"]);
       await page.evaluate("document.getElementById('scripted').focus(); setTimeout(() => ran.push('later'), 5000)");
       const [document] = (await end()).documents;
-      assert.equal(document.parked.timeouts, 3);
+      assert.equal(document.parked.timeouts, 3, "what focus() and the load started, and the later one");
       assert.equal(document.ranAfterInput, 0);
       assert.equal(document.wait, "still");
     });

@@ -10,7 +10,8 @@
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
 
-import { createTimerHold, heldTimersSource, setHoldingTimers, type HeldGuardSeams } from "./held-timers.ts";
+import { AFTER_SCROLL_MS, OPENING_MS, createTimerHold, setHoldingTimers, type HeldGuardSeams } from "./held-timers.ts";
+import { pageClockSource } from "./page-clock.ts";
 import { runawayIntervalRuleSource } from "./page-memory-rule.ts";
 
 /** The instant `Date` reads when a request names none. A calendar date, not "now": the same on every capture. */
@@ -131,12 +132,12 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
  * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
  * - `performance.now` is left alone (A11-697 plan, Key decisions).
- * - With `holdTimers`, the page's timers get a fixed amount of page time (`held-timers.ts`).
+ * - With `holdTimers`, timers, `Date` and `performance.now` run on the page's own clock instead (`page-clock.ts`).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
  */
 export function preludeSource(clock: string, holdTimers = false): string {
-  const held = holdTimers ? `${heldTimersSource()}\n` : "";
+  const held = holdTimers ? `${pageClockSource(clock)}\n` : "";
   return `(() => {
   const perf = performance;
   const RealDate = Date;
@@ -243,7 +244,7 @@ type Untyped = any; // eslint-disable-line @typescript-eslint/no-explicit-any --
 type Marker = { mark: (event: string, detail?: Record<string, unknown>) => void };
 
 export type FrozenGuard = {
-  /** Network idle, a scroll pass, idle again; records the `frozenPage` mark. */
+  /** Network idle, a scroll pass, idle again; records the `frozenPage` mark. With a hold, moves the page's clock. */
   prepare: () => Promise<void>;
   /** Closes the session and records the whole capture's blocked list. Safe to call twice. */
   close: () => Promise<void>;
@@ -261,6 +262,9 @@ const STEP_EXPRESSION = `(() => {
   return { y: el.scrollTop, height, viewport, atBottom: el.scrollTop + viewport >= height - 1 };
 })()`;
 const TOP_EXPRESSION = `(() => { (document.scrollingElement || document.documentElement).scrollTo({ top: 0, behavior: "instant" }); return true; })()`;
+
+/** The worker's own time, which a hold does not touch. */
+const realClock = { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) };
 
 /** One look at `GET /json/list`: the page target's socket, or why there is none. */
 async function lookForPageTarget(port: number): Promise<{ url?: string; why?: string }> {
@@ -486,7 +490,7 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
  */
 export async function openFrozenGuard({ port, host, clock, holdTimers = false, diag }: { port: number; host: string; clock: string; holdTimers?: boolean; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
-  const held = holdTimers ? createTimerHold() : null;
+  let held: ReturnType<typeof createTimerHold> | null = null;
   let targets: ReturnType<typeof guardTargets> | null = null;
   const session = await openSession(await pageSocketUrl(port), (message) => {
     network.handle(message);
@@ -497,7 +501,8 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
   network.answerThrough(send);
   try {
     await send("Page.enable");
-    await held?.install(send);
+    if (holdTimers) held = createTimerHold({ send, ...realClock });
+    await held?.install();
     await send("Page.addScriptToEvaluateOnNewDocument", { source: preludeSource(clock, holdTimers) });
     network.topFrame(undefined, String((await send("Page.getFrameTree")).frameTree?.frame?.id ?? ""));
     targets = guardTargets(send, network, host);
@@ -520,8 +525,7 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
   const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.value;
   const seams: PreparationSeams = {
     inFlight: network.inFlight,
-    now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    ...realClock,
     scrollStep: async () => (await evaluate(STEP_EXPRESSION)) ?? { y: 0, height: 0, viewport: 0, atBottom: true },
     scrollToTop: async () => { await evaluate(TOP_EXPRESSION); },
   };
@@ -531,6 +535,9 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
     blocked: () => [...network.blocked()],
     async prepare() {
       const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      // An answer to what a timer asked for lands at the same page time, whatever the machine.
+      const settled = () => waitForNetworkIdle(seams, SCROLL_STEP_QUIET_MS, SCROLL_STEP_IDLE_MAX_MS);
+      await held?.clock.openingMove(OPENING_MS, settled);
       const scroll = await scrollPass(seams);
       const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
       diag.mark("frozenPage", {
@@ -540,7 +547,8 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
         blocked: summarizeBlocked(network.blocked()),
         targets: targets!.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets!.unguarded(),
       });
-      await held?.holdStill(heldSeams);
+      await held?.clock.openingMove(OPENING_MS + AFTER_SCROLL_MS, settled);
+      await held?.clock.startWatching();
     },
     async close() {
       if (closed) return;

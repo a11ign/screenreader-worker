@@ -110,6 +110,10 @@ export const WORKER_FILES = [
   "page-memory-rule.ts",
   // A11-974: `frozenPage.holdTimers`; `frozen-page.ts`, `browser-session.ts`, `settled-focus.ts` and `dialog-frame-watch.ts` import it.
   "held-timers.ts",
+  // A11-985: the held page's clock (`held-timers.ts` and `frozen-page.ts` import it) and the session that moves it
+  // (`capture-setup.ts` imports it).
+  "page-clock.ts",
+  "page-clock-session.ts",
   "browse-mode-guard.ts",
   "configured-walk-focus.ts",
   "server.ts",

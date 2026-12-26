@@ -1,0 +1,12 @@
+<!doctype html>
+<title>clocks</title>
+<a id="go" href="clocks.html">again</a>
+<script>
+  // The five clocks (A11-985): each counts what it has seen of the page's time.
+  const counts = window.counts = { timeouts: 0, intervals: 0, frames: 0 };
+  (function chain() { setTimeout(() => { counts.timeouts++; chain(); }, 100); })();
+  setInterval(() => { counts.intervals++; }, 100);
+  let started = null;
+  requestAnimationFrame(function frame(now) { counts.frames = Math.round(now / 100); requestAnimationFrame(frame); });
+  window.clocks = () => [counts.timeouts, counts.intervals, counts.frames, Math.floor((Date.now() - Date.parse("2026-12-01T00:00:00.000Z")) / 100), Math.floor(performance.now() / 100)];
+</script>
