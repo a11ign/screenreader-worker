@@ -167,9 +167,12 @@ test("one action with no key is one input, a refocus is none, and a space typed 
       await mouse("mousePressed");
       await mouse("mouseReleased");
       await pause(500);
-      // What a window that comes back does: the element that has the focus is focused again.
-      await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-      await page.evaluate("document.getElementById('box').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))");
+      // What a window that comes back does: a trusted focus on the element that had the focus already.
+      await page.evaluate("document.getElementById('box').blur()");
+      const { root } = await page.send("DOM.getDocument");
+      const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#box" });
+      await page.send("DOM.focus", { nodeId });
+      await pause(300);
       await page.evaluate("document.getElementById('field').focus()");
       await press(page, " ", 32, " ");
       await pause(1_500);
@@ -248,7 +251,10 @@ test("a same-process frame and a reload are opened; a document nobody prepares g
       await opening();
       await pause(500);
       assert.equal((await countsOf(page) as { interval: number }).interval, 20);
+      await page.evaluate("document.body.append('later')");
+      await pause(100);
       const mark = await end();
+      assert.equal(mark.documents.at(-1).changes.unprompted.count, 1, "a document nobody prepared is watched too");
       assert.deepEqual(mark.documents.map((d: { path: string; wait: string; movedMs: number }) => [d.path, d.wait, d.movedMs]),
         [["/outer.html", "still", 3_000], ["/loops.html", "still", 3_000], ["/loops.html", "notWaited", 2_000], ["/loops.html", "notWaited", 2_000]]);
       assert.equal(mark.workers, 0);
