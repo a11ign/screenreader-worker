@@ -104,11 +104,11 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
   };
   const childrenOf = (frameId: string): string[] => [...frames].filter(([, frame]) => frame.parentId === frameId).map(([id]) => id);
   /** Before a dialog is forgotten. One seen hidden was answered for: only "never known" is a loss. */
-  const goes = (frameId: string, dialog: FrameDialog) => {
+  const noteLoss = (frameId: string, dialog: FrameDialog) => {
     if (dialog.openAs === null && !dialog.heldHidden && visibility(frameId) === null) lost(frameId);
   };
   const closeAll = (frameId: string, atEpochMs: number) => {
-    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { goes(frameId, dialog); log.close(dialog, atEpochMs); }
+    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { noteLoss(frameId, dialog); log.close(dialog, atEpochMs); }
     frames.get(frameId)?.dialogs.clear();
   };
   const remove = (frameId: string, atEpochMs: number) => {
@@ -117,7 +117,7 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
     frames.delete(frameId);
   };
   return {
-    frames, childrenOf, remove, goes,
+    frames, childrenOf, remove, noteLoss,
     /** Opens and closes what a change of visibility changed. */
     reconcile(atEpochMs: number) {
       for (const [frameId, frame] of frames) {
@@ -142,7 +142,7 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
 /** The frames of one page and the dialogs in them, as entries of the dialog log. */
 export function createFrameDialogs(lost: (frameId: string) => void = () => {}) {
   const log = createFrameLog();
-  const { frames, childrenOf, remove, reconcile, documentGone, goes } = createFrameTree(log, lost);
+  const { frames, childrenOf, remove, reconcile, documentGone, noteLoss } = createFrameTree(log, lost);
   const dialogIn = (frameId: string, id: number) => frames.get(frameId)?.dialogs.get(id);
   return {
     childrenOf, remove, documentGone, entries: log.entries,
@@ -169,7 +169,7 @@ export function createFrameDialogs(lost: (frameId: string) => void = () => {}) {
     closed(frameId: string, id: number, { atEpochMs, trigger }: Moment) {
       const dialog = dialogIn(frameId, id);
       if (!dialog) return;
-      goes(frameId, dialog);
+      noteLoss(frameId, dialog);
       log.close(dialog, atEpochMs, trigger);
       frames.get(frameId)!.dialogs.delete(id);
     },
@@ -453,8 +453,8 @@ async function startWatching(state: WatchState) {
 /** A frame still in the tree whose dialogs would not have been recorded. */
 function countUnwatched({ dialogs, contexts, installed, lose }: WatchState) {
   for (const { frameId, shownKnown } of dialogs.listed()) {
-    const document = contexts.get(frameId);
-    if (!document || !installed.has(document)) lose(frameId, NOT_WATCHED);
+    const held = contexts.get(frameId);
+    if (!held || !installed.has(held)) lose(frameId, NOT_WATCHED);
     else if (!shownKnown) lose(frameId, NEVER_SHOWN);
   }
 }
