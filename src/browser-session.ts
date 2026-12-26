@@ -2366,6 +2366,16 @@ export async function pageHoldsKeyboard(): Promise<boolean> {
   }
 }
 
+/** What the page says of itself right now (A11-990): the record of its `visibility` messages may be out of date. */
+export async function pageVisibility(): Promise<{ visibilityState: string; hasFocus: boolean } | { error: string }> {
+  try {
+    const { value } = await evaluateOnPageTarget("({ visibilityState: document.visibilityState, hasFocus: document.hasFocus() })");
+    return value ?? { error: "the page gave no answer" };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
 async function pageNumber(expression: string): Promise<number | null> {
   try {
     const { value } = await evaluateOnPageTarget(expression);

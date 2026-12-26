@@ -74,6 +74,8 @@ export type HeldDocument = {
   spunMs: number;
   /** As the page last reported it: one that does not answer cannot be asked. */
   hidden: boolean;
+  /** Every report of it, the document's first one first, each at the time the WORKER got it: the page's clock is held. */
+  visibility: { count: number; first: { hidden: boolean; atEpochMs: number }[] };
 };
 
 /** Why a move reached its ceiling: the page answered with callbacks still due ('slow'), or not at all ('silent'). */
@@ -88,8 +90,9 @@ export type Ceiling = {
   hidden: boolean;
 };
 
-const emptyDocument = (origin: string, path: string, hidden: boolean): HeldDocument => ({
+const emptyDocument = (origin: string, path: string, hidden: boolean, atEpochMs: number): HeldDocument => ({
   origin, path, hidden, wait: "notWaited",
+  visibility: { count: 1, first: [{ hidden, atEpochMs }] },
   parked: { intervals: 0, chains: 0, frameLoops: 0, timeouts: 0, delays: [] },
   ranAfterInput: 0,
   changes: { unprompted: { count: 0, first: [] }, afterInput: { count: 0, first: [] } },
@@ -100,12 +103,18 @@ type Untyped = any; // eslint-disable-line @typescript-eslint/no-explicit-any --
 
 export type HeldEvents = { input: (activation: boolean) => void; activated: () => void; loaded: (contextId: number) => void };
 
+function noteVisibility(record: HeldDocument, hidden: boolean, atEpochMs: number) {
+  record.hidden = hidden;
+  record.visibility.count += 1;
+  if (record.visibility.first.length < HELD_LIST_CAP) record.visibility.first.push({ hidden, atEpochMs });
+}
+
 /** One report into its document's record. The page can call the binding too: what is not understood is dropped. */
-function note(record: HeldDocument, message: Untyped, contextId: number, events?: HeldEvents) {
+function note(record: HeldDocument, message: Untyped, { contextId, now, events }: { contextId: number; now: () => number; events?: HeldEvents }) {
   if (message.kind === "input") {
     record.inputs += 1;
     events?.input(message.activation === true);
-  } else if (message.kind === "visibility") record.hidden = message.hidden === true;
+  } else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
   else if (message.kind === "changed" && Array.isArray(message.first)) {
@@ -119,19 +128,19 @@ function note(record: HeldDocument, message: Untyped, contextId: number, events?
  * The documents of the main frame and its same-process frames, from the guard session's `Runtime` events. A document
  * that goes keeps its record; only its context stops being one to ask.
  */
-export function createHeldRecord(events?: HeldEvents) {
+export function createHeldRecord(events?: HeldEvents, now: () => number = Date.now) {
   const documents: HeldDocument[] = [];
   const live = new Map<number, HeldDocument>();
   const onReport = (contextId: number, payload: string) => {
     let message: Untyped;
     try { message = JSON.parse(payload); } catch { return; }
     if (message?.kind === "document") {
-      const record = emptyDocument(String(message.origin), String(message.path), message.hidden === true);
+      const record = emptyDocument(String(message.origin), String(message.path), message.hidden === true, now());
       live.set(contextId, record);
       if (documents.length < DOCUMENT_CAP) documents.push(record);
     } else {
       const record = live.get(contextId);
-      if (record && message) note(record, message, contextId, events);
+      if (record && message) note(record, message, { contextId, now, events });
     }
   };
   const handlers: Record<string, (params: Untyped) => void> = {
@@ -348,7 +357,7 @@ export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sl
     input: (activation) => clock.input(activation),
     activated: () => clock.activated(),
     loaded: (contextId) => clock.loaded(contextId),
-  });
+  }, seams.now);
   const clock = createPageClock({
     ...seams, record,
     flush: () => seams.send("Runtime.evaluate", { expression: "0" }).catch(() => undefined),
@@ -370,6 +379,8 @@ export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sl
       const verdict = await clock.finish(record.documents());
       const byType = targetsByType();
       mark("timersHeld", {
+        // Places each `visibility` time among the marks' `atMs`.
+        markedAtEpochMs: seams.now(),
         documents: record.documents(),
         workers: (byType.worker ?? 0) + (byType.shared_worker ?? 0) + (byType.service_worker ?? 0),
         outOfProcessFrames: byType.iframe ?? 0,

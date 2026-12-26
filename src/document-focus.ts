@@ -9,6 +9,7 @@
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
+import { errorText } from "./error-text.ts";
 import type { ReadingMode, ScreenReaderSession } from "./screen-reader-session.ts";
 
 const ASKS = 2;
@@ -36,6 +37,8 @@ const named = (source: FocusAnswer["source"]) =>
 export async function ensureDocumentFocus(
   { documentFocus }: Pick<ScreenReaderSession, "documentFocus">, diag: Pick<CaptureDiagnostics, "mark">,
   bringToFront: () => Promise<{ ok: boolean }>,
+  /** What the page and the desktop look like, asked only when the capture is about to fail for want of a document. */
+  lookAround: () => Promise<Record<string, unknown>>,
 ): Promise<void> {
   if (!documentFocus) return;
   const startedAt = Date.now();
@@ -45,8 +48,18 @@ export async function ensureDocumentFocus(
   const ended = howItEnded(last);
   diag.mark("documentFocus", { asked: answers.length > 0, answers, broughtToFront, waitedMs: Date.now() - startedAt, ended });
   if (ended === "none") {
+    await markNoDocument(diag, lookAround);
     throw captureFault(FAULT.OWN_NVDA_NO_DOCUMENT,
       `NVDA has no document: asked ${ASKS} times for its focus again, it is on ${named(last!.source)}, outside any web document`);
+  }
+}
+
+/** A look that fails is recorded as that, and the capture still fails for the document. */
+async function markNoDocument(diag: Pick<CaptureDiagnostics, "mark">, lookAround: () => Promise<Record<string, unknown>>) {
+  try {
+    diag.mark("noDocument", await lookAround());
+  } catch (error) {
+    diag.mark("noDocument", { error: errorText(error) });
   }
 }
 

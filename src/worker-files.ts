@@ -146,6 +146,8 @@ export const WORKER_FILES = [
   "field-match.ts",
   "powershell.ts",
   "window-focus.ts",
+  // A11-990: the windows at a capture that got no document; `capture-setup.ts` imports it.
+  "window-snapshot.ts",
   "windows-trim.ts",
   "window-title.ts",
   "page-targets.ts",

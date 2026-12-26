@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 
 import {
-  AFTER_SCROLL_MS, HELD_BINDING, HELD_LIST_CAP, OPENING_MS, PER_INPUT_MS, createHeldRecord, createPageClock,
+  AFTER_SCROLL_MS, HELD_BINDING, HELD_LIST_CAP, OPENING_MS, PER_INPUT_MS, createHeldRecord, createPageClock, createTimerHold,
   functionWithRealTimers, setHoldingTimers, withRealTimers,
 } from "./held-timers.ts";
 import { PAGE_KEY, pageClockSource } from "./page-clock.ts";
@@ -233,4 +233,38 @@ test("while timers are held, the worker's page scripts name the real ones, a fun
     setHoldingTimers(false);
   }
   assert.equal(run(withRealTimers("setTimeout()")), "held");
+});
+
+test("each report of the page's visibility is kept in order with the time it arrived, the document's first one first (A11-990)", () => {
+  let now = 1_000;
+  const record = createHeldRecord(undefined, () => now);
+  record.handle(report(1, { kind: "document", origin: "http://p", path: "/", hidden: true }));
+  now = 1_500;
+  record.handle(report(1, { kind: "visibility", hidden: false }));
+  now = 4_000;
+  record.handle(report(1, { kind: "visibility", hidden: true }));
+  const [document] = record.documents();
+  assert.equal(document.hidden, true);
+  assert.deepEqual(document.visibility, {
+    count: 3,
+    first: [{ hidden: true, atEpochMs: 1_000 }, { hidden: false, atEpochMs: 1_500 }, { hidden: true, atEpochMs: 4_000 }],
+  });
+});
+
+test("the list of visibility reports is capped and their count is whole", () => {
+  const record = createHeldRecord(undefined, () => 0);
+  record.handle(opened(1));
+  for (let i = 0; i < HELD_LIST_CAP + 5; i += 1) record.handle(report(1, { kind: "visibility", hidden: i % 2 === 0 }));
+  const [{ visibility }] = record.documents();
+  assert.equal(visibility.count, HELD_LIST_CAP + 6);
+  assert.equal(visibility.first.length, HELD_LIST_CAP);
+});
+
+test("the timersHeld mark says when it was made, on the clock its visibility times are on", async () => {
+  const marks: Record<string, unknown>[] = [];
+  const hold = createTimerHold({ send: async () => ({}), now: () => 7_000, sleep: async () => {} });
+  hold.handle(report(1, { kind: "document", origin: "http://p", path: "/", hidden: true }));
+  await hold.writeMark({ targetsByType: () => ({}), mark: (_event, detail) => marks.push(detail) });
+  assert.equal(marks[0].markedAtEpochMs, 7_000);
+  assert.deepEqual((marks[0].documents as { visibility: unknown }[])[0].visibility, { count: 1, first: [{ hidden: true, atEpochMs: 7_000 }] });
 });
