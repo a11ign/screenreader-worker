@@ -180,7 +180,7 @@ interface Running {
 /** A step as the record keeps it, without what only the wait needed. */
 function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation }: Step,
   mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
-  return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs ? { windowMs } : {}),
+  return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
     ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}) };
 }
 
@@ -584,7 +584,7 @@ class Session {
     if (name === "documentLoadComplete") this.loads += 1;
   }
 
-  /** A mode the add-on could not read is kept for the record; an error for this step's key is the key not pressed. */
+  /** A mode the add-on could not read is kept for the record; an error for the key just sent is the key not pressed. */
   private errored({ where, commandId, message }: StreamEvent): void {
     const sent = this.pressing;
     if (where === "mode") this.modeErrors.push(message ?? "");
@@ -701,8 +701,9 @@ class Session {
   }
 
   /**
-   * What an activation's page load is waited for. A preparation's time comes out of it, so that `act()` waits no longer
-   * in all than a key without one, and stays under the 5 s the worker gives an Enter.
+   * What an activation's page load is waited for. A preparation's time comes out of it: after one, the load gets no more
+   * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter.
+   * A preparation that used all of that leaves the load no wait at all.
    */
   private loadBudget({ preparation, sentAtEpochMs }: Step): number {
     const { activationMs, loadingAfterKeyMs } = this.bounds;

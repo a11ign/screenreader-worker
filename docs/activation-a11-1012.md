@@ -12,7 +12,7 @@ guidepup 0.41.1 is `lib/windows/NVDA/NVDAClient.js` (`#stopReading`, `#processQu
 | | guidepup | ours, before | ours, now (`act()` only) |
 | --- | --- | --- | --- |
 | Before the key | Control, `cancel` (at most 1000 ms), 250 ms; again while anything was spoken, with no limit | nothing | the same, pressing the key after 10 s |
-| End of the reading | the first phrase, or 500 ms after the key (`CAPTURE_OPTIONS`) | an ending event and an empty queue, then up to 500 ms for a first phrase; 1000 ms with no event | the step ends as before (the mode and the page load depend on it) |
+| End of the reading | the first phrase, or 500 ms after the key (`CAPTURE_OPTIONS`) | an ending event and an empty queue, then up to 500 ms for a first phrase; 1000 ms with no event | the step ends as before, but a loading page may be waited for less (Cost) |
 | Logged | the first phrase | the step's first utterance | the step's first utterance if it came within 500 ms of the key, else `""` |
 
 ## What the captures held (two per reader, ms after the key)
@@ -54,9 +54,16 @@ A page that still differs: its record now says what was done. `preparation` has 
 
 ## Cost
 
-A round is 250 ms when NVDA answers `cancel` at once and 1250 ms when nothing was being spoken. Only `act()` pays it. A page
+A round is 250 ms after NVDA's `cancel`, and 1250 ms when none comes, which is when speech was already cancelled. Only `act()`
+pays it. A page
 load after the Enter is waited for up to 3 s, less whatever the preparation took beyond what the worker's 5 s for an Enter
 leaves over (`loadBudget`).
+
+Every `act()` is collected this way, not only a followed link: a form's submit, a task button and a disclosure too. So a
+first phrase later than 500 ms is `""` there as well, as under guidepup.
+
+On a page that keeps talking the preparation outlasts the worker's 5 s. The call is not withdrawn: Enter is still pressed
+afterwards, and later keys wait behind it. guidepup's queue does the same.
 
 ## Not fixed here
 

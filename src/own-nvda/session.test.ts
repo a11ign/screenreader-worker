@@ -519,5 +519,9 @@ describe("what an activation after that silence logs and records", () => {
       expect(windowMs).toBeGreaterThan(0);
       expect(windowMs).toBeLessThanOrEqual(100);
     });
+
+    test("none after one that used it all, and the record says 0", async () => {
+      expect(await budget(400)).toMatchObject({ endedBy: "page-budget", windowMs: 0 });
+    });
   });
 });
