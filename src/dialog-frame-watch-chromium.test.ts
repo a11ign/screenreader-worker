@@ -14,6 +14,8 @@ const port = await freePort();
 process.env.A11Y_CDP_PORT = String(port); // browser-session reads it when first imported
 const { installDialogWatch, collectDialogWatch, openPageSession } = await import("./browser-session.ts");
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- CDP events are untyped JSON
+type Untyped = any;
 type Site = Awaited<ReturnType<typeof frameSite>>;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const OPTIONS = { skip: SKIP, timeout: 60_000 };
@@ -263,3 +265,49 @@ test("a page without frames records what it did before", OPTIONS, async () => {
     assert.deepEqual(frames, { watched: 0, failed: 0, error: null });
   });
 });
+
+// A11-1016: a frame moving to another process is reported by both processes, in no fixed order. A busy top page makes the old one's
+// "swap" come last; here it is held back until the new process's document has been handled, so the order does not depend on speed.
+function lateSwap() {
+  let held: Untyped[] | null = null;
+  const forced = new Set<string>();
+  const open = () => {
+    const session = openPageSession();
+    const onEvent: typeof session.onEvent = (handler) => session.onEvent((method, params, sessionId) => {
+      if (method === "Page.frameDetached" && !sessionId && params.reason === "swap" && !held && !forced.size) {
+        held = [method, params];
+        return;
+      }
+      handler(method, params, sessionId);
+      const frameId = sessionId && method === "Runtime.executionContextCreated" ? params.context.auxData?.frameId : undefined;
+      if (!held || held[1].frameId !== frameId) return;
+      handler(held[0], held[1]);
+      forced.add(frameId);
+      held = null;
+    });
+    return { ...session, onEvent };
+  };
+  return { open, forced };
+}
+
+const LATE_SWAPS = [
+  ["a cross-site frame", (site: Site) => `${site.otherUrl}dialog.html?name=Late&after=500`],
+  ["a frame nested in a cross-site frame", (site: Site) => `${site.otherUrl}nest.html?src=${encodeURIComponent(`${site.url}dialog.html?name=Late&after=500`)}`],
+  ["a frame nested in a cross-site frame of the same site", (site: Site) => `${site.otherUrl}nest.html?src=${encodeURIComponent(`${site.otherUrl}dialog.html?name=Late&after=500`)}`],
+] as const;
+
+for (const [what, src] of LATE_SWAPS) {
+  test(`a swap that arrives after the new document does not lose the dialog of ${what}`, OPTIONS, async () => {
+    await onTheShop(async (cdp, site) => {
+      const swap = lateSwap();
+      const startedAtMs = Date.now();
+      assert.equal((await installDialogWatch(swap.open)).installed, true);
+      await addFrame(cdp, src(site));
+      await pause(2000);
+      const { events, frames } = await collected(startedAtMs);
+      assert.equal(swap.forced.size, 1, "the late order was forced");
+      assert.deepEqual(named(events), ["dialogOpened Late"], frames?.error ?? "");
+      assert.equal(frames?.failed, 0, frames?.error ?? "");
+    });
+  });
+}

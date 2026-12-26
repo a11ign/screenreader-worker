@@ -71,3 +71,195 @@ test("a session that cannot be opened is a watch with no entries that says why",
 test("no frame watch at all is null, not zero frames", () => {
   assert.equal(joinFrameReports([undefined, null]), null);
 });
+
+// A11-1016: the DevTools events of a page, sent in the order a test chooses. "top" is the page; a frame's other process is "child".
+/* eslint-disable @typescript-eslint/no-explicit-any -- CDP messages are untyped JSON */
+type Tree = { frame: { id: string }; childFrames?: Tree[] };
+async function fakePage({ childTree, refuse, dropped = () => false }: { childTree?: Tree; refuse?: (method: string, params: any) => string | undefined; dropped?: () => boolean } = {}) {
+  let handler: (method: string, params: any, sessionId?: string) => void = () => {};
+  const watch = await startDialogFrameWatch(() => ({
+    async send(method, params, sessionId) {
+      const refused = refuse?.(method, params);
+      if (refused) throw new Error(refused);
+      if (method === "Page.getFrameTree") return { frameTree: (sessionId && childTree) || { frame: { id: sessionId ? "frame" : "top" } } };
+      if (method === "DOM.resolveNode") return { object: { objectId: "element" } };
+      return {};
+    },
+    onEvent: (on) => { handler = on; },
+    dropped,
+    close: () => {},
+  }));
+  const emit = (method: string, params: object, sessionId?: string) => handler(method, params, sessionId);
+  const report = (contextId: number, message: object, sessionId?: string) =>
+    emit("Runtime.bindingCalled", { name: "__a11yFrameDialog", payload: JSON.stringify(message), executionContextId: contextId }, sessionId);
+  const page = {
+    emit, report,
+    attached: (frameId: string, parentFrameId = "top") => emit("Page.frameAttached", { frameId, parentFrameId }),
+    document: (frameId: string, contextId: number, sessionId?: string) =>
+      emit("Runtime.executionContextCreated", { context: { id: contextId, auxData: { isDefault: true, frameId } } }, sessionId),
+    shown: (frameId: string, contextId: number, shown = true, sessionId?: string) => report(contextId, { kind: "shown", frameId, shown }, sessionId),
+    dialog: (contextId: number, sessionId?: string, kind = "opened") =>
+      report(contextId, { kind, id: 0, role: "dialog", name: "Offer", modal: true, atEpochMs: 10, sentAtMs: 10, trigger: "key" }, sessionId),
+    async stop() {
+      const { entries, report: frames } = await watch.stop();
+      return { opened: entries.filter((e) => e.kind === "opened").length, failed: frames.failed, error: frames.error };
+    },
+  };
+  page.document("top", 1);
+  return page;
+}
+/** A frame in the page's own process, its document announced. */
+async function fakeFrame(options?: Parameters<typeof fakePage>[0]) {
+  const page = await fakePage(options);
+  page.attached("frame");
+  page.document("frame", 2);
+  return page;
+}
+
+const attachedToNewProcess = { sessionId: "child", targetInfo: { type: "iframe", targetId: "frame", parentFrameId: "top" } };
+const swap = { frameId: "frame", reason: "swap" };
+
+for (const order of ["before", "after"]) {
+  test(`a swap ${order} the new process's document leaves that document watched`, async () => {
+    const page = await fakeFrame();
+    if (order === "before") page.emit("Page.frameDetached", swap);
+    page.emit("Target.attachedToTarget", attachedToNewProcess);
+    page.document("frame", 3, "child");
+    if (order === "after") page.emit("Page.frameDetached", swap);
+    page.shown("frame", 1);
+    page.dialog(3, "child");
+    assert.deepEqual(await page.stop(), { opened: 1, failed: 0, error: null });
+  });
+}
+
+test("a swap closes the old process's document when the new one has not announced itself", async () => {
+  const page = await fakeFrame();
+  page.shown("frame", 1);
+  page.dialog(2);
+  page.emit("Page.frameDetached", swap);
+  page.dialog(2);
+  const { opened, failed } = await page.stop();
+  assert.deepEqual([opened, failed], [1, 2], "the old document is forgotten: its report is unknown, and no document is watched");
+});
+
+test("a late swap keeps the frames the new process had listed in the frame", async () => {
+  const page = await fakeFrame({ childTree: { frame: { id: "frame" }, childFrames: [{ frame: { id: "inner" } }] } });
+  page.emit("Target.attachedToTarget", attachedToNewProcess);
+  await new Promise((resolve) => setImmediate(resolve)); // the child's frame tree is read before its documents are announced
+  page.document("frame", 3, "child");
+  page.document("inner", 4, "child");
+  page.emit("Page.frameDetached", swap);
+  page.shown("frame", 1);
+  page.shown("inner", 3, true, "child");
+  page.dialog(4, "child");
+  assert.deepEqual(await page.stop(), { opened: 1, failed: 0, error: null });
+});
+
+test("a move to another process takes the frames of the old process's document with it", async () => {
+  const page = await fakeFrame();
+  page.attached("old", "frame");
+  page.document("old", 5);
+  page.shown("frame", 1);
+  page.shown("old", 2);
+  page.dialog(5);
+  page.emit("Target.attachedToTarget", attachedToNewProcess);
+  page.document("frame", 3, "child");
+  const { opened, failed } = await page.stop();
+  assert.deepEqual([opened, failed], [1, 0], "the old inner frame is closed, not left unwatched");
+});
+
+const NOT_WATCHED = "a frame's document was not watched to the end";
+const NEVER_SHOWN = "a frame was never known to be shown";
+const UNKNOWN = "a dialog was reported by a document that was not watched";
+
+test("a frame with no document at the stop is a failure", async () => {
+  const page = await fakePage();
+  page.attached("frame");
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: NOT_WATCHED });
+});
+
+test("an install that was refused as gone, in a frame still there, is a failure", async () => {
+  const page = await fakeFrame({ refuse: (method) => (method === "Runtime.evaluate" ? "Cannot find context with specified id" : undefined) });
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: NOT_WATCHED });
+});
+
+test("a frame never said to be shown or hidden is a failure", async () => {
+  const page = await fakeFrame();
+  page.dialog(2);
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: NEVER_SHOWN });
+});
+
+test("a hidden frame with a dialog is not a failure", async () => {
+  const page = await fakeFrame();
+  page.shown("frame", 1, false);
+  page.dialog(2);
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 0, error: null });
+});
+
+test("an outer and an inner frame that are both unwatched count as two", async () => {
+  const page = await fakePage();
+  page.attached("frame");
+  page.attached("inner", "frame");
+  assert.equal((await page.stop()).failed, 2);
+});
+
+for (const [method, what] of [["Runtime.evaluate", "install"], ["DOM.getFrameOwner", "visibility watch"]]) {
+  test(`a frame whose ${what} failed counts once`, async () => {
+    const page = await fakeFrame({ refuse: (sent, params) => (sent === method && (params.contextId ?? 2) === 2 ? "boom" : undefined) });
+    const { failed, error } = await page.stop();
+    assert.deepEqual([failed, error], [1, "boom"]);
+  });
+}
+
+// Each of these frames is healthy again, or gone, by the stop: only the moment the dialog went can report the loss.
+const GOES: [string, (page: Awaited<ReturnType<typeof fakeFrame>>) => void][] = [
+  ["its document navigates", (page) => { page.emit("Runtime.executionContextDestroyed", { executionContextId: 2 }); page.document("frame", 3); page.shown("frame", 1); }],
+  ["its frame is removed", (page) => page.emit("Page.frameDetached", { frameId: "frame", reason: "remove" })],
+  ["the page closes it", (page) => { page.dialog(2, undefined, "closed"); page.shown("frame", 1); }],
+];
+for (const [how, goes] of GOES) {
+  test(`a dialog never counted as open, because its frame was never known to be shown, is a failure when ${how}`, async () => {
+    const page = await fakeFrame();
+    page.dialog(2);
+    goes(page);
+    assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: NEVER_SHOWN });
+  });
+
+  test(`a dialog seen hidden is not a failure when ${how}`, async () => {
+    const page = await fakeFrame();
+    page.shown("frame", 1, false);
+    page.dialog(2);
+    goes(page);
+    assert.equal((await page.stop()).failed, 0);
+  });
+}
+
+test("a dialog reported by a document the watch does not know is a failure, once for each document", async () => {
+  const page = await fakePage();
+  page.dialog(9, "child");
+  page.dialog(9, "child");
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: UNKNOWN });
+});
+
+test("a dialog reported for a frame that is no longer listed is a failure", async () => {
+  const page = await fakeFrame();
+  page.emit("Page.frameDetached", { frameId: "frame", reason: "remove" });
+  page.document("frame", 2);
+  page.dialog(2);
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: UNKNOWN });
+});
+
+test("a report that is no dialog, or that names the top document, is not a failure", async () => {
+  const page = await fakePage();
+  page.dialog(1);
+  page.report(9, { kind: "opened" });
+  page.report(9, { kind: "shown", frameId: "frame", shown: true });
+  page.dialog(9, undefined, "closed");
+  assert.equal((await page.stop()).failed, 0);
+});
+
+test("a dropped session says only that it dropped", async () => {
+  const page = await fakePage({ dropped: () => true });
+  page.attached("frame");
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 0, error: "the DevTools session dropped, so frames were not watched throughout" });
+});

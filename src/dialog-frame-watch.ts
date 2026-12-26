@@ -29,6 +29,11 @@ const NAME_LIMIT = 80;
 /** A document, a frame or a target that went away while it was being asked: normal on a live page, and not a failure. */
 const GONE = /Cannot find context|context was destroyed|Session with given id not found|Target closed|navigated or closed|No frame |Frame with the given id|Cannot find object|Could not find object|does not belong to the document|No node with given id/i;
 
+// Why a frame's dialogs may be missing from the log, when no call said so itself.
+const NOT_WATCHED = "a frame's document was not watched to the end";
+const NEVER_SHOWN = "a frame was never known to be shown";
+const UNKNOWN_DOCUMENT = "a dialog was reported by a document that was not watched";
+
 /** What the collect says about the frames, so "no dialog in a frame" and "frames were not watched" read differently. */
 export type FrameWatchReport = { watched: number; failed: number; error: string | null };
 
@@ -51,7 +56,8 @@ type FrameDialog = {
   /** The open instance's entry number; `null` while it is not counted as open. */
   openAs: number | null;
 };
-type Frame = { parentId: string; shown: boolean | null; dialogs: Map<number, FrameDialog> };
+/** `listedBy` is the DevTools session of the process that last listed the frame; `undefined` for the page's own. */
+type Frame = { parentId: string; listedBy: string | undefined; shown: boolean | null; dialogs: Map<number, FrameDialog> };
 /** When something happened to a dialog, and what the page was taken to have done it for. */
 type Moment = { atEpochMs: number; trigger: DialogTrigger };
 
@@ -82,8 +88,11 @@ function createFrameLog() {
   };
 }
 
-/** The frames under the top document. A frame whose parent is not listed is a child of the top document, which is always shown. */
-function createFrameTree(log: ReturnType<typeof createFrameLog>) {
+/**
+ * The frames under the top document. A frame whose parent is not listed is a child of the top document, which is always shown.
+ * `lost` is told of a frame whose dialog goes without ever counting as open, because nothing said whether the frame was shown.
+ */
+function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId: string) => void) {
   const frames = new Map<string, Frame>();
   /** `true` shown, `false` hidden here or above, `null` not yet known. */
   const visibility = (frameId: string): boolean | null => {
@@ -94,8 +103,12 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>) {
     return frame.shown === null ? null : above;
   };
   const childrenOf = (frameId: string): string[] => [...frames].filter(([, frame]) => frame.parentId === frameId).map(([id]) => id);
+  /** Before a dialog is forgotten. One seen hidden was answered for: only "never known" is a loss. */
+  const goes = (frameId: string, dialog: FrameDialog) => {
+    if (dialog.openAs === null && !dialog.heldHidden && visibility(frameId) === null) lost(frameId);
+  };
   const closeAll = (frameId: string, atEpochMs: number) => {
-    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) log.close(dialog, atEpochMs);
+    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { goes(frameId, dialog); log.close(dialog, atEpochMs); }
     frames.get(frameId)?.dialogs.clear();
   };
   const remove = (frameId: string, atEpochMs: number) => {
@@ -104,7 +117,7 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>) {
     frames.delete(frameId);
   };
   return {
-    frames, childrenOf, remove,
+    frames, childrenOf, remove, goes,
     /** Opens and closes what a change of visibility changed. */
     reconcile(atEpochMs: number) {
       for (const [frameId, frame] of frames) {
@@ -115,24 +128,28 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>) {
         }
       }
     },
-    /** The frame's document went (it navigated): its dialogs close and its frames go; the element that holds it stays. */
-    documentGone(frameId: string, atEpochMs: number) {
-      for (const child of childrenOf(frameId)) remove(child, atEpochMs);
+    /**
+     * The frame's document went (it navigated): its dialogs close and its frames go; the element that holds it stays.
+     * `next` is the session of the document that replaced it from another process: the frames it has listed are its own (A11-1016).
+     */
+    documentGone(frameId: string, atEpochMs: number, next?: { sessionId: string | undefined }) {
+      for (const child of childrenOf(frameId)) if (!next || frames.get(child)!.listedBy !== next.sessionId) remove(child, atEpochMs);
       closeAll(frameId, atEpochMs);
     },
   };
 }
 
 /** The frames of one page and the dialogs in them, as entries of the dialog log. */
-export function createFrameDialogs() {
+export function createFrameDialogs(lost: (frameId: string) => void = () => {}) {
   const log = createFrameLog();
-  const { frames, childrenOf, remove, reconcile, documentGone } = createFrameTree(log);
+  const { frames, childrenOf, remove, reconcile, documentGone, goes } = createFrameTree(log, lost);
   const dialogIn = (frameId: string, id: number) => frames.get(frameId)?.dialogs.get(id);
   return {
     childrenOf, remove, documentGone, entries: log.entries,
-    attach(frameId: string, parentId: string) {
+    listed: () => [...frames].map(([frameId, { shown }]) => ({ frameId, shownKnown: shown !== null })),
+    attach(frameId: string, parentId: string, listedBy?: string) {
       const frame = frames.get(frameId);
-      if (frame) frame.parentId = parentId; else frames.set(frameId, { parentId, shown: null, dialogs: new Map() });
+      if (frame) Object.assign(frame, { parentId, listedBy }); else frames.set(frameId, { parentId, listedBy, shown: null, dialogs: new Map() });
     },
     parentOf: (frameId: string) => frames.get(frameId)?.parentId ?? null,
     shown(frameId: string, shown: boolean, atEpochMs: number) {
@@ -141,13 +158,18 @@ export function createFrameDialogs() {
       frame.shown = shown;
       reconcile(atEpochMs);
     },
+    /** `false` when the frame is not listed, so the dialog cannot be placed. */
     opened(frameId: string, id: number, dialog: Omit<FrameDialog, "heldHidden" | "openAs">) {
-      frames.get(frameId)?.dialogs.set(id, { ...dialog, heldHidden: false, openAs: null });
+      const frame = frames.get(frameId);
+      if (!frame) return false;
+      frame.dialogs.set(id, { ...dialog, heldHidden: false, openAs: null });
       reconcile(dialog.atEpochMs);
+      return true;
     },
     closed(frameId: string, id: number, { atEpochMs, trigger }: Moment) {
       const dialog = dialogIn(frameId, id);
       if (!dialog) return;
+      goes(frameId, dialog);
       log.close(dialog, atEpochMs, trigger);
       frames.get(frameId)!.dialogs.delete(id);
     },
@@ -210,22 +232,29 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 function createWatchState(session: Session) {
   const pending = new Set<Promise<void>>();
   const report: FrameWatchReport = { watched: 0, failed: 0, error: null };
-  const fail = (error: unknown) => {
-    if (GONE.test(messageOf(error))) return;
+  /** The frames and documents already in `failed`, so each counts once. */
+  const counted = new Set<string>();
+  /** `what` is a frame's id, or a document that has no frame known. */
+  const lose = (what: string, why: string) => {
+    if (counted.has(what)) return;
+    counted.add(what);
     report.failed += 1;
-    report.error ??= messageOf(error);
+    report.error ??= why;
   };
   return {
-    session, report,
-    dialogs: createFrameDialogs(),
+    session, report, lose,
+    dialogs: createFrameDialogs((frameId) => lose(frameId, NEVER_SHOWN)),
+    /** The documents the page-side watch was installed in. */
+    installed: new WeakSet<Context>(),
     /** The top document's included. */
     contexts: new Map<string, Context>(),
     topFrameId: "",
     /** True while the watch is being installed. */
     initial: true,
     /** `stillThere` says whether the frame asked about still is: a failure to reach one that went is not a failure. */
-    run(work: () => Promise<void>, stillThere: () => boolean = () => true) {
-      const task: Promise<void> = work().catch((error) => { if (stillThere()) fail(error); }).finally(() => pending.delete(task));
+    run(work: () => Promise<void>, frameId: string, stillThere: () => boolean = () => true) {
+      const failed = (error: unknown) => { if (!GONE.test(messageOf(error)) && stillThere()) lose(frameId, messageOf(error)); };
+      const task: Promise<void> = work().catch(failed).finally(() => pending.delete(task));
       pending.add(task);
     },
     async settle() {
@@ -254,12 +283,22 @@ function watchElement(state: WatchState, frameId: string) {
       objectId: object.objectId, functionDeclaration: functionWithRealTimers(WATCH_FRAME_ELEMENT_FUNCTION), arguments: [{ value: BINDING }, { value: frameId }],
     }, sessionId);
     if (reply?.exceptionDetails) throw new Error(`a frame element could not be watched: ${reply.exceptionDetails.text}`);
-  }, () => state.dialogs.parentOf(frameId) !== null);
+  }, frameId, () => state.dialogs.parentOf(frameId) !== null);
 }
 
-function forgetDocument(state: WatchState, frameId: string) {
+function forgetDocument(state: WatchState, frameId: string, next?: Context) {
+  const moved = next && state.contexts.get(frameId)?.sessionId !== next.sessionId ? next : undefined;
   state.contexts.delete(frameId);
-  if (frameId !== state.topFrameId) state.dialogs.documentGone(frameId, Date.now());
+  if (frameId !== state.topFrameId) state.dialogs.documentGone(frameId, Date.now(), moved);
+}
+
+/**
+ * `swap` is a frame moving to another process: the element stays, the old process's document does not. The old and the new
+ * process report on one socket in no fixed order, so the document held may already be the new one (A11-1016).
+ */
+function forgetSwappedDocument(state: WatchState, frameId: string, sessionId: string | undefined) {
+  const held = state.contexts.get(frameId);
+  if (held && held.sessionId === sessionId) forgetDocument(state, frameId);
 }
 
 /** Forgets every document of the frames `gone` picks. */
@@ -270,7 +309,7 @@ function forgetDocumentsWhere(state: WatchState, gone: (context: Context) => boo
 // The binding is added again for EACH new document: added once per session, it did not reach the real document of a
 // cross-site frame, which attaches empty and then loads.
 function watchNewDocument(state: WatchState, frameId: string, context: Context) {
-  if (state.contexts.has(frameId)) forgetDocument(state, frameId);
+  if (state.contexts.has(frameId)) forgetDocument(state, frameId, context);
   state.contexts.set(frameId, context);
   const { session } = state;
   const { sessionId, contextId } = context;
@@ -281,11 +320,12 @@ function watchNewDocument(state: WatchState, frameId: string, context: Context) 
       const expression = withRealTimers(dialogWatchExpression({ binding: BINDING, initial }));
       const reply = await session.send("Runtime.evaluate", { expression, contextId, returnByValue: true }, sessionId);
       if (reply?.exceptionDetails) throw new Error(`the watch could not be installed in a frame: ${reply.exceptionDetails.text}`);
+      state.installed.add(context);
       state.report.watched += 1;
       watchElement(state, frameId);
     }
     state.dialogs.childrenOf(frameId).forEach((child) => watchElement(state, child));
-  }, () => state.contexts.get(frameId) === context);
+  }, frameId, () => state.contexts.get(frameId) === context);
 }
 
 /** Has the target send its frames, their documents and the frames in other processes under it. */
@@ -294,7 +334,7 @@ async function subscribe(state: WatchState, sessionId?: string) {
   await session.send("Page.enable", {}, sessionId);
   // The frames already there announce no attach, in a frame's process as in the page's. Listed before their documents are.
   const { frameTree } = await session.send("Page.getFrameTree", {}, sessionId);
-  attachTree(state, frameTree);
+  attachTree(state, frameTree, sessionId);
   await session.send("Runtime.enable", {}, sessionId);
   await session.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
 }
@@ -326,13 +366,17 @@ function dialogReport(message: any) {
 }
 
 /** One report of a document's watch: what a frame element does (from its parent), or what a dialog does (from its own). */
-function fromBinding({ dialogs }: WatchState, frameId: string, message: any) {
+function fromBinding(state: WatchState, frameId: string, message: any) {
+  const { dialogs } = state;
   if (message.kind === "shown") {
     if (dialogs.parentOf(message.frameId) === frameId) dialogs.shown(message.frameId, message.shown === true, Date.now());
   } else if (message.kind === "entered") dialogs.entered(frameId, message.id);
   else {
     const dialog = dialogReport(message);
-    if (dialog?.kind === "opened") dialogs.opened(frameId, dialog.id, dialog);
+    if (dialog?.kind === "opened") {
+      // The top document is not listed and has its own watch: a report under its name is the page's doing.
+      if (!dialogs.opened(frameId, dialog.id, dialog) && frameId !== state.topFrameId) state.lose(frameId, UNKNOWN_DOCUMENT);
+    }
     else if (dialog?.kind === "closed") dialogs.closed(frameId, dialog.id, dialog);
   }
 }
@@ -342,19 +386,18 @@ type EventHandlers = Record<string, (params: any, sessionId?: string) => void>;
 /** A frame appearing and going, in this process or another. */
 function frameEvents(state: WatchState): EventHandlers {
   return {
-    "Target.attachedToTarget": ({ sessionId, targetInfo }) => {
+    "Target.attachedToTarget": ({ sessionId, targetInfo }, parentSessionId) => {
       if (targetInfo?.type !== "iframe") return;
-      state.dialogs.attach(targetInfo.targetId, targetInfo.parentFrameId ?? state.topFrameId);
-      state.run(async () => { await subscribe(state, sessionId); watchElement(state, targetInfo.targetId); });
+      state.dialogs.attach(targetInfo.targetId, targetInfo.parentFrameId ?? state.topFrameId, parentSessionId);
+      state.run(async () => { await subscribe(state, sessionId); watchElement(state, targetInfo.targetId); }, targetInfo.targetId);
     },
     "Target.detachedFromTarget": ({ sessionId }) => forgetDocumentsWhere(state, (context) => context.sessionId === sessionId),
-    "Page.frameAttached": ({ frameId, parentFrameId }) => {
-      state.dialogs.attach(frameId, parentFrameId);
+    "Page.frameAttached": ({ frameId, parentFrameId }, sessionId) => {
+      state.dialogs.attach(frameId, parentFrameId, sessionId);
       watchElement(state, frameId);
     },
-    "Page.frameDetached": ({ frameId, reason }) => {
-      // `swap` is a move to another process: the element stays, the document does not.
-      if (reason === "swap") return forgetDocument(state, frameId);
+    "Page.frameDetached": ({ frameId, reason }, sessionId) => {
+      if (reason === "swap") return forgetSwappedDocument(state, frameId, sessionId);
       state.contexts.delete(frameId);
       state.dialogs.remove(frameId, Date.now());
     },
@@ -376,19 +419,23 @@ function documentEvents(state: WatchState): EventHandlers {
     },
     "Runtime.executionContextsCleared": (_params, sessionId) => forgetDocumentsWhere(state, (context) => context.sessionId === sessionId),
     "Runtime.bindingCalled": ({ name, payload, executionContextId }, sessionId) => {
-      const frameId = name === BINDING ? frameOfContext(sessionId, executionContextId) : undefined;
-      if (!frameId) return;
+      if (name !== BINDING) return;
+      const frameId = frameOfContext(sessionId, executionContextId);
       // The page can call the binding too: what does not parse is not the watch's.
-      try { fromBinding(state, frameId, JSON.parse(payload)); } catch (error) { void error; }
+      try {
+        const message = JSON.parse(payload);
+        if (frameId) fromBinding(state, frameId, message);
+        else if (dialogReport(message)?.kind === "opened") state.lose(`${sessionId}/${executionContextId}`, UNKNOWN_DOCUMENT);
+      } catch (error) { void error; }
     },
   };
 }
 
 /** The frames already there, whose attach happened before the session. */
-function attachTree(state: WatchState, tree: any) {
+function attachTree(state: WatchState, tree: any, sessionId?: string) {
   for (const child of tree.childFrames ?? []) {
-    state.dialogs.attach(child.frame.id, tree.frame.id);
-    attachTree(state, child);
+    state.dialogs.attach(child.frame.id, tree.frame.id, sessionId);
+    attachTree(state, child, sessionId);
   }
 }
 
@@ -401,6 +448,15 @@ async function startWatching(state: WatchState) {
   await subscribe(state);
   await state.settle();
   state.initial = false;
+}
+
+/** A frame still in the tree whose dialogs would not have been recorded. */
+function countUnwatched({ dialogs, contexts, installed, lose }: WatchState) {
+  for (const { frameId, shownKnown } of dialogs.listed()) {
+    const document = contexts.get(frameId);
+    if (!document || !installed.has(document)) lose(frameId, NOT_WATCHED);
+    else if (!shownKnown) lose(frameId, NEVER_SHOWN);
+  }
 }
 
 async function stopWatching(state: WatchState) {
@@ -417,9 +473,10 @@ async function stopWatching(state: WatchState) {
       state.run(async () => {
         if (frameId !== state.topFrameId) await session.send("Runtime.evaluate", { expression: COLLECT_DIALOG_WATCH_EXPRESSION, contextId, returnByValue: true }, sessionId);
         await session.send("Runtime.evaluate", { expression: END_FRAME_ELEMENT_WATCHES_EXPRESSION, contextId }, sessionId);
-      });
+      }, frameId);
     }
     await state.settle();
+    countUnwatched(state);
   } finally {
     session.close();
   }
