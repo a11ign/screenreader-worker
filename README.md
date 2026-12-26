@@ -51,7 +51,11 @@ failing that the page is brought to the front and it is asked once more. No key 
 whether anything was `asked`, each of the `answers` (`inDocument`, `source`, `mode`, `waitedMs`), `waitedMs`, whether the page
 was `broughtToFront` (`null` when not tried), and how it `ended`: `had one`, `taken again`, `none, in the page` (the page put the focus where NVDA
 has no mode, such as an application region; the capture goes on) or `none`. `none` fails the capture with
-`own-nvda-no-document`, naming what NVDA's focus is on, after one retry with a fresh NVDA. It needs a build whose add-on's
+`own-nvda-no-document`, naming what NVDA's focus is on, after one retry with a fresh NVDA. Just before that fault a
+`noDocument` mark records (A11-990) what the page says of itself then (`page`: `visibilityState`, `hasFocus`, or an `error`)
+the browser's processes (`processes`: `count`, `largestType`, `largestMb`, or `ok: false` with a `reason`) and the desktop (`windows`: `ok`, the `foreground` window, and every visible top-level window, front first, with `handle`,
+`title`, `className`, `owner` process, `rect`, `minimised`, `maximised`, `cloaked` and `exStyle`; `ok: false` with a
+`reason` when the list could not be read, which is not an empty list). It needs a build whose add-on's
 `hello` says `focusCommand`; an older one fails with `own-nvda-build-outdated`.
 
 **An `own` capture does not let a key overtake the page** (A11-973). In the route probe, when activating the first link
@@ -126,7 +130,10 @@ frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran o
 `ranAfterInput` (callbacks run in inputs' moves); and the DOM changes after the preparation, `unprompted` apart from
 `afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). For the
 capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
-workers and out-of-process frames. **A capture with `void: true` is not to be counted:** a move reached its real-time
+workers and out-of-process frames. Each document's `hidden` is its last report; `visibility` (`count`, and the first 20 in
+`first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
+worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
+marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
 ceiling (`ceiling`: 10 s for the opening, 2 s for an input), or the page made over 1,000 unprompted changes
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks

@@ -28,6 +28,7 @@ import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, ty
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { powershell } from "./powershell.ts";
+import { snapshotWindows } from "./window-snapshot.ts";
 import {
   heardOnlyBlank,
   linesHeard,
@@ -47,7 +48,7 @@ import {
 import {
   readOpenDialog,
   browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard,
+  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
 } from "./browser-session.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
@@ -57,7 +58,7 @@ import { guidepupSession } from "./guidepup-session.ts";
 import { heldMoves } from "./held-timers.ts";
 import { withPageClock } from "./page-clock-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
-import { ensureDocumentFocus } from "./document-focus.ts";
+import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
 import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -773,7 +774,11 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
 
 /** A11-973: our NVDA gets into the page's document, or the capture fails naming what its focus is on. */
 export async function markDocumentFocus(diag: Diag): Promise<void> {
-  await ensureDocumentFocus(nvda, diag, bringPageToFront);
+  await ensureDocumentFocus(nvda, diag, bringPageToFront, () => lookAtPageAndDesktop({
+    askPage: pageVisibility,
+    readWindows: snapshotWindows,
+    readProcesses: () => readBrowserProcesses({ image: runningApp().image, profileDir: browserProfileDir(runningApp()) }),
+  }));
 }
 
 /**

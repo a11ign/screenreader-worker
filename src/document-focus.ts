@@ -9,6 +9,7 @@
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
+import { errorText } from "./error-text.ts";
 import type { ReadingMode, ScreenReaderSession } from "./screen-reader-session.ts";
 
 const ASKS = 2;
@@ -36,6 +37,8 @@ const named = (source: FocusAnswer["source"]) =>
 export async function ensureDocumentFocus(
   { documentFocus }: Pick<ScreenReaderSession, "documentFocus">, diag: Pick<CaptureDiagnostics, "mark">,
   bringToFront: () => Promise<{ ok: boolean }>,
+  /** What the page and the desktop look like, asked only when the capture is about to fail for want of a document. */
+  lookAround: () => Promise<Record<string, unknown>>,
 ): Promise<void> {
   if (!documentFocus) return;
   const startedAt = Date.now();
@@ -45,8 +48,48 @@ export async function ensureDocumentFocus(
   const ended = howItEnded(last);
   diag.mark("documentFocus", { asked: answers.length > 0, answers, broughtToFront, waitedMs: Date.now() - startedAt, ended });
   if (ended === "none") {
+    await markNoDocument(diag, lookAround);
     throw captureFault(FAULT.OWN_NVDA_NO_DOCUMENT,
       `NVDA has no document: asked ${ASKS} times for its focus again, it is on ${named(last!.source)}, outside any web document`);
+  }
+}
+
+/** A browser that no longer answers would otherwise hold the fault back for a minute and more. */
+const PAGE_LOOK_MS = 5_000;
+
+type ProcessRead = { ok: true; processes: { type: string; mb: number }[] } | { ok: false; reason: string };
+
+/** How many processes the browser has and which is largest. A list that could not be read is not a count of none. */
+function countProcesses(read: ProcessRead) {
+  if (!read.ok) return read;
+  const [largest] = [...read.processes].sort((a, b) => b.mb - a.mb);
+  return { ok: true, count: read.processes.length, largestType: largest?.type ?? null, largestMb: largest?.mb ?? 0 };
+}
+
+export type Look = {
+  askPage: () => Promise<unknown>;
+  readWindows: () => Promise<unknown>;
+  readProcesses: () => Promise<ProcessRead>;
+};
+
+/** The page, the desktop and the browser's processes, each on its own: a page that cannot be asked loses neither of the others. */
+export async function lookAtPageAndDesktop({ askPage, readWindows, readProcesses }: Look, pageMs = PAGE_LOOK_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<unknown>((resolve) => { timer = setTimeout(resolve, pageMs, { error: `no answer in ${pageMs} ms` }); });
+  try {
+    const [page, windows, read] = await Promise.all([Promise.race([askPage(), silent]), readWindows(), readProcesses()]);
+    return { page, windows, processes: countProcesses(read) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A look that fails is recorded as that, and the capture still fails for the document. */
+async function markNoDocument(diag: Pick<CaptureDiagnostics, "mark">, lookAround: () => Promise<Record<string, unknown>>) {
+  try {
+    diag.mark("noDocument", await lookAround());
+  } catch (error) {
+    diag.mark("noDocument", { error: errorText(error) });
   }
 }
 
