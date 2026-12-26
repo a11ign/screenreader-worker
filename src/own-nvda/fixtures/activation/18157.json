@@ -1,0 +1,31 @@
+{
+  "control": "clickable, Skip to main content, same page, link",
+  "guidepup": "visited",
+  "unprepared": {
+    "job": "fj-20261226T181922Z-234836",
+    "speech": [
+      {
+        "ms": 307,
+        "phrase": "clickable, main landmark, EXPLORE NOAA slash slash",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  },
+  "prepared": {
+    "job": "fj-20261226T182135Z-0e3326",
+    "speech": [
+      {
+        "ms": 203,
+        "phrase": "visited",
+        "trigger": "event",
+        "event": "gainFocus"
+      },
+      {
+        "ms": 323,
+        "phrase": "clickable, main landmark, EXPLORE NOAA slash slash",
+        "trigger": "unknown"
+      }
+    ]
+  }
+}

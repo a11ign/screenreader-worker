@@ -1,0 +1,36 @@
+{
+  "control": "Boston University, same page, link",
+  "guidepup": "Loading page",
+  "unprepared": {
+    "job": "fj-20261226T181750Z-04d70c",
+    "speech": [
+      {
+        "ms": 181,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 196,
+        "phrase": "link",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  },
+  "prepared": {
+    "job": "fj-20261226T181750Z-04d70c",
+    "speech": [
+      {
+        "ms": 181,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 196,
+        "phrase": "link",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  }
+}

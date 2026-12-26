@@ -262,18 +262,29 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
   };
   const advance = (ms, ceilingMs, forInput) => exclusively(async () => {
     const from = now, end = from + ms, started = realNow();
-    let ran = 0;
-    const ended = (ceiling) => ({ ceiling, ran, movedMs: ceiling ? now - from : ms, ...waitingNow() });
+    const ended = (ceiling) => ({ ceiling, movedMs: ceiling ? now - from : ms, ...waitingNow() });
     movingForInput = forInput;
+    // The worker counts from these, not from the answer: a document replaced during the move never gives one (A11-1012).
+    // Sent before each callback, so what the page shows after a callback is never ahead of what the worker was told.
+    let told = from, callbacks = 0;
+    const tell = () => {
+      const at = Math.min(now, end), ran = forInput ? callbacks : 0;
+      if (at === told && !ran) return;
+      send({ kind: "moved", ms: at - told, ran });
+      told = at;
+      callbacks = 0;
+    };
     try {
       for (let edge = Math.min(end, from + ${SLICE_MS}); ; edge = Math.min(end, edge + ${SLICE_MS})) {
         for (let timer; (timer = earliest(edge));) {
           if (realNow() - started > ceilingMs) return ended(true);
           now = Math.max(now, timer.due);
+          callbacks += 1;
+          tell();
           await run(timer);
-          ran += 1;
         }
         now = Math.max(now, edge);
+        tell();
         settleAnimations();
         await realFrame();
         if (edge >= end) return ended(false);

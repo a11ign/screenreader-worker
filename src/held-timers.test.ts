@@ -49,7 +49,7 @@ test("a report from another process, from no known document or that is not one i
   assert.deepEqual(record.live().map(([id]) => id), [3]);
 });
 
-type Answer = { ceiling?: boolean; movedMs?: number; silent?: boolean; takesMs?: number };
+type Answer = { ceiling?: boolean; movedMs?: number; silent?: boolean; takesMs?: number; replaced?: boolean };
 
 /** A clock over one document that answers each move as `answer` says. */
 function clockOver(answer: (ms: number) => Answer = () => ({})) {
@@ -59,15 +59,21 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
   const moves: string[] = [];
   const clock = createPageClock({
     record, now: () => t, sleep: async () => {}, flush: async () => {},
-    evaluate: async (expression) => {
+    evaluate: async (expression, contextId) => {
       const asked = /advance\((\d+), (\d+), (\w+)\)/.exec(expression);
       if (!asked) return undefined;
       const [ms, forInput] = [Number(asked[1]), asked[3] === "true"];
-      const { ceiling = false, movedMs = ms, silent, takesMs = 10 } = answer(ms);
+      const { ceiling = false, movedMs = ms, silent, takesMs = 10, replaced } = answer(ms);
       t += takesMs;
       moves.push(`${ms}${forInput ? " input" : ""}`);
       if (silent) return new Promise(() => {});
-      return { ceiling, ran: 1, movedMs, spunMs: 0, waiting: { intervals: 1, chains: 0, frameLoops: 0, timeouts: 0, delays: [50] } };
+      record.handle(report(contextId, { kind: "moved", ms: movedMs, ran: forInput ? 1 : 0 }));
+      // A document that goes before it answers: the context is destroyed, and the call for it fails.
+      if (replaced) {
+        record.handle({ method: "Runtime.executionContextDestroyed", params: { executionContextId: contextId } });
+        return null;
+      }
+      return { ceiling, movedMs, spunMs: 0, waiting: { intervals: 1, chains: 0, frameLoops: 0, timeouts: 0, delays: [50] } };
     },
   });
   const open = async () => {
@@ -170,10 +176,29 @@ test("an opening that runs out over its slices, with no move at its ceiling, is 
   assert.deepEqual([verdict.voidReasons, verdict.ceilings], [["ceiling"], [{ path: null, input: null, why: "slow", realMs: 10_000, hidden: true }]]);
 });
 
+test("a document replaced before it answers its move keeps the page time and callbacks it had reported", async () => {
+  let replaced = false;
+  const held = clockOver(() => ({ replaced }));
+  await held.open();
+  replaced = true;
+  held.input();
+  await held.finish();
+  const [document] = held.record.documents();
+  assert.deepEqual([document.movedMs, document.ranAfterInput], [4_000, 1]);
+});
+
+test("a report of a move that is no positive number moves nothing", () => {
+  const record = createHeldRecord();
+  record.handle(opened(1));
+  for (const ms of ["5", -1, null]) record.handle(report(1, { kind: "moved", ms, ran: ms }));
+  assert.deepEqual([record.documents()[0].movedMs, record.documents()[0].ranAfterInput], [0, 0]);
+});
+
 /** The prelude in a page whose frames and real timers never come: only what needs neither can end a move. */
 function frozenWindow() {
+  const reports: { kind: string; ms?: number; ran?: number }[] = [];
   const listeners: Record<string, (() => void)[]> = {};
-  const page = createContext({ hidden: false });
+  const page = createContext({ hidden: false, [HELD_BINDING]: (payload: string) => reports.push(JSON.parse(payload)) });
   runInContext(`
     globalThis.Document = class { get hidden() { return globalThis.hidden; } };
     globalThis.Event = class { get timeStamp() { return 0; } };
@@ -190,7 +215,9 @@ function frozenWindow() {
   });
   runInContext(pageClockSource("2026-01-01T00:00:00Z"), page);
   return {
-    advance: (ms: number) => page[PAGE_KEY].advance(ms, 2_000, true) as Promise<{ ceiling: boolean; movedMs: number }>,
+    page,
+    reports,
+    advance: (ms: number, forInput = true) => page[PAGE_KEY].advance(ms, 2_000, forInput) as Promise<{ ceiling: boolean; movedMs: number }>,
     visibility(hidden: boolean) {
       page.hidden = hidden;
       for (const listener of listeners.visibilitychange) listener();
@@ -209,6 +236,35 @@ test("a document hidden while a move waits for its frame ends that wait; a visib
   page.visibility(true);
   await turn();
   assert.deepEqual(ended.map((one) => [one.ceiling, one.movedMs]), [[false, 1_000]]);
+});
+
+test("the page reports the time it has moved before any callback can show it (A11-1012)", async () => {
+  const { page, reports, advance, visibility } = frozenWindow();
+  visibility(true); // no frames here: a hidden page waits a real task instead
+  const movedByThen = () => reports.filter((r) => r.kind === "moved").reduce((all, r) => [all[0] + r.ms!, all[1] + r.ran!], [0, 0]);
+  const seen: number[][] = [];
+  page.look = () => seen.push(movedByThen());
+  runInContext("setTimeout(look, 250); setTimeout(look, 2_000); setTimeout(look, 2_000)", page);
+  await advance(2_000);
+  assert.deepEqual(seen.map(([ms]) => ms), [250, 2_000, 2_000]);
+  assert.deepEqual(movedByThen(), [2_000, 3]);
+  assert.ok(reports.filter((r) => r.kind === "moved").every((r) => r.ms! > 0 || r.ran! > 0), "nothing is sent for nothing");
+});
+
+test("an opening's callbacks are not reported as run after an input", async () => {
+  const { page, reports, advance, visibility } = frozenWindow();
+  visibility(true);
+  runInContext("setTimeout(() => {}, 100)", page);
+  await advance(1_000, false);
+  assert.equal(reports.filter((r) => r.kind === "moved").reduce((all, r) => all + r.ran!, 0), 0);
+});
+
+test("time a callback spins past the end of its move is not reported as moved", async () => {
+  const { page, reports, advance, visibility } = frozenWindow();
+  visibility(true);
+  runInContext("setTimeout(() => { for (let i = 0; i < 5_000; i++) performance.now(); }, 1_000)", page);
+  await advance(1_000);
+  assert.equal(reports.filter((r) => r.kind === "moved").reduce((all, r) => all + r.ms!, 0), 1_000);
 });
 
 test("over 1,000 unprompted changes is a page that kept changing; 204 is not, and changes after input are not counted", async () => {

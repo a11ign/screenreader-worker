@@ -2,12 +2,13 @@
 // The add-on is a fake: these prove the worker's half of protocol 2, not what NVDA says.
 import { describe, expect, test } from "@rstest/core";
 import { faultCode, FAULT } from "../capture-faults.ts";
-import { buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound, speech } from "./fake-addon.ts";
+import { buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, tabMs: 120, activationMs: 120, fieldMs: 60, pageMs: 200, pingMs: 60,
-  modeQuietMs: 40, modeSettleMs: 200, modeDocumentMs: 150 };
+  modeQuietMs: 40, modeSettleMs: 200, modeDocumentMs: 150,
+  cancelMs: 20, cancelSettleMs: 10, stopReadingMs: 200 };
 
 async function started(reply?: FakeAddon["reply"], bounds: Partial<StepBounds> = BOUNDS) {
   const addon = new FakeAddon();
@@ -376,4 +377,153 @@ test("each step of the record says when its key was sent, on the worker's clock,
   expect(step!.sentAtEpochMs).toBeGreaterThanOrEqual(from);
   expect(step!.sentAtEpochMs).toBeLessThanOrEqual(Date.now());
   expect(session.record().pressAtOnce).toBe(true);
+});
+
+// Before an activation NVDA is brought to silence, as guidepup does (A11-1012).
+const cancel = { type: "cancel" };
+
+/** `controls` answers each Control press in turn, the last one again for the rest; `entered` answers Enter. */
+async function activating(controls: Reply[][], entered: Reply[] = says(["Loading page"]), bounds: Partial<StepBounds> = BOUNDS) {
+  let pressed = 0;
+  const { addon, session } = await started((key) => (key === "control"
+    ? controls[Math.min(pressed++, controls.length - 1)]!
+    : entered), bounds);
+  const startedAt = Date.now();
+  await session.act();
+  const record = session.record();
+  return { addon, session, record, preparation: record.steps.at(-1)!.preparation!, took: Date.now() - startedAt };
+}
+
+const answered: Reply[] = [gesture, cancel, scriptDone, settled];
+const unanswered: Reply[] = [gesture, scriptDone, settled];
+const spoken: Reply[] = [gesture, cancel, scriptDone, { ...speech(["still talking"], "event"), afterMs: 5 }, settled];
+const WAITS: Partial<StepBounds> = { ...BOUNDS, cancelMs: 150, cancelSettleMs: 80 };
+
+describe("the silence before an activation", () => {
+  test("Control, its cancel, the settle, then Enter: no step and no entry in the log", async () => {
+    const { addon, session, record, preparation, took } = await activating([answered], says(["Loading page"]), WAITS);
+    expect(addon.keys).toEqual(["control", "enter"]);
+    expect(record.steps.map((step) => step.key)).toEqual(["enter"]);
+    expect(await session.spokenPhraseLog()).toEqual(["Loading page"]);
+    expect(preparation).toMatchObject({ rounds: 1, cancels: 1, gaveUp: false });
+    expect(took).toBeGreaterThanOrEqual(75);
+  });
+
+  test("a cancel that follows scriptDone is waited for, and the settle comes after it", async () => {
+    const { preparation, took } = await activating([[gesture, scriptDone, { ...cancel, afterMs: 60 }]], says(["a"]), WAITS);
+    expect(preparation).toMatchObject({ rounds: 1, cancels: 1 });
+    expect(took).toBeGreaterThanOrEqual(135);
+  });
+
+  test("a cancel that has come is not waited for again", async () => {
+    const { took } = await activating([answered], says(["a"]), { ...BOUNDS, cancelMs: 500, cancelSettleMs: 20 });
+    expect(took).toBeLessThan(400);
+  });
+
+  test("speech from before the preparation makes no second round", async () => {
+    const { addon, session } = await started((key) => (key === "control" ? answered : says(["a"])));
+    addon.send(speech(["earlier"], "event"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await session.act();
+    expect(addon.keys).toEqual(["control", "enter"]);
+  });
+
+  test("the request's pause is waited before the Control and after the Enter", async () => {
+    const sentAt: number[] = [];
+    const { addon, session } = await started();
+    addon.reply = (key) => { sentAt.push(Date.now()); return key === "control" ? answered : says(["a"]); };
+    session.beginCapture({ stepPauseMs: 150 });
+    await session.press("h");
+    await session.act();
+    await session.press("h");
+    expect(addon.keys).toEqual(["h", "control", "enter", "h"]);
+    expect(sentAt[1]! - sentAt[0]!).toBeGreaterThanOrEqual(140);
+    expect(sentAt[3]! - sentAt[2]!).toBeGreaterThanOrEqual(140);
+  });
+
+  test("with no cancel, the whole wait for one passes before the settle", async () => {
+    const { preparation, took } = await activating([unanswered], says(["a"]), WAITS);
+    expect(preparation).toMatchObject({ rounds: 1, cancels: 0 });
+    expect(took).toBeGreaterThanOrEqual(225);
+  });
+
+  test("speech during a round makes another, and is late, in no step", async () => {
+    const { addon, session, record, preparation } = await activating([spoken, answered]);
+    expect(addon.keys).toEqual(["control", "control", "enter"]);
+    expect(preparation).toMatchObject({ rounds: 2, cancels: 2, gaveUp: false });
+    expect(record.late.map((utterance) => utterance.phrase)).toEqual(["still talking"]);
+    expect(await session.spokenPhraseLog()).toEqual(["Loading page"]);
+  });
+
+  test("a page that never stops talking is pressed after stopReadingMs", async () => {
+    const { addon, preparation } = await activating([spoken], says(["a"]), { ...BOUNDS, stopReadingMs: 100 });
+    expect(addon.keys.at(-1)).toBe("enter");
+    expect(preparation.gaveUp).toBe(true);
+    expect(preparation.rounds).toBeGreaterThan(1);
+    expect(preparation.ms).toBeGreaterThanOrEqual(100);
+  });
+});
+
+describe("what an activation after that silence logs and records", () => {
+  test("a first phrase that comes later than guidepup reads for is not logged, and stays in the record", async () => {
+    const at = (ms: number) => [{ ...gesture, t: 1_000 }, scriptDone, { ...speech(["too late"], "event"), t: 1_000 + ms },
+      nvdaEvent("stateChange"), settled];
+    const late = await activating([answered], at(501), {});
+    expect(await late.session.spokenPhraseLog()).toEqual([""]);
+    expect(late.record.steps[0]!.utterances).toMatchObject([{ phrase: "too late", ms: 501 }]);
+    const inTime = await activating([answered], at(500), {});
+    expect(await inTime.session.spokenPhraseLog()).toEqual(["too late"]);
+  });
+
+  test("Enter as a key, and Tab, send no Control and log a late first phrase", async () => {
+    const reply = () => [{ ...gesture, t: 1_000 }, scriptDone, { ...speech(["late"], "event"), t: 1_900 },
+      nvdaEvent("gainFocus"), settled];
+    const { addon, session } = await started(reply);
+    await session.press("Enter");
+    await session.press("Tab");
+    expect(addon.keys).toEqual(["enter", "tab"]);
+    expect(await session.spokenPhraseLog()).toEqual(["late", "late"]);
+    expect(session.record().steps.map((step) => step.preparation)).toEqual([undefined, undefined]);
+  });
+
+  test("the record names the event that ended an activation, and when it ran after the key; a Tab has none", async () => {
+    const { addon, session, record } = await activating([answered], [{ ...gesture, t: 1_000 }, scriptDone,
+      { ...nvdaEvent("focusEntered"), t: 1_010 }, { ...nvdaEvent("stateChange"), t: 1_040 },
+      { ...nvdaEvent("gainFocus"), t: 1_070 }, settled]);
+    expect(record.steps[0]!.endingEvent).toEqual({ name: "stateChange", ms: 40 });
+    addon.reply = () => [gesture, scriptDone, nvdaEvent("gainFocus"), settled];
+    await session.press("Tab");
+    expect(session.record().steps[1]!.endingEvent).toBeUndefined();
+  });
+
+  test.each([
+    ["no gesture", [], FAULT.OWN_NVDA_NO_GESTURE],
+    ["no scriptDone", [gesture], FAULT.OWN_NVDA_NO_SCRIPT_DONE],
+    ["an add-on error after its gesture", [gesture, { type: "error", where: "command", message: "no such key" }, scriptDone],
+      FAULT.OWN_NVDA_NO_GESTURE],
+  ])("a Control with %s is a fault, and Enter is not pressed", async (_name, reply, code) => {
+    const { addon, session } = await started(() => reply);
+    expect(await codeOf(session.act())).toBe(code);
+    expect(addon.keys).toEqual(["control"]);
+  });
+
+  describe("a page load after it gets what the preparation left of the caller's wait", () => {
+    const loading = [gesture, scriptDone, buffer("loading"), nvdaEvent("stateChange"), settled];
+    const budget = async (cancelSettleMs: number) => (await activating([answered], loading,
+      { ...BOUNDS, activationMs: 100, loadingAfterKeyMs: 200, cancelSettleMs })).record.steps[0]!;
+
+    test("all of its own budget after a short one", async () => {
+      expect(await budget(10)).toMatchObject({ endedBy: "page-budget", windowMs: 200 });
+    });
+
+    test("less after a long one", async () => {
+      const { windowMs } = await budget(200);
+      expect(windowMs).toBeGreaterThan(0);
+      expect(windowMs).toBeLessThanOrEqual(100);
+    });
+
+    test("none after one that used it all, and the record says 0", async () => {
+      expect(await budget(400)).toMatchObject({ endedBy: "page-budget", windowMs: 0 });
+    });
+  });
 });

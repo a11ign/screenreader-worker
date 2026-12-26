@@ -1,0 +1,46 @@
+{
+  "control": "banner landmark, Home, link",
+  "guidepup": "Loading page",
+  "unprepared": {
+    "job": "fj-20261226T181929Z-0f3b64",
+    "speech": [
+      {
+        "ms": 183,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 185,
+        "phrase": "Loading complete",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 245,
+        "phrase": "Home",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  },
+  "prepared": {
+    "job": "fj-20261226T181929Z-0f3b64",
+    "speech": [
+      {
+        "ms": 183,
+        "phrase": "Loading page",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 185,
+        "phrase": "Loading complete",
+        "trigger": "unknown"
+      },
+      {
+        "ms": 245,
+        "phrase": "Home",
+        "trigger": "event",
+        "event": "gainFocus"
+      }
+    ]
+  }
+}
