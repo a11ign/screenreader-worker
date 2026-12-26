@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { rs } from "@rstest/core";
 
-import { FOCUS_RESET_EXPRESSION, formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
+import { FOCUS_RESET_EXPRESSION, collectDialogWatch, formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
 import { withRealTimers } from "./held-timers.ts";
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
@@ -149,6 +149,7 @@ test("clearing works on running and parked ids, and the runaway-interval rule st
       const ids = await page.evaluate("ids") as number[];
       assert.equal(new Set(ids).size, 4, "a parked timer has an id of its own");
       assert.ok(ids.every((id) => id > 0));
+      assert.equal(await page.evaluate("cancelAnimationFrame(lastFrame); lastFrame > 0"), true, "a parked frame's id clears too");
       assert.deepEqual(await page.evaluate("armed.map((id) => id > 0)"), [...Array(8).fill(true), ...Array(4).fill(false)]);
     });
   } finally { await copy.close(); }
@@ -218,6 +219,23 @@ test("the worker's focus anchor, gone as it came, is no change; a list the page 
       await pause(100);
       const [document] = (await end()).documents;
       assert.deepEqual([...document.changes.unprompted.first, ...document.changes.afterInput.first].map((c) => c.element), ["ul#list", "ul#list"]);
+    });
+  } finally { await copy.close(); }
+});
+
+test("the watch on a frame element outlives the page time: a frame shown and hidden after 3 s is still seen", { skip: SKIP, timeout: 60_000 }, async () => {
+  const copy = await site();
+  try {
+    await withHeld(`${copy.url}hidden-dialog.html`, async ({ page }) => {
+      assert.equal((await installDialogWatch()).installed, true);
+      await pause(3_000);
+      await page.evaluate("document.getElementById('offer').style.display = 'block'");
+      await pause(500);
+      // Hidden again before the collect, which takes one last look of its own: only the running watch can have seen it.
+      await page.evaluate("document.getElementById('offer').style.display = 'none'");
+      await pause(500);
+      const collected = await collectDialogWatch();
+      assert.deepEqual(collected.entries?.map((entry) => [entry.kind, entry.name]), [["opened", "Join our list"], ["closed", "Join our list"]]);
     });
   } finally { await copy.close(); }
 });

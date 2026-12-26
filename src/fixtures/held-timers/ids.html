@@ -9,6 +9,8 @@
   window.ids = [t, i, parkedT, parkedI];
   clearTimeout(parkedT); clearInterval(parkedI);
   setTimeout("window.ran.push('string')", 10);
+  // A frame loop that runs into its page time: the last id is a parked one.
+  (function spin() { window.lastFrame = requestAnimationFrame(spin); })();
   // The runaway-interval rule (A11-700): one callback, at most 8 live intervals.
   const same = () => {};
   window.armed = Array.from({ length: 12 }, () => setInterval(same, 100));

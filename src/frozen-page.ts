@@ -131,7 +131,6 @@ export function summarizeBlocked(all: readonly BlockedRequest[]): { count: numbe
  * - `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` draw from one seeded generator (mulberry32).
  * - A callback may have at most a few live intervals (`runawayIntervalRuleSource`, A11-700).
  * - `performance.now` is left alone (A11-697 plan, Key decisions).
- *
  * - With `holdTimers`, the page's timers get a fixed amount of page time (`held-timers.ts`).
  *
  * A string, because that is what `Page.addScriptToEvaluateOnNewDocument` takes and what a test runs in `node:vm`.
@@ -488,7 +487,6 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
 export async function openFrozenGuard({ port, host, clock, holdTimers = false, diag }: { port: number; host: string; clock: string; holdTimers?: boolean; diag: Marker }): Promise<FrozenGuard> {
   const network = watchNetwork(host);
   const held = holdTimers ? createTimerHold() : null;
-  setHoldingTimers(false);
   let targets: ReturnType<typeof guardTargets> | null = null;
   const session = await openSession(await pageSocketUrl(port), (message) => {
     network.handle(message);

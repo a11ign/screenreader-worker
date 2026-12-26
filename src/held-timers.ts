@@ -55,14 +55,15 @@ const STATE_SOURCE = `  const real = {};
   ownFocus(globalThis.SVGElement, "focus");
   ownFocus(globalThis.HTMLDialogElement, "show");
   ownFocus(globalThis.HTMLDialogElement, "showModal");
+  // A focus the page made: by a method above, or before anything was pressed, while it loads or by \`autofocus\`.
+  const pageFocused = (target) => focusing > 0
+    || (lastInput === -Infinity && (document.readyState !== "complete" || target.autofocus === true));
   const onInput = (event) => {
-    if (!event.isTrusted) return;
-    // Nor is what the page focuses while it loads, or by \`autofocus\`, before anything was pressed.
-    const unasked = lastInput === -Infinity && (document.readyState !== "complete" || event.target.autofocus === true);
-    if (event.type === "focusin" && (focusing > 0 || unasked)) return;
-    const fromScript = event.type === "focusin" || event.type === "input"; // a script's own focus() is trusted too
-    if (fromScript && current !== null) return;
-    if (!fromScript) current = null;
+    if (!event.isTrusted || (event.type === "focusin" && pageFocused(event.target))) return;
+    // A script cannot make a trusted key or click, but in a timer's own microtasks it can cause these two.
+    const scriptCanCause = event.type === "focusin" || event.type === "input";
+    if (scriptCanCause && current !== null) return;
+    current = null;
     lastInput = performance.now();
   };
   for (const type of ["keydown", "keyup", "click", "focusin", "input"]) addEventListener(type, onInput, true);
