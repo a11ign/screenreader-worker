@@ -77,6 +77,7 @@ import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
+import { refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -2513,7 +2514,9 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
     return null;
   }
   const outcome = await restoreTopDocumentFocus();
-  await establishBrowseMode(diag);
+  const established = await establishBrowseMode(diag);
+  // A11-997: the other way to the first sweep, so it asks for the buffer too. With no keyboard it presses nothing.
+  if (established && refreshNotConfirmed(diag.entries ?? [])) await anchorCaretAtEnd(firstStep, diag);
   diag.mark("focusRestore", { attempted: true, from: decision.from, blurred: outcome?.blurred ?? null });
   return decision.from;
 }
@@ -2647,12 +2650,36 @@ async function placeHadUnlistened(beforeRepeat: () => Promise<PlaceVerdict>): Pr
  * leaves it at the end; on a `wrap` it is mid-page and differs between passes (vitacost: heading `prevCount` 89
  * on one pass, 70 on the other, so 23 rows read in a different order).
  *
+ * A11-997: between leaving focus mode and Control+End, NVDA's buffer is asked for again if it never confirmed one.
+ *
  * @param {string} before the first step @param {Diag} diag
  */
 async function anchorCaretAtEnd(before: string, diag: Diag) {
-  await checkBrowseMode("beforeFirstSweep", diag);
+  const check = await runBrowseModeCheck("beforeFirstSweep", diag, LIVE_BROWSE_MODE_IO);
+  const replaced = await askForBufferAgain(check.established && !check.escapeHeld, diag);
+  // The new document has taken the focus again, so it is left again before the key.
+  if (replaced) await checkBrowseMode("beforeFirstSweep", diag);
   await pressCaretToEnd();
   diag.mark("caretAnchored", { before, via: "Control+End" });
+}
+
+/** A11-997: `refresh-before-sweeps.ts` against the live NVDA and page. */
+function askForBufferAgain(browseModeEstablished: boolean, diag: Diag) {
+  return refreshBeforeSweeps({
+    entries: diag.entries ?? [], // a test's diag may only `mark`
+    browseModeEstablished,
+    refresh: () => refreshBrowseBuffer(diag, { where: "beforeFirstSweep" }),
+    reinstallListeners: () => reinstallPageListeners(diag),
+    mark: (event, fields) => diag.mark(event, fields),
+  });
+}
+
+/** What `capture-core.ts` puts back after a first refresh that replaced the document: the same two, under the same marks. */
+async function reinstallPageListeners(diag: Diag) {
+  if (diag.entries.some((entry) => (entry as { event?: string }).event === "focusEventListenerEarlyInstall")) {
+    diag.mark("focusEventListenerEarlyInstall", await installFocusEventLog());
+  }
+  diag.mark("dialogWatchInstall", await installDialogWatch());
 }
 
 /**

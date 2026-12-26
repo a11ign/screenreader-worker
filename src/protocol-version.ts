@@ -419,4 +419,10 @@
  *
  * A bump: a v55 capture whose sweep had either may lack items and still say `complete`.
  */
-export const CAPTURE_PROTOCOL_VERSION = 56;
+/**
+ * 56 -> 57, A11-997: a capture whose first NVDA+F5 was not confirmed presses it again before the first sweep, so the sweeps
+ * may read another buffer.
+ *
+ * A bump: a v56 capture of a page that focuses a field on load may hold the buffer built while the page loaded.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 57;
