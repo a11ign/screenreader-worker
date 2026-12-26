@@ -82,6 +82,41 @@ came. Each step of `ownNvdaRecord` has `sentAtEpochMs`, on the same clock. `dial
 With either backend, a read-through that heard only `blank` is anchored and read once more, and then fails with
 `read-only-blank`.
 
+## Holding a page still (`frozenPage.holdTimers`), for experiments
+
+A request may carry `"frozenPage": { "holdTimers": true }` (A11-974). It is for experiments that must not depend on the
+moment a page is read. **No reference capture uses it**, and a held page says whether two readers agree, not what a
+visitor hears. Absent or `false` is off and changes nothing; any other value is a 400.
+
+Three words that are three different things: a **frozen** page is served from a copy with a fixed clock, a **calmed**
+page has its CSS animations paused, and a **held** page has had its script timers parked.
+
+**The rule.** Every timer the page starts gets 2 s of its own page time, counted from what it asks for and not from the
+clock, so a slow and a fast machine stop at the same place. Delays and animation frames are counted apart, 2 s of each:
+a wait followed by a fade would otherwise end on a frame more or less.
+
+| what the page starts | what happens |
+|---|---|
+| a timer or frame from a script, a scroll handler or a network answer | it starts a family with 2 s of page time |
+| a timer or frame started by another's callback, or in the promises it resolves | it has what the family has left: the delay asked, at least 4 ms, 16 ms a frame |
+| an interval | each turn costs its delay |
+| anything that would pass the 2 s, a first timeout longer than 2 s included | parked: never run, and counted; its id still clears |
+| a one-shot started within 1 s of a trusted key, click, focus or input event, not by a timer (a script's own `focus()`, `autofocus` and focus during the load are not one) | it runs, whatever its delay, and what it starts has 2 s |
+
+The preparation ends by calming the page and waiting until no timer is left to run (at most 10 s). The worker's own page
+scripts get the real timers. **Not held:** workers, frames in another process, `requestIdleCallback`, a loop over
+`postMessage`, video, and what a network message moves. A frame loop that runs longer than 2 s is stopped after 125
+frames, so what it has drawn by then depends on the machine's frame rate.
+
+**The mark, `timersHeld`,** written when the guard closes: for each document of the main frame and its same-process
+frames its origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what was parked (intervals,
+chains, frame loops, single timeouts, the first 20 delays); how many one-shots ran after an input; and the DOM changes
+after the wait, `unprompted` apart from `afterInput` (within 1 s of an input), each with a count and the first 20 (time,
+kind, element, whether text changed; no page text). It also counts workers and out-of-process frames. A capture counts
+as held **only by this mark**: a worker that predates the option ignores it silently.
+
+`node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
+
 ## `CAPTURE_PROTOCOL_VERSION` is not the package version
 
 It versions the **wire contract and the meaning of the evidence**, independently of semver, and conflating the

@@ -539,7 +539,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   const browser = launchBrowser("about:blank", diag, app, [resolverRuleSwitch(host)]);
   let guard: FrozenGuard | null = null;
   try {
-    guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, diag });
+    guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
     const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));

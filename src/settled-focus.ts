@@ -7,6 +7,7 @@
  * position is not the one seen at the last read, the read waits for the scroll to be at rest, then two frames more.
  */
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { withRealTimers } from "./held-timers.ts";
 
 /**
  * The wait ends here when the scroll does not come to rest, or the page's frames do not run (a hidden or frozen page).
@@ -24,7 +25,7 @@ export type SettledRead = { scroll: string; focus: FocusDescriptor; waitedMs: nu
 export type ReadSettledFocus = (previous: string | null, always: boolean) => Promise<SettledRead | null>;
 
 /** One evaluation, so the page cannot move between the scroll read and the focus read without being seen. Await it. */
-export const settledFocusExpression = (previous: string | null, always: boolean) => `(async () => {
+export const settledFocusExpression = (previous: string | null, always: boolean) => withRealTimers(`(async () => {
   const at = () => window.scrollX + "," + window.scrollY;
   const previous = ${JSON.stringify(previous)};
   let waitedMs = 0;
@@ -48,4 +49,4 @@ export const settledFocusExpression = (previous: string | null, always: boolean)
     waitedMs = Math.round(performance.now() - startedAt);
   }
   return { scroll: at(), focus: ${FOCUS_DESCRIPTOR_EXPRESSION}, waitedMs };
-})()`;
+})()`);

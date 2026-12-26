@@ -14,6 +14,7 @@
  */
 import { dialogWatchExpression, onWorkerClock, COLLECT_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry, SCROLL_LOG_LIMIT } from "./dialog-watch.ts";
 import { DIALOG_ROLES, DIALOG_TRIGGERS, type DialogTrigger } from "./capture-events.ts";
+import { functionWithRealTimers, withRealTimers } from "./held-timers.ts";
 
 /** The function each document reports through. */
 const BINDING = "__a11yFrameDialog";
@@ -250,7 +251,7 @@ function watchElement(state: WatchState, frameId: string) {
     const { backendNodeId } = await session.send("DOM.getFrameOwner", { frameId }, sessionId);
     const { object } = await session.send("DOM.resolveNode", { backendNodeId, executionContextId: contextId }, sessionId);
     const reply = await session.send("Runtime.callFunctionOn", {
-      objectId: object.objectId, functionDeclaration: WATCH_FRAME_ELEMENT_FUNCTION, arguments: [{ value: BINDING }, { value: frameId }],
+      objectId: object.objectId, functionDeclaration: functionWithRealTimers(WATCH_FRAME_ELEMENT_FUNCTION), arguments: [{ value: BINDING }, { value: frameId }],
     }, sessionId);
     if (reply?.exceptionDetails) throw new Error(`a frame element could not be watched: ${reply.exceptionDetails.text}`);
   }, () => state.dialogs.parentOf(frameId) !== null);
@@ -277,7 +278,7 @@ function watchNewDocument(state: WatchState, frameId: string, context: Context) 
   state.run(async () => {
     await session.send("Runtime.addBinding", { name: BINDING }, sessionId);
     if (frameId !== state.topFrameId) {
-      const expression = dialogWatchExpression({ binding: BINDING, initial });
+      const expression = withRealTimers(dialogWatchExpression({ binding: BINDING, initial }));
       const reply = await session.send("Runtime.evaluate", { expression, contextId, returnByValue: true }, sessionId);
       if (reply?.exceptionDetails) throw new Error(`the watch could not be installed in a frame: ${reply.exceptionDetails.text}`);
       state.report.watched += 1;
