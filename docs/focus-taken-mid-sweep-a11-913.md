@@ -101,10 +101,13 @@ forward again to the last item and repeats the key. A walk that has read nothing
 that a whole forward walk follows is left as it was. A kind that loses its place is swept once more from its start; if that
 loses it too, the list kept ends `placeLost` and is not complete. Each sweep that had a key cancelled says so on its mark
 (`place`: `regained`, `steps`, `sweptAgain`, `lost`). A sweep in which only the focus read found the field (`keyBlocked`),
-with no key cancelled, goes back to its place the same way, since the cursor went to the field either way.
+with no key cancelled, goes back to its place the same way, since the cursor went to the field either way. So does one
+on a page where the key listener did not install, and one whose focus read finds the focus in a cross-origin frame (A11-980).
+A focus read that fails moves nothing.
 
-Not measured: no released worker holds this, so it has not run on a real NVDA. The tests model its cursor from the two
-records above.
+Not measured: this has not been run on a real NVDA. The tests model its cursor from the two records above. That the cursor
+follows focus into a cross-origin frame is an inference no record shows; where it does not, going back costs some
+unrecorded keys and still proves the place.
 
 ## Not measured
 

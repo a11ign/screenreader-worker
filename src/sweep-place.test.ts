@@ -316,3 +316,137 @@ test("a deadline on a second try that is not kept is still named as an overrun",
   assert.equal(swept.observed.stop?.prev, "placeLost");
   assert.deepEqual(overrun, ["formField"]);
 });
+
+const frame: FocusDescriptor = { ...body, tag: "iframe", crossOrigin: true };
+
+/** The page takes the focus once, after the item at `when` is read, so the next focus read finds `focus` and no key is cancelled. */
+function focusFoundAfter(page: World, when: number, focus: FocusDescriptor) {
+  const perform = page.perform;
+  let taken = false;
+  page.perform = async (command) => {
+    await perform(command);
+    if (!taken && page.state.at === when) { taken = true; Object.assign(page.state, { focus, at: SEARCH }); }
+  };
+  return page;
+}
+
+for (const [name, focus, listener] of [
+  ["a field, with no key listener", field, false],
+  ["a cross-origin frame, with the key listener", frame, true],
+  ["a cross-origin frame, with no key listener", frame, false],
+] as const) {
+  test(`the focus read finds ${name}: the sweep goes back to its place and reads every field`, async () => {
+    const page = focusFoundAfter(world(FIELDS), 5, focus);
+    const swept = await sweep(page, listener ? {} : { keys: null });
+    assert.equal(swept.list.length, 7);
+    assert.equal(swept.observed.complete, true);
+    assert.equal(swept.mark.place?.regained, 1);
+    assert.equal(swept.mark.keysCancelled === null, !listener);
+  });
+}
+
+test("with no key listener, a place that cannot be had again on either try: not complete, stop placeLost", async () => {
+  const names = [...FIELDS];
+  const page = world(names);
+  const perform = page.perform;
+  let taken = 0;
+  page.perform = async (command) => {
+    await perform(command);
+    if (taken < 2 && (command as Command).by < 0 && page.state.at === 5) {
+      names[5] = `Shaken ${taken += 1}, button`;
+      Object.assign(page.state, { focus: field, at: SEARCH });
+    }
+  };
+  const swept = await sweep(page, { keys: null });
+  assert.equal(swept.observed.complete, false);
+  assert.equal(swept.observed.stop?.prev, "placeLost");
+});
+
+test("a focus read that fails in mid-sweep presses no key to go back, and the list is whole", async () => {
+  for (const keys of [null, undefined]) {
+    const untouched = await sweep(world(FIELDS), { keys });
+    const page = world(FIELDS);
+    const readFocus = page.io.readFocus;
+    let failed = false;
+    page.io.readFocus = async () => {
+      if (failed || page.state.at !== 5) return readFocus();
+      failed = true;
+      return null as never;
+    };
+    const swept = await sweep(page, { keys });
+    assert.equal(failed, true);
+    assert.deepEqual(swept.keys, untouched.keys);
+    assert.deepEqual(swept.list, untouched.list);
+    assert.equal(swept.observed.complete, true);
+  }
+});
+
+test("with no key listener, a page that takes the focus again during every read back ends the sweep, not complete", async () => {
+  const page = world(FIELDS);
+  const perform = page.perform;
+  let taken = false;
+  page.perform = async (command) => {
+    await perform(command);
+    taken ||= page.state.at === 5;
+    // From "Shake" on, every key leaves the field focused again, so no way back can be read through.
+    if (taken) Object.assign(page.state, { focus: field, at: SEARCH });
+  };
+  const swept = await sweep(page, { keys: null });
+  assert.equal(swept.observed.complete, false);
+  assert.equal(swept.observed.stop?.prev, "browseModeNotEstablished");
+  assert.ok(swept.keys.length < 40, `bounded, but sent ${swept.keys.length} keys`);
+});
+
+/** Counts the keys sent while a field has the focus: with no listener, those are typed into the page. */
+function typedKeys(page: World) {
+  const typed = { count: 0 };
+  const perform = page.perform;
+  page.perform = async (command) => {
+    if (page.state.focus === field) typed.count += 1;
+    await perform(command);
+  };
+  return typed;
+}
+
+test("with no key listener, a field focused again during the way back is read before the key, not typed into", async () => {
+  const page = world(FIELDS);
+  const perform = page.perform;
+  let taken = 0;
+  page.perform = async (command) => {
+    await perform(command);
+    // The second arrival at "Shake" is the last key of the way back.
+    if (taken < 2 && (command as Command).by < 0 && page.state.at === 5) { taken += 1; Object.assign(page.state, { focus: field, at: SEARCH }); }
+  };
+  const typed = typedKeys(page);
+  const swept = await sweep(page, { keys: null });
+  assert.equal(taken, 2);
+  assert.equal(typed.count, 0);
+  assert.equal(swept.list.length, 7);
+  assert.equal(swept.observed.complete, true);
+});
+
+test("with no key listener, a field focused while a tail step is positioned is not typed into", async () => {
+  const page = world(FIELDS);
+  const perform = page.perform;
+  let prevs = 0;
+  let armed = false;
+  page.perform = async (command) => {
+    await perform(command);
+    // The eighth "previous" hears "no previous"; the read before the tail step finds the field.
+    if ((command as Command).by < 0 && (prevs += 1) === 8) { armed = true; Object.assign(page.state, { focus: field, at: SEARCH }); }
+  };
+  const { end } = page;
+  let positionings = 0;
+  Object.defineProperty(page, "end", { get: () => {
+    // The first positioning is the tail walk's own, before that read; the second is the one that gets the place back.
+    if (armed && (positionings += 1) === 2) page.state.focus = field;
+    return end;
+  } });
+  const typed = typedKeys(page);
+  const swept = await sweep(page, { keys: null });
+  assert.ok(positionings >= 2);
+  assert.equal(typed.count, 0);
+  // The tail step is not sent a second time, so the kind is swept again, and that list is whole.
+  assert.equal(swept.mark.place?.sweptAgain, true);
+  assert.equal(swept.list.length, 7);
+});
