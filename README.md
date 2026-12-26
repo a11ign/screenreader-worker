@@ -103,7 +103,9 @@ read one page clock. It starts at `frozenPage.clock` and stands still until the 
 A zero delay runs without the clock moving; one started by a timer's callback is at least 1 ms later, and an interval
 turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`). The browser itself is
 never paused. At every 100 ms of a move, a CSS animation or transition with an end is finished, and an endless one stands
-at the page's clock.
+at the page's clock. A hidden page (a link that opens a new tab) has no frames, so its move waits for one real task
+instead; what the browser delivers only with a frame (`animationend`, frame-bound observers) waits there until the page
+is visible again, held or not.
 
 **An input** is one trusted key press (held keys and a modifier alone are none), or a trusted click, `input` or focus with
 no key down, whose events that arrive together are one. The page's own `focus()` and `autofocus` are none, nor is the
@@ -126,7 +128,9 @@ frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran o
 capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
 workers and out-of-process frames. **A capture with `void: true` is not to be counted:** a move reached its real-time
 ceiling (`ceiling`: 10 s for the opening, 2 s for an input), or the page made over 1,000 unprompted changes
-(`keptChanging`). A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
+(`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
+from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
+were still due; `silent`: the page did not answer), `realMs` and `hidden`. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 

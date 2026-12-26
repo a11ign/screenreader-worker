@@ -1,0 +1,8 @@
+<!doctype html>
+<title>new tab</title>
+<a id="away" href="about:blank" target="_blank">America 250</a>
+<script>
+  const counts = window.counts = { interval: 0, clicked: 0 };
+  setInterval(() => { counts.interval++; }, 100);
+  document.getElementById("away").addEventListener("click", () => setTimeout(() => counts.clicked++, 50));
+</script>

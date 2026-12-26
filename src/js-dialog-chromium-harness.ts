@@ -21,7 +21,18 @@ export async function chromiumPath(): Promise<string | null> {
       .map((dir) => join(cache, dir, "chrome-headless-shell-linux64", "chrome-headless-shell"))
     : [];
   const shell = shells.find((path) => existsSync(path));
-  if (shell) return shell;
+  return shell ?? fullChromiumPath();
+}
+
+const isShell = (path: string) => path.endsWith("chrome-headless-shell");
+
+/**
+ * Playwright's full Chromium (or a 'A11Y_TEST_CHROMIUM' that is not the shell), for a test of what the headless shell
+ * does not do: there a new tab leaves its opener visible.
+ */
+export async function fullChromiumPath(): Promise<string | null> {
+  const named = process.env.A11Y_TEST_CHROMIUM;
+  if (named && !isShell(named)) return existsSync(named) ? named : null;
   try {
     const { chromium } = await import("playwright");
     const path = chromium.executablePath();
@@ -40,12 +51,12 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
-export async function launch(startUrl = "about:blank", wantedPort?: number, flags: string[] = []): Promise<{ port: number; stop: () => Promise<void> }> {
-  const chromium = (await chromiumPath())!;
+export async function launch(startUrl = "about:blank", wantedPort?: number, flags: string[] = [], executable?: string): Promise<{ port: number; stop: () => Promise<void> }> {
+  const chromium = executable ?? (await chromiumPath())!;
   const port = wantedPort ?? await freePort();
   const profile = mkdtempSync(join(tmpdir(), "js-dialog-cdp-"));
   const child: ChildProcess = spawn(chromium, [
-    ...(chromium.endsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
+    ...(isShell(chromium) ? [] : ["--headless=new"]),
     "--no-sandbox", "--disable-gpu", ...flags, `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, startUrl,
   ], { stdio: "ignore" });
   let died: string | null = null;
