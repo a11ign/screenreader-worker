@@ -90,7 +90,7 @@ function createFrameLog() {
 
 /**
  * The frames under the top document. A frame whose parent is not listed is a child of the top document, which is always shown.
- * `lost` is told of a frame whose dialog goes without ever counting as open, because nothing said whether the frame was shown.
+ * `lost` is told of a frame whose dialog goes while nothing has said whether the frame is shown.
  */
 function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId: string) => void) {
   const frames = new Map<string, Frame>();
@@ -103,12 +103,12 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
     return frame.shown === null ? null : above;
   };
   const childrenOf = (frameId: string): string[] => [...frames].filter(([, frame]) => frame.parentId === frameId).map(([id]) => id);
-  /** Before a dialog is forgotten. One seen hidden was answered for: only "never known" is a loss. */
-  const noteLoss = (frameId: string, dialog: FrameDialog) => {
-    if (dialog.openAs === null && !dialog.heldHidden && visibility(frameId) === null) lost(frameId);
+  /** Before a dialog is forgotten. Hidden is an answer: only "not known" is a loss. */
+  const noteLoss = (frameId: string) => {
+    if (visibility(frameId) === null) lost(frameId);
   };
   const closeAll = (frameId: string, atEpochMs: number) => {
-    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { noteLoss(frameId, dialog); log.close(dialog, atEpochMs); }
+    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { noteLoss(frameId); log.close(dialog, atEpochMs); }
     frames.get(frameId)?.dialogs.clear();
   };
   const remove = (frameId: string, atEpochMs: number) => {
@@ -169,7 +169,7 @@ export function createFrameDialogs(lost: (frameId: string) => void = () => {}) {
     closed(frameId: string, id: number, { atEpochMs, trigger }: Moment) {
       const dialog = dialogIn(frameId, id);
       if (!dialog) return;
-      noteLoss(frameId, dialog);
+      noteLoss(frameId);
       log.close(dialog, atEpochMs, trigger);
       frames.get(frameId)!.dialogs.delete(id);
     },

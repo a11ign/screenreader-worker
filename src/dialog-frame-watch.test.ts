@@ -142,17 +142,42 @@ test("a swap closes the old process's document when the new one has not announce
   assert.deepEqual([opened, failed], [1, 2], "the old document is forgotten: its report is unknown, and no document is watched");
 });
 
-test("a late swap keeps the frames the new process had listed in the frame", async () => {
-  const page = await fakeFrame({ childTree: { frame: { id: "frame" }, childFrames: [{ frame: { id: "inner" } }] } });
-  page.emit("Target.attachedToTarget", attachedToNewProcess);
-  await new Promise((resolve) => setImmediate(resolve)); // the child's frame tree is read before its documents are announced
-  page.document("frame", 3, "child");
-  page.document("inner", 4, "child");
-  page.emit("Page.frameDetached", swap);
+type Page = Awaited<ReturnType<typeof fakeFrame>>;
+const tree = (...childFrames: Tree[]) => ({ frame: { id: "frame" }, childFrames });
+/** The ways the new process lists a frame inside the moved one: how, its tree, what lists it, and the inner frame's session. */
+const LISTINGS: [string, Tree | undefined, (page: Page) => void, string][] = [
+  ["in its frame tree", tree({ frame: { id: "inner" } }), () => {}, "child"],
+  ["deep in its frame tree", tree({ frame: { id: "mid" }, childFrames: [{ frame: { id: "inner" } }] }), (page) => page.document("mid", 5, "child"), "child"],
+  ["as attached", undefined, (page) => page.emit("Page.frameAttached", { frameId: "inner", parentFrameId: "frame" }, "child"), "child"],
+  ["as a target of its own", undefined,
+    (page) => page.emit("Target.attachedToTarget", { sessionId: "grand", targetInfo: { type: "iframe", targetId: "inner", parentFrameId: "frame" } }, "child"), "grand"],
+  ["after the page had listed it", tree({ frame: { id: "inner" } }), () => {}, "child"],
+];
+for (const [how, childTree, list, innerSession] of LISTINGS) {
+  test(`a late swap keeps a frame the new process listed ${how}`, async () => {
+    const page = await fakeFrame({ childTree });
+    if (how === "after the page had listed it") page.attached("inner", "frame");
+    page.emit("Target.attachedToTarget", attachedToNewProcess);
+    await new Promise((resolve) => setImmediate(resolve)); // the child's frame tree is read before its documents are announced
+    list(page);
+    page.document("frame", 3, "child");
+    page.document("inner", 4, innerSession);
+    page.emit("Page.frameDetached", swap);
+    page.shown("frame", 1);
+    if (how === "deep in its frame tree") page.shown("mid", 3, true, "child");
+    page.shown("inner", how === "deep in its frame tree" ? 5 : 3, true, "child");
+    page.dialog(4, innerSession);
+    assert.deepEqual(await page.stop(), { opened: 1, failed: 0, error: null });
+  });
+}
+
+test("a new document in the same process takes the frames of the old one with it", async () => {
+  const page = await fakeFrame();
+  page.attached("old", "frame");
+  page.document("old", 5);
   page.shown("frame", 1);
-  page.shown("inner", 3, true, "child");
-  page.dialog(4, "child");
-  assert.deepEqual(await page.stop(), { opened: 1, failed: 0, error: null });
+  page.document("frame", 3);
+  assert.equal((await page.stop()).failed, 0);
 });
 
 test("a move to another process takes the frames of the old process's document with it", async () => {
@@ -262,4 +287,41 @@ test("a dropped session says only that it dropped", async () => {
   const page = await fakePage({ dropped: () => true });
   page.attached("frame");
   assert.deepEqual(await page.stop(), { opened: 0, failed: 0, error: "the DevTools session dropped, so frames were not watched throughout" });
+});
+
+test("a refused visibility watch of a frame that has gone is not a failure", async () => {
+  const page = await fakeFrame({ refuse: (method) => (method === "DOM.getFrameOwner" ? "boom" : undefined) });
+  page.emit("Page.frameDetached", { frameId: "frame", reason: "remove" });
+  assert.equal((await page.stop()).failed, 0);
+});
+
+test("a refused install in a document that has been replaced is not a failure", async () => {
+  const page = await fakeFrame({ refuse: (method, params) => (method === "Runtime.evaluate" && params.contextId === 2 ? "boom" : undefined) });
+  page.document("frame", 3);
+  page.shown("frame", 1);
+  assert.equal((await page.stop()).failed, 0);
+});
+
+test("a dialog in an inner frame not known to be shown is a failure once the hidden outer frame is shown", async () => {
+  const page = await fakeFrame();
+  page.attached("inner", "frame");
+  page.document("inner", 3);
+  page.shown("frame", 1, false);
+  page.dialog(3);
+  page.shown("frame", 1);
+  page.dialog(3, undefined, "closed");
+  page.shown("inner", 2);
+  assert.deepEqual(await page.stop(), { opened: 0, failed: 1, error: NEVER_SHOWN });
+});
+
+test("a deep frame listed by another process goes when the frame holding it moves to the page's process", async () => {
+  const page = await fakeFrame({ childTree: { frame: { id: "frame" }, childFrames: [{ frame: { id: "mid" }, childFrames: [{ frame: { id: "inner" } }] }] } });
+  page.emit("Target.attachedToTarget", attachedToNewProcess);
+  await new Promise((resolve) => setImmediate(resolve));
+  page.document("frame", 3, "child");
+  page.document("mid", 5, "child");
+  page.shown("frame", 1);
+  page.shown("mid", 3, true, "child");
+  page.document("mid", 7);
+  assert.equal((await page.stop()).failed, 0);
 });
