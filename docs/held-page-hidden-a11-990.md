@@ -1,6 +1,7 @@
 # Page 18164 hidden under our NVDA on a held page (A11-990)
 
-**The cause is not known.** This note holds what was seen before the recording that is meant to name it.
+**The cause is not known, and the fault was not reproduced.** The ticket closes on the recording alone, by its decision of
+2026-12-26: no fix is guessed. This note holds what was seen.
 
 ## The failure
 
@@ -36,7 +37,11 @@ The captures of 18114 above had 9. The 8-process state did not recur on 18164, s
 ## What the worker records now
 
 - `timersHeld.documents[].visibility`: each change of the page's visibility with the time, and `markedAtEpochMs`.
-- `noDocument`, at the failure: what the page says then, the foreground window and every visible top-level window.
+- `noDocument`, at the failure: what the page says then, the number of browser processes and the largest, the foreground
+  window and every visible top-level window.
+
+A capture by our NVDA that ends in `own-nvda-no-document`, or whose page is hidden, counts against our reader in A11-986's
+comparison. The first such capture is kept with its recording and opens a ticket naming A11-990.
 
 The window script runs only on Windows and no box has run it yet: a box runs only published releases.
 

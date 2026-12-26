@@ -53,7 +53,7 @@ was `broughtToFront` (`null` when not tried), and how it `ended`: `had one`, `ta
 has no mode, such as an application region; the capture goes on) or `none`. `none` fails the capture with
 `own-nvda-no-document`, naming what NVDA's focus is on, after one retry with a fresh NVDA. Just before that fault a
 `noDocument` mark records (A11-990) what the page says of itself then (`page`: `visibilityState`, `hasFocus`, or an `error`)
-and the desktop (`windows`: `ok`, the `foreground` window, and every visible top-level window, front first, with `handle`,
+the browser's processes (`processes`: `count`, `largestType`, `largestMb`, or `ok: false` with a `reason`) and the desktop (`windows`: `ok`, the `foreground` window, and every visible top-level window, front first, with `handle`,
 `title`, `className`, `owner` process, `rect`, `minimised`, `maximised`, `cloaked` and `exStyle`; `ok: false` with a
 `reason` when the list could not be read, which is not an empty list). It needs a build whose add-on's
 `hello` says `focusCommand`; an older one fails with `own-nvda-build-outdated`.

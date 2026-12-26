@@ -774,7 +774,11 @@ export async function refreshBrowseBuffer(diag: Diag): Promise<{ documentReplace
 
 /** A11-973: our NVDA gets into the page's document, or the capture fails naming what its focus is on. */
 export async function markDocumentFocus(diag: Diag): Promise<void> {
-  await ensureDocumentFocus(nvda, diag, bringPageToFront, () => lookAtPageAndDesktop(pageVisibility, snapshotWindows));
+  await ensureDocumentFocus(nvda, diag, bringPageToFront, () => lookAtPageAndDesktop({
+    askPage: pageVisibility,
+    readWindows: snapshotWindows,
+    readProcesses: () => readBrowserProcesses({ image: runningApp().image, profileDir: browserProfileDir(runningApp()) }),
+  }));
 }
 
 /**

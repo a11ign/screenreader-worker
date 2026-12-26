@@ -57,15 +57,28 @@ export async function ensureDocumentFocus(
 /** A browser that no longer answers would otherwise hold the fault back for a minute and more. */
 const PAGE_LOOK_MS = 5_000;
 
-/** The page and the desktop, each on its own: a page that cannot be asked does not lose the windows. */
-export async function lookAtPageAndDesktop(
-  askPage: () => Promise<unknown>, readWindows: () => Promise<unknown>, pageMs = PAGE_LOOK_MS,
-): Promise<{ page: unknown; windows: unknown }> {
+type ProcessRead = { ok: true; processes: { type: string; mb: number }[] } | { ok: false; reason: string };
+
+/** How many processes the browser has and which is largest. A list that could not be read is not a count of none. */
+function countProcesses(read: ProcessRead) {
+  if (!read.ok) return read;
+  const [largest] = [...read.processes].sort((a, b) => b.mb - a.mb);
+  return { ok: true, count: read.processes.length, largestType: largest?.type ?? null, largestMb: largest?.mb ?? 0 };
+}
+
+export type Look = {
+  askPage: () => Promise<unknown>;
+  readWindows: () => Promise<unknown>;
+  readProcesses: () => Promise<ProcessRead>;
+};
+
+/** The page, the desktop and the browser's processes, each on its own: a page that cannot be asked loses neither of the others. */
+export async function lookAtPageAndDesktop({ askPage, readWindows, readProcesses }: Look, pageMs = PAGE_LOOK_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const silent = new Promise<unknown>((resolve) => { timer = setTimeout(resolve, pageMs, { error: `no answer in ${pageMs} ms` }); });
   try {
-    const [page, windows] = await Promise.all([Promise.race([askPage(), silent]), readWindows()]);
-    return { page, windows };
+    const [page, windows, read] = await Promise.all([Promise.race([askPage(), silent]), readWindows(), readProcesses()]);
+    return { page, windows, processes: countProcesses(read) };
   } finally {
     clearTimeout(timer);
   }

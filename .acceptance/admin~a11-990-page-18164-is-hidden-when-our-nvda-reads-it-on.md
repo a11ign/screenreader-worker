@@ -1,6 +1,6 @@
-Refs A11-990
+Closes A11-990
 
-Step 1 of 3 (screenreader-worker): the worker records when a held page was hidden (`timersHeld.documents[].visibility`, `markedAtEpochMs`) and, just before `own-nvda-no-document`, what the page says and which windows are on the desktop (`noDocument`). No fix. `docs/held-page-hidden-a11-990.md` holds the captures.
+The recording (screenreader-worker): the worker records when a held page was hidden (`timersHeld.documents[].visibility`, `markedAtEpochMs`) and, just before `own-nvda-no-document`, what the page says, how many processes the browser has and which windows are on the desktop (`noDocument`). No fix. `docs/held-page-hidden-a11-990.md` holds the captures.
 
 Acceptance:
 

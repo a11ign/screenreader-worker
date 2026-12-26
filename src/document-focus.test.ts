@@ -110,13 +110,31 @@ describe("what is recorded at a capture that gets no document (A11-990)", () => 
 
 describe("the look itself (A11-990)", () => {
   test("a page that never answers is let go, and the windows are still read", async () => {
-    const look = await lookAtPageAndDesktop(() => new Promise(() => {}), async () => ({ ok: true }), 20);
-    expect(look).toEqual({ page: { error: "no answer in 20 ms" }, windows: { ok: true } });
+    const look = await lookAtPageAndDesktop(
+      { askPage: () => new Promise(() => {}), readWindows: async () => ({ ok: true }), readProcesses: async () => ({ ok: true, processes: [] }) }, 20);
+    expect(look).toEqual({
+      page: { error: "no answer in 20 ms" }, windows: { ok: true },
+      processes: { ok: true, count: 0, largestType: null, largestMb: 0 },
+    });
   });
 
   test("a page that answers is recorded as it answered", async () => {
-    const look = await lookAtPageAndDesktop(async () => ({ visibilityState: "hidden" }), async () => ({ ok: false }), 1_000);
-    expect(look).toEqual({ page: { visibilityState: "hidden" }, windows: { ok: false } });
+    const processes = [{ type: "browser", mb: 146 }, { type: "gpu-process", mb: 190 }, { type: "renderer", mb: 90 }];
+    const look = await lookAtPageAndDesktop({
+      askPage: async () => ({ visibilityState: "hidden" }), readWindows: async () => ({ ok: false }),
+      readProcesses: async () => ({ ok: true, processes }),
+    }, 1_000);
+    expect(look).toEqual({
+      page: { visibilityState: "hidden" }, windows: { ok: false },
+      processes: { ok: true, count: 3, largestType: "gpu-process", largestMb: 190 },
+    });
+  });
+
+  test("a process list that could not be read is not counted as none", async () => {
+    const look = await lookAtPageAndDesktop({
+      askPage: async () => null, readWindows: async () => null, readProcesses: async () => ({ ok: false, reason: "timed out" }),
+    }, 1_000);
+    expect(look.processes).toEqual({ ok: false, reason: "timed out" });
   });
 });
 
