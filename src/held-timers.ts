@@ -23,6 +23,8 @@ export const INPUT_CEILING_MS = 2_000;
 export const UNPROMPTED_VOID_OVER = 1_000;
 /** A page that cannot even answer (a dialog, an endless loop) is given this much longer than its ceiling. */
 const REPLY_GRACE_MS = 500;
+/** The longest an input's move keeps the worker waiting, in real time: its ceiling, then the grace for no answer. */
+export const LONGEST_INPUT_MOVE_MS = INPUT_CEILING_MS + REPLY_GRACE_MS;
 const DOCUMENT_CAP = 100;
 
 // ---- the worker's own page scripts ------------------------------------------------------------------------------

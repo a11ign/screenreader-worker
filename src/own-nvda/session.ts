@@ -17,7 +17,7 @@
  * BEFORE AN ACTIVATION (`act()`, A11-1012) NVDA is brought to silence as guidepup does before every key: Control alone,
  * then `cancel` (at most `cancelMs`), then `cancelSettleMs`, again while anything was spoken. It is no step: it adds
  * nothing to the phrase log, and what is heard meanwhile is late. guidepup never gives up; this presses the key after
- * `stopReadingMs`, which is past the 5 s the worker gives an Enter.
+ * `stopReadingMs`, which is past the 5 s the worker gives an Enter on a page that is not held.
  *
  * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
  * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
@@ -68,7 +68,7 @@ export const STEP_BOUNDS = {
   fieldMs: 500,
   /** The worker's own budget for a document to become readable. */
   pageMs: BUFFER_READY_BUDGET_MS,
-  /** A buffer a key set loading: with `activationMs`, under the 5 s the worker gives an Enter. */
+  /** A buffer a key set loading: with `activationMs`, under the 5 s the worker gives an Enter (more on a held page). */
   loadingAfterKeyMs: 3_000,
   pingMs: 2_000,
   /**
@@ -702,8 +702,8 @@ class Session {
 
   /**
    * What an activation's page load is waited for. A preparation's time comes out of it: after one, the load gets no more
-   * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter.
-   * A preparation that used all of that leaves the load no wait at all.
+   * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter
+   * (a held page's is longer, A11-1038, and this does not use the difference). A preparation that used all of that leaves the load no wait at all.
    */
   private loadBudget({ preparation, sentAtEpochMs }: Step): number {
     const { activationMs, loadingAfterKeyMs } = this.bounds;

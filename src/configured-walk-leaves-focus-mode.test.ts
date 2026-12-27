@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
+import { setHoldingTimers } from "./held-timers.ts";
 import { installInputWatch, runConfiguredForm } from "./capture-probes.ts";
 import { createNvdaModeModel } from "./fixtures/nvda-mode-model.ts";
 
@@ -24,6 +25,7 @@ const page = rs.hoisted(() => {
     closesOnEscape: false, focusOnOpen: false, focusLate: false, failToggle: false, exitDoesNothing: false,
     fillReplacesDocument: false, toggles: 0, escapesAtPage: 0, escapesTaken: 0, typed: [] as string[], log: [] as string[],
     emitInput: (() => undefined) as (data: string) => void,
+    keyBounds: [] as [string, number][],
   };
   const controls = (): { element: Element; say: string }[] => [
     { element: "opener", say: `Show search, button, ${state.open ? "expanded" : "collapsed"}` },
@@ -63,13 +65,14 @@ const page = rs.hoisted(() => {
         state.log.push(state.open ? "expanded" : "collapsed");
       } else { state.submitted = true; state.log.push("submitted"); }
     },
-    press: async (key: string) => {
+    // The promise names its key, so `withTimeout` can record what bound the key was given.
+    press: (key: string) => Object.assign((async () => {
       if (key === "Space") state.checked = !state.checked;
       if (key !== "Escape") return;
       if (state.model?.escape() === "taken") { state.escapesTaken += 1; return; }
       state.escapesAtPage += 1;
       if (state.closesOnEscape && state.open) { state.open = false; state.focus = state.focusOnOpen ? "opener" : "body"; }
-    },
+    })(), { key }),
     type: async (text: string) => {
       state.typed.push(text);
       if (state.fillReplacesDocument) { state.origin += 1; state.model?.reset(); state.focus = "body"; }
@@ -83,7 +86,10 @@ const page = rs.hoisted(() => {
 rs.mock("./capture-setup.ts", () => ({
   nvda: page.nvda,
   ensureGuidepup: async () => undefined,
-  withTimeout: <T>(promise: Promise<T>) => promise,
+  withTimeout: <T>(promise: Promise<T> & { key?: string }, ms: number) => {
+    if (promise.key) page.state.keyBounds.push([promise.key, ms]);
+    return promise;
+  },
   errMsg: (error: Error) => error.message,
   anchorToTop: async (holdEscape?: () => Promise<boolean>) => {
     if (!(await holdEscape?.())) await page.nvda.press("Escape");
@@ -135,7 +141,7 @@ async function pass(over: Partial<typeof page.state> & { fields?: typeof FIELDS;
   Object.assign(page.state, {
     model, open: false, cursor: -1, focus: "body", checked: false, submitted: false, origin: 1, closesOnEscape: false,
     focusOnOpen: false, focusLate: false, failToggle: false, exitDoesNothing: false, fillReplacesDocument: false,
-    toggles: 0, escapesAtPage: 0, escapesTaken: 0, typed: [], log: [], ...shape,
+    toggles: 0, escapesAtPage: 0, escapesTaken: 0, typed: [], log: [], keyBounds: [], ...shape,
   });
   const interaction: {
     formChanges: unknown[]; stateChanges: unknown[]; sweepLog: string[];
@@ -209,6 +215,19 @@ test("the safety net: an exit toggle that does nothing stops the pass after one 
   assert.equal(run.interaction.formFill?.submitted, false);
   assert.equal(run.submitted, false);
 });
+
+const CHOSEN = [{ field: "Search the site", choose: "kites" }, { field: "Exact match", check: true }];
+
+for (const { page: kind, held, bound } of [{ page: "free", held: false, bound: 1000 }, { page: "held", held: true, bound: 6000 }]) {
+  test(`${kind} page: a fill's Enter and Space are each given ${bound} ms, and a typed fill's keys 1000`, async () => {
+    if (held) setHoldingTimers({ settle: async () => undefined, pay: async () => undefined });
+    try {
+      const boundsGiven = async (fields: typeof FIELDS) => new Set((await pass({ fields })).keyBounds.map(([key, ms]) => `${key} ${ms}`));
+      assert.deepEqual(await boundsGiven(CHOSEN as unknown as typeof FIELDS), new Set([`Enter ${bound}`, `Space ${bound}`]));
+      assert.deepEqual(await boundsGiven([FIELDS[0]]), new Set(["Control+a 1000", "Delete 1000"]));
+    } finally { setHoldingTimers(false); }
+  });
+}
 
 test("the model: Escape after a toggle by hand reaches the page and focus mode stays on", () => {
   const model = createNvdaModeModel();
