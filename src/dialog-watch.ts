@@ -131,8 +131,8 @@ const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates 
  * in a frame a watch left by an earlier session is replaced, since its binding no longer reaches anyone.
  *
  * The page's times are `performance`'s, not `Date`: a frozen-page capture fixes `Date` at another instant (A11-697), which put
- * every entry before the capture began. That clock does not follow the machine's, so every read says what time the page made it
- * (`nowMs`, `sentAtMs`), and `onWorkerClock` moves the entries onto the worker's.
+ * every entry before the capture began. That clock does not follow the machine's, so the worker moves each entry onto its own:
+ * the top document's by an offset it measures (`clockOffset`), a frame's by the time its report says it was sent (`sentAtMs`).
  */
 export function dialogWatchExpression(frame: FrameDialogWatch | null = null): string {
   return `(() => {
@@ -218,8 +218,27 @@ export const SINCE_SCROLL_EXPRESSION = `new Promise((resolve) => {
   setTimeout(answer, 100);
 })`;
 
-/** A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. */
+/**
+ * A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. The time the reply
+ * took to arrive is added to the result, so for a reply the worker asked for this is only the fallback of `clockOffset`.
+ */
 export const onWorkerClock = (atMs: number, pageNowMs: number, now: number = Date.now()): number => now - (pageNowMs - atMs);
+
+/** What the top document's clock reads, on the clock its entries use: never `Date`, which a frozen page fixes. */
+export const PAGE_CLOCK_EXPRESSION = "performance.timeOrigin + performance.now()";
+
+/** One asking of the page's clock: the worker's times before the send and after the reply, and the page's own in between. */
+export type ClockSample = { sentAtMs: number; repliedAtMs: number; pageMs: number };
+
+/**
+ * What to add to a page's time to have the worker's (A11-1021): from the sample with the shortest round trip, taking the page
+ * to have read its clock half way through it. So it is wrong by at most half that round trip. `null` with no sample.
+ */
+export function clockOffset(samples: readonly ClockSample[]): number | null {
+  const roundTrip = (sample: ClockSample) => sample.repliedAtMs - sample.sentAtMs;
+  const [shortest] = [...samples].sort((a, b) => roundTrip(a) - roundTrip(b));
+  return shortest ? Math.round((shortest.sentAtMs + shortest.repliedAtMs) / 2 - shortest.pageMs) : null;
+}
 
 /** When the walk's Tab presses were sent, and when it ended. */
 export type WalkClock = { pressTimes: readonly number[]; walkEndedAtMs: number | null };

@@ -168,6 +168,12 @@ export const until = async (what: string, ms: number, check: () => Promise<boole
   }
 };
 
+/**
+ * How long after the dialog is seen the fourth press waits (A11-1021): `hold` can return within milliseconds of the opening,
+ * and the page's clock is matched to the worker's only to about one.
+ */
+const AFTER_HOLD_MS = 250;
+
 /** Tab through CDP, then read where focus is. The third press is followed by a wait for the dialog the page opens on its own timer. */
 export function cdpSeams(cdp: Cdp, hold: () => Promise<void>): WalkSeams {
   let presses = 0;
@@ -176,8 +182,8 @@ export function cdpSeams(cdp: Cdp, hold: () => Promise<void>): WalkSeams {
     for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
     const read = await cdp.evaluate(FOCUSED);
     const phrase = `${read.name}`;
-    // Pacing: after the third press the walk waits for the page's own timer, so "step 3" does not race the clock. The next press is stamped after it.
-    if (presses === 3) await hold();
+    // Pacing: after the third press the walk waits for the page's own timer, and a margin, so "step 3" does not race the clock. The next press is stamped after both.
+    if (presses === 3) { await hold(); await new Promise((resolve) => setTimeout(resolve, AFTER_HOLD_MS)); }
     return { ...nextWalkStep(state, { phrase, inPage: read.inPage, identity: read.id, pageAnswered: true }), phrase };
   };
   return {

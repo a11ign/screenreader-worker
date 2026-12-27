@@ -1,7 +1,7 @@
 // A11-743: the pure half of the dialog watch: a page entry becomes a capture-relative event placed at a step by the walk's own clock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DIALOG_EVENT_LIMIT, dialogEventsFromWatch, stepAt, type DialogWatchEntry } from "./dialog-watch.ts";
+import { clockOffset, DIALOG_EVENT_LIMIT, dialogEventsFromWatch, stepAt, type DialogWatchEntry } from "./dialog-watch.ts";
 import { isDialogEvent } from "./capture-events.ts";
 
 const entry = (atEpochMs: number, extra: Partial<DialogWatchEntry> = {}): DialogWatchEntry => ({
@@ -39,4 +39,12 @@ test("past DIALOG_EVENT_LIMIT entries are dropped and counted", () => {
 test("a log that could not be read stays null, never an empty list", () => {
   assert.deepEqual(dialogEventsFromWatch(null, walk, 0), { events: null, dropped: 0 });
   assert.deepEqual(dialogEventsFromWatch([], walk, 0), { events: [], dropped: 0 });
+});
+
+test("the clock offset is the shortest round trip's, at its midpoint, wherever that sample is (A11-1021)", () => {
+  // The page's clock is 1000 behind the worker's. Only the short sample read it half way through.
+  const short = { sentAtMs: 5_000, repliedAtMs: 5_004, pageMs: 4_002 };
+  const slow = { sentAtMs: 6_000, repliedAtMs: 6_300, pageMs: 5_000 };
+  for (const samples of [[short, slow, slow], [slow, short, slow], [slow, slow, short]]) assert.equal(clockOffset(samples), 1000);
+  assert.equal(clockOffset([]), null);
 });
