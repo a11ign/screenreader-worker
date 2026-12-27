@@ -9,6 +9,6 @@ The tests run in a real Chromium and skip where none is installed.
 Acceptance:
 
 ```bash
-pnpm exec rstest run dialog-watch dialog-frame-watch held-timers
+pnpm exec rstest run src/dialog-watch src/dialog-frame-watch src/held-timers
 pnpm run typecheck
 ```
