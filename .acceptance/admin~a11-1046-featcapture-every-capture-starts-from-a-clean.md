@@ -1,12 +1,11 @@
-# A11-1046, step 2 of 4: every capture starts from a clean state
+# A11-1046, step 1 of 4: each part of a start is timed, and the worker's own waits are signals
 
-Each capture gets its own NVDA, Edge and profile copy on both backends, the next pair is made ready after the answer, and the
-result says what happened. The figures measured before the code are in `docs/clean-start-a11-1046.md`. The build itself is not
-measured on a box: that is step 3.
+A capture marks each part of its start, `timeStart: true` adds NVDA's own stages, and four set waits or process
+searches are replaced by signals. What a capture reads is unchanged. No box was measured: that is step 2.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/clean-start src/prepared-start src/seed-profile src/clean-capture src/clean-exit src/clean-probes-record src/press-last src/start-timing src/js-dialog-watch-openers src/after-capture-cleanup
+pnpm exec rstest run src/start-timing src/start-waits src/browser-close src/own-nvda/lifecycle src/taskkill
 pnpm run typecheck
 ```
