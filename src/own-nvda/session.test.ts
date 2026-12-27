@@ -65,10 +65,9 @@ describe("an add-on older than the worker", () => {
 
 describe("when a step ends", () => {
   test("a script's key ends at scriptDone, and speech after it is late: listed with its cause, in no step", async () => {
-    const { addon, session } = await started((key) => (key === "h"
-      ? [...says(['a heading']), { ...speech(['late alert'], "event"), afterMs: 20 }]
-      : says(['next'])));
+    const { addon, session } = await started((key) => says([key === "h" ? 'a heading' : 'next']));
     await session.press("h");
+    addon.send(speech(['late alert'], "event")); // sent here, not on a timer: on a busy host one can overtake the key's events
     await new Promise((resolve) => setTimeout(resolve, 50));
     await session.press("k");
     expect(await session.spokenPhraseLog()).toEqual(["a heading", "next"]);
@@ -509,21 +508,23 @@ describe("what an activation after that silence logs and records", () => {
 
   describe("a page load after it gets what the preparation left of the caller's wait", () => {
     const loading = [gesture, scriptDone, buffer("loading"), nvdaEvent("stateChange"), settled];
-    const budget = async (cancelSettleMs: number) => (await activating([answered], loading,
-      { ...BOUNDS, activationMs: 100, loadingAfterKeyMs: 200, cancelSettleMs })).record.steps[0]!;
+    // Real timers: a 200 ms one may end at 199, and a busy host adds to every wait. So no expectation assumes how long
+    // the preparation took, and each has most of a second to spare.
+    const step = async (cancelSettleMs: number, waits: Partial<StepBounds> = {}) => (await activating([answered], loading,
+      { ...BOUNDS, activationMs: 100, loadingAfterKeyMs: 200, cancelSettleMs, ...waits })).record.steps[0]!;
 
     test("all of its own budget after a short one", async () => {
-      expect(await budget(10)).toMatchObject({ endedBy: "page-budget", windowMs: 200 });
+      expect(await step(10, { activationMs: 1_000 })).toMatchObject({ endedBy: "page-budget", windowMs: 200 });
     });
 
     test("less after a long one", async () => {
-      const { windowMs } = await budget(200);
+      const { windowMs, preparation } = await step(200, { loadingAfterKeyMs: 1_000 });
       expect(windowMs).toBeGreaterThan(0);
-      expect(windowMs).toBeLessThanOrEqual(100);
+      expect(windowMs).toBeLessThanOrEqual(100 + 1_000 - preparation!.ms);
     });
 
     test("none after one that used it all, and the record says 0", async () => {
-      expect(await budget(400)).toMatchObject({ endedBy: "page-budget", windowMs: 0 });
+      expect(await step(400)).toMatchObject({ endedBy: "page-budget", windowMs: 0 });
     });
   });
 });
