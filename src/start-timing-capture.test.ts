@@ -6,17 +6,22 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 
 import { captureWithNvda } from "./capture-core.ts";
 
-const world = rs.hoisted(() => ({ starts: [] as unknown[], cleanups: [] as string[] }));
+const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], cleanups: [] as string[] }));
 
 rs.mock("./capture-setup.ts", () => ({
   finishLater: () => { world.cleanups.push("after the answer"); },
   startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, partsMs: {} }),
-  openPage: async () => ({}),
+  openPage: async (_url: string, _diag: unknown, { beforeBrowser }: { beforeBrowser: () => Promise<void> }) => {
+    await beforeBrowser();
+    world.order.push("browser");
+    return {};
+  },
+  endPreparedStart: async (why: string) => { world.order.push(`end prepared: ${why}`); },
   assertLandedOnRequestedPage: async () => undefined,
   assertPageWasServed: async () => undefined,
   waitForPageToSettle: async () => undefined,
   focusBrowserWindow: async () => undefined,
-  startScreenReader: async (_diag: unknown, options: unknown) => { world.starts.push(options); return "new"; },
+  startScreenReader: async (_diag: unknown, options: unknown) => { world.starts.push(options); world.order.push("reader"); return "new"; },
   ensureSpeechChannel: async () => undefined,
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); return "Title"; },
@@ -60,10 +65,12 @@ test.each([
   ["an ordinary capture", undefined, false, "before the answer"],
   ["a capture whose caller ends it after answering", undefined, true, "after the answer"],
 ])("%s: how NVDA is started and when it is ended", async (_name, timeStart, finishAfterAnswer, ended) => {
-  Object.assign(world, { starts: [], cleanups: [] });
+  Object.assign(world, { order: [], starts: [], cleanups: [] });
   const result = await captureWithNvda("http://127.0.0.1/", { timeStart, finishAfterAnswer }) as { diagnostics: { event: string }[] };
   expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "guidepup" }]);
   expect(world.cleanups).toEqual([ended]);
+  // A timed start has to be a start, and before Edge: a prepared pair is ended first.
+  expect(world.order).toEqual([...(timeStart ? ["end prepared: a timed start"] : []), "reader", "browser"]);
   const said = result.diagnostics.find((mark) => mark.event === "timeStart");
   if (timeStart) expect(said).toMatchObject({ nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
   else expect(said).toBeUndefined();

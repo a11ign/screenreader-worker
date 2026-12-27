@@ -4,7 +4,7 @@
  */
 
 /** For the trial only (step 3 keeps one): how much of the next start is made between captures. */
-export const CLEAN_START_MODES = ["in-capture", "browser-ahead", "both-ahead"] as const;
+export const CLEAN_START_MODES = ["in-capture", "both-ahead"] as const;
 export type CleanStartMode = (typeof CLEAN_START_MODES)[number];
 
 export function requestedCleanStartMode(value: unknown): CleanStartMode {

@@ -226,11 +226,17 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
   if (error) diag.mark("dialogWatchTeardownFailed", { error });
 }
 
-type OpenOpts = { frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch };
+type OpenOpts = {
+  frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean;
+};
 
 /** This capture's browser on the requested page, and the guard a frozen copy opens before the page starts. */
 async function openForCapture(url: string, diag: Diag, app: ReturnType<typeof browserFor>, opts: OpenOpts): Promise<{ browser: Awaited<ReturnType<typeof openPage>>; guard: FrozenGuard | null }> {
-  const through = { app, backend: opts.screenReaderBackend ?? "guidepup", jsDialogWatch: opts.jsDialogWatch };
+  const backend = opts.screenReaderBackend ?? "guidepup";
+  const timeStart = !!opts.timeStart;
+  // A11-1046: a timed start has to be a start, and NVDA before Edge, so nothing made ahead is used for it.
+  if (timeStart) await endPreparedStart("a timed start");
+  const through = { app, backend, jsDialogWatch: opts.jsDialogWatch, beforeBrowser: () => startCleanScreenReader({ backend, timeStart, diag }) };
   if (opts.frozenPage) return openFrozenPage(url, diag, { ...through, frozenPage: opts.frozenPage });
   return { browser: await openPage(url, diag, through), guard: null };
 }
@@ -383,7 +389,7 @@ export async function captureWithNvda(url: string, opts: {
     if (authentication) await authentication.end();
     // Cleanup MUST be unconditional, and it was not.
     //
-    // Edge is launched before NVDA is started, and every phase in between can throw. When
+    // Edge was launched before NVDA was started (until A11-1046), and every phase in between could throw. When
     // `nvda.start` timed out, the throw skipped the cleanup call entirely and left the browser
     // running -- so each failed capture leaked one Edge. Measured on a stuck worker: EIGHT
     // orphaned msedge processes in the logged-on session, on a 4 GB guest, which is exactly
@@ -488,9 +494,7 @@ async function startCleanScreenReader({ backend, timeStart, diag }: { backend: S
  * every step of it is a condition being waited for rather than a duration being slept.
  *
  */
-async function bringUpCaptureEnvironment({ browserWaitMs, backend, timeStart, diag }: {
-  browserWaitMs: number; backend: ScreenReaderBackend; timeStart: boolean; diag: Diag;
-}) {
+async function bringUpCaptureEnvironment({ browserWaitMs, timeStart, diag }: { browserWaitMs: number; timeStart: boolean; diag: Diag }) {
   await focusBrowserWindow(browserWaitMs, diag);
   // Own the pointer before anything sends a keystroke. It is a capture INPUT, not a bystander: it holds
   // hover state over whatever it rests on, and guidepup prefixes every captured action with Ctrl, which
@@ -498,7 +502,6 @@ async function bringUpCaptureEnvironment({ browserWaitMs, backend, timeStart, di
   await parkPointer((diag as Untyped));
   // A11-1046: said on the capture itself: its total is not a speed figure, because the logging takes time too.
   if (timeStart) diag.mark("timeStart", { nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
-  await startCleanScreenReader({ backend, timeStart, diag });
   // Before anything expensive: prove speech actually comes back. A dead channel discovered here costs one
   // round trip; discovered after the read-through it costs the whole capture and a retry.
   await ensureSpeechChannel(diag);
@@ -546,9 +549,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   const navStrategy = opts.nav === "object" ? "object" : "line";
   const maxMs = Number(opts.maxMs || DEFAULT_BUDGET_MS);
 
-  await bringUpCaptureEnvironment({
-    browserWaitMs, backend: opts.screenReaderBackend ?? "guidepup", timeStart: opts.timeStart === true, diag,
-  });
+  await bringUpCaptureEnvironment({ browserWaitMs, timeStart: opts.timeStart === true, diag });
 
   const deadline = Date.now() + maxMs;
 

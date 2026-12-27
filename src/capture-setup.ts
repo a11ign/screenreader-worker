@@ -393,49 +393,45 @@ export function browserOfferedNoPage(): Error {
 }
 
 /** What a prepared start holds. */
-type ReadyStart = { browser: Untyped; profileDir: string; screenReader: boolean; partsMs: Record<string, number> };
+type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number> };
 
-/** Set per capture by the request (a trial field): how much is made ready ahead. */
-let cleanStartMode: CleanStartMode = "both-ahead";
 /** The last request's start, which the next one is made ready for. */
 let lastRequest: StartRequest | null = null;
 
+/** NVDA first, then Edge, as for a person: an Edge that NVDA finds already running can be read through UIA (A11-1046). */
 async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
   const diag = createDiagnostics();
   const app = (BROWSERS as Record<string, BrowserPreset>)[request.browser]!;
   const partsMs: Record<string, number> = {};
+  const readerAt = Date.now();
+  const reader = await startScreenReader(diag, { backend: request.backend as ScreenReaderBackend, timeStart: false });
+  if (reader === "adopted") throw new Error("the running NVDA would not stop, so it is not one no capture has used");
+  screenReader.unused = true;
+  partsMs.screenReader = Date.now() - readerAt;
   const startedAt = Date.now();
-  const started = await startBrowser(diag, app, request.launchArgs);
-  const value: ReadyStart = { ...started, screenReader: false, partsMs };
+  let started: Awaited<ReturnType<typeof startBrowser>> | null = null;
   try {
+    started = await startBrowser(diag, app, request.launchArgs);
     if (!await waitForPageTarget()) throw browserOfferedNoPage();
     partsMs.browser = Date.now() - startedAt;
-    if (cleanStartMode === "both-ahead") {
-      const readerAt = Date.now();
-      const reader = await startScreenReader(diag, { backend: request.backend as ScreenReaderBackend, timeStart: false });
-      if (reader === "adopted") throw new Error("the running NVDA would not stop, so it is not one no capture has used");
-      screenReader.unused = true;
-      value.screenReader = true;
-      partsMs.screenReader = Date.now() - readerAt;
-    }
-    return value;
+    return { ...started, partsMs };
   } catch (error) {
-    await endReadyStart(value);
+    if (started) await endReadyStart({ ...started, partsMs });
+    else await stopScreenReader(diag);
     throw error;
   }
 }
 
 async function endReadyStart(value: ReadyStart) {
   const diag = createDiagnostics();
-  if (value.screenReader) await stopScreenReader(diag);
+  await stopScreenReader(diag);
   // The one being driven, when this is it: `current` is what a later end would otherwise close a second time.
   await closeAndRemove(diag, current && current.browser === value.browser ? current : value);
 }
 
-/** Do the browser and, when one was started, the screen reader of a prepared start still run, unused? */
-async function readyStartAlive({ browser, screenReader: started }: ReadyStart) {
+/** Do the browser and the screen reader of a prepared start still run, unused? */
+async function readyStartAlive({ browser }: ReadyStart) {
   if (!browser || typeof browser.exitCode === "number" || typeof browser.signalCode === "string") return false;
-  if (!started) return true;
   return screenReader.running && screenReader.unused && await readerProcessRuns();
 }
 
@@ -458,8 +454,13 @@ let taken: StartTaken = { notPreparedBecause: "none was made", preparedAgeMs: nu
 
 export const startTaken = (): StartTaken => taken;
 
-/** The browser for this capture: the prepared one when it may be used, and otherwise a new one made here. */
-async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted }: { extraArgs: readonly string[]; wanted: ScreenReaderBackend }) {
+/**
+ * The browser for this capture: the prepared one when it may be used, and otherwise a new one made here. `beforeBrowser`
+ * is the capture's own screen reader start, which takes a prepared NVDA or starts one before Edge is launched.
+ */
+async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, beforeBrowser }: {
+  extraArgs: readonly string[]; wanted: ScreenReaderBackend; beforeBrowser?: () => Promise<unknown>;
+}) {
   const request: StartRequest = { backend: wanted, browser: app.id, launchArgs: extraArgs };
   lastRequest = request;
   await finishCapture(diag); // a capture nothing finished leaves nothing behind for this one
@@ -468,13 +469,31 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted }
     taken = { notPreparedBecause: null, preparedAgeMs: start.ageMs, partsMs: { ...start.value.partsMs } };
     activeApp = app;
     current = { browser: start.value.browser, profileDir: start.value.profileDir };
-    diag.mark("preparedStartTaken", { ageMs: start.ageMs, screenReader: start.value.screenReader });
+    diag.mark("preparedStartTaken", { ageMs: start.ageMs });
+    await beforeBrowser?.().catch((error: unknown) => failedStart(diag, current!.browser, error));
     return current.browser;
   }
-  const startedAt = Date.now();
-  const started = await startBrowser(diag, app, extraArgs);
-  taken = { notPreparedBecause: start.why, preparedAgeMs: null, partsMs: { browser: Date.now() - startedAt } };
-  return started.browser;
+  taken = { notPreparedBecause: start.why, preparedAgeMs: null, partsMs: {} };
+  try {
+    await beforeBrowser?.();
+    const startedAt = Date.now();
+    const started = await startBrowser(diag, app, extraArgs);
+    taken.partsMs.browser = Date.now() - startedAt;
+    return started.browser;
+  } catch (error) {
+    return failedStart(diag, null, error);
+  }
+}
+
+/** A capture that fails before it has its page keeps nothing: not its NVDA, its log level, its browser or its address. */
+async function failedStart(diag: Diag, browser: Untyped, error: unknown): Promise<never> {
+  endCaptureUrls();
+  if (browser) await stopAndCleanup(diag, browser).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+  else {
+    await stopScreenReader(diag);
+    timeNvdaStart(false);
+  }
+  throw error;
 }
 
 /** The browser a capture left for after its answer. */
@@ -495,8 +514,7 @@ export async function finishCapture(diag: Diag = createDiagnostics()) {
 /** After the answer: end the capture's NVDA and browser, then make the next start ready. */
 export async function prepareNextStart(mode: CleanStartMode, diag: Diag = createDiagnostics()) {
   await finishCapture(diag);
-  cleanStartMode = mode;
-  if (lastRequest && mode !== "in-capture") await prepared.prepare(lastRequest);
+  if (lastRequest && mode === "both-ahead") await prepared.prepare(lastRequest);
 }
 
 /** At shutdown, and for an abandoned capture: end whatever is held ahead. */
@@ -510,14 +528,14 @@ export async function endPreparedStart(why: string) {
  * @param {string} url @param {Diag} diag
  * @param {{ app?: BrowserPreset, backend?: ScreenReaderBackend }} [options]
  */
-export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; } = {}) {
+export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch, beforeBrowser }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; } = {}) {
   navigatedExistingWindow = false;
   // The ONE chokepoint every capture navigates through. Set before any launch, so `pageTarget` knows the requested
   // page before `navigateExisting` asks it which window to drive.
   setExpectedPageUrl(url);
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted }), jsDialogWatch);
+  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser }), jsDialogWatch);
 }
 
 /**
@@ -563,11 +581,11 @@ async function closeUnnavigated(diag: Diag, browser: Untyped) {
  * session attached BEFORE any navigation (the prelude, the request guard, the network watch), and only then the page.
  * `--app=<url>` would start the page before any client could attach, so the page's first scripts would run unguarded.
  */
-export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; }) {
+export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch, beforeBrowser }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; }) {
   navigatedExistingWindow = false;
   const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
-  const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted });
+  const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted, beforeBrowser });
   let guard: FrozenGuard | null = null;
   try {
     if (!await waitForPageTarget()) throw browserOfferedNoPage();

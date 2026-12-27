@@ -1,5 +1,5 @@
 /**
- * The start made ready ahead of a capture (A11-1046): a new browser, and in `both-ahead` a new screen reader, that no
+ * The start made ready ahead of a capture (A11-1046): a new screen reader and then a new browser, that no
  * capture has used. This holds WHEN one may be used; `capture-setup.ts` holds how it is made and ended.
  *
  * It is used once, only for a request with the same backend and browser launch line, only while its processes run,
@@ -30,7 +30,8 @@ const sameRequest = (a: StartRequest, b: StartRequest) =>
 
 export function createPreparedStart<T>(seams: PreparedSeams<T>) {
   let held: Prepared<T> | null = null;
-  let failed: string | null = null;
+  /** Why the next request finds nothing held, when something was to be. */
+  let notMade: string | null = null;
   let making: Promise<void> | null = null;
 
   /** Why the held one may not serve this request, or `null` when it may. */
@@ -46,7 +47,9 @@ export function createPreparedStart<T>(seams: PreparedSeams<T>) {
     await making;
     const ending = held;
     held = null;
-    if (ending) await seams.end(ending.value, why);
+    if (!ending) return;
+    notMade = why;
+    await seams.end(ending.value, why);
   }
 
   return {
@@ -56,9 +59,9 @@ export function createPreparedStart<T>(seams: PreparedSeams<T>) {
       making = (async () => {
         try {
           held = { request, value: await seams.make(request), madeAtMs: seams.now() };
-          failed = null;
+          notMade = null;
         } catch (error) {
-          failed = `the preparation failed: ${errorText(error)}`;
+          notMade = `the preparation failed: ${errorText(error)}`;
         }
       })();
       return making;
@@ -69,8 +72,8 @@ export function createPreparedStart<T>(seams: PreparedSeams<T>) {
       const prepared = held;
       held = null;
       if (!prepared) {
-        const why = failed ?? "none was made";
-        failed = null;
+        const why = notMade ?? "none was made";
+        notMade = null;
         return { prepared: false, why };
       }
       const why = await refusal(prepared, request);

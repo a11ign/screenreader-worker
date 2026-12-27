@@ -264,3 +264,68 @@ test("a reload interrupted by a navigation leaves nothing in flight: the next pr
     await web.close();
   }
 });
+
+/** A page whose script starts a dedicated worker, and with `?events` also opens a stream the server never ends. */
+async function workerPage() {
+  const server: Server = createServer((req, res) => {
+    const path = (req.url ?? "/").split("?")[0];
+    if (path === "/worker.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end("postMessage(1);"); return; }
+    if (path === "/never") return;
+    if (path === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: 1\n\n"); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><title>w</title><p>w</p><script>new Worker("/worker.js");${(req.url ?? "").includes("events") ? 'new EventSource("/events");' : ""}${(req.url ?? "").includes("poll") ? 'fetch("/never");' : ""}</script>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}
+
+async function idleOf(url: string) {
+  const { marks } = await runOnce(url);
+  return marks.find((m) => m.event === "frozenPage")!.detail!.idle as { waitedMs: number; timedOut: boolean };
+}
+
+test("a page that runs a worker goes idle: the worker's own script does not stay in flight (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+  const web = await workerPage();
+  try {
+    assert.equal((await idleOf(web.url)).timedOut, false);
+  } finally {
+    await web.close();
+  }
+});
+
+test("a stream that never ends does not hold the idle wait (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+  const web = await workerPage();
+  try {
+    assert.equal((await idleOf(`${web.url}?events`)).timedOut, false);
+  } finally {
+    await web.close();
+  }
+});
+
+test("a request that outlasted a whole idle wait is not waited for again in the same capture (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+  const web = await workerPage();
+  const browser = await launch("127.0.0.1");
+  const marks: { event: string; detail?: Record<string, unknown> }[] = [];
+  try {
+    const guard = await openFrozenGuard({ port: browser.port, host: "127.0.0.1", clock: DEFAULT_FROZEN_CLOCK, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
+    const targets = await (await fetch(`http://127.0.0.1:${browser.port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
+    const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+    await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
+    let id = 0;
+    const send = (method: string, params: object = {}) => { id += 1; socket.send(JSON.stringify({ id, method, params })); };
+    send("Page.navigate", { url: `${web.url}?poll` });
+    await guard.prepare();
+    send("Page.reload");
+    await guard.prepare();
+    socket.close();
+    await guard.close();
+    const timedOut = marks.filter((m) => m.event === "frozenPage").map((m) => (m.detail!.idle as { timedOut: boolean }).timedOut);
+    assert.deepEqual(timedOut, [true, false]);
+  } finally {
+    await browser.stop();
+    await web.close();
+  }
+});
