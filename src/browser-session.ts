@@ -46,7 +46,7 @@ import { captureFault, FAULT } from "./capture-faults.ts";
 import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, mergeDialogEntries, onWorkerClock, type DialogWatchEntry } from "./dialog-watch.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, PAGE_CLOCK_EXPRESSION, clockOffset, mergeDialogEntries, onWorkerClock, type ClockSample, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 import { withRealTimers } from "./held-timers.ts";
@@ -1999,25 +1999,57 @@ export async function msSinceScroll(): Promise<number | null | undefined> {
     .then(({ value }) => (value ? value.sinceMs as number | null : undefined), () => undefined);
 }
 
-/** The page's entries, moved onto the worker's clock. */
-const watchedEntries = (value: Untyped): DialogWatchEntry[] | null => (value?.entries as DialogWatchEntry[] | null | undefined)
-  ?.map((entry) => ({ ...entry, atEpochMs: onWorkerClock(entry.atEpochMs, value.nowMs) })) ?? null;
+/** A11-1021: how many times the page's clock is asked for the offset to the worker's. */
+const CLOCK_SAMPLES = 5;
+
+async function sampleClock(session: ReturnType<typeof openPageSession>): Promise<ClockSample> {
+  const sentAtMs = Date.now();
+  const pageMs = await session.evaluate(withRealTimers(PAGE_CLOCK_EXPRESSION));
+  if (typeof pageMs !== "number") throw new Error("the page gave no time");
+  return { sentAtMs, repliedAtMs: Date.now(), pageMs };
+}
+
+/** `clockOffset` of the page, over one socket. A failure ends the sampling; `null` when it left no sample. */
+async function measureClockOffset(openSession: typeof openPageSession): Promise<number | null> {
+  const session = openSession();
+  const samples: ClockSample[] = [];
+  try {
+    while (samples.length < CLOCK_SAMPLES) samples.push(await sampleClock(session));
+  } catch (error) {
+    void error; // the samples already taken still count; with none, the entries are placed from the reply's arrival
+  } finally {
+    session.close();
+  }
+  return clockOffset(samples);
+}
+
+/** The page's entries, moved onto the worker's clock: by the measured offset, or else by when the reply arrived. */
+async function watchedEntries(value: Untyped, openSession: typeof openPageSession): Promise<DialogWatchEntry[] | null> {
+  const entries = value?.entries as DialogWatchEntry[] | null | undefined;
+  if (!entries) return null;
+  const repliedAtMs = Date.now();
+  const offset = entries.length > 0 ? await measureClockOffset(openSession) : null;
+  return entries.map((entry) => ({
+    ...entry,
+    atEpochMs: offset === null ? onWorkerClock(entry.atEpochMs, value.nowMs, repliedAtMs) : entry.atEpochMs + offset,
+  }));
+}
 
 /** A11-903: the top document's log as it stood before a press that may load another document, which takes the watch with it. */
 let keptDialogLog: DialogWatchEntry[] | null = null;
 
 /** Keeps a copy of the top document's log, the watch left on. A failure keeps nothing: the collect then says what it could read. */
-export async function keepDialogWatchLog(): Promise<void> {
-  keptDialogLog = await evaluateOnPageTarget(PEEK_DIALOG_WATCH_EXPRESSION).then(({ value }) => watchedEntries(value), () => null);
+export async function keepDialogWatchLog(openSession: typeof openPageSession = openPageSession): Promise<void> {
+  keptDialogLog = await evaluateOnPageTarget(PEEK_DIALOG_WATCH_EXPRESSION).then(({ value }) => watchedEntries(value, openSession), () => null);
 }
 
 /** The top document's log, read and removed in one round trip. On a document that was never watched, the kept one. */
-async function collectTopDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
+async function collectTopDialogWatch(openSession: typeof openPageSession): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string }> {
   const kept = keptDialogLog;
   keptDialogLog = null;
   try {
     const { value, targetMatch } = await evaluateOnPageTarget(COLLECT_DIALOG_WATCH_EXPRESSION);
-    const entries = watchedEntries(value);
+    const entries = await watchedEntries(value, openSession);
     if (!entries && kept && value?.error === "not installed") return { entries: kept, targetMatch };
     return { entries, targetMatch, error: value?.error };
   } catch (error) {
@@ -2029,10 +2061,10 @@ async function collectTopDialogWatch(): Promise<{ entries: DialogWatchEntry[] | 
  * A11-743: read the dialog watch's log and remove it, the frames' entries merged in time order (A11-867). `entries: null`, never `[]`,
  * when nothing was installed on this document. `frames: null` when no frame watch was started.
  */
-export async function collectDialogWatch(): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string; frames?: FrameWatchReport | null }> {
+export async function collectDialogWatch(openSession: typeof openPageSession = openPageSession): Promise<{ entries: DialogWatchEntry[] | null; targetMatch: UsablePageTarget["targetMatch"] | null; error?: string; frames?: FrameWatchReport | null }> {
   const watch = dialogFrames;
   dialogFrames = null;
-  const top = await collectTopDialogWatch();
+  const top = await collectTopDialogWatch(openSession);
   const inFrames = await watch?.stop();
   return { ...top, entries: mergeDialogEntries(top.entries, inFrames?.entries ?? []), frames: inFrames?.report ?? null };
 }
