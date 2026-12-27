@@ -1,12 +1,9 @@
-# A11-1038: the Enter on a held page gets the time its page clock takes
+# A11-1038, step 2: four held guidepup captures of 18114 with the longer bound
 
-On a held page `nvda.act()` also waits for the page clock's moves, so its 5 s bound now grows to 10 s, and a configured
-fill's Enter and Space grow from 6 s to 11 s. On a free page each stays as it was. The tests drive the real route-change and disclosure probes with a fake reader whose Enter is said to take a
-given time.
+Adds the four rows to the reading of the saved captures. No code changes.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/held-activation-bound src/page-clock-session src/configured-walk-leaves-focus-mode
-pnpm run typecheck
+test "$(grep -c '| 0.30.28 | held |' docs/held-activation-bound-a11-1038.md)" -eq 4
 ```

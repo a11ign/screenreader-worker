@@ -66,3 +66,25 @@ The same function's error path already records `announced: null` with an `error`
 a silent page. **Recommended:** on a time-out record `announced: null` with the reason, and keep the title, the
 headings and `nextFocusAfter`, which were read. That changes what production records, so nothing here does it. A free
 page can time out too: one saved capture of the live www.cornell.edu did (2026-12-15).
+
+## Four held captures with the longer bound (step 2)
+
+Taken on 2026-12-27 with release 0.30.28 on trial on a11y-worker-8 and a11y-worker-9 (worker code
+`c57f598fa06029ab`), with the capture body of A11-1035's `fj-20261227T041502Z-3da47c`. Jobs
+`fj-20261227T061949Z-2ef2d7` and `fj-20261227T061951Z-19db35`, two passes each: one job cannot take four passes on two
+boxes. All four have a `timersHeld` mark. Both boxes were put back on the manifest afterwards and read back.
+
+| capturedAt (UTC) | box | release | page | `announced` | route line in `sweepLog` | ms |
+| -- | -- | -- | -- | -- | -- | -- |
+| 12-27 06:26:45 | 8 | 0.30.28 | held | (empty) | `-> "" heard="Announcement bar, Carousel"` | 8711 |
+| 12-27 06:26:48 | 9 | 0.30.28 | held | (empty) | `-> "" heard="Announcement bar, Carousel"` | 8417 |
+| 12-27 06:33:27 | 8 | 0.30.28 | held | Loading page | `-> "Loading page"` | 8382 |
+| 12-27 06:33:31 | 9 | 0.30.28 | held | Loading page | `-> "Loading page"` | 7840 |
+
+- **No time-out in four.** On 0.30.25, with the same body, guidepup timed out on 18114 in 8 of 8.
+- **Two readings are empty without a time-out.** The activation returned, and all that was heard after the key was
+  "Announcement bar, Carousel", words of the pressed control, which the probe drops. So the plan's pass, four non-empty
+  `announced`, is not met. No saved guidepup capture of 18114 before these has such a line. Why "Loading page" was not
+  heard is not read: the captures hold no later speech of that step.
+- The time `act()` itself took is not marked, so how much of the 10 s these used is not known.
+
