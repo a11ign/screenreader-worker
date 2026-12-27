@@ -95,7 +95,7 @@ rs.mock("./browser-session.ts", () => ({
 }));
 
 beforeAll(async () => {
-  await startScreenReader(createDiagnostics(), { reuse: false, backend: "guidepup" });
+  await startScreenReader(createDiagnostics(), { backend: "guidepup" });
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
 });
 beforeEach(() => {

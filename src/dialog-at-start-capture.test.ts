@@ -11,7 +11,8 @@ import { captureWithNvda } from "./capture-core.ts";
 const world = rs.hoisted(() => ({ dialog: null as { open: boolean; name: string | null } | null }));
 
 rs.mock("./capture-setup.ts", () => ({
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => ({}),
   assertLandedOnRequestedPage: async () => undefined,
   assertPageWasServed: async () => undefined,

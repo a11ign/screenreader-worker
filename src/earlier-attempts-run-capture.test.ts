@@ -4,7 +4,7 @@
  * real one does.
  *
  * The answer is not the end of the capture: `runCapture` then ends its browser. Each capture here waits for that too (A11-900), or a fault
- * there ends the test worker after the file has finished, in a failure that names no test. `endReusableBrowser` is the real one, wrapped only
+ * there ends the test worker after the file has finished, in a failure that names no test. `endCaptureBrowser` is the real one, wrapped only
  * to record its marks, which otherwise go to the worker log.
  */
 import { test } from "node:test";
@@ -29,8 +29,8 @@ rs.mock("./capture-core.ts", () => ({
     if (script.retryFails) throw new Error("the retry failed too");
     return { transcript: ["a"], diagnostics: opts.diagnosticsSink };
   },
-  endReusableBrowser: (mark: (event: string, info?: Record<string, unknown>) => void) =>
-    captureCore.endReusableBrowser((event, info) => {
+  endCaptureBrowser: (mark: (event: string, info?: Record<string, unknown>) => void) =>
+    captureCore.endCaptureBrowser((event, info) => {
       script.cleanUpMarks.push({ event, ...info });
       mark(event, info);
     }),

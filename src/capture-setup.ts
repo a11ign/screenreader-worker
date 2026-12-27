@@ -19,17 +19,19 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
-import { browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
+import { BROWSERS, browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
+import { writeCleanExit } from "./browser-profile.ts";
+import { fileProductVersion } from "./file-version.ts";
+import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
+import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
+import type { CleanStartMode } from "./clean-start.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
-import { clearPageState, writeCleanExit } from "./browser-profile.ts";
-import { startCleanCapture } from "./clean-capture.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, type FrozenPage } from "./frozen-page.ts";
 import { readBrowserProcesses } from "./browser-memory.ts";
-import { readHolders, releaseProfile, type ProfileSeams } from "./profile-release.ts";
-import { powershell } from "./powershell.ts";
+import { releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { snapshotWindows } from "./window-snapshot.ts";
 import {
   heardOnlyBlank,
@@ -49,7 +51,7 @@ import {
 } from "./capture-pure.ts";
 import {
   readOpenDialog,
-  browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
+  currentPageUrl, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
   closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
 } from "./browser-session.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
@@ -148,11 +150,6 @@ const READY_ATTEMPTS = 3; // re-activate + re-anchor tries before reading anyway
 
 const EDGE_EXIT_TIMEOUT_MS = 8_000; // wait for Edge to actually exit during cleanup
 
-// Recycle NVDA after this many captures even when reuse is on. Reuse saves ~10s per
-// capture, but a screen reader held open indefinitely is exactly the long-running-state
-// risk the correctness audit warns about, so bound it rather than trusting it forever.
-const MAX_CAPTURES_PER_NVDA = 25;
-
 export const STATE_POLL_MS = 100;
 
 // Above the slowest honest navigation, not above a fixture's. A real site is the slow case, and being
@@ -215,67 +212,6 @@ function resolveExe(app: BrowserPreset) {
 }
 
 /**
- * Keep the browser alive between captures and re-point it, rather than cold-starting Chromium every time.
- *
- * **OFF by default since A11-667**, enable with `A11Y_REUSE_BROWSER=1` or `reuseBrowser: true` on a request.
- * A reused window carries every visit of up to 25 captures, so a second pass read links as `visited`. It was
- * ON by default, and gated behind an opt-in until
- * `evidence:check` had answered, and the answer came back better than expected.
- *
- * Throughput, three workers, same page, 7 interleaved rounds each:
- *
- *   cold start per capture   41.5 s median, 0.072 captures/s across the pool
- *   reused browser           11.6 s median, 0.259 captures/s   (windowsActivate 8.9 s -> 1.3 s)
- *
- * The pool went from scaling NEGATIVELY -- one worker beat three -- to scaling linearly, because the
- * shared resource being contended was the SSD and three guests cold-starting Chromium was what
- * saturated it.
- *
- * On evidence, the honest version: `evidence:check` reports CHANGED on a handful of form cases, and it
- * reports the SAME cases with reuse turned OFF. The difference is a pre-existing render race on
- * browser-drawn widgets (`<input type="date">` picker buttons announce as U+FFFC when NVDA reads the
- * field before Edge has painted them), present in 3-31% of affected captures across the corpus
- * depending on environment. Reuse did not introduce it; measured 0 of 14 with reuse against 1 of 6
- * without, which is consistent with a warm renderer painting before the read rather than after it.
- * Small samples, so that is a direction rather than a proof -- watch it.
- */
-const REUSE_BROWSER = process.env.A11Y_REUSE_BROWSER === "1";
-
-/**
- * Is the browser reused for THIS capture?
- *
- * Per-request, mirroring `reuseScreenReader`, because the env variable alone made reuse impossible to
- * isolate without editing a scheduled task on the guest — and a diagnosis that costs a ceremony is one
- * nobody performs. It exists for a specific open question: a capture issued after a sequence of others
- * returned the correct document TITLE and the PREVIOUS page's content, and browser reuse is the first
- * suspect precisely because it is on by default. See PLAN.md.
- *
- * The env variable remains the fleet-wide default; the option overrides it for one capture only.
- */
-export const reuseBrowserFor = (opts: { reuseBrowser?: boolean; }) =>
-  typeof opts?.reuseBrowser === "boolean" ? opts.reuseBrowser : REUSE_BROWSER;
-
-/**
- * Recycle the reused browser this often.
- *
- * Reuse trades a cold start for accumulated state, and accumulated state is an evidence risk, not just
- * a memory one. Across 1,061 different pages one Edge builds up cookies, history and — the one that
- * would actually corrupt a capture — **autofill**: a form page read after two hundred other form pages
- * can be offered suggestions the first one never saw, and NVDA announces those. That is cross-page
- * contamination, it only appears deep into a run, and it looks like a real difference between cases.
- *
- * The same reasoning and the same number as MAX_CAPTURES_PER_NVDA. Bounded reuse keeps nearly all of
- * the saving — one cold start per 25 captures instead of per capture — while capping how far state can
- * drift from a fresh profile.
- */
-const MAX_CAPTURES_PER_BROWSER = 25;
-
-/** The live reusable browser, if we started one. Null when reuse is off or it has gone. */
-let reusableBrowser: Untyped = null;
-
-let browserCaptures = 0;
-
-/**
  * WHICH browser the live process is, so teardown kills the one we started.
  *
  * Module state rather than a threaded argument because it is describing a fact about the running process,
@@ -301,20 +237,8 @@ function runningApp() {
 export const runningBrowserApp = runningApp;
 
 /**
- * Get a window showing `url`, by the cheapest route available.
- *
- * Three cases, in cost order: navigate a browser that is already up (~0 s), start a reusable one
- * (a cold start, paid once per worker rather than once per capture), or the original one-shot launch.
- */
-/**
- * Did this capture navigate an ALREADY-OPEN window, rather than launch a fresh browser?
- *
- * The distinction is the whole of the stale-buffer fault. A freshly launched Edge has no previous document,
- * so NVDA's browse-mode buffer can only be the one we asked for. A reused window has a LIVE buffer for the
- * page before it, and rebuilding that buffer is asynchronous — so there is a window in which NVDA reports
- * the new document's title (which comes from the focus object, and updates on navigation) while its buffer
- * still holds the old document's content. That is exactly what was observed: correct title, previous page's
- * text, one phrase kept over 40 advances.
+ * Did this capture move a window NVDA had already read? After a clean start it has not: the only earlier document is
+ * `about:blank`, so no key is needed (A11-1046). A login navigates the window it signed in on, and says so here.
  */
 let navigatedExistingWindow = false;
 
@@ -326,27 +250,10 @@ export function unmarkWindowNavigated() {
 /**
  * An authenticated capture signs in and then re-points the window it launched (ADR 0038): that IS an already-open
  * window whose NVDA buffer may hold the page before the navigation, so `refreshBrowseBuffer` must ask NVDA to
- * re-read. `openPage` resets the flag at the start of every capture, and sets it itself after every navigation.
+ * re-read. `openPage` resets the flag at the start of every capture.
  */
 export function markWindowNavigatedByLogin() {
   navigatedExistingWindow = true;
-}
-
-/**
- * Close and forget the reusable browser, recording why.
- *
- * Three call sites reach this — the capture cap, a navigation that failed, and a request that asked for a
- * different browser — and each of them previously repeated the same three lines. Repeating them is how one
- * of them comes to forget `browserCaptures = 0` and recycle every capture thereafter.
- */
-/** @param {Diag} diag @param {string} mark @param {Record<string, unknown>} [detail] */
-async function discardReusable(diag: Diag, mark: string, detail?: Record<string, unknown>) {
-  diag.mark(mark, detail);
-  const ending = reusableBrowser;
-  if (ending) endedBrowsers.add(ending);
-  await closeBrowser(diag, ending);
-  reusableBrowser = null;
-  browserCaptures = 0;
 }
 
 /**
@@ -356,14 +263,24 @@ async function discardReusable(diag: Diag, mark: string, detail?: Record<string,
  */
 const endedBrowsers = new WeakSet<object>();
 
+/** The browser being driven and the profile made for it, until both are ended. */
+let current: { browser: Untyped; profileDir: string } | null = null;
+
 /**
- * End the reused browser outright, for the memory guard: the process is closed, `taskkill`ed if it will not
- * exit, and forgotten, so the next capture launches a clean one. Safe when none is running.
+ * End the capture browser outright, for the memory guard, and any start made ready ahead with it. Safe when there is
+ * neither.
  *
  * @param {(event: string, info?: Record<string, unknown>) => void} mark where the closing is recorded
  */
-export async function endReusableBrowser(mark: (event: string, info?: Record<string, unknown>) => void) {
-  await discardReusable({ mark } as unknown as Diag, "browserDiscarded", { why: "memory guard" });
+export async function endCaptureBrowser(mark: (event: string, info?: Record<string, unknown>) => void) {
+  const diag = { mark } as unknown as Diag;
+  await prepared.end("memory guard");
+  const ending = current;
+  if (ending?.browser) endedBrowsers.add(ending.browser);
+  mark("browserDiscarded", { why: "memory guard" });
+  // With none tracked, the image is still closed: an abandoned capture may have one this module no longer holds.
+  if (ending) await closeAndRemove(diag, ending);
+  else await closeBrowser(diag, null);
 }
 
 /** Run `taskkill` and wait for it. Exit 128 (nothing matched) rejects, and is not an error here. */
@@ -400,111 +317,192 @@ function profileSeams(app: BrowserPreset): ProfileSeams {
 }
 
 /**
- * A11-679: end every process of the capture profile and wait (at most 10 s) for it to go. The one code path both a
- * clean start and a capture that landed on the wrong page use, so they end the browser the same way. Marks it.
+ * A11-679: end every process of the capture profile and wait (at most 10 s) for it to go. Used by a capture that
+ * landed on the wrong page. Marks it.
  */
 export async function endCaptureProfile(diag: Diag, why: string, app: BrowserPreset = runningApp()) {
-  if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why });
   diag.mark("profileProcessesEnded", { why, ...await releaseProfile(profileSeams(app)) });
 }
 
+/** What every launch opens on, so that nothing of the page runs before the capture is listening. */
+const BLANK_PAGE = "about:blank";
+
+/** A seed profile: `about:blank` in a new profile, asked to close, so its first-run state is settled and it has seen no page. */
+async function makeSeed(diag: Diag, app: BrowserPreset, exe: string, dir: string) {
+  const child = spawn(exe, reusableArgs(BLANK_PAGE, browserArgs(app, BLANK_PAGE, [], dir)), { stdio: "ignore" });
+  child.on("error", (e) => diag.mark("browserError", { error: errMsg(e) }));
+  const exited = once(child, "exit");
+  exited.catch(() => undefined); // a spawn that failed is the event above
+  const answered = await waitForPageTarget();
+  const asked = answered && await closeBrowserOverCdp();
+  const timedOut = Symbol("timeout");
+  const timer = new AbortController();
+  const outcome = asked ? await Promise.race([exited, sleep(EDGE_EXIT_TIMEOUT_MS, timedOut, { signal: timer.signal })]) : timedOut;
+  timer.abort();
+  if (outcome === timedOut) {
+    child.kill();
+    // Waited for, so the seed is not renamed under it and it does not hold the DevTools port for the capture's browser.
+    diag.mark("profileProcessesEnded", { why: "the seed's browser would not close", ...await releaseProfile(profileSeams(app)) });
+  }
+  diag.mark("seedProfileMade", { answered, closedByRequest: outcome !== timedOut });
+  if (!answered) throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, "the seed profile's browser never offered a page");
+}
+
 /**
- * A11-667: a capture starts clean. Any reused window is closed first, then the profile's browser is ended, so
- * Edge is not running when the stores go, and the launch that follows reads a profile with no history, cookies,
- * storage or cache.
+ * A new browser on a new profile, on `about:blank` (A11-1046). Whatever still runs from an earlier capture's profile
+ * is ended first: one holding the DevTools port would be driven in this one's place, so a capture with one cannot
+ * start clean and fails.
  */
-export async function startClean(diag: Diag, app: BrowserPreset) {
-  const profileDir = browserProfileDir(app);
-  await startCleanCapture({
-    closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
-    endProfile: () => endProfileForCleanStart(app),
-    clear: () => clearPageState(profileDir),
-    recordCleanExit: () => writeCleanExit(profileDir),
-    holders: (failed) => readHolders(failed.map((name) => join(profileDir, ...name.split("/"))), powershell),
-    mark: (event, detail) => diag.mark(event, detail),
-    refuse: (failed, holders) => captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
-      `could not delete ${failed.join(", ")} from the browser profile, so this capture would carry earlier visits: ${holders}`),
-  });
+export async function startBrowser(diag: Diag, app: BrowserPreset, extraArgs: readonly string[]) {
+  const ended = await endProfileForCleanStart(app);
+  diag.mark("profileProcessesEnded", { ...ended });
+  if (ended.remaining.length > 0) {
+    throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED,
+      `a browser of an earlier capture would not end (${ended.remaining.length} process(es)), so this capture cannot start clean`);
+  }
+  const root = browserProfileDir(app);
+  const exe = resolveExe(app);
+  const seed = exe
+    ? await ensureSeed({ root, version: await fileProductVersion(exe), make: (dir) => makeSeed(diag, app, exe, dir) })
+    : null;
+  const profileDir = await newProfile({ root, seed });
+  diag.mark("browserProfileNew", { seeded: !!seed });
+  // A11-910: a seed whose browser had to be ended would otherwise offer a restore in every copy.
+  diag.mark("browserExitState", writeCleanExit(profileDir));
+  current = { browser: launchBrowser(BLANK_PAGE, diag, app, { extraArgs, profileDir }), profileDir };
+  return current;
+}
+
+/** Close the browser, then delete its profile, which no capture will use again. */
+async function closeAndRemove(diag: Diag, ending: { browser: Untyped; profileDir: string }) {
+  if (current === ending) current = null;
+  await closeBrowser(diag, ending.browser);
+  const error = await removeProfile(ending.profileDir);
+  if (error) diag.mark("browserProfileKept", { error });
+}
+
+/** What a prepared start holds. */
+type ReadyStart = { browser: Untyped; profileDir: string; screenReader: boolean; partsMs: Record<string, number> };
+
+/** Set per capture by the request (a trial field): how much is made ready ahead. */
+let cleanStartMode: CleanStartMode = "both-ahead";
+/** The last request's start, which the next one is made ready for. */
+let lastRequest: StartRequest | null = null;
+
+async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
+  const diag = createDiagnostics();
+  const app = (BROWSERS as Record<string, BrowserPreset>)[request.browser]!;
+  const partsMs: Record<string, number> = {};
+  const startedAt = Date.now();
+  const started = await startBrowser(diag, app, request.launchArgs);
+  const value: ReadyStart = { ...started, screenReader: false, partsMs };
+  try {
+    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    partsMs.browser = Date.now() - startedAt;
+    if (cleanStartMode === "both-ahead") {
+      const readerAt = Date.now();
+      const reader = await startScreenReader(diag, { backend: request.backend as ScreenReaderBackend, timeStart: false });
+      if (reader === "adopted") throw new Error("the running NVDA would not stop, so it is not one no capture has used");
+      screenReader.unused = true;
+      value.screenReader = true;
+      partsMs.screenReader = Date.now() - readerAt;
+    }
+    return value;
+  } catch (error) {
+    await endReadyStart(value);
+    throw error;
+  }
+}
+
+async function endReadyStart(value: ReadyStart) {
+  const diag = createDiagnostics();
+  if (value.screenReader) await stopScreenReader(diag);
+  // The one being driven, when this is it: `current` is what a later end would otherwise close a second time.
+  await closeAndRemove(diag, current && current.browser === value.browser ? current : value);
+}
+
+/** Do the browser and, when one was started, the screen reader of a prepared start still run, unused? */
+async function readyStartAlive({ browser, screenReader: started }: ReadyStart) {
+  if (!browser || typeof browser.exitCode === "number" || typeof browser.signalCode === "string") return false;
+  if (!started) return true;
+  return screenReader.running && screenReader.unused && await nvdaProcessSeams.running().catch(() => false);
+}
+
+const prepared = createPreparedStart<ReadyStart>({
+  make: makeReadyStart, end: endReadyStart, alive: readyStartAlive, now: Date.now,
+});
+
+/** What the capture's clean-start record is written from. */
+export type StartTaken = { notPreparedBecause: string | null; preparedAgeMs: number | null; partsMs: Record<string, number> };
+let taken: StartTaken = { notPreparedBecause: "none was made", preparedAgeMs: null, partsMs: {} };
+
+export const startTaken = (): StartTaken => taken;
+
+/** The browser for this capture: the prepared one when it may be used, and otherwise a new one made here. */
+async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted }: { extraArgs: readonly string[]; wanted: ScreenReaderBackend }) {
+  const request: StartRequest = { backend: wanted, browser: app.id, launchArgs: extraArgs };
+  lastRequest = request;
+  await finishCapture(diag); // a capture nothing finished leaves nothing behind for this one
+  const start = await prepared.take(request);
+  if (start.prepared) {
+    taken = { notPreparedBecause: null, preparedAgeMs: start.ageMs, partsMs: { ...start.value.partsMs } };
+    activeApp = app;
+    current = { browser: start.value.browser, profileDir: start.value.profileDir };
+    diag.mark("preparedStartTaken", { ageMs: start.ageMs, screenReader: start.value.screenReader });
+    return current.browser;
+  }
+  const startedAt = Date.now();
+  const started = await startBrowser(diag, app, extraArgs);
+  taken = { notPreparedBecause: start.why, preparedAgeMs: null, partsMs: { browser: Date.now() - startedAt } };
+  return started.browser;
+}
+
+/** The browser a capture left for after its answer. */
+let unfinished: Untyped = null;
+
+/** A capture that succeeded leaves its NVDA and browser to be ended after the answer. */
+export function finishLater(browser: Untyped) {
+  unfinished = browser;
+}
+
+/** End what `finishLater` was given. Nothing when there is nothing. */
+export async function finishCapture(diag: Diag = createDiagnostics()) {
+  const browser = unfinished;
+  unfinished = null;
+  if (browser) await stopAndCleanup(diag, browser);
+}
+
+/** After the answer: end the capture's NVDA and browser, then make the next start ready. */
+export async function prepareNextStart(mode: CleanStartMode, diag: Diag = createDiagnostics()) {
+  await finishCapture(diag);
+  cleanStartMode = mode;
+  if (lastRequest && mode !== "in-capture") await prepared.prepare(lastRequest);
+}
+
+/** At shutdown, and for an abandoned capture: end whatever is held ahead. */
+export async function endPreparedStart(why: string) {
+  await prepared.end(why);
 }
 
 // `app` defaults rather than being required: every caller passes one, and a future caller that forgets
 // should get the guest's configured browser rather than a TypeError inside the capture path.
 /**
  * @param {string} url @param {Diag} diag
- * @param {{ reuse?: boolean, app?: BrowserPreset }} [options]
+ * @param {{ app?: BrowserPreset, backend?: ScreenReaderBackend }} [options]
  */
-export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER, app = browserFor(), jsDialogWatch }: { reuse?: boolean; app?: BrowserPreset; jsDialogWatch?: JsDialogWatch; } = {}) {
+export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; } = {}) {
   navigatedExistingWindow = false;
+  // The ONE chokepoint every capture navigates through. Set before any launch, so `pageTarget` knows the requested
+  // page before `navigateExisting` asks it which window to drive.
+  setExpectedPageUrl(url);
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  const launchWatchedBrowser = (target: string, sink: Diag, preset: BrowserPreset) =>
-    navigateLaunched(target, sink, launchBrowser(BLANK_PAGE, sink, preset), jsDialogWatch);
-  // The ONE chokepoint every capture navigates through, reuse or fresh launch alike. Set before any launch, so
-  // `pageTarget` knows the requested page before `navigateExisting` asks it which window to drive.
-  setExpectedPageUrl(url);
-  if (!reuse) {
-    await startClean(diag, app);
-    return launchWatchedBrowser(url, diag, app);
-  }
-  diag.mark("browserStateCleared", { skipped: "reuse requested" });
-  // A request may name a different browser than the one still running. Reusing that window would capture
-  // Edge and label the evidence Chrome — the cache key would be a lie told by the tool about itself, which
-  // is worse than a slow capture. Switching costs one cold start and happens only when a run deliberately
-  // compares the two.
-  if (reusableBrowser && activeApp && activeApp.id !== app.id) {
-    await discardReusable(diag, "browserSwitched", { from: activeApp.id, to: app.id });
-  }
-  if (reusableBrowser && browserCaptures >= MAX_CAPTURES_PER_BROWSER) {
-    await discardReusable(diag, "browserRecycle", { after: browserCaptures });
-  }
-  if (reusableBrowser && await browserAlive()) {
-    try {
-      const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
-      browserCaptures += 1;
-      // NVDA's virtual buffer belongs to the window, not the navigation: re-pointing an existing window
-      // over CDP does not rebuild it, so the buffer can still hold the PREVIOUS page while the document
-      // title is already the new one. `refreshBrowseBuffer` needs to know it must ask NVDA to re-read,
-      // and this assignment is the only thing that tells it. It was missing once, which made the whole
-      // remedy dead code that no test and no type-check could see -- the mark it emits is the proof.
-      navigatedExistingWindow = true;
-      diag.mark("browserReused", { url, captures: browserCaptures, loadedBy });
-      return reusableBrowser;
-    } catch (error) {
-      // A reusable browser that will not navigate is worse than none: fall back to a clean one-shot
-      // rather than capturing whatever page happened to be showing. Reading the PREVIOUS page while
-      // every check passes is the evidence-rot failure this project has already paid for once.
-      await discardReusable(diag, "browserReuseFailed", { error: errMsg(error) });
-    }
-  }
-  const exe = resolveExe(app);
-  if (!exe) return launchWatchedBrowser(url, diag, app);
-  try {
-    releasedProfile = null;
-    reusableBrowser = await launchReusable({
-      exe, args: reusableArgs(BLANK_PAGE, browserArgs(app, BLANK_PAGE)),
-      // `launchReusable` declares `onEvent: (e: object) => void`, so the parameter is typed to match and
-      // the shape is read inside. A narrower parameter is not a compatible handler.
-      onEvent: (e) => { const event = (e as { type: string }); diag.mark(event.type, event); },
-    });
-    activeApp = app;
-    browserCaptures = 1;
-  } catch (error) {
-    diag.mark("browserReuseLaunchFailed", { error: errMsg(error) });
-    // The process that never opened its port still holds the profile: a second launch would hand off to it and exit,
-    // leaving nothing to navigate.
-    await endCaptureProfile(diag, "reusable launch failed", app);
-    return launchWatchedBrowser(url, diag, app);
-  }
-  // Outside the `try`: a browser that launched but cannot be navigated fails the capture, it does not launch a second.
-  return navigateLaunched(url, diag, reusableBrowser, jsDialogWatch);
+  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted }), jsDialogWatch);
 }
-
-/** What every cold launch opens on, so that nothing of the page runs before the capture is listening. */
-const BLANK_PAGE = "about:blank";
 
 /**
  * A11-879: take a browser launched on a blank page to the requested one, watching for a dialog from before the
- * navigation. The window has then been navigated, so NVDA's buffer is re-read as for a reused window.
+ * navigation.
  *
  * A page whose load event is late is captured as it stands. Anything else that stops the navigation fails the capture
  * and closes the browser: the blank window must never be read as the page.
@@ -525,7 +523,6 @@ async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDia
     diag.mark("pageLoadTimedOut", { url, error: errMsg(error) });
   }
   await dropLaunchPage(url, diag);
-  navigatedExistingWindow = true;
   return browser;
 }
 
@@ -537,41 +534,33 @@ async function dropLaunchPage(url: string, diag: Diag) {
 /** `openPage` runs before `captureWithNvda`'s clean-up block, so it closes what it launched itself. */
 async function closeUnnavigated(diag: Diag, browser: Untyped) {
   endCaptureUrls();
-  await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser: false })
+  await stopAndCleanup(diag, browser)
     .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
-  if (browser === reusableBrowser) {
-    reusableBrowser = null;
-    browserCaptures = 0;
-  }
 }
 
 /**
- * Frozen-page mode's open (A11-697): the clean start, then Edge on `about:blank` with every host but the page's own
- * unresolvable, a guard session attached BEFORE any navigation (the prelude, the request guard, the network watch),
- * and only then the page. `--app=<url>` would start the page before any client could attach, so the page's first
- * scripts would run unguarded.
- *
- * The window is navigated after launch, so NVDA's buffer must be re-read exactly as for a reused window.
+ * Frozen-page mode's open (A11-697): Edge on `about:blank` with every host but the page's own unresolvable, a guard
+ * session attached BEFORE any navigation (the prelude, the request guard, the network watch), and only then the page.
+ * `--app=<url>` would start the page before any client could attach, so the page's first scripts would run unguarded.
  */
-export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), frozenPage, jsDialogWatch }: { app?: BrowserPreset; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; }) {
+export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; }) {
   navigatedExistingWindow = false;
   const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
-  await startClean(diag, app);
-  const browser = launchBrowser("about:blank", diag, app, [resolverRuleSwitch(host)]);
+  const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted });
   let guard: FrozenGuard | null = null;
   try {
+    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
     const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     diag.mark("pageLoaded", { loadedBy });
     await dropLaunchPage(url, diag);
-    navigatedExistingWindow = true;
   } catch (error) {
     await guard?.close();
     endCaptureUrls();
-    await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser: false })
+    await stopAndCleanup(diag, browser)
       .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
     throw error;
   }
@@ -588,21 +577,20 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
 /**
  * Launch Edge the simple way, WITH the DevTools port.
  *
- * The port used to be added only by `reusableArgs`, so any capture that took this path — a failed reusable
- * launch, or reuse turned off — had no DevTools endpoint at all. Everything CDP-based then failed for a reason
+ * Without the port (`reusableArgs`) a launch has no DevTools endpoint at all. Everything CDP-based then failed for a reason
  * that reads like a timeout and is really an absence: the structural census came back `null` with
  * "CDP /json/list did not answer", which is true and misleading, because nothing was listening. The census is
  * the AX tree's own count of links, graphics and controls, and it is the ONLY ground truth this capture has
  * against which to state how much of the page a sweep actually reached.
  *
- * Costs nothing to add. Chromium opens the port and ignores it if nobody connects, and this path only runs
- * when there is no reusable browser holding the port already.
+ * Costs nothing to add. Chromium opens the port and ignores it if nobody connects.
  */
 /** @param {string} url @param {Diag} diag @param {BrowserPreset} app */
-export function launchBrowser(url: string, diag: Diag, app: BrowserPreset, extraArgs: readonly string[] = []) {
+export function launchBrowser(url: string, diag: Diag, app: BrowserPreset,
+  { extraArgs = [], profileDir = browserProfileDir(app) }: { extraArgs?: readonly string[]; profileDir?: string } = {}) {
   releasedProfile = null;
   const exe = resolveExe(app);
-  const args = reusableArgs(url, browserArgs(app, url, extraArgs));
+  const args = reusableArgs(url, browserArgs(app, url, extraArgs, profileDir));
   activeApp = app;
   if (!exe) {
     // Fall back to the old indirect launch rather than failing the capture: an unusual browser
@@ -770,6 +758,8 @@ export async function refreshBrowseBuffer(diag: Diag, again?: { where: string })
   // guard, so "the flag was false" was indistinguishable from "the refresh never ran at all".
   if (!navigatedExistingWindow) {
     diag.mark("browseBufferFresh", { reason: "a new window was launched, so NVDA built its buffer here" });
+    // A11-1046: guidepup has no quiet-buffer question, so it waits for the buffer NVDA is building, without the key.
+    if (backend === "guidepup") await waitForBufferReady(diag);
     return { documentReplaced: false };
   }
   await ensureGuidepup();
@@ -1206,7 +1196,7 @@ const LIVE_FOREGROUND_IO: ForegroundIo = {
     await anchorToRecover(diag, "returnToPage");
   },
   restartScreenReader: async (diag) => {
-    if (!await startScreenReader(diag, { reuse: false })) {
+    if (await startScreenReader(diag) === "adopted") {
       diag.mark("staleScreenReaderKept", { reason: "the stop did not take: the running NVDA was adopted" });
     }
     await ensureSpeechChannel(diag);
@@ -1318,48 +1308,40 @@ export async function reportedTitle(diag: Diag) {
   }
 }
 
-// Is NVDA already running from a previous capture, and how many has it served? Only
-// meaningful when the caller asks to reuse it (the HTTP worker does; the one-shot CLI does
-// not). Module-level because the screen reader is a single machine-wide resource -- there
+// Is NVDA running, and has a capture used it? `unused` is a start made ahead (A11-1046). Module-level because the screen reader is a single machine-wide resource -- there
 // is exactly one of it, so exactly one place tracks it.
-let screenReader = { running: false, captures: 0 };
+let screenReader = { running: false, unused: false };
 
-// Start NVDA, or reuse the running instance. This is the one unrecoverable failure: with no
-// screen reader there is nothing to capture, so propagate it instead of recording and
-// continuing.
-//
-// Starting NVDA costs ~10s, and doing it per capture was 16 minutes of a 98-minute dataset
-// run. Reuse skips it -- but recycles after MAX_CAPTURES_PER_NVDA so drift in a
-// long-running screen reader cannot accumulate silently across a whole run.
-// Returns true when NVDA was actually started, so the caller can skip the settle it only
-// needs on a cold start.
+// Start NVDA, unless one was started ahead that nothing has used (A11-1046). This is the one unrecoverable failure:
+// with no screen reader there is nothing to capture, so propagate it instead of recording and continuing.
 /**
  * Did the last start or spoken probe find NVDA answering? This is `/health.screenReader`.
  *
  * NOT whether NVDA's Remote port is open. Since guidepup 0.41.1 this process hosts that relay itself, so the port
  * stays open with NVDA dead. Only speech shows that it is alive, and `ensureSpeechChannel` asks for it before
- * every capture, which is why a kept NVDA is reused here without a check of its own.
+ * every capture, which is why a prepared NVDA is taken here without a check of its own.
  */
 let screenReaderAnswered = false;
 
-/** `backend` and `timeStart` absent mean as already set, which is what a restart in the middle of a capture wants. */
-export async function startScreenReader(diag: Diag, { reuse, backend: wanted, timeStart }: { reuse?: boolean; backend?: ScreenReaderBackend; timeStart?: boolean; }) {
+/**
+ * `backend` and `timeStart` absent mean as already set, which is what a restart in the middle of a capture wants.
+ * `"adopted"` is an NVDA guidepup already held: it is up, but nothing shows it is new.
+ */
+export async function startScreenReader(diag: Diag, { backend: wanted, timeStart }: { backend?: ScreenReaderBackend; timeStart?: boolean; } = {}): Promise<"new" | "adopted"> {
   if (timeStart !== undefined) timeNvdaStart(timeStart);
   if (wanted) await selectScreenReader(wanted, diag); // without one, the backend already selected: a restart mid-capture
-  if (reuse && screenReader.running && screenReader.captures < MAX_CAPTURES_PER_NVDA) {
-    screenReader.captures += 1;
-    diag.mark("nvdaStart", { ok: true, reused: true, captures: screenReader.captures });
-    return false;
+  // A timed start has to be a start, so a prepared NVDA is not used for it.
+  if (!timingStart && screenReader.running && screenReader.unused) {
+    screenReader.unused = false;
+    diag.mark("nvdaStart", { ok: true, prepared: true });
+    return "new";
   }
-  if (screenReader.running) {
-    diag.mark("nvdaRecycle", { after: screenReader.captures });
-    await stopScreenReader(diag);
-  }
+  if (screenReader.running) await stopScreenReader(diag);
   try {
     await startFreshWithRetry(diag);
-    screenReader = { running: true, captures: 1 };
+    screenReader = { running: true, unused: false };
     screenReaderAnswered = true;
-    return true;
+    return "new";
   } catch (e) {
     // **"Already running" on a session that answers is success, not failure.**
     //
@@ -1373,9 +1355,9 @@ export async function startScreenReader(diag: Diag, { reuse, backend: wanted, ti
     // Matched on message text, reluctantly: guidepup attaches no code to this error. A reworded one is a failed
     // capture rather than silent bad evidence, which is the safe direction for this to break in.
     if (/already running/i.test(errMsg(e)) && await sessionAnswers()) {
-      screenReader = { running: true, captures: 1 };
+      screenReader = { running: true, unused: false };
       diag.mark("nvdaStart", { ok: true, adopted: true, reason: "already running" });
-      return false;
+      return "adopted";
     }
     forgetScreenReader();
     diag.mark("nvdaStart", { ok: false, error: errMsg(e) });
@@ -1504,21 +1486,10 @@ async function startFreshScreenReader(diag: Diag) {
   diag.mark("nvdaStart", { ok: true, reused: false, afterClearingLeftover: true });
 }
 
-// Clear NVDA's speech logs so every capture starts from the same state, reused or not.
+// Clear NVDA's speech logs, so what was said while it started is not read as the page's.
 //
-// Two things go wrong without this once NVDA persists across captures, and both look like
-// flakiness rather than a bug:
-//
-//   1. `spokenPhraseLog` is cumulative. Over 90 captures it grows without bound, and every
-//      probe that reads it marshals a bigger array across the wire until the 4s query
-//      timeout starts firing late in a run.
-//   2. `lastSpokenPhrase` still holds the PREVIOUS capture's final phrase. The read-through
-//      seeds its no-movement guard from it, so a stale phrase can be mistaken for "the
-//      cursor did not move" -- the same class of bug as the phantom elements the NVDA
-//      correctness audit already fixed once.
-//
-// Run unconditionally, not only when reusing: a reused capture should begin in exactly the
-// state a cold one does, or the dataset quietly depends on which it got.
+// `spokenPhraseLog` is cumulative, and `lastSpokenPhrase` would otherwise hold a phrase from before the page: the
+// read-through seeds its no-movement guard from it, so a stale one can be mistaken for "the cursor did not move".
 /**
  * Does NVDA speak? A different question from "is it running", and the difference is this pipeline's most expensive
  * fault: speech is pushed back over guidepup's relay, so a keystroke into a dead or mute session still succeeds
@@ -1582,8 +1553,8 @@ async function speakOrRestart(diag: Diag) {
   //
   // The adoption fix was written for one call site when the behaviour can reach two, which is the same
   // mistake as applying the browse-mode Escape only to the post-submit re-read. `startScreenReader` with
-  // `reuse: false` already stops a live instance first, so this is strictly the same work plus the guard.
-  await startScreenReader(diag, { reuse: false });
+  // no unused NVDA stops a live instance first, so this is strictly the same work plus the guard.
+  await startScreenReader(diag);
   // POLL, because what follows is a thrown fault. A fixed 3s wait then ONE probe means a screen reader
   // that needed 3.1s is reported as "running but not speaking" -- a false capture failure that the run
   // classifies transient and pays for with a whole retry. Keep asking until the budget is spent; only
@@ -1622,8 +1593,8 @@ async function stopScreenReader(diag: Diag) {
 }
 
 /** Stop the shared screen reader. The HTTP worker calls this on shutdown; without it a
- * reused NVDA would outlive the process that started it. */
-// Forget the reused NVDA without touching the process.
+ * running NVDA would outlive the process that started it. */
+// Forget the running NVDA without touching the process.
 //
 // Guidepup's NVDA client reports a dropped speech channel by emitting on its TLS socket, which
 // surfaces as an UNHANDLED rejection ("Cannot connect to NVDA / ECONNREFUSED 127.0.0.1:6837")
@@ -1632,7 +1603,7 @@ async function stopScreenReader(diag: Diag) {
 // dead for over three minutes with its VM up and RestartCount 5 configured, and stayed dead.
 //
 // A worker that stays up and cold-starts NVDA on the next capture beats one that exits hoping
-// for a babysitter. This just clears the belief that NVDA is reusable; startFreshScreenReader
+// for a babysitter. This just clears the belief that an NVDA is running; startFreshScreenReader
 // already knows how to clear a leftover instance out of the way.
 // --- Readiness ------------------------------------------------------------
 //
@@ -1661,7 +1632,7 @@ export function browserAvailable() {
 }
 
 /**
- * Start NVDA before any capture asks for it, so the first capture reuses a warm one.
+ * Start NVDA once at boot, so the cold start is paid before the first capture asks.
  * Never throws: a worker that cannot warm up must report why, not crash on boot.
  */
 export async function warmUpScreenReader() {
@@ -1669,7 +1640,7 @@ export async function warmUpScreenReader() {
   try {
     // No backend is named: a warm-up runs beside captures (`/health` retries it), and selecting one here would stop
     // the NVDA a capture is reading with.
-    await startScreenReader(diag, { reuse: true });
+    if (!screenReader.running) await startScreenReader(diag);
     return { ok: true, error: null, diagnostics: diag.entries };
   } catch (e) {
     return { ok: false, error: errMsg(e), diagnostics: diag.entries };
@@ -1709,7 +1680,7 @@ export function screenReaderSettings() {
 }
 
 export function forgetScreenReader() {
-  screenReader = { running: false, captures: 0 };
+  screenReader = { running: false, unused: false };
   screenReaderAnswered = false;
 }
 
@@ -1969,12 +1940,8 @@ export async function anchorWith(io: { press: (key: string, label: string) => Pr
 // --- Teardown phase -------------------------------------------------------
 
 // Stop NVDA and close the browser so the next capture starts fresh.
-/**
- * @param {Diag} diag @param {any} browser
- * @param {{ keepScreenReader?: boolean, reuseBrowser?: boolean }} options
- */
-export async function stopAndCleanup(diag: Diag, browser: Untyped, { keepScreenReader, reuseBrowser = REUSE_BROWSER }: { keepScreenReader?: boolean; reuseBrowser?: boolean; }) {
-  if (!keepScreenReader) await stopScreenReader(diag);
+export async function stopAndCleanup(diag: Diag, browser: Untyped) {
+  await stopScreenReader(diag);
   timeNvdaStart(false); // A11-1046: the capture's end, so no later start (a warm-up) logs at debug
   // Ended on purpose already (the memory guard, after an abandonment): closing it again would `taskkill` the
   // image, which by now may be the next capture's browser.
@@ -1982,13 +1949,7 @@ export async function stopAndCleanup(diag: Diag, browser: Untyped, { keepScreenR
     diag.mark("browserAlreadyEnded", {});
     return;
   }
-  // Leaving Edge up is the entire point of reuse: closing it here would put the cold start back on
-  // every capture. It is still closed on a failed capture (see captureWithNvda's finally) and when the
-  // worker shuts down, so a wedged browser is never inherited indefinitely.
-  if (reuseBrowser && browser && browser === reusableBrowser) {
-    diag.mark("browserKeptAlive", {});
-    return;
-  }
+  if (current && current.browser === browser) return closeAndRemove(diag, current);
   await closeBrowser(diag, browser);
 }
 

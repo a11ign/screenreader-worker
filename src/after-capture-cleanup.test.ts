@@ -32,7 +32,7 @@ function rig(processes: BrowserProcess[], options: { tabsThrow?: boolean } = {})
 const small: BrowserProcess[] = [{ pid: 1, type: "browser", mb: 300 }, { pid: 2, type: "renderer", mb: 700 }];
 const leaked: BrowserProcess[] = [...small, { pid: 3, type: "renderer", mb: 5300 }];
 
-test("after a normal capture the tabs are closed and the browser is kept for reuse", async () => {
+test("after a normal capture the tabs are closed and the guard ends no browser", async () => {
   const { guard, calls, marks } = rig(small);
   await guard.afterCapture({ abandoned: false });
   assert.deepEqual(calls, ["closeTabs"]);
@@ -89,6 +89,10 @@ test("wiring: runCapture starts the cleanup without holding busy, and the next r
   assert.match(run, /FAULT\.HARD_TIMEOUT[\s\S]*FAULT\.RENDERER_OVER_LIMIT|isAbandonment\(e\)/, "abandonment is keyed on fault codes");
 });
 
+test("wiring: the next start is made inside the cleanup a request waits for, and not after an abandoned capture", () => {
+  assert.match(server, /cleaning = browserGuard\.afterCapture\(\{ abandoned \}\)[\s\S]{0,600}?abandoned \? endPreparedStart\("abandoned capture"\) : prepareNextStart\(nextStartMode\)[\s\S]{0,200}?cleaning = null/);
+});
+
 test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA running", () => {
   // A11-691: the fault list moved to `abandoned-capture.ts`, where `abandoned-capture.test.ts` runs it.
   assert.match(server, /import \{[^}]*isAbandonment[^}]*\} from "\.\/abandoned-capture\.ts"/);
@@ -130,5 +134,5 @@ test("wiring: an abandoned capture's late unwind cannot taskkill the next captur
   assert.ok(stop, "stopAndCleanup not found; this scan is broken, not passing");
   assert.ok(stop.indexOf("endedBrowsers.has(browser)") > 0
     && stop.indexOf("endedBrowsers.has(browser)") < stop.indexOf("await closeBrowser"), "the ended check must come first");
-  assert.match(setup, /endedBrowsers\.add\(ending\)/);
+  assert.match(setup, /endedBrowsers\.add\(ending\.browser\)/);
 });

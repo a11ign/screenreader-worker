@@ -424,5 +424,10 @@
  * may read another buffer.
  *
  * A bump: a v56 capture of a page that focuses a field on load may hold the buffer built while the page loaded.
+ *
+ * 57 -> 58, A11-1046: every capture starts with a new NVDA and a new browser profile, presses no NVDA+F5 on that start,
+ * and runs the `focusContext` and reveal probes after the Tab walk, each from its own reload.
+ *
+ * A bump: a v57 capture may carry what an earlier capture or an earlier probe left behind.
  */
-export const CAPTURE_PROTOCOL_VERSION = 57;
+export const CAPTURE_PROTOCOL_VERSION = 58;

@@ -19,10 +19,9 @@
  * and equal in two reads `IDLE_QUIET_MS` apart within `IDLE_MAX_MS`. Equal to the load's count is not asked: healthy reloads
  * of 18182 hold 289 or 290 against 311.
  *
- * The reveal walk (A11-1013) runs the same sequence, forced, where its buffer refresh found NVDA in no document: an earlier
- * walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
+ * `focusContext` and `focusReveal` run the same sequence, forced, every time (A11-1046; before it the reveal walk did where
+ * its refresh found NVDA in no document, A11-1013): an earlier walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
  */
-import { lastRefreshFoundNoDocument } from "./browse-buffer-refresh.ts";
 import { lastMark, type CaptureDiagnostics } from "./capture-pure.ts";
 import { IDLE_MAX_MS, IDLE_QUIET_MS } from "./frozen-page.ts";
 
@@ -162,18 +161,7 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
 }
 
 /** The marks that carry a reload's record; `keyboardReturn` carries it as `reload`. */
-const RELOAD_MARKS = ["walkStartReload", "revealStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"];
-
-/**
- * A11-1013: before the reveal walk, load the page again when the refresh just before it was refused for want of a document.
- * `reload` records its own failure and never throws. False when the reload left the page empty, which is no page to walk.
- */
-export async function reloadWhereRefreshRefused(diag: Pick<CaptureDiagnostics, "entries" | "mark">, reload: () => Promise<WalkStartReload>): Promise<boolean> {
-  if (!lastRefreshFoundNoDocument(diag.entries)) return true;
-  const record = await reload();
-  diag.mark("revealStartReload", record);
-  return !record.stayedEmpty;
-}
+const RELOAD_MARKS = ["walkStartReload", "revealStartReload", "contextStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"];
 
 /** Why the page is not to be read as the page: the last reload that ran left it empty (A11-943). `null` otherwise. */
 export function emptyPageLeftBy({ entries }: Pick<CaptureDiagnostics, "entries">): string | null {

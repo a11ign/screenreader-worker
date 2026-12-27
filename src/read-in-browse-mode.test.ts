@@ -60,7 +60,7 @@ beforeEach(() => { world.addon = addon = new FakeAddon(); });
 
 async function anchorAndRead() {
   const diag = createDiagnostics();
-  await startScreenReader(diag, { reuse: false, backend: "own" });
+  await startScreenReader(diag, { backend: "own" });
   await anchorToTop();
   const read = () => readWithRetry({ steps: 20, navStrategy: "line", deadline: Date.now() + 120_000, diag, title: "Editor" });
   const marks = (name: string) => diag.entries.filter((entry) => entry.event === name);
@@ -108,7 +108,7 @@ test("in focus mode the buffer refresh is pressed as it is, as with guidepup: no
   addon.mode = "focus";
   addon.reply = () => says(["line"]);
   const diag = createDiagnostics();
-  await startScreenReader(diag, { reuse: false, backend: "own" });
+  await startScreenReader(diag, { backend: "own" });
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
   await refreshBrowseBuffer(diag);
   expect(addon.keys).toEqual(["nvda+f5"]);

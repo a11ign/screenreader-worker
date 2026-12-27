@@ -14,6 +14,12 @@ const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
+  // What the worker calls after an answer. `capture-core.ts` re-exports these from `capture-setup.ts`, which is a
+  // stand-in here too, and through the two they arrive undefined.
+  endCaptureBrowser: async () => undefined,
+  runningBrowserApp: () => captureSetup.runningBrowserApp(),
+  prepareNextStart: async () => undefined,
+  endPreparedStart: async () => undefined,
   captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean }) => {
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);

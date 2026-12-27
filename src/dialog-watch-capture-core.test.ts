@@ -15,7 +15,8 @@ const world = rs.hoisted(() => ({
 }));
 
 rs.mock("./capture-setup.ts", () => ({
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => ({}),
   openFrozenPage: async () => ({ browser: {}, guard: null }),
   assertLandedOnRequestedPage: async () => undefined,

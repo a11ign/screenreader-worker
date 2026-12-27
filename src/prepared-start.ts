@@ -1,0 +1,82 @@
+/**
+ * The start made ready ahead of a capture (A11-1046): a new browser, and in `both-ahead` a new screen reader, that no
+ * capture has used. This holds WHEN one may be used; `capture-setup.ts` holds how it is made and ended.
+ *
+ * It is used once, only for a request with the same backend and browser launch line, only while its processes run,
+ * and only while it is fresh: an NVDA left idle between jobs has read the taskbar instead of the page (A11-801). An
+ * idle worker never restarts anything on a timer; age is checked only when a request comes.
+ */
+import { errorText } from "./error-text.ts";
+
+export const PREPARED_MAX_AGE_MS = 2 * 60_000;
+
+export type StartRequest = { backend: string; browser: string; launchArgs: readonly string[] };
+
+export type Prepared<T> = { request: StartRequest; madeAtMs: number; value: T };
+
+export type PreparedSeams<T> = {
+  make: (request: StartRequest) => Promise<T>;
+  /** End its processes and delete its profile. */
+  end: (value: T, why: string) => Promise<void>;
+  /** Do both its processes still run? */
+  alive: (value: T) => Promise<boolean>;
+  now: () => number;
+};
+
+export type Taken<T> = { prepared: true; value: T; ageMs: number } | { prepared: false; why: string };
+
+const sameRequest = (a: StartRequest, b: StartRequest) =>
+  a.backend === b.backend && a.browser === b.browser && JSON.stringify(a.launchArgs) === JSON.stringify(b.launchArgs);
+
+export function createPreparedStart<T>(seams: PreparedSeams<T>) {
+  let held: Prepared<T> | null = null;
+  let failed: string | null = null;
+  let making: Promise<void> | null = null;
+
+  /** Why the held one may not serve this request, or `null` when it may. */
+  async function refusal(prepared: Prepared<T>, request: StartRequest): Promise<string | null> {
+    if (!sameRequest(prepared.request, request)) return "it was made for another backend or browser launch line";
+    const ageMs = seams.now() - prepared.madeAtMs;
+    if (ageMs > PREPARED_MAX_AGE_MS) return `it was ${Math.round(ageMs / 1000)} s old`;
+    return (await seams.alive(prepared.value)) ? null : "a process of it had gone";
+  }
+
+  /** End whatever is held, after anything being made has settled. */
+  async function end(why: string): Promise<void> {
+    await making;
+    const ending = held;
+    held = null;
+    if (ending) await seams.end(ending.value, why);
+  }
+
+  return {
+    end,
+    /** Make one for `request`. A failure is kept for the next capture to report, and is not tried again before it. */
+    prepare(request: StartRequest): Promise<void> {
+      making = (async () => {
+        try {
+          held = { request, value: await seams.make(request), madeAtMs: seams.now() };
+          failed = null;
+        } catch (error) {
+          failed = `the preparation failed: ${errorText(error)}`;
+        }
+      })();
+      return making;
+    },
+    /** Give the held start to this request and forget it, or end it and say why it may not be used. */
+    async take(request: StartRequest): Promise<Taken<T>> {
+      await making;
+      const prepared = held;
+      held = null;
+      if (!prepared) {
+        const why = failed ?? "none was made";
+        failed = null;
+        return { prepared: false, why };
+      }
+      const why = await refusal(prepared, request);
+      if (why === null) return { prepared: true, value: prepared.value, ageMs: seams.now() - prepared.madeAtMs };
+      await seams.end(prepared.value, why);
+      return { prepared: false, why };
+    },
+  };
+}

@@ -68,7 +68,7 @@ test("a page that confirms on load fails a cold launch within 30 s, naming the d
       const startedAt = Date.now();
       // What `server.ts` does: the capture is raced against the watch's failure.
       const error = await Promise.race([
-        openPage(page.url, diag as never, { reuse: false, app, jsDialogWatch: watch }).then((opened) => { browser = opened; }),
+        openPage(page.url, diag as never, { app, jsDialogWatch: watch }).then((opened) => { browser = opened; }),
         watch.failure,
       ]).then(() => null, (e: Error) => e);
       assert.ok(error, "the dialog went unseen");
@@ -102,7 +102,7 @@ test("a page showing content whose load event has not come after 30 s is marked 
   await withChromium(async (app) => {
     let browser: ChildProcess | null = null;
     try {
-      browser = await openPage(url, diag as never, { reuse: false, app });
+      browser = await openPage(url, diag as never, { app });
       assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
       const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
       assert.equal(await cdp.evaluate("history.length"), 1, "Back does not lead to the blank page the launch opened on");

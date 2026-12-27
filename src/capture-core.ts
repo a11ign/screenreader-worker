@@ -62,15 +62,16 @@ import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts
 import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
-  reuseBrowserFor, openPage, openFrozenPage, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
+  openPage, openFrozenPage, finishLater, startTaken, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
   stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
-  shutdownScreenReader, endReusableBrowser, runningBrowserApp,
+  shutdownScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-setup.ts";
 import { forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
+import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
 import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
@@ -135,7 +136,9 @@ export {
   screenReaderSettings,
   forgetScreenReader,
   shutdownScreenReader,
-  endReusableBrowser,
+  endCaptureBrowser,
+  prepareNextStart,
+  endPreparedStart,
   runningBrowserApp,
 };
 
@@ -157,7 +160,7 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
  * purpose and each has a recorded reason: absent and "we looked and found nothing" must stay
  * distinguishable, because the second IS the finding for 2.4.2, 3.3.1 and 1.4.2 respectively.
  */
-type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, dialogEvents?: DialogEvent[] | null, diagnostics: object[] };
+type Capture = { url: string, screenReader: string, capturedAt: string, transcript: string[], structure: CapturedStructure, interaction: CapturedInteraction, media?: Record<string, unknown>[] | null, formInputs?: Record<string, unknown>[] | null, observed?: Record<string, Observation>, dialogEvents?: DialogEvent[] | null, cleanStart?: CleanStart, diagnostics: object[] };
 
 /** A11-698: is a modal dialog open as the capture begins? A mark on every capture; `open: null` when unreadable. */
 export async function markDialogAtStart(diag: Pick<Diag, "mark">, read: typeof readOpenDialog = readOpenDialog) {
@@ -222,6 +225,28 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
   if (error) diag.mark("dialogWatchTeardownFailed", { error });
 }
 
+type OpenOpts = { frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch };
+
+/** This capture's browser on the requested page, and the guard a frozen copy opens before the page starts. */
+async function openForCapture(url: string, diag: Diag, app: ReturnType<typeof browserFor>, opts: OpenOpts): Promise<{ browser: Awaited<ReturnType<typeof openPage>>; guard: FrozenGuard | null }> {
+  const through = { app, backend: opts.screenReaderBackend ?? "guidepup", jsDialogWatch: opts.jsDialogWatch };
+  if (opts.frozenPage) return openFrozenPage(url, diag, { ...through, frozenPage: opts.frozenPage });
+  return { browser: await openPage(url, diag, through), guard: null };
+}
+
+/** The record of how this capture started (A11-1046). */
+function cleanStartOf(opts: { preparationWaitMs?: number }, marks: readonly { event?: unknown }[] = []) {
+  return cleanStartRecord({ ...startTaken(), waitedMs: opts.preparationWaitMs ?? 0, marks });
+}
+
+/** A11-1046: nothing is kept for another capture. A successful one may be ended after its answer; any other is ended now. */
+async function endOrLeaveForAfterAnswer({ opts, succeeded, browser, diag }: {
+  opts: Parameters<typeof endsAfterAnswer>[0]; succeeded: boolean; browser: Parameters<typeof finishLater>[0]; diag: Diag;
+}) {
+  if (endsAfterAnswer(opts, succeeded)) finishLater(browser);
+  else await stopAndCleanup(diag, browser).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+}
+
 /**
  * @returns {Promise<Capture>}
  *
@@ -230,7 +255,7 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
  *   task?: string, steps?: number, maxMs?: number, nav?: string,
  *   probeForms?: boolean, probeTables?: boolean, probeFocus?: boolean,
  *   probeNavigation?: boolean, probeElementsList?: boolean, probeOrder?: string,
- *   reuseBrowser?: boolean, reuseScreenReader?: boolean,
+ *   finishAfterAnswer?: boolean, preparationWaitMs?: number,
  *   auth?: import("./auth-flow.ts").AuthPlan,
  *   browserWaitMs?: number, diagnosticsSink?: object[],
  *   browser?: string, frozenPage?: { clock: string },
@@ -250,7 +275,10 @@ export async function captureWithNvda(url: string, opts: {
     task?: string; steps?: number; maxMs?: number; nav?: string;
     probeForms?: boolean; probeTables?: boolean; probeFocus?: boolean;
     probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
-    reuseBrowser?: boolean; reuseScreenReader?: boolean;
+    /** A11-1046: leave a successful capture's NVDA and browser for the caller to end after it has answered. */
+    finishAfterAnswer?: boolean;
+    /** A11-1046: how long the request waited for the cleanup and preparation before this capture. */
+    preparationWaitMs?: number;
     auth?: import("./auth-flow.ts").AuthPlan;
     browserWaitMs?: number; diagnosticsSink?: object[];
     browser?: string;
@@ -269,7 +297,6 @@ export async function captureWithNvda(url: string, opts: {
 } = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
-  const reuseBrowser = reuseBrowserFor(opts);
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
   // here rather than reaching a shell; and recorded on the result, because the browser is evidence — the
   // host's cache key already reserves a slot for it.
@@ -281,14 +308,11 @@ export async function captureWithNvda(url: string, opts: {
   forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce);
   // A11-974: a held capture that never reached its `finally` must not leave this one's page scripts wrapped.
   setHoldingTimers(false);
-  let guard: FrozenGuard | null = null;
-  let browser;
-  if (opts.frozenPage) ({ browser, guard } = await openFrozenPage(url, diag, { app, frozenPage: opts.frozenPage, jsDialogWatch: opts.jsDialogWatch }));
-  else browser = await openPage(url, diag, { reuse: reuseBrowser, app, jsDialogWatch: opts.jsDialogWatch });
+  const { browser, guard } = await openForCapture(url, diag, app, opts);
   // ADR 0038: an authenticated capture signs in HERE, in the window just launched and before anything reads the
   // page, so the transcript cannot begin during the login. `null` for every capture that asked for none, which
   // leaves everything below byte-for-byte what it was.
-  const authentication = await signInIfAsked({ opts, url, diag, browser, reuseBrowser });
+  const authentication = await signInIfAsked({ opts, url, diag, browser });
   let viewport;
   try {
     await assertLandedOnRequestedPage(url, diag);
@@ -315,7 +339,7 @@ export async function captureWithNvda(url: string, opts: {
     // fails the next capture's clean start. A wrong page ends the whole profile, since the window on screen may
     // belong to an earlier browser.
     await guard?.close();
-    await endAfterPreReadFailure(error, preReadFailureSteps({ authentication, diag, browser, reuseBrowser, app }));
+    await endAfterPreReadFailure(error, preReadFailureSteps({ authentication, diag, browser, app }));
     throw error;
   }
   let succeeded = false;
@@ -335,9 +359,9 @@ export async function captureWithNvda(url: string, opts: {
       (event: Record<string, unknown>) => event.event === "documentReady" && event.ok === true,
     );
     succeeded = documentReady && Array.isArray(result.transcript) && result.transcript.length > 0;
-    return { ...result, dialogEvents };
+    return { ...result, dialogEvents, cleanStart: cleanStartOf(opts, result.diagnostics) };
   } finally {
-    // A failed capture still takes the observer and listeners off a page the next capture may reuse.
+    // A failed capture still takes the observer and listeners off the page.
     await tearDownDialogWatch(diag, dialogWatchRead);
     // A worker is long-lived and serves many captures, so an expectation set by THIS capture and never
     // cleared is not an edge case, it is the normal state between requests -- every `pageTarget()` call
@@ -365,19 +389,13 @@ export async function captureWithNvda(url: string, opts: {
     // the load that makes the NEXT nvda.start time out. Failures compounded until the worker
     // could not capture at all, and all three workers reached that state.
     //
-    // On failure the screen reader is NOT kept, whatever the reuse setting says: a capture that
-    // died mid-flight can leave NVDA running but unresponsive, and reusing that is how one bad
-    // capture poisons every capture after it.
-    await stopAndCleanup(diag, browser, {
-      keepScreenReader: keepsScreenReader(opts, succeeded), reuseBrowser,
-    })
-      .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+    // A failed capture and an authenticated one (ADR 0038) are ended here, before the answer.
+    await endOrLeaveForAfterAnswer({ opts, succeeded, browser, diag });
   }
 }
 
-/** Kept only after a capture that succeeded, and never one logging at debug level, which is not what the next reads with. */
-function keepsScreenReader(opts: { reuseScreenReader?: boolean; timeStart?: boolean }, succeeded: boolean) {
-  return !!opts.reuseScreenReader && !opts.timeStart && succeeded;
+function endsAfterAnswer(opts: { finishAfterAnswer?: boolean; auth?: unknown }, succeeded: boolean) {
+  return !!opts.finishAfterAnswer && !opts.auth && succeeded;
 }
 
 /**
@@ -405,16 +423,16 @@ export function withLoginWait<T extends { maxMs?: number }>(opts: T, authenticat
  * Sign in when the request carries `auth`; otherwise nothing. A login that fails closes the browser it opened:
  * nothing else can, because the capture never reached its own cleanup.
  *
- * @param {{ opts: any, url: string, diag: Diag, browser: any, reuseBrowser: boolean }} ctx
+ * @param {{ opts: any, url: string, diag: Diag, browser: any }} ctx
  * @returns {Promise<{ end: () => Promise<void> } | null>}
  */
-async function signInIfAsked({ opts, url, diag, browser, reuseBrowser }: { opts: Untyped; url: string; diag: Diag; browser: Untyped; reuseBrowser: boolean; }): Promise<{ end: () => Promise<void>; codeWaitMs: number; } | null> {
+async function signInIfAsked({ opts, url, diag, browser }: { opts: Untyped; url: string; diag: Diag; browser: Untyped; }): Promise<{ end: () => Promise<void>; codeWaitMs: number; } | null> {
   if (!opts.auth) return null;
   try {
     return await beginAuthentication({ plan: opts.auth, url, diag, ...loginMarkOverride({ diag }) });
   } catch (error) {
     endCaptureUrls();
-    await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser })
+    await stopAndCleanup(diag, browser)
       .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
     throw error;
   }
@@ -425,33 +443,43 @@ async function signInIfAsked({ opts, url, diag, browser, reuseBrowser }: { opts:
  * test runs the real wiring with fakes (A11-679).
  */
 export function preReadFailureSteps(
-  { authentication, diag, browser, reuseBrowser, app }: {
-    authentication: { end: () => Promise<void>; } | null; diag: Diag; browser: Untyped; reuseBrowser: boolean; app: Parameters<typeof endCaptureProfile>[2];
+  { authentication, diag, browser, app }: {
+    authentication: { end: () => Promise<void>; } | null; diag: Diag; browser: Untyped; app: Parameters<typeof endCaptureProfile>[2];
   },
   deps = { endCaptureProfile, stopAndCleanup, abandonAuthenticated },
 ): PreReadFailureSteps {
   const cleanupFailed = (e: unknown) => diag.mark("cleanupFailed", { error: errMsg(e) });
   return {
     authenticated: !!authentication,
-    abandonAuthenticated: () => deps.abandonAuthenticated({ authentication: authentication!, diag, browser, reuseBrowser }),
+    abandonAuthenticated: () => deps.abandonAuthenticated({ authentication: authentication!, diag, browser }),
     endProfile: (why) => deps.endCaptureProfile(diag, why, app).catch(cleanupFailed),
-    stopBrowser: () => deps.stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser }).catch(cleanupFailed),
+    stopBrowser: () => deps.stopAndCleanup(diag, browser).catch(cleanupFailed),
   };
 }
 
 /**
  * The session's end for a capture that failed after signing in but before its own try/finally: purge, then close.
- * @param {{ authentication: { end: () => Promise<void> }, diag: Diag, browser: any, reuseBrowser: boolean }} ctx
+ * @param {{ authentication: { end: () => Promise<void> }, diag: Diag, browser: any }} ctx
  */
-async function abandonAuthenticated({ authentication, diag, browser, reuseBrowser }: { authentication: { end: () => Promise<void>; }; diag: Diag; browser: Untyped; reuseBrowser: boolean; }) {
+async function abandonAuthenticated({ authentication, diag, browser }: { authentication: { end: () => Promise<void>; }; diag: Diag; browser: Untyped; }) {
   await authentication.end();
   endCaptureUrls();
-  await stopAndCleanup(diag, browser, { keepScreenReader: false, reuseBrowser })
+  await stopAndCleanup(diag, browser)
     .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
 }
 
 // The capture proper. Split out so captureWithNvda is nothing but "launch, run, always clean
 // up" -- the guarantee is the point, and it should be readable at a glance.
+/** A11-1046: an NVDA that is new to this capture, or no capture. Its start time joins the clean-start record. */
+async function startCleanScreenReader({ backend, timeStart, diag }: { backend: ScreenReaderBackend; timeStart: boolean; diag: Diag }) {
+  const startedAt = Date.now();
+  if (await startScreenReader(diag, { backend, timeStart }) === "adopted") {
+    throw captureFault(FAULT.SCREEN_READER_START_FAILED,
+      "nvda.start failed: an NVDA an earlier capture may have used is still running, so this capture cannot start clean");
+  }
+  startTaken().partsMs.screenReader ??= Date.now() - startedAt;
+}
+
 /**
  * Bring the machine to a state where a capture can start: window focused, pointer parked, NVDA speaking.
  *
@@ -459,8 +487,8 @@ async function abandonAuthenticated({ authentication, diag, browser, reuseBrowse
  * every step of it is a condition being waited for rather than a duration being slept.
  *
  */
-async function bringUpCaptureEnvironment({ browserWaitMs, reuse, backend, timeStart, diag }: {
-  browserWaitMs: number; reuse: boolean; backend: ScreenReaderBackend; timeStart: boolean; diag: Diag;
+async function bringUpCaptureEnvironment({ browserWaitMs, backend, timeStart, diag }: {
+  browserWaitMs: number; backend: ScreenReaderBackend; timeStart: boolean; diag: Diag;
 }) {
   await focusBrowserWindow(browserWaitMs, diag);
   // Own the pointer before anything sends a keystroke. It is a capture INPUT, not a bystander: it holds
@@ -469,8 +497,7 @@ async function bringUpCaptureEnvironment({ browserWaitMs, reuse, backend, timeSt
   await parkPointer((diag as Untyped));
   // A11-1046: said on the capture itself: its total is not a speed figure, because the logging takes time too.
   if (timeStart) diag.mark("timeStart", { nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
-  // A timed start has to be a start, so a kept NVDA is not used for it.
-  await startScreenReader(diag, { reuse: !!reuse && !timeStart, backend, timeStart });
+  await startCleanScreenReader({ backend, timeStart, diag });
   // Before anything expensive: prove speech actually comes back. A dead channel discovered here costs one
   // round trip; discovered after the read-through it costs the whole capture and a retry.
   await ensureSpeechChannel(diag);
@@ -519,7 +546,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   const maxMs = Number(opts.maxMs || DEFAULT_BUDGET_MS);
 
   await bringUpCaptureEnvironment({
-    browserWaitMs, reuse: !!opts.reuseScreenReader, backend: opts.screenReaderBackend ?? "guidepup", timeStart: opts.timeStart === true, diag,
+    browserWaitMs, backend: opts.screenReaderBackend ?? "guidepup", timeStart: opts.timeStart === true, diag,
   });
 
   const deadline = Date.now() + maxMs;

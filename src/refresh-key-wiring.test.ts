@@ -31,7 +31,7 @@ const dir = mkdtempSync(join(tmpdir(), "own-nvda-"));
 beforeAll(async () => {
   writeFileSync(join(dir, "nvda.exe"), "");
   rs.stubEnv("A11Y_OWN_NVDA_DIR", dir);
-  await startScreenReader(createDiagnostics(), { reuse: true, backend: "own" });
+  await startScreenReader(createDiagnostics(), { backend: "own" });
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
 });
 afterAll(() => {

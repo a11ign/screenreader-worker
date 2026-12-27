@@ -81,7 +81,8 @@ rs.mock("./capture-setup.ts", () => ({
   refuseForeignWindow: async () => undefined,
   waitForPageToSettle: async () => undefined,
   reportedTitle: async () => "A page",
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => ({}),
   openFrozenPage: async () => ({ browser: {}, guard: null }),
   assertLandedOnRequestedPage: async () => undefined,
@@ -109,7 +110,7 @@ rs.mock("./browser-session.ts", () => {
   const census = async () => ({ formControl: 1, link: 0, graphic: 0, heading: 0, landmark: 0, tabbable: 1, openDialog: world.state.dialog ? "consent" : null });
   return {
     FOCUS_RESTORE_EXPRESSION: "restore-focus",
-    installFocusEventLog: async () => ({ installed: false }),
+    installFocusEventLog: async () => ({ installed: true }), // a reload that cannot reinstall it failed
     collectFocusEventLog: async () => ({ entries: null, targetMatch: null }),
     mediaCensus: async () => null,
     formInputCensus: async () => null,
@@ -360,7 +361,7 @@ test("a page that cannot be loaded again after the typing probe is not swept, an
     const opts: Record<string, unknown> = { probeFocus: true, probeTyping: true, probeOrder: "focus-first" };
     const run = await captureWithNvda("http://127.0.0.1/", opts) as unknown as { observed: { headings: { asked: boolean; why?: string } } };
     assert.equal(run.observed.headings.asked, false);
-    assert.match(run.observed.headings.why ?? "", /could not be loaded again after the typing probe: navigation timed out/);
+    assert.match(run.observed.headings.why ?? "", /could not be loaded again after the probes before the sweeps: navigation timed out/);
     assert.equal(world.state.keys.some((sent) => sent.key === "moveToNextHeading" || sent.key === "moveToPreviousHeading"), false);
   } finally { Object.assign(world.state, { focused: "Accept, button", navigationFails: false }); }
 });

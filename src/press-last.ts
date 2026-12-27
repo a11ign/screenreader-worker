@@ -22,9 +22,9 @@ export function hasSomethingToPress(phrases: readonly string[], gates: { probeFo
   return phrases.some((phrase) => probeKindFor(phrase, gates) !== null);
 }
 
-/** Escape, arrows and typed digits can leave the page as no visitor loaded it, without changing how many tab stops it has. */
-export function mustReloadBeforePressing(ran: { dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown }): boolean {
-  return Boolean(ran.dialogEscape || ran.arrowNavigation || ran.typedFeedback);
+/** Escape, arrows, typed digits and a focused control can leave the page as no visitor loaded it, without changing how many tab stops it has. */
+export function mustReloadBeforePressing(ran: { dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown; focusProbeLoaded?: boolean }): boolean {
+  return Boolean(ran.dialogEscape || ran.arrowNavigation || ran.typedFeedback || ran.focusProbeLoaded);
 }
 
 /**

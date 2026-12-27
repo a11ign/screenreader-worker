@@ -1,7 +1,7 @@
 /**
  * The worker's guard on its capture browser's memory (A11-650).
  *
- * A reused Edge outlives each capture, and one of its renderers grew to 5.3 GB while the worker reported
+ * A kept Edge once outlived captures (before A11-1046), and one of its renderers grew to 5.3 GB while the worker reported
  * `ready: true`. This holds the three decisions that stop that, each behind an injected seam so a Linux test
  * runs them without Edge, NVDA or PowerShell:
  *
@@ -19,9 +19,9 @@ type Mark = (event: string, info?: Record<string, unknown>) => void;
 
 export type BrowserGuardDeps = {
   watch: Watch;
-  /** Close surplus tabs of the reused browser. May throw: the browser may be gone. */
+  /** Close surplus tabs of the capture browser. May throw: the browser may be gone. */
   closeTabs: () => Promise<unknown>;
-  /** End the reused browser and anything still holding its image; resolves once it has gone. */
+  /** End the capture browser and anything still holding its image; resolves once it has gone. */
   endBrowser: () => Promise<unknown>;
   /** Kill stray capture-profile browser processes (what the boot hygiene does). */
   killStrays: () => Promise<unknown>;
@@ -128,7 +128,7 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
     /**
      * After ANY capture: success, failure, a recovered retry or an abandonment.
      *
-     * An abandoned capture's orphan is still driving the reused browser, so closing tabs is not enough: the
+     * An abandoned capture's orphan is still driving the browser, so closing tabs is not enough: the
      * browser itself is ended. Otherwise the tabs are closed and the browser is ended only if a process of
      * it is over the limit.
      */

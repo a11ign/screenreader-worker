@@ -56,9 +56,9 @@ export function validateFrozenPage(raw: unknown): FrozenPage | undefined {
 }
 
 /**
- * The options a request's `frozenPage` adds. `reuseBrowser` is forced off so the clean start always runs: a reused
- * window carries the earlier capture's storage, which is the one state this mode exists to fix. A frozen copy has no
- * login, and a sign-in would reach identity providers by design, so `auth` is refused beside it.
+ * The options a request's `frozenPage` adds. `reuseBrowser: false` changes nothing since A11-1046: every capture has a new
+ * browser and profile, so none carries the earlier capture's storage. A frozen copy has no login, and a sign-in would
+ * reach identity providers by design, so `auth` is refused beside it.
  */
 export function frozenPageOptionsFor(parsed: { frozenPage?: unknown; auth?: unknown }): { frozenPage?: FrozenPage; reuseBrowser?: false } {
   const frozenPage = validateFrozenPage(parsed.frozenPage);

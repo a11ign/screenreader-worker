@@ -27,20 +27,12 @@
  * `Page.navigate` re-points the window that already exists. No new window, no focus transition, no
  * process start.
  *
- * ## ON by default
+ * ## Not used to launch a capture
  *
- * A reused browser is a different evidence-production environment from a fresh one: a persistent
- * renderer keeps session state, and a page loaded by navigation may announce differently from one loaded
- * into a new window. That is exactly what `npm run evidence:check` exists to answer, and it has — so the
- * gate is passed and this is the normal path, off by default since A11-667 (`A11Y_REUSE_BROWSER=1` turns it on).
- *
- * Worth knowing before reading `edgeArgs`: the DevTools port is added by `reusableArgs`, not by the
- * one-shot launch, so CDP is available exactly because reuse is the default. The census and
- * `currentPageUrl` depend on it.
+ * A11-1046: every capture gets a new browser and profile, so no browser is carried from one to the next. The census and
+ * `currentPageUrl` need the DevTools port, which every launch opens.
  */
-import { spawn } from "node:child_process";
 import { setMaxListeners } from "node:events";
-import { existsSync } from "node:fs";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
@@ -490,7 +482,7 @@ export async function navigateExisting(url: string) {
   // THE FAILURE LOOKS LIKE SUCCESS, which is why nothing caught it. A stale `captureUrls.resolved` is a real
   // URL from the previous capture, so it does not throw and does not read as absent -- it makes
   // `choosePageTarget` accept the document the reused window is still showing as a legitimate match for
-  // the page we are about to request. `A11Y_REUSE_BROWSER` is OFF by default since A11-667, so this is the opt-in path.
+  // the page we are about to request. A11-1046 ends the browser after every capture, and the reset stays for a failed end.
   //
   // Reset before anything can read it: the value is then only ever "where THIS navigation landed", or
   // null. A statement's POSITION is the property here, and moving it back is a one-line edit that changes
@@ -2726,27 +2718,6 @@ export async function closeSurplusTabs(
     fetchImpl(endpoint(`/json/close/${t.id}`), { signal: AbortSignal.timeout(timeoutMs) })));
   return surplus.length;
 }
-
-/**
- * Launch a reusable Edge and wait until its DevTools port answers.
- *
- * @param {{ exe: string, args: string[], onEvent?: (e: object) => void }} options
- */
-export async function launchReusable({ exe, args, onEvent = () => {} }: { exe: string; args: string[]; onEvent?: (e: object) => void; }) {
-  if (!existsSync(exe)) throw new Error(`Edge not found at ${exe}`);
-  const child = spawn(exe, args, { stdio: "ignore" });
-  child.on("error", (error) => onEvent({ type: "browserError", error: error.message }));
-  const deadline = Date.now() + CDP_READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (await browserAlive()) {
-      onEvent({ type: "browserReady", pid: child.pid });
-      return child;
-    }
-    await new Promise((r) => setTimeout(r, CDP_POLL_MS));
-  }
-  throw new Error(`Edge did not open its DevTools port within ${CDP_READY_TIMEOUT_MS}ms`);
-}
-
 
 /**
  * Where `FORM_INPUT_CENSUS_EXPRESSION` stops listing -- #170. A real page's form rarely passes a hundred controls

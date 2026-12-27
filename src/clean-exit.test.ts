@@ -1,7 +1,7 @@
 // A11-910: a profile whose last exit was a crash is recorded as clean before the launch, so Edge offers no restore.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -55,9 +55,13 @@ test("a Preferences file that is not JSON is left as it is, and says why", () =>
   } finally { remove(); }
 });
 
-// The real clean start, through `openPage`. The launch mark throws, so nothing is spawned.
-test("openPage records a clean exit on a crashed profile before it launches", { timeout: 60_000 }, async () => {
-  const { root, path, remove } = profile(JSON.stringify(crashed));
+// The real clean start, through `openPage`. The launch mark throws, so the page's browser is never spawned.
+test("openPage copies the seed into a new profile and records a clean exit on it before it launches", { timeout: 60_000 }, async () => {
+  const { root, remove } = profile(JSON.stringify(crashed));
+  const exe = join(root, "browser.sh");
+  writeFileSync(exe, "");
+  // A seed already made for this browser, whose own browser had to be ended.
+  cpSync(join(root, "Default"), join(root, "seed", "unknown", "Default"), { recursive: true });
   const saved = process.env.A11Y_EDGE_PROFILE;
   process.env.A11Y_EDGE_PROFILE = root;
   const marks: string[] = [];
@@ -66,14 +70,15 @@ test("openPage records a clean exit on a crashed profile before it launches", { 
     mark: (event: string) => {
       marks.push(event);
       if (event !== "browserLaunched") return;
-      exitTypeAtLaunch = JSON.parse(readFileSync(path, "utf8")).profile.exit_type;
+      const [copy] = readdirSync(join(root, "captures"));
+      exitTypeAtLaunch = JSON.parse(readFileSync(join(root, "captures", copy!, "Default", "Preferences"), "utf8")).profile.exit_type;
       throw new Error("stop at the launch");
     },
   };
   try {
-    await assert.rejects(() => openPage("http://pages/case/good", diag as never, { reuse: false, app: BROWSERS.edge }), /stop at the launch/);
+    await assert.rejects(() => openPage("http://pages/case/good", diag as never, { app: { ...BROWSERS.edge, exes: () => [exe] } }), /stop at the launch/);
     assert.equal(exitTypeAtLaunch, "Normal");
-    assert.ok(marks.indexOf("browserStateCleared") < marks.indexOf("browserExitState"));
+    assert.ok(marks.indexOf("browserProfileNew") < marks.indexOf("browserExitState"));
     assert.ok(marks.indexOf("browserExitState") < marks.indexOf("browserLaunched"));
   } finally {
     if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
