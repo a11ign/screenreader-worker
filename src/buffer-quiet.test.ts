@@ -39,7 +39,7 @@ rs.mock("./capture-setup.ts", () => ({
   ...actualSetup,
   finishLater: () => undefined,
   startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
-  openPage: async () => ({}),
+  openPage: async (_url: string, _diag: unknown, { beforeBrowser }: { beforeBrowser: () => Promise<void> }) => { await beforeBrowser(); return {}; },
   assertLandedOnRequestedPage: async () => undefined,
   assertPageWasServed: async () => undefined,
   waitForPageToSettle: async () => undefined,

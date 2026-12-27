@@ -8,12 +8,13 @@ import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import { cleanStartRecord, requestedCleanStartMode } from "./clean-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
+import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import {
-  endPreparedStart, finishLater, openPage, prepareNextStart, startScreenReader, startTaken,
+  endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken,
 } from "./capture-setup.ts";
 
-type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string };
-const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, children: [] as unknown[] }));
+type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
+const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, children: [] as unknown[], order: [] as string[] }));
 const children = () => world.children as Child[];
 
 rs.mock("@guidepup/guidepup", () => ({
@@ -21,7 +22,7 @@ rs.mock("@guidepup/guidepup", () => ({
     keyboardCommands: {},
     start: async () => {
       if (world.alreadyRunning) throw new Error("NVDA is already running");
-      world.readers.push("guidepup"); world.nvdaRunning = true;
+      world.readers.push("guidepup"); world.order.push("reader"); world.nvdaRunning = true;
     },
     spokenPhraseLog: async () => [],
     stop: async () => { world.nvdaRunning = false; },
@@ -31,7 +32,7 @@ rs.mock("@guidepup/guidepup", () => ({
 }));
 rs.mock("./own-nvda/session.ts", () => ({
   ownNvdaSession: () => ({
-    start: async () => { world.readers.push("own"); world.nvdaRunning = true; },
+    start: async () => { world.readers.push("own"); world.order.push("reader"); world.nvdaRunning = true; },
     stop: async () => { world.nvdaRunning = false; },
     beginCapture: () => {},
     keyboardCommands: {},
@@ -41,9 +42,9 @@ rs.mock("node:child_process", () => ({
   spawn: (_exe: string, args: string[]) => {
     const child = Object.assign(new EventEmitter(), {
       exitCode: null, signalCode: null, pid: 9, unref() {}, kill: () => true,
-      profile: args.join(" ").match(/--user-data-dir=(\S+)/)?.[1] ?? "",
+      profile: args.join(" ").match(/--user-data-dir=(\S+)/)?.[1] ?? "", args,
     });
-    if (child.profile.includes("captures")) world.children.push(child); // not the seed's own
+    if (child.profile.includes("captures")) { world.children.push(child); world.order.push("browser"); } // not the seed's own
     else setImmediate(() => { (child as { exitCode: number | null }).exitCode = 0; child.emit("exit", 0, null); });
     return child;
   },
@@ -52,6 +53,7 @@ rs.mock("node:child_process", () => ({
   execFileSync: () => "",
   spawnSync: () => ({ status: 1 }),
 }));
+rs.mock("./frozen-page.ts", () => ({ ...frozenPage, openFrozenGuard: async () => { throw new Error("no guard here"); } }));
 rs.mock("./powershell.ts", () => ({ powershell: async () => ({ ok: true, stdout: world.processes }) }));
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
@@ -85,6 +87,7 @@ beforeEach(async () => {
   world.processes = "";
   world.alreadyRunning = false;
   world.children.length = 0;
+  world.order.length = 0;
 });
 
 type Backend = "guidepup" | "own";
@@ -92,9 +95,10 @@ type Backend = "guidepup" | "own";
 /** The start of one capture, as `captureWithNvda` makes it, ended as after its answer. */
 async function capture(backend: Backend) {
   const diag = createDiagnostics();
-  const browser = await openPage("http://127.0.0.1/page", diag, { backend });
+  let reader: Awaited<ReturnType<typeof startScreenReader>> | undefined;
+  const beforeBrowser = async () => { reader = await startScreenReader(diag, { backend }); };
+  const browser = await openPage("http://127.0.0.1/page", diag, { backend, beforeBrowser });
   const taken = startTaken();
-  const reader = await startScreenReader(diag, { backend });
   finishLater(browser);
   return { taken, reader };
 }
@@ -110,11 +114,26 @@ test.each(["guidepup", "own"] as const)("two captures in a row get two screen re
   expect(second.taken).toMatchObject({ notPreparedBecause: null, partsMs: { browser: expect.any(Number), screenReader: expect.any(Number) } });
 });
 
-test.each([["browser-ahead", 2, 1], ["in-capture", 1, 1]] as const)("%s: what is made between the captures", async (mode, browsers, readers) => {
+test.each(["guidepup", "own"] as const)("NVDA starts before Edge, made inside the capture and made ahead (%s)", async (backend) => {
+  await capture(backend);
+  expect(world.order).toEqual(["reader", "browser"]);
+  world.order.length = 0;
+  await prepareNextStart("both-ahead");
+  expect(world.order).toEqual(["reader", "browser"]);
+});
+
+test("a frozen capture's pair made ahead keeps its one-host launch line, or its Edge could reach any host", async () => {
+  const frozen = { frozenPage: { clock: "2026-01-01T00:00:00.000Z" } };
+  await expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), frozen)).rejects.toThrow("no guard here");
+  await prepareNextStart("both-ahead");
+  expect(open().map((child) => child.args.join(" "))).toEqual([expect.stringContaining(frozenPage.resolverRuleSwitch("127.0.0.1"))]);
+});
+
+test("in-capture: nothing is made between the captures", async () => {
   await capture("guidepup");
-  await prepareNextStart(mode);
-  expect([children().length, world.readers.length]).toEqual([browsers, readers]);
-  expect(open()).toHaveLength(browsers - 1);
+  await prepareNextStart("in-capture");
+  expect([children().length, world.readers.length]).toEqual([1, 1]);
+  expect(open()).toHaveLength(0);
 });
 
 test("another backend's request ends what was prepared and starts new", async () => {
@@ -148,7 +167,8 @@ test("the record says what happened: not prepared and why, or prepared and how o
   expect(prepared).not.toHaveProperty("notPreparedBecause");
 });
 
-test("the trial field takes three values, and none means both ahead", () => {
+test("the trial field takes two values, and none means both ahead: Edge is never made ahead of NVDA", () => {
+  expect(() => requestedCleanStartMode("browser-ahead")).toThrow("cleanStartMode is one of");
   expect(requestedCleanStartMode(undefined)).toBe("both-ahead");
   expect(requestedCleanStartMode("in-capture")).toBe("in-capture");
   expect(() => requestedCleanStartMode("both")).toThrow("cleanStartMode is one of");
@@ -157,6 +177,14 @@ test("the trial field takes three values, and none means both ahead", () => {
 test("a browser of an earlier capture that will not end fails the capture: it cannot start clean", { timeout: 30_000 }, async () => {
   world.processes = JSON.stringify([{ ProcessId: 4312, CommandLine: `msedge.exe --user-data-dir=${join(folder, "profile")}`, WorkingSetSize: 1 }]);
   await expect(capture("guidepup")).rejects.toMatchObject({ code: "browser-state-not-cleared" });
+  expect(children()).toHaveLength(0);
+  expect(world.nvdaRunning).toBe(false); // started before Edge, and ended with the capture that could not have one
+});
+
+test("a capture whose NVDA will not start as new keeps no NVDA", async () => {
+  const beforeBrowser = async () => { world.nvdaRunning = true; throw new Error("adopted"); };
+  await expect(openPage("http://127.0.0.1/page", createDiagnostics(), { beforeBrowser })).rejects.toThrow("adopted");
+  await startScreenReader(createDiagnostics()); // the next one starts, over whatever the failure left
   expect(children()).toHaveLength(0);
 });
 
