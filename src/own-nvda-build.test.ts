@@ -74,6 +74,20 @@ describe("the table of builds", () => {
     expect(BUILDS.map((build) => [build.run, fingerprintOf(listOf(build.run))])).toEqual(BUILDS.map((build) => [build.run, build.fingerprint]));
   });
 
+  test("each listed build is found by its list, named by its run and commit, and lacks what its source does not say", () => {
+    const found = BUILDS.map((build) => verdictOfList(listOf(build.run).join("\n"))).map(({ found, lacks }) => [found, lacks]);
+    expect([...NEEDS]).toEqual(["strings", "mode", "bufferChanges", "focusCommand"]);
+    expect(found).toEqual([
+      ["run 51164134896 (commit 562b2a9e)", ["mode", "bufferChanges", "focusCommand"]],
+      ["run 51221135139 (commit 3611bdd2)", ["bufferChanges", "focusCommand"]],
+      ["run 51751867381 (commit e364b98d)", ["bufferChanges", "focusCommand"]],
+      ["run 51789975068 (commit 3b76e11d)", ["bufferChanges", "focusCommand"]],
+      ["run 51822856618 (commit 83d28a60)", ["focusCommand"]],
+      ["run 51824972782 (commit 4649a092)", ["focusCommand"]],
+      ["run 51856297007 (commit 51651825)", []],
+    ]);
+  });
+
   test("at least one listed build is taken, and run 51221135139 is not", () => {
     expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([RIGHT]);
     expect(lackedBy(BUILDS.find((build) => build.run === OLDER)!)).toEqual(["bufferChanges", "focusCommand"]);
@@ -87,7 +101,7 @@ describe("a build that is not on the box yet, from its list", () => {
   });
 
   test("the right one is taken, among the build's other files, with a byte-order mark and CRLF", () => {
-    const list = `\uFEFF${["0".repeat(64) + "  library.zip", ...listOf(RIGHT).reverse()].join("\r\n")}\r\n`;
+    const list = `\uFEFF${[...listOf(RIGHT).reverse(), "0".repeat(64) + "  library.zip"].join("\r\n")}\r\n`;
     expect(verdictOfList(list)).toEqual({ installed: null, accepted: true, found: NEEDED, needed: NEEDED, lacks: [] });
   });
 
@@ -138,10 +152,13 @@ describe("the install on this box", () => {
     const install = join(local, "a11ign", "own-nvda");
     mkdirSync(install, { recursive: true });
     writeFileSync(join(install, "nvda.exe"), "exe");
-    chmodSync(install, 0o000);
     try {
-      expect(() => verdictOfInstall({ LOCALAPPDATA: local })).toThrow("EACCES");
-      expect(() => verdictOfInstall({ A11Y_OWN_NVDA_DIR: install })).toThrow("EACCES");
+      // 0o000 cannot be listed; 0o400 can, and what is in it still cannot be asked about.
+      for (const mode of [0o000, 0o400]) {
+        chmodSync(install, mode);
+        expect(() => verdictOfInstall({ LOCALAPPDATA: local })).toThrow("EACCES");
+        expect(() => verdictOfInstall({ A11Y_OWN_NVDA_DIR: install })).toThrow("EACCES");
+      }
     } finally {
       chmodSync(install, 0o700);
     }
