@@ -154,3 +154,16 @@ test("an empty page is remembered until a later reload fills it (A11-943)", () =
   assert.equal(emptyPageLeftBy({ entries: [empty, { event: "pressStartReload", reloaded: true, error: null }] }), null);
   assert.equal(emptyPageLeftBy({ entries: [{ event: "keyboardReturn", reload: empty }] }), "empty");
 });
+
+test("a reloaded page that cannot be calmed still gets its dialog watch back (A11-1013)", async () => {
+  const { s, calls } = seams([217], { calm: async () => ({ error: "busy" }) });
+  const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
+  assert.equal(record.reloaded, false);
+  assert.match(record.error!, /could not be calmed: busy/);
+  assert.ok(calls.includes("dialog-watch"), calls.join());
+});
+
+test("a reveal reload that left the page empty is why the page is not read as the page (A11-1013)", () => {
+  const entries = [{ event: "revealStartReload", reloaded: true, stayedEmpty: true, error: "0 tab stops" }];
+  assert.equal(emptyPageLeftBy({ entries } as never), "0 tab stops");
+});

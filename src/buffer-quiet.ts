@@ -8,6 +8,8 @@
  */
 export const BUFFER_QUIET = { quietMs: 6_000, ceilingMs: 12_000 };
 
+export type BufferQuietBounds = typeof BUFFER_QUIET;
+
 export type BufferState = { state: string; document: number | null };
 
 /** What the capture records of its wait, in the `bufferQuiet` mark. */
