@@ -4419,7 +4419,23 @@ async function firstHeadingFromTop(kind: "before" | "after", diag: Diag) {
   const firstLink = await withTimeout(readFirstLink(), QUERY_TIMEOUT_MS, `${label}FirstLink`)
     .catch((error): FirstLinkRead => ({ read: false, error: errMsg(error) }));
   diag.mark("headingFromTop", { kind, top: heardSince(anchored, atStart), heading, firstLink });
-  return heading;
+  return { heading, firstLink };
+}
+
+/** How the reason of a probe skipped on a bare page begins; `whyNotAsked` knows the reason by it. */
+const BARE_PAGE_WHY_START = "the page held 0 tab stops when the route-change probe read it";
+
+/**
+ * A11-1020: why the page in front of the route-change probe is not the page that loaded, or `null`. A page with no link and
+ * no tab stop, where the load had some, is bare: its "no link" says nothing about the site. A count that could not be read
+ * proves nothing. Tab stops decide, not the link read, which sees no link inside a frame; the count includes the frame.
+ * Neither sees into a shadow root: the count is the one the load and the reloads are judged by (A11-943).
+ */
+async function whyPageIsBare(firstLink: FirstLinkRead, diag: Diag): Promise<string | null> {
+  if (!firstLink.read || firstLink.link !== null) return null;
+  const atLoad = tabbableAtLoadFrom(diag)?.count;
+  if (!atLoad || (await tabbableCount()) !== 0) return null;
+  return `${BARE_PAGE_WHY_START}, where the load held ${atLoad}`;
 }
 
 /**
@@ -5044,6 +5060,7 @@ type ProbeMark = { event?: string; skipped?: unknown; error?: unknown };
 /** Why this probe's mark says the page was never asked, or `undefined` when it was. */
 function whyNotAsked({ skipped, error }: ProbeMark): string | undefined {
   if (skipped === KEY_NOT_PRESSED_WHY) return KEY_NOT_PRESSED_WHY;
+  if (typeof skipped === "string" && skipped.startsWith(BARE_PAGE_WHY_START)) return skipped;
   if (skipped === "deadline") return "the capture ran out of time before the probe could ask the page";
   return error === undefined ? undefined : `the probe threw before it could answer: ${String(error)}`;
 }
@@ -5680,7 +5697,9 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
   const mark = (fields: Record<string, unknown>) => diag.mark("routeChange", fields);
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    const headingBefore = await firstHeadingFromTop("before", diag);
+    const { heading: headingBefore, firstLink } = await firstHeadingFromTop("before", diag);
+    const bare = await whyPageIsBare(firstLink, diag);
+    if (bare) { mark({ skipped: bare }); return null; }
     await anchorToTop(startDialogHold("routeChange", diag).shouldHold);
     const titleBefore = await currentTitle(diag);
 
@@ -5728,7 +5747,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     // What actually distinguishes the failure is whether the VIEW MOVED while the title stood still. It
     // also disposes of this probe's real false-positive risk: if the first link was a skip link or a plain
     // fragment jump, the heading does not change either, and the rule correctly makes no claim.
-    const headingAfter = await firstHeadingFromTop("after", diag);
+    const { heading: headingAfter } = await firstHeadingFromTop("after", diag);
     const result = {
       control,
       titleBefore,

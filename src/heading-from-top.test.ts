@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, rs, test } from "@rstest/core";
 import { chromium, type Browser } from "playwright";
 
 import { createDiagnostics } from "./capture-pure.ts";
-import { probeRouteChange } from "./capture-probes.ts";
+import { tabbableCount } from "./browser-session.ts";
+import { probeRouteChange, recordLandingsNotMade } from "./capture-probes.ts";
 import { chromiumPath, SKIP } from "./js-dialog-chromium-harness.ts";
 import { FIRST_LINK_EXPRESSION, readFirstLink, type FirstLinkRead } from "./page-top.ts";
 
@@ -40,6 +41,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 
 rs.mock("./page-top.ts", { spy: true });
+rs.mock("./browser-session.ts", { spy: true });
 
 async function markedFor(top: string, heading: string, firstLink: FirstLinkRead, also: { timedOut?: string } = {}) {
   Object.assign(fake.state, { log: ["earlier speech"], top, heading, keys: [], timedOut: "", ...also });
@@ -77,6 +79,63 @@ describe("a page that does not answer the read in time", () => {
     const { result, marks } = await markedFor("link", "News, heading", { read: true, link: null }, { timedOut: "routeChangeHeadingBeforeFirstLink" });
     expect(marks).toMatchObject([{ firstLink: { read: false, error: "routeChangeHeadingBeforeFirstLink timed out" } }]);
     expect(result).toMatchObject({ headingBefore: "News, heading" });
+  });
+});
+
+describe("a page that is bare when the probe reads it", () => {
+  const noLink: FirstLinkRead = { read: true, link: null };
+  const why = "the page held 0 tab stops when the route-change probe read it, where the load held 311";
+
+  async function probed({ atLoad, now, firstLink = noLink }: { atLoad: number; now: number | null; firstLink?: FirstLinkRead }) {
+    Object.assign(fake.state, { log: ["earlier speech"], top: "address", heading: "no next heading", keys: [], timedOut: "" });
+    rs.mocked(readFirstLink).mockResolvedValue(firstLink);
+    const count = rs.mocked(tabbableCount).mockReset().mockResolvedValue(now);
+    const diag = createDiagnostics();
+    diag.mark("tabbableAtLoad", { count: atLoad, url: "http://page.test/" });
+    const result = await probeRouteChange({ interaction: { sweepLog: [] }, deadline: Date.now() + 60_000, diag });
+    return { result, count, entries: diag.entries, marks: diag.entries.filter((entry) => entry.event === "routeChange") };
+  }
+
+  test("is not probed: no link key is pressed, and the mark names both numbers", async () => {
+    const { result, marks } = await probed({ atLoad: 311, now: 0 });
+    expect(result).toBeNull();
+    expect(fake.state.keys).toEqual(["Control+Home", "heading"]);
+    expect(marks).toMatchObject([{ skipped: why }]);
+  });
+
+  test("is recorded as not asked, with that reason", async () => {
+    const { entries } = await probed({ atLoad: 311, now: 0 });
+    const observed: Parameters<typeof recordLandingsNotMade>[0] = { routeChange: { asked: true } };
+    recordLandingsNotMade(observed, entries);
+    expect(observed.routeChange).toMatchObject({ asked: false, why });
+  });
+
+  test.each([
+    ["a page of buttons, with no link but with tab stops", { atLoad: 311, now: 12 }],
+    ["a page of text, with no tab stop at load", { atLoad: 0, now: 0 }],
+    ["a page whose tab stops cannot be counted", { atLoad: 311, now: null }],
+  ])("is not the verdict on %s", async (_name, page) => {
+    const { result, marks, entries } = await probed(page);
+    expect(result).toMatchObject({ control: null });
+    expect(fake.state.keys).toContain("link");
+    expect(marks).toMatchObject([{ found: false, reason: "exhausted" }]);
+    const observed: Parameters<typeof recordLandingsNotMade>[0] = { routeChange: { asked: true } };
+    recordLandingsNotMade(observed, entries);
+    expect(observed.routeChange).toEqual({ asked: true });
+  });
+
+  test("is not judged when the first link could not be read", async () => {
+    const { result, count } = await probed({ atLoad: 311, now: 0, firstLink: { read: false, error: "target gone" } });
+    expect(result).toMatchObject({ control: null });
+    expect(fake.state.keys).toContain("link");
+    expect(count).not.toHaveBeenCalled();
+  });
+
+  test("is not judged when the page has a link", async () => {
+    const link: FirstLinkRead = { read: true, link: { name: "News", rendered: true, beforeFirstHeading: true } };
+    const { result, count } = await probed({ atLoad: 311, now: 0, firstLink: link });
+    expect(result).toMatchObject({ control: null });
+    expect(count).not.toHaveBeenCalled();
   });
 });
 
