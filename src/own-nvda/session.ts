@@ -155,6 +155,8 @@ export interface OwnNvdaRecord {
   pressAtOnce: boolean;
   /** Why the add-on could not read the mode, when it could not: it then says `null`, as for no document. */
   modeErrors: string[];
+  /** A11-1046: each API the add-on said NVDA read a document through (`virtualBuffer`, `uia`); empty from an older add-on. */
+  documentApis: string[];
 }
 
 export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean };
@@ -218,6 +220,7 @@ class Session {
   /** The next key is not sent before this: the request's pause after the last one. */
   private pausedUntil = 0;
   private modeErrors: string[] = [];
+  private documentApis = new Set<string>();
   /** NVDA last reported no document under the focus: a dialog, where keys are the application's. */
   private outsideDocument = false;
   private buffer: { state: string; document: number | null } = { state: "none", document: null };
@@ -277,11 +280,13 @@ class Session {
     this.steps = [];
     this.late = [];
     this.modeErrors = [];
+    this.documentApis = new Set();
     this.pausedUntil = 0;
   }
 
   record(): OwnNvdaRecord {
-    return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors };
+    return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors,
+      documentApis: [...this.documentApis] };
   }
 
   fault(): Error | null {
@@ -539,6 +544,7 @@ class Session {
   private observe(event: StreamEvent): void {
     const step = this.current;
     if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
+    if (event.api) this.documentApis.add(event.api);
     if (isNews(event)) this.queueEmpty = false;
     switch (event.type) {
       case "gesture":

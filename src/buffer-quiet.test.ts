@@ -58,6 +58,7 @@ rs.mock("./capture-pure.ts", () => ({
   ...capturePure, failIfScreenReaderIsMute: () => undefined, failIfCaptureIsOnWrongWindow: () => undefined, screenReaderWasSilentAtStart: () => false,
 }));
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
+rs.mock("./read-through-uia.ts", () => ({ failIfReadThroughUia: () => undefined }));
 rs.mock("./ended-on-error-page.ts", () => ({ failIfEndedOnErrorPage: async () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
   enterAndMarkSealedModal: async () => ({}),
