@@ -46,6 +46,10 @@
     "./windows-trim": {
       "types": "./dist/windows-trim.d.ts",
       "default": "./dist/windows-trim.mjs"
+    },
+    "./own-nvda-build": {
+      "types": "./dist/own-nvda-build.d.ts",
+      "default": "./dist/own-nvda-build.mjs"
     }
   },
   "bin": {

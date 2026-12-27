@@ -1,0 +1,34 @@
+/**
+ * Which builds of OUR NVDA's add-on this release takes (A11-1060). A deploy asks this before a capture would, through
+ * `own-nvda-build.ts`, because a build the worker refuses shows only at the first capture that asks for our NVDA.
+ *
+ * A NEW NEED in `session.ts` is added to `NEEDS`, and a NEW BUILD that goes on a box to `BUILDS`, oldest first.
+ * The add-on cannot be asked which build it is: `manifest.ini` reads the same in refused and accepted builds. So a build
+ * is named by the fingerprint of its add-on's files (`fingerprintOf`), taken from its run's `*.files.sha256`.
+ */
+
+/** What an add-on must say: `strings` on speech, `mode` on events, and the other two in its `hello`. */
+export const NEEDS = ["strings", "mode", "bufferChanges", "focusCommand"] as const;
+
+export type Need = (typeof NEEDS)[number];
+
+export interface AddonBuild {
+  /** The run of `a11ign/nvda-speech-stream` that made it. */
+  run: number;
+  commit: string;
+  fingerprint: string;
+  says: readonly Need[];
+}
+
+/** The builds that have been on boxes. What each says is read from the add-on's source at its commit. */
+export const BUILDS: readonly AddonBuild[] = [
+  { run: 51164134896, commit: "562b2a9e", fingerprint: "a981affc3594b311c6af77537a8c1a73f25103335a6436ca40b3c5c6b5f2d444", says: ["strings"] },
+  { run: 51221135139, commit: "3611bdd2", fingerprint: "9ae5baa47b790054f7d8f6920a2a13edbd275377bfa0298f2a011e145b8a1fbb", says: ["strings", "mode"] },
+  { run: 51751867381, commit: "e364b98d", fingerprint: "a4b91c6de785be3121e95e625e96b7b26ee969d4d74c149eb1b5f8eef96eaaf6", says: ["strings", "mode"] },
+  { run: 51789975068, commit: "3b76e11d", fingerprint: "6fecb59d9a6d3557e2ab5fbf661eeec1b8953053cdf59261ace2a2e046e85f5c", says: ["strings", "mode"] },
+  { run: 51822856618, commit: "83d28a60", fingerprint: "204b782e22358a17aec32c2277f54d4370e38722cb86577a1c0671d8cceb0ebc", says: ["strings", "mode", "bufferChanges"] },
+  { run: 51824972782, commit: "4649a092", fingerprint: "895b3202d3c46fd71af6adff4620bf6c8de9373a28b37a8c43c564e96529e6b0", says: ["strings", "mode", "bufferChanges"] },
+  { run: 51856297007, commit: "51651825", fingerprint: "a45fd00435f8e468db2f24e192586fc9f893a6c74d38e606192dddd2577fa58d", says: ["strings", "mode", "bufferChanges", "focusCommand"] },
+];
+
+export const lackedBy = (build: AddonBuild): Need[] => NEEDS.filter((need) => !build.says.includes(need));
