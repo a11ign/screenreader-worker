@@ -258,8 +258,10 @@ test("openPage's fresh path launches only after the clean start, so a refusal st
   const body = open.slice(0, open.indexOf("\n}\n"));
   const clean = body.indexOf("await startClean(diag, app);");
   assert.ok(clean >= 0 && clean < body.indexOf("return launchWatchedBrowser(url, diag, app);"), "startClean is awaited before the launch");
-  assert.match(setup, /endProfile: \(\) => releaseProfile\(profileSeams\(app\)\),\n\s+clear: \(\) => clearPageState\(profileDir\)/,
+  // A11-1046: the end is skipped only for a profile whose browser was seen to exit, and is otherwise the real one.
+  assert.match(setup, /endProfile: \(\) => endProfileForCleanStart\(app\),\n\s+clear: \(\) => clearPageState\(profileDir\)/,
     "the real end and the real clear are what startClean runs");
+  assert.match(setup, /if \(releasedProfile !== browserProfileDir\(app\)\) return releaseProfile\(profileSeams\(app\)\);/);
   assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed, holders\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
 });
 

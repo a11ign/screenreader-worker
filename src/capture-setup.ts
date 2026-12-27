@@ -12,7 +12,9 @@
  */
 import { activateVerified, focusExistingBrowserWindow } from "./window-focus.ts";
 import { askByRefresh, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, REFRESH_ANSWER_MS } from "./browse-mode-proof.ts";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -48,9 +50,10 @@ import {
 import {
   readOpenDialog,
   browserAlive, currentPageUrl, launchReusable, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
-  structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
+  closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
 } from "./browser-session.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
+import { DEBUG_LEVEL, listsNvda, markNvdaStartStages, NVDA_LIST_ARGS, timed, untilNvdaGone } from "./start-timing.ts";
 import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
@@ -373,6 +376,19 @@ async function taskkill(args: string[]) {
   });
 }
 
+/**
+ * The profile whose browser this worker saw exit and has launched nothing on since (A11-1046): the next clean start
+ * takes that as the signal the profile is free, instead of asking PowerShell. `null` at boot and after any launch.
+ */
+let releasedProfile: string | null = null;
+
+/** The clean start's end of the profile's processes: nothing to look for when we saw the browser exit. Used once. */
+async function endProfileForCleanStart(app: BrowserPreset) {
+  if (releasedProfile !== browserProfileDir(app)) return releaseProfile(profileSeams(app));
+  releasedProfile = null; // a second ask means a store would not go, so it looks
+  return { found: [], remaining: [], waitedMs: 0, ownedBrowserExited: true };
+}
+
 /** The real Windows seams of `releaseProfile`, for the profile of `app`. */
 function profileSeams(app: BrowserPreset): ProfileSeams {
   return {
@@ -397,11 +413,11 @@ export async function endCaptureProfile(diag: Diag, why: string, app: BrowserPre
  * Edge is not running when the stores go, and the launch that follows reads a profile with no history, cookies,
  * storage or cache.
  */
-async function startClean(diag: Diag, app: BrowserPreset) {
+export async function startClean(diag: Diag, app: BrowserPreset) {
   const profileDir = browserProfileDir(app);
   await startCleanCapture({
     closeReusable: async () => { if (reusableBrowser) await discardReusable(diag, "browserDiscarded", { why: "clean capture" }); },
-    endProfile: () => releaseProfile(profileSeams(app)),
+    endProfile: () => endProfileForCleanStart(app),
     clear: () => clearPageState(profileDir),
     recordCleanExit: () => writeCleanExit(profileDir),
     holders: (failed) => readHolders(failed.map((name) => join(profileDir, ...name.split("/"))), powershell),
@@ -463,6 +479,7 @@ export async function openPage(url: string, diag: Diag, { reuse = REUSE_BROWSER,
   const exe = resolveExe(app);
   if (!exe) return launchWatchedBrowser(url, diag, app);
   try {
+    releasedProfile = null;
     reusableBrowser = await launchReusable({
       exe, args: reusableArgs(BLANK_PAGE, browserArgs(app, BLANK_PAGE)),
       // `launchReusable` declares `onEvent: (e: object) => void`, so the parameter is typed to match and
@@ -495,6 +512,7 @@ const BLANK_PAGE = "about:blank";
 async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDialogWatch?: JsDialogWatch) {
   try {
     if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    diag.mark("browserAnswering");
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
     const { loadedBy } = await (jsDialogWatch?.failure ? Promise.race([navigation, jsDialogWatch.failure]) : navigation);
@@ -581,7 +599,8 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
  * when there is no reusable browser holding the port already.
  */
 /** @param {string} url @param {Diag} diag @param {BrowserPreset} app */
-function launchBrowser(url: string, diag: Diag, app: BrowserPreset, extraArgs: readonly string[] = []) {
+export function launchBrowser(url: string, diag: Diag, app: BrowserPreset, extraArgs: readonly string[] = []) {
+  releasedProfile = null;
   const exe = resolveExe(app);
   const args = reusableArgs(url, browserArgs(app, url, extraArgs));
   activeApp = app;
@@ -661,6 +680,7 @@ async function activateBrowserWithinDeadline(deadline: number): Promise<{ ok: bo
     // the page title — so this rarely matches for either browser. It is kept because it can LAUNCH a
     // browser that is missing, which the fast path deliberately cannot.
     launchBrowser: async (timeoutMs) => {
+      browserMayBeStray = true;
       await withTimeout(
         windowsActivate(runningApp().image, runningApp().windowTitle),
         Math.min(ACTIVATE_ATTEMPT_MS, timeoutMs),
@@ -1322,8 +1342,9 @@ let screenReader = { running: false, captures: 0 };
  */
 let screenReaderAnswered = false;
 
-/** @param {Diag} diag @param {{ reuse?: boolean }} options */
-export async function startScreenReader(diag: Diag, { reuse, backend: wanted }: { reuse?: boolean; backend?: ScreenReaderBackend; }) {
+/** `backend` and `timeStart` absent mean as already set, which is what a restart in the middle of a capture wants. */
+export async function startScreenReader(diag: Diag, { reuse, backend: wanted, timeStart }: { reuse?: boolean; backend?: ScreenReaderBackend; timeStart?: boolean; }) {
+  if (timeStart !== undefined) timeNvdaStart(timeStart);
   if (wanted) await selectScreenReader(wanted, diag); // without one, the backend already selected: a restart mid-capture
   if (reuse && screenReader.running && screenReader.captures < MAX_CAPTURES_PER_NVDA) {
     screenReader.captures += 1;
@@ -1358,6 +1379,7 @@ export async function startScreenReader(diag: Diag, { reuse, backend: wanted }: 
     }
     forgetScreenReader();
     diag.mark("nvdaStart", { ok: false, error: errMsg(e) });
+    await markStartStages(diag);
     throw captureFault(FAULT.SCREEN_READER_START_FAILED, "nvda.start failed: " + errMsg(e), { cause: e });
   }
 }
@@ -1378,10 +1400,57 @@ async function sessionAnswers() {
 // booted ones did not, so the fault appeared to move between guests. Windows is still settling
 // after auto-logon -- the same reason `utmctl exec` does nothing for the first minute or two.
 //
-// One capture that takes eight seconds longer beats a run that loses its first case per worker,
+// One capture that takes longer beats a run that loses its first case per worker,
 // so a failed start is retried once before it becomes an error.
 const NVDA_START_ATTEMPTS = 2;
-const NVDA_RETRY_DELAY_MS = 8_000;
+/** The longest wait for a failed NVDA's process to go before the second start (A11-1046: once a set 8 s pause). */
+const NVDA_GONE_LIMIT_MS = 8_000;
+
+const nvdaProcessSeams = {
+  running: () => new Promise<boolean>((resolve, reject) => {
+    execFile("tasklist", [...NVDA_LIST_ARGS], { timeout: QUERY_TIMEOUT_MS, windowsHide: true },
+      (error, stdout) => (error ? reject(error) : resolve(listsNvda(String(stdout)))));
+  }),
+  sleep: (ms: number) => sleep(ms),
+  now: Date.now,
+};
+
+/** A11-1046: is this capture's NVDA start being timed by NVDA's own log? Set per capture by `startScreenReader`. */
+let timingStart = false;
+/** Set when a timed start was made and its log has not been read yet. */
+let startLogUnread = false;
+
+function timeNvdaStart(on: boolean) {
+  timingStart = on;
+  startLogUnread = false;
+}
+
+/** Guidepup's NVDA writes NVDA's default log, `%TEMP%\\nvda.log`; ours is told where. */
+const nvdaLogPath = () => (backend === "own" ? join(ownNvdaInstall().stateDir, "start-timing.log") : join(tmpdir(), "nvda.log"));
+
+/** What `nvda.start` is given: what it always was, plus the debug log when the start is being timed. */
+async function startOptions(diag: Diag): Promise<Record<string, unknown>> {
+  if (timingStart) {
+    await rm(nvdaLogPath(), { force: true }).catch((e) => diag.mark("nvdaStartLogKept", { error: errMsg(e) })); // no earlier start's lines
+    startLogUnread = true;
+  }
+  if (backend === "own") return { onSpawned: () => diag.mark("nvdaSpawned"), ...(timingStart ? { logFile: nvdaLogPath() } : {}) };
+  return timingStart ? { ...CAPTURE_OPTIONS, settings: { general: { loggingLevel: DEBUG_LEVEL.name } } } : CAPTURE_OPTIONS;
+}
+
+/** Read the timed start's stages once NVDA has spoken, or once the start has failed. */
+async function markStartStages(diag: Diag) {
+  if (!startLogUnread) return;
+  startLogUnread = false;
+  await markNvdaStartStages(diag.mark, () => readFile(nvdaLogPath(), "utf8"));
+}
+
+/** One `nvda.start`, marked as asked: `nvdaStart` marks its end. */
+async function askNvdaToStart(diag: Diag) {
+  const options = await startOptions(diag);
+  diag.mark("nvdaStartAsked");
+  await withTimeout(nvda.start(options), NVDA_START_TIMEOUT_MS, "nvda.start");
+}
 
 /** @param {Diag} diag */
 async function startFreshWithRetry(diag: Diag) {
@@ -1393,7 +1462,7 @@ async function startFreshWithRetry(diag: Diag) {
     } catch (e) {
       lastError = e;
       diag.mark("nvdaStartAttempt", { attempt, error: errMsg(e) });
-      if (attempt < NVDA_START_ATTEMPTS) await sleep(NVDA_RETRY_DELAY_MS);
+      if (attempt < NVDA_START_ATTEMPTS) diag.mark("nvdaGoneWait", await untilNvdaGone(nvdaProcessSeams, NVDA_GONE_LIMIT_MS));
     }
   }
   throw lastError;
@@ -1422,7 +1491,7 @@ const CAPTURE_OPTIONS = { restoreUserScreenReader: false, captureOptions: { init
 async function startFreshScreenReader(diag: Diag) {
   await ensureGuidepup();
   try {
-    await withTimeout(nvda.start(CAPTURE_OPTIONS), NVDA_START_TIMEOUT_MS, "nvda.start");
+    await askNvdaToStart(diag);
     diag.mark("nvdaStart", { ok: true, reused: false });
     return;
   } catch (e) {
@@ -1431,7 +1500,7 @@ async function startFreshScreenReader(diag: Diag) {
   }
   await withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop")
       .catch((e) => diag.mark("nvdaStopLeftover", { error: errMsg(e) }));
-  await withTimeout(nvda.start(CAPTURE_OPTIONS), NVDA_START_TIMEOUT_MS, "nvda.start");
+  await askNvdaToStart(diag);
   diag.mark("nvdaStart", { ok: true, reused: false, afterClearingLeftover: true });
 }
 
@@ -1490,6 +1559,14 @@ async function screenReaderIsSpeaking(diag: Diag) {
  */
 /** @param {Diag} diag */
 export async function ensureSpeechChannel(diag: Diag) {
+  try {
+    await speakOrRestart(diag);
+  } finally {
+    await markStartStages(diag); // A11-1046: after the first speech, so NVDA has logged the whole of its start
+  }
+}
+
+async function speakOrRestart(diag: Diag) {
   if (await screenReaderIsSpeaking(diag)) return;
 
   diag.mark("speechChannelRestart", { reason: "no speech" });
@@ -1538,8 +1615,9 @@ export async function resetSpeechLogs(diag: Diag) {
 async function stopScreenReader(diag: Diag) {
   if (!screenReader.running) return;
   await ensureGuidepup();
-  try { await withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop"); }
-  catch (e) { diag.mark("nvdaStop", { error: errMsg(e) }); }
+  try {
+    await timed(diag.mark, ["nvdaQuitAsked", "nvdaGone"], () => withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop"));
+  } catch (e) { diag.mark("nvdaStop", { error: errMsg(e) }); }
   forgetScreenReader();
 }
 
@@ -1897,6 +1975,7 @@ export async function anchorWith(io: { press: (key: string, label: string) => Pr
  */
 export async function stopAndCleanup(diag: Diag, browser: Untyped, { keepScreenReader, reuseBrowser = REUSE_BROWSER }: { keepScreenReader?: boolean; reuseBrowser?: boolean; }) {
   if (!keepScreenReader) await stopScreenReader(diag);
+  timeNvdaStart(false); // A11-1046: the capture's end, so no later start (a warm-up) logs at debug
   // Ended on purpose already (the memory guard, after an abandonment): closing it again would `taskkill` the
   // image, which by now may be the next capture's browser.
   if (browser && endedBrowsers.has(browser)) {
@@ -1927,14 +2006,17 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
   await ensureGuidepup();
   // Whatever `openPage` actually launched, which is not necessarily what this request asked for.
   const app = runningApp();
-  const exited = browser ? once(browser, "exit") : null;
-  try {
-    // Bounded: `windowsQuit` is the SAME cscript-and-WMI mechanism as `windowsActivate`, which took 342 s on
-    // a loaded guest. This runs on the capture path too — `openPage` closes a browser it is recycling — so an
-    // unbounded quit hangs the capture before it starts, not merely on the way out.
-    await withTimeout(windowsQuit(app.image), BROWSER_QUIT_TIMEOUT_MS, "windowsQuit");
-  } catch (e) {
-    diag.mark("browserQuit", { ok: false, error: errMsg(e) });
+  diag.mark("browserCloseAsked");
+  // A process that has already gone emits no further `exit` to wait for.
+  const gone = !!browser && (typeof browser.exitCode === "number" || typeof browser.signalCode === "string");
+  const exited = browser && !gone ? once(browser, "exit") : null;
+  if (exited && await closedByRequest(diag, app, exited)) return;
+  await quitByImage(diag, app);
+  if (gone) {
+    // Its `exit` came and went, so it says nothing about what it left or handed off to: end those and wait for them.
+    diag.mark("profileProcessesEnded", { why: "browser had already exited", ...await releaseProfile(profileSeams(app)) });
+    diag.mark("browserClosed", { owned: true, forced: false, alreadyExited: true });
+    return;
   }
   if (!exited) {
     // A spawn that fails says so as an event: unheard, it is an uncaught exception and the worker exits.
@@ -1951,4 +2033,46 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
     return;
   }
   diag.mark("browserClosed", { owned: true, forced: false });
+}
+
+/** Ask Windows to close every window of the image, through guidepup. */
+async function quitByImage(diag: Diag, app: BrowserPreset) {
+  try {
+    // Bounded: `windowsQuit` runs through `cscript`, as `windowsActivate` does, which took 342 s on a loaded guest.
+    // This runs on the capture path too — `openPage` closes a browser it is recycling — so an unbounded quit hangs
+    // the capture before it starts, not merely on the way out.
+    await withTimeout(windowsQuit(app.image), BROWSER_QUIT_TIMEOUT_MS, "windowsQuit");
+  } catch (e) {
+    diag.mark("browserQuit", { ok: false, error: errMsg(e) });
+  }
+}
+
+/**
+ * Whether a browser may be open that `Browser.close` on the capture's port does not reach, so only the close by image
+ * name ends it: true at boot (an earlier worker, or Windows, may have left one), and after guidepup's activate, which
+ * can start one on the default profile.
+ */
+let browserMayBeStray = true;
+
+/**
+ * A11-1046: close our own browser by asking it, and take the process's `exit` as the signal it has gone. False when it
+ * would not take the request or did not leave in time, which is recorded, and the caller closes it by image name.
+ */
+async function closedByRequest(diag: Diag, app: BrowserPreset, exited: Promise<unknown>) {
+  const asked = await closeBrowserOverCdp();
+  const timedOut = Symbol("timeout");
+  const timer = new AbortController();
+  const outcome = asked ? await Promise.race([exited, sleep(EDGE_EXIT_TIMEOUT_MS, timedOut, { signal: timer.signal })]) : timedOut;
+  timer.abort();
+  if (outcome === timedOut) {
+    diag.mark("browserCloseRequestFailed", { asked, limitReached: asked });
+    return false;
+  }
+  if (browserMayBeStray) {
+    browserMayBeStray = false;
+    await quitByImage(diag, app);
+  }
+  releasedProfile = browserProfileDir(app);
+  diag.mark("browserClosed", { owned: true, forced: false, by: "Browser.close" });
+  return true;
 }

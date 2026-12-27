@@ -387,3 +387,37 @@ describe("the Windows system", () => {
     await expect(failing.processPath(12)).rejects.toThrow("cannot tell what PID 12 runs: timed out");
   });
 });
+
+// A11-1046: the debug log for timing a start, and how often a refusing port is asked.
+test("a log file starts NVDA at debug level writing to it, and the spawn is announced before the hello", async () => {
+  const system = new FakeSystem();
+  systems.push(system);
+  const logFile = join(root, "start.log");
+  const seen: number[] = [];
+  const nvda = await startOwnNvda({ ...options, logFile, onSpawned: () => seen.push(system.tokens.length) }, system);
+  expect(system.spawned[0]!.args.slice(2)).toEqual(["--log-level", "10", "--log-file", logFile]);
+  expect(seen).toHaveLength(1);
+  await nvda.stop();
+});
+
+test("without a log file NVDA is started as it always was", async () => {
+  const system = new FakeSystem();
+  systems.push(system);
+  const nvda = await startOwnNvda(options, system);
+  expect(system.spawned[0]!.args).toHaveLength(2);
+  await nvda.stop();
+});
+
+test("a port that refuses is asked again after 50 ms, and one that answers wrongly after 200 ms", async () => {
+  const waits: number[] = [];
+  let helloes = 0;
+  const system = Object.assign(new FakeSystem({ startsAfterMs: 100, hello: () => (helloes++ ? goodHello() : { type: "not yet" }) }), {
+    pause: (ms: number) => { waits.push(ms); return new Promise((resolve) => setTimeout(resolve, ms)); },
+  });
+  systems.push(system);
+  const nvda = await startOwnNvda(options, system);
+  expect(waits.length).toBeGreaterThan(1);
+  expect(new Set(waits.slice(0, -1))).toEqual(new Set([50]));
+  expect(waits.at(-1)).toBe(200);
+  await nvda.stop();
+});

@@ -102,6 +102,44 @@ export async function browserAlive() {
   }
 }
 
+/** How long `Browser.close` may take to be answered before the caller closes the browser another way. */
+const CDP_CLOSE_TIMEOUT_MS = 5_000;
+
+/**
+ * Ask the browser on the DevTools port to close itself (A11-1046), instead of looking its windows up by image name.
+ * True when it took the request: an answer, or the socket going with it. Never throws. The caller still waits for
+ * the process to exit, which is what says the browser has gone.
+ */
+export async function closeBrowserOverCdp(timeoutMs = CDP_CLOSE_TIMEOUT_MS, port = CDP_PORT): Promise<boolean> {
+  try {
+    const version = await (await fetch(`http://${CDP_HOST}:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) })).json() as { webSocketDebuggerUrl?: unknown };
+    if (typeof version.webSocketDebuggerUrl !== "string") return false;
+    const socket = new WebSocket(version.webSocketDebuggerUrl);
+    try {
+      return await new Promise<boolean>((resolve) => {
+        let asked = false;
+        const timer = setTimeout(() => resolve(false), timeoutMs);
+        const settle = (taken: boolean) => { clearTimeout(timer); resolve(taken); };
+        socket.addEventListener("open", () => { asked = true; socket.send(JSON.stringify({ id: 1, method: "Browser.close" })); });
+        socket.addEventListener("message", (event) => {
+          try {
+            const reply = JSON.parse(String(event.data)) as { id?: number; error?: unknown };
+            if (reply.id === 1) settle(!reply.error);
+          } catch {
+            settle(false); // thrown from a listener it would end the worker
+          }
+        });
+        socket.addEventListener("close", () => settle(asked));
+        // No `error` listener: a socket that fails also closes, and a browser that goes before its reply does both.
+      });
+    } finally {
+      socket.close();
+    }
+  } catch {
+    return false; // no DevTools port to ask: the caller closes it another way
+  }
+}
+
 /**
  * The URL `openPage` most recently pointed the browser at, so `choosePageTarget` can tell a genuine
  * capture target from a third-party widget's own CDP target — see the finding this fixes, recorded in
