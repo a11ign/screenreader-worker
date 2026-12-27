@@ -37,9 +37,10 @@ export function createPreparedStart<T>(seams: PreparedSeams<T>) {
   /** Why the held one may not serve this request, or `null` when it may. */
   async function refusal(prepared: Prepared<T>, request: StartRequest): Promise<string | null> {
     if (!sameRequest(prepared.request, request)) return "it was made for another backend or browser launch line";
+    // Asked before the age: a stale start is ended either way, and a process of it that died is recorded by this enquiry (A11-1061).
+    if (!await seams.alive(prepared.value)) return "a process of it had gone";
     const ageMs = seams.now() - prepared.madeAtMs;
-    if (ageMs > PREPARED_MAX_AGE_MS) return `it was ${Math.round(ageMs / 1000)} s old`;
-    return (await seams.alive(prepared.value)) ? null : "a process of it had gone";
+    return ageMs > PREPARED_MAX_AGE_MS ? `it was ${Math.round(ageMs / 1000)} s old` : null;
   }
 
   /** End whatever is held, after anything being made has settled. */

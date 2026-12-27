@@ -38,6 +38,13 @@ test.each([
   expect(world.ended).toEqual([`1: ${why}`]);
 });
 
+test("a stale start whose process has gone is said to have gone: the enquiry is what records a crash (A11-1061)", async () => {
+  const { world, prepared } = harness();
+  await prepared.prepare(REQUEST);
+  Object.assign(world, { now: PREPARED_MAX_AGE_MS + 1_000, alive: false });
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "a process of it had gone" });
+});
+
 test("a failed preparation is reported by the next capture and not tried again before it", async () => {
   const { world, prepared } = harness({ fails: true });
   await prepared.prepare(REQUEST);
