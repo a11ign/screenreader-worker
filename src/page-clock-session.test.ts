@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { guidepupSession, type GuidepupNvda } from "./guidepup-session.ts";
-import { typeBoundMs, withPageClock } from "./page-clock-session.ts";
+import { LONGEST_INPUT_MOVE_MS } from "./held-timers.ts";
+import { actBoundMs, typeBoundMs, withPageClock } from "./page-clock-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
 const MOVING = ["press", "perform", "type", "act", "next"] as const;
@@ -56,4 +57,10 @@ test("the optional controls of our own session pass through", () => {
 test("a typed text's bound grows with its length only while a page is held", () => {
   assert.equal(typeBoundMs("x".repeat(30), 6_000, () => null), 6_000);
   assert.equal(typeBoundMs("x".repeat(30), 6_000, movesInto([])), 21_000);
+});
+
+test("an activation's bound grows by two of the longest input moves only while a page is held", () => {
+  assert.equal(actBoundMs(5_000, () => null), 5_000);
+  assert.equal(LONGEST_INPUT_MOVE_MS, 2_500);
+  assert.equal(actBoundMs(5_000, movesInto([])), 10_000);
 });

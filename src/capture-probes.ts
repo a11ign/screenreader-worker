@@ -17,7 +17,7 @@
  * calls back in at exactly one place, `navigateByStructureThenAudit`, to run this whole phase; nothing
  * here calls back into `capture-core.ts`.
  */
-import { typeBoundMs } from "./page-clock-session.ts";
+import { actBoundMs, typeBoundMs } from "./page-clock-session.ts";
 import {
   crossCheckStructure, dedupeKey, elementsListRowName, MIN_CONTROL_NAME_LEN, probeKindFor,
   sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
@@ -4033,7 +4033,7 @@ export type DisclosureIo = {
 const LIVE_DISCLOSURE_IO: DisclosureIo = {
   press: async (kind) => {
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || []).length;
-    await withTimeout(nvda.act(), ACT_TIMEOUT_MS, kind); // Enter on the control under the cursor
+    await withTimeout(nvda.act(), actBoundMs(ACT_TIMEOUT_MS), kind); // Enter on the control under the cursor
     // Wait for what was announced, rather than 1.2s regardless. Same reasoning as the other activation
     // probes: a fixed sleep is too long when the page answers immediately and too short in the tail,
     // and here the tail is what matters -- this is the probe whose timeout got recorded as silence.
@@ -4260,7 +4260,7 @@ function pageSpeechAfterRetries({ phrase, log, before, kind, interaction }: { ph
  */
 async function pressCountingSubmits(kind: string): Promise<() => Promise<boolean | undefined>> {
   const log = await installSubmitEventLog();
-  await withTimeout(nvda.act(), ACT_TIMEOUT_MS, kind); // Enter on the control under the cursor
+  await withTimeout(nvda.act(), actBoundMs(ACT_TIMEOUT_MS), kind); // Enter on the control under the cursor
   return async () => submittedVerdict({ installed: log.installed, ...(await collectSubmitEventLog()) });
 }
 
@@ -5011,7 +5011,7 @@ async function sendFillKeys(fill: { action: string; text?: string; option?: stri
     // what a keyboard user does. Arrowing blindly would depend on the option ORDER, which is a fact
     // about the page rather than about the config.
     await withTimeout(nvda.type(String(fill.option)), typeBoundMs(String(fill.option), NAV_TIMEOUT_MS), label).catch(() => undefined);
-    await withTimeout(nvda.press("Enter"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    await withTimeout(nvda.press("Enter"), actBoundMs(NAV_TIMEOUT_MS), label).catch(() => undefined);
   }
 }
 
@@ -5044,7 +5044,7 @@ async function toggleIfNeeded(want: boolean, label: string, diag: Diag) {
   // skipping: a control whose state we cannot read is more likely to need the press than not, and the
   // mark is what lets a reader tell that case from a confident one.
   if (isOn === null) diag.mark("formFillToggle", { stateUnreadable: true, announced: announced.slice(0, 60) });
-  await withTimeout(nvda.press("Space"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+  await withTimeout(nvda.press("Space"), actBoundMs(NAV_TIMEOUT_MS), label).catch(() => undefined);
 }
 
 /** `landOnControl` found focus still in a field, so it asked the page nothing (A11-913). */

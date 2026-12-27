@@ -4,7 +4,7 @@
  * before the page moves on. One place for both backends.
  */
 
-import { heldMoves, type PageMoves } from "./held-timers.ts";
+import { heldMoves, LONGEST_INPUT_MOVE_MS, type PageMoves } from "./held-timers.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
 const MOVING_CALLS: readonly PropertyKey[] = ["press", "perform", "type", "act", "next"];
@@ -20,6 +20,15 @@ const TYPED_CHARACTER_MS = 500;
  */
 export function typeBoundMs(text: string, boundMs: number, moves: () => PageMoves | null = heldMoves): number {
   return moves() ? boundMs + text.length * TYPED_CHARACTER_MS : boundMs;
+}
+
+/**
+ * The bound of a key that activates: `nav.act`, and a configured fill's Enter and Space. On a held page the call also
+ * waits for a move under way, then makes the move its key is owed (A11-1038), so it gets the two at their longest.
+ * `boundMs` itself when nothing is held.
+ */
+export function actBoundMs(boundMs: number, moves: () => PageMoves | null = heldMoves): number {
+  return moves() ? boundMs + 2 * LONGEST_INPUT_MOVE_MS : boundMs;
 }
 
 /** `session` itself when nothing is held. `moves` is asked on every call: a hold can close under a kept session. */

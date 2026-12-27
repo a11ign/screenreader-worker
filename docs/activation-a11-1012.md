@@ -62,7 +62,7 @@ leaves over (`loadBudget`).
 Every `act()` is collected this way, not only a followed link: a form's submit, a task button and a disclosure too. So a
 first phrase later than 500 ms is `""` there as well, as under guidepup.
 
-On a page that keeps talking the preparation outlasts the worker's 5 s. The call is not withdrawn: Enter is still pressed
+On a page that keeps talking the preparation outlasts the worker's 5 s (10 s on a held page, A11-1038). The call is not withdrawn: Enter is still pressed
 afterwards, and later keys wait behind it. guidepup's queue does the same.
 
 ## Not fixed here
