@@ -353,6 +353,51 @@ function watchDocuments(forget: (sessionId: string | undefined, loaderId: string
   };
 }
 
+type SeenRequest = { url: string; type: string; loaderId: string };
+
+/** The requests each session has reported, and which of them are still in flight. */
+function requestBook() {
+  const known = new Map<string, SeenRequest>();
+  const inFlight = new Set<string>();
+  /** Addresses a whole idle wait ran out on: the page is not waited for again for them in this capture. */
+  const endless = new Set<string>();
+  const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
+  /** Drop what matches from the in-flight set. */
+  const drop = (matches: (key: string) => boolean) => { for (const key of inFlight) if (matches(key)) inFlight.delete(key); };
+  return {
+    keyOf,
+    seen: (key: string) => known.get(key),
+    sent(key: string, request: SeenRequest) {
+      known.set(key, request);
+      // A stream stays open for as long as the page does, so it says nothing about whether the page is still arriving.
+      if (request.type !== "EventSource" && !endless.has(request.url)) inFlight.add(key);
+    },
+    /**
+     * A11-1046: a dedicated worker's own script is reported sent on the page's session and finished on the worker's, so
+     * an end this session never sent is the end of that request. Matched on the session too, it stayed in flight for ever
+     * and every idle wait of a page with a worker ran to its limit. A session that did send the id keeps its own.
+     */
+    ended(id: string, sessionId?: string): string {
+      const key = keyOf(sessionId, id);
+      if (known.has(key)) inFlight.delete(key);
+      else drop((other) => other.endsWith(`:${id}`));
+      return key;
+    },
+    /** A document that was replaced takes its unfinished requests with it (A11-943). */
+    forgetDocument(sessionId: string | undefined, loaderId: string) {
+      drop((key) => key.startsWith(keyOf(sessionId, "")) && known.get(key)?.loaderId !== loaderId);
+    },
+    /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
+    forgetSession: (sessionId: string) => drop((key) => key.startsWith(`${sessionId}:`)),
+    size: () => inFlight.size,
+    /** After a whole idle wait ran out: what is still in flight is a poll or a stream, and holds no later wait. */
+    giveUp() {
+      for (const key of inFlight) endless.add(known.get(key)?.url ?? "");
+      inFlight.clear();
+    },
+  };
+}
+
 /**
  * What the network did, on every session (the page's and each attached frame's or worker's): which requests were
  * blocked (by either layer), and how many are in flight. A request is keyed by its session, since two targets reuse ids.
@@ -364,12 +409,9 @@ function watchNetwork(host: string) {
   const blocked: BlockedRequest[] = [];
   const navigationsBlocked: NavigationBlocked[] = [];
   const counted = new Set<string>();
-  const known = new Map<string, { url: string; type: string; loaderId: string }>();
-  const documents = watchDocuments((sessionId, loaderId) => {
-    for (const key of inFlight) if (key.startsWith(keyOf(sessionId, "")) && known.get(key)?.loaderId !== loaderId) inFlight.delete(key);
-  });
-  const inFlight = new Set<string>();
-  const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
+  const requests = requestBook();
+  const { keyOf } = requests;
+  const documents = watchDocuments(requests.forgetDocument);
   const note = (key: string, url: string, type: string) => {
     if (counted.has(key)) return;
     counted.add(key);
@@ -385,8 +427,8 @@ function watchNetwork(host: string) {
     note(keyOf(sessionId, String(p.networkId ?? p.requestId)), url, type);
     if (type === "Document") {
       const { origin, path } = blockedRequestOf(url, type);
-      inFlight.delete(keyOf(sessionId, String(p.networkId ?? p.requestId))); // a 204 navigation ends with no network event
-      inFlight.delete(keyOf(sessionId, String(p.requestId)));
+      requests.ended(String(p.networkId ?? p.requestId), sessionId); // a 204 navigation ends with no network event
+      requests.ended(String(p.requestId), sessionId);
       if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: documents.isTop(sessionId, p.frameId) ? "top" : "frame" });
       reply?.("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 204, responseHeaders: [] }, sessionId).catch(() => undefined);
       return;
@@ -394,21 +436,18 @@ function watchNetwork(host: string) {
     reply?.("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }, sessionId).catch(() => undefined);
   };
   const failed = (p: Untyped, sessionId?: string) => {
-    const key = keyOf(sessionId, p.requestId);
-    inFlight.delete(key);
-    const request = known.get(key);
+    const key = requests.ended(p.requestId, sessionId);
+    const request = requests.seen(key);
     const text = String(p.errorText ?? "");
     if (request && (text === "net::ERR_NAME_NOT_RESOLVED" || text === "net::ERR_BLOCKED_BY_CLIENT")) note(key, request.url, request.type);
   };
   const sent = (p: Untyped, sessionId?: string) => {
-    const key = keyOf(sessionId, p.requestId);
-    known.set(key, { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other"), loaderId: String(p.loaderId ?? "") });
-    inFlight.add(key);
+    requests.sent(keyOf(sessionId, p.requestId), { url: String(p.request?.url ?? ""), type: String(p.type ?? "Other"), loaderId: String(p.loaderId ?? "") });
   };
   const handlers: Record<string, (p: Untyped, sessionId?: string) => void> = {
     "Fetch.requestPaused": paused,
     "Network.requestWillBeSent": sent,
-    "Network.loadingFinished": (p, sessionId) => { inFlight.delete(keyOf(sessionId, p.requestId)); },
+    "Network.loadingFinished": (p, sessionId) => { requests.ended(p.requestId, sessionId); },
     "Network.loadingFailed": failed,
     "Page.frameNavigated": (p, sessionId) => documents.took(p.frame, sessionId),
   };
@@ -425,15 +464,15 @@ function watchNetwork(host: string) {
       const { origin, path } = blockedRequestOf(url, "Document");
       if (navigationsBlocked.length < BLOCKED_LIST_CAP) navigationsBlocked.push({ origin, path, frame: "frame" });
     },
-    /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
-    forgetSession: (sessionId: string) => { for (const key of inFlight) if (key.startsWith(`${sessionId}:`)) inFlight.delete(key); },
+    forgetSession: requests.forgetSession,
     /** The page's main frame, known before its first navigation. */
     topFrame: documents.topFrame,
     handle: (message: Untyped) => handlers[message.method]?.(message.params ?? {}, message.sessionId),
     blocked: () => blocked,
     navigationsBlocked: () => navigationsBlocked,
     navigations: documents.navigations,
-    inFlight: () => inFlight.size,
+    inFlight: requests.size,
+    giveUpOnInFlight: requests.giveUp,
   };
 }
 
@@ -481,6 +520,13 @@ function guardTargets(send: Send, network: ReturnType<typeof watchNetwork>, host
     targets: () => ({ attached: Object.values(attachedByType).reduce((a, b) => a + b, 0), byType: { ...attachedByType } }),
     unguarded: () => unguarded.slice(0, BLOCKED_LIST_CAP),
   };
+}
+
+/** One whole idle wait; what outlasted it is not waited for again in this capture (A11-1046). */
+async function wholeIdleWait(seams: PreparationSeams, giveUp: () => void): Promise<IdleResult> {
+  const result = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+  if (result.timedOut) giveUp();
+  return result;
 }
 
 /**
@@ -534,12 +580,12 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
   return {
     blocked: () => [...network.blocked()],
     async prepare() {
-      const idle = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      const idle = await wholeIdleWait(seams, network.giveUpOnInFlight);
       // An answer to what a timer asked for lands at the same page time, whatever the machine.
       const settled = () => waitForNetworkIdle(seams, SCROLL_STEP_QUIET_MS, SCROLL_STEP_IDLE_MAX_MS);
       await held?.clock.openingMove(OPENING_MS, settled);
       const scroll = await scrollPass(seams);
-      const idleAfter = await waitForNetworkIdle(seams, IDLE_QUIET_MS, IDLE_MAX_MS);
+      const idleAfter = await wholeIdleWait(seams, network.giveUpOnInFlight);
       diag.mark("frozenPage", {
         host, clock, storage: "empty",
         idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },

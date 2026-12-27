@@ -430,4 +430,10 @@
  *
  * A bump: a v57 capture may carry what an earlier capture or an earlier probe left behind.
  */
-export const CAPTURE_PROTOCOL_VERSION = 58;
+/**
+ * 58 -> 59, A11-1046: NVDA is started before Edge, so it is in Edge when the page is built, and a frozen page that runs
+ * a worker or a stream goes idle instead of waiting the whole limit on every load.
+ *
+ * A bump: a v58 capture could be read through UIA, with other lines and lists, and read such a page after a longer wait.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 59;

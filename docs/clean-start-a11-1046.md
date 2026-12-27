@@ -123,3 +123,82 @@ Each capture takes an NVDA, an Edge and a profile copy that no capture has used.
 worker ends its NVDA and Edge and makes the next pair, so the parts above are spent between captures when a request leaves
 time for them. `cleanStartMode` (`in-capture`, `browser-ahead`, `both-ahead`, the default) says how much is made ahead, for
 step 3's trial. Each result's `cleanStart` says whether its start was prepared and how long each part took.
+
+## Step 3, first part: the three modes on trial boxes (2026-12-27)
+
+Boxes `a11y-worker-15` (guidepup) and `a11y-worker-13` (our NVDA), frozen pages, probes on. "Today" is 0.30.28, the last
+release before step 1; the modes are 0.32.0. Each cell is request to answer in seconds, which in these back-to-back jobs is
+also start to start: the mean of the timed captures (the first of each job is not timed), one or two a cell. Release 0.30.7,
+the one pinned, was not measured here.
+
+| Backend, mode | 18100 | 18101 | 18114 | 18122 | 18158 | 18160 |
+|---|---|---|---|---|---|---|
+| guidepup, today | 291 | 317 | 464 | 324 | 274 | 436 |
+| guidepup, `in-capture` | 306 | 330 | 489 | 412 | 276 | 453 |
+| guidepup, `browser-ahead` | 309 | 333 | 485 | 410 | 282 | 465 |
+| guidepup, `both-ahead` | 303 | 326 | 484 | 402 | 273 | 449 |
+| our NVDA, today | 145 | 158 | 231 | 188 | 141 | 211 |
+| our NVDA, `in-capture` | 159 | 174 | 259 | 268 | 146 | 225 |
+| our NVDA, `browser-ahead` | 159 | 170 | 262 | 276 | 145 | 221 |
+| our NVDA, `both-ahead` | 156 | 168 | 257 | 266 | 140 | 221 |
+
+18506, 18514 and 18662 are not on the standing page server, so 18114, 18122 and 18100 stand in for them (the ticket's
+Decisions). All 72 captures answered 200, with no `desktopDialogsDismissed` mark and no failed start.
+
+Jobs, all `fj-20261227T…`, guidepup then ours: today `150514Z-13e4cf`, `150516Z-0c4033`, `150517Z-2e9640`, `150519Z-191b32`;
+`in-capture` `161932Z-210239`, `161934Z-11b712`, `161935Z-347517`, `161937Z-1a20cf`; `browser-ahead` `161939Z-011d88`,
+`161940Z-2ca6e2`, `161942Z-288b12`, `161944Z-0a4067`; `both-ahead` `161945Z-34abd8`, `161947Z-182839`, `161948Z-3a87ec`,
+`161950Z-1fa3d0`.
+
+### Four captures read differently
+
+4 of the 54 clean captures had other lines and lists than the rest, with NVDA's "Not supported in this document" as their
+only frame and, in the transcript, lines cut short and object replacement characters:
+
+| Mode | Backend | Page | Job | Transcript lines, others | Its start |
+|---|---|---|---|---|---|
+| `browser-ahead` | guidepup | 18158 | `161939Z-011d88` | 111, 83 | made inside the capture |
+| `browser-ahead` | guidepup | 18160, after 18101 | `161940Z-2ca6e2` | 377, 267 | prepared |
+| `browser-ahead` | our NVDA | 18160, after 18101 | `161944Z-0a4067` | 377, 267 | prepared |
+| `both-ahead` | our NVDA | 18158 | `161948Z-3a87ec` | 111, 83 | prepared |
+
+None of the 18 `in-capture` captures and none of the 18 of today's did. The likely cause, from the output and NVDA's source
+and not yet proved: NVDA reads a Chromium window through UIA while `appModule.helperLocalBindingHandle` is not there
+(`UIAHandler._isUIAWindowHelper`), and every clean mode launched Edge before NVDA. NVDA now starts first (the ticket's
+Decisions), in the capture and in the pair made ahead, and `browser-ahead` is gone because it cannot do that.
+
+### Where the time went, and what is changed
+
+- **The page's idle wait.** A frozen capture waits for network idle on every load, at most 10 s before its scroll and 10 s
+  after. On 18122 and 18114 it ran out every time. A dedicated worker's own script is reported sent on the page's DevTools
+  session and finished on the worker's, so the guard held it in flight for ever. The guard now ends it, ignores
+  `EventSource`, and does not wait again for a request that outlasted a whole wait. Run against the page server with a
+  headless Chromium: 18122 goes from 20.1 s to 1.0 s a load; 18114, which also fetches responses it never reads, from
+  20.1 s to 10.5 s on its first load. Today's captures pay this wait too: 40 s of it on 18122 (two loads) and 20 s on 18114.
+- **`windowsActivate`,** 6.0 s on a start that was not prepared and 1.2 s on one that was. It waits for NVDA's speech to go
+  quiet, and with no NVDA yet every read failed until the 5 s budget ran out. NVDA is now running by then. Not yet
+  measured on a box.
+- **The probes' reloads.** `focusContext` and `focusReveal` each load the page again, and so does the press step after
+  them: three loads more than today on 18122. One reload for both probes is not yet tried.
+- **A lighter NVDA start is not tried** (the ticket's Decisions): it could save 5 s at most.
+
+Edge on the seed profile loaded pages no slower than today's profile (2.2 s against 2.7 to 3.3 s to `pageLoaded`), so no
+component folder is copied into the seed.
+
+### A finding for A11-1050
+
+Every clean capture of 18160 and 18101 says "level 1" first in one focus announcement, and today's say it last. NVDA does
+that for a new start (`speech.py`, `oldTreeLevel`), so today's records of those pages carry state from an earlier one.
+18160 also says one word more in the transcript when clean, the same in every mode.
+
+### The boxes
+
+Our NVDA on 13 and 15 is build run `51856297007`. The deploy does not carry the add-on, and the first run of
+`ansible/own-nvda.yml` from the control plane put its older pin on box 15, which failed the first pair of our NVDA jobs.
+The newer build was installed again and left there. Both boxes were put back on the manifest at 19:24Z and read back.
+
+### Still to do in step 3
+
+The add-on saying whether a document is read through UIA, with such a capture failed and made again; one reload for both
+probes; at least 60 short captures in each start order on each backend; the figures again per page; the mode for each
+backend; and `cleanStartMode` removed.
