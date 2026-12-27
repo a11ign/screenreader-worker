@@ -162,3 +162,8 @@ test("a reloaded page that cannot be calmed still gets its dialog watch back (A1
   assert.match(record.error!, /could not be calmed: busy/);
   assert.ok(calls.includes("dialog-watch"), calls.join());
 });
+
+test("a reveal reload that left the page empty is why the page is not read as the page (A11-1013)", () => {
+  const entries = [{ event: "revealStartReload", reloaded: true, stayedEmpty: true, error: "0 tab stops" }];
+  assert.equal(emptyPageLeftBy({ entries } as never), "0 tab stops");
+});

@@ -63,11 +63,11 @@ async function refreshMark({ held, mode }: { held: boolean, mode: "browse" | nul
   return { event: pressed ? "browseBufferRefreshed" : "browseBufferRefreshSkipped", why };
 }
 
-async function reveal(refreshes: Entry[], { navigateFails = false, empties = false } = {}) {
+async function reveal(refreshes: Entry[], { navigateFails = false, empties = false, prepare }: { navigateFails?: boolean, empties?: boolean, prepare?: () => Promise<unknown> } = {}) {
   Object.assign(page, { filled: true, focused: false, loads: 0, navigateFails, empties, log: [] });
   const entries: Entry[] = [{ event: "tabbableAtLoad", count: 3, url: URL_AT_LOAD }, ...refreshes];
   const diag = { entries, mark: (event: string, fields: object) => { entries.push({ event, ...fields }); } };
-  const verdict = await probeFocusReveal({ interaction: { sweepLog: [] }, deadline: Date.now() + 60_000, diag: diag as never });
+  const verdict = await probeFocusReveal({ interaction: { sweepLog: [] }, deadline: Date.now() + 60_000, diag: diag as never, prepare });
   const reload = entries.find((entry) => entry.event === "revealStartReload");
   const skipped = entries.find((entry) => entry.event === "focusReveal")?.skipped;
   return { verdict, names: (verdict as { revealedNames?: string[] } | null)?.revealedNames ?? [], skipped, reload, loads: page.loads };
@@ -79,6 +79,12 @@ test("refused for want of a document: the page is loaded again and the walk hear
   assert.equal(loads, 1);
   assert.equal(reload?.reloaded, true);
   assert.equal(reload?.error, null);
+});
+
+test("a frozen capture's preparation runs on the page loaded again", async () => {
+  let prepared = 0;
+  await reveal([await refreshMark({ held: true, mode: null })], { prepare: async () => { prepared += 1; } });
+  assert.equal(prepared, 1);
 });
 
 test("refused because the page lacks the keyboard, with NVDA in no document: no reload", async () => {
