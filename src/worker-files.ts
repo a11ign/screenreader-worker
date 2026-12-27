@@ -107,6 +107,8 @@ export const WORKER_FILES = [
   // An abandoned capture holds the worker busy until its orphan has ended (A11-691). `server.ts` imports it, so a
   // guest without it cannot start; guidepup-free so a Linux test runs it.
   "abandoned-capture.ts",
+  // A11-1046: the marks and waits around a capture's start; `server.ts`, `capture-setup.ts` and the own NVDA import it.
+  "start-timing.ts",
   // Frozen-page mode (A11-697): `server.ts` and `capture-setup.ts` import it, so the guest runs it and it is hashed.
   "frozen-page.ts",
   "page-memory-rule.ts",

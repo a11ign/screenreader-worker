@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { errorText } from "../error-text.ts";
 import { powershell } from "../powershell.ts";
+import { DEBUG_LEVEL } from "../start-timing.ts";
 
 const ADDON_PROTOCOL_VERSION = 2;
 const ADDON_SETTINGS = join("addons", "nvdaSpeechStream", "globalPlugins", "nvdaSpeechStream", "settings.json");
@@ -28,6 +29,8 @@ const DEFAULTS = { port: 6850, startTimeoutMs: 60_000, quitTimeoutMs: 30_000, ki
 /** A listening add-on answers at once, so one that says nothing for this long is asked again. */
 const HELLO_ATTEMPT_MS = 2_000;
 const RETRY_MS = 200;
+/** A11-1046: a port that refuses costs nothing to ask, so NVDA is noticed sooner once it listens. */
+const REFUSED_RETRY_MS = 50;
 const HELLO_LIMIT_CHARS = 65_536;
 
 export class OwnNvdaError extends Error {}
@@ -42,9 +45,13 @@ export interface OwnNvdaOptions {
   startTimeoutMs?: number;
   quitTimeoutMs?: number;
   killTimeoutMs?: number;
+  /** A11-1046, for timing a start: NVDA logs here at debug level. Absent, NVDA is started as it always was. */
+  logFile?: string;
+  /** Called when the process has been started, before it answers. */
+  onSpawned?: () => void;
 }
 
-type Settings = Required<OwnNvdaOptions>;
+type Settings = Required<Omit<OwnNvdaOptions, "logFile" | "onSpawned">> & Pick<OwnNvdaOptions, "logFile" | "onSpawned">;
 
 /** The part of a `ChildProcess` this module uses. */
 export interface NvdaProcess {
@@ -59,6 +66,8 @@ export interface System {
   /** The executable a PID is running, `null` when it runs nothing we can name. Throws when it cannot be asked. */
   processPath(pid: number): Promise<string | null>;
   killPid(pid: number): void;
+  /** The wait between two asks for the `hello`; rejects when `signal` aborts. A real timer when absent. */
+  pause?(ms: number, signal: AbortSignal): Promise<unknown>;
 }
 
 export interface Exit {
@@ -229,11 +238,11 @@ function askForHello(port: number, token: string, { ms, signal }: { ms: number; 
   return new Promise((resolve, reject) => {
     const socket = connect({ host: "127.0.0.1", port });
     let received = "";
-    const fail = (reason: string) => {
+    const fail = (reason: string, refused = false) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
       socket.destroy();
-      reject(new OwnNvdaError(reason));
+      reject(Object.assign(new OwnNvdaError(reason), { refused }));
     };
     const onAbort = () => fail("given up");
     const onClose = () => fail("closed before a hello");
@@ -259,7 +268,7 @@ function askForHello(port: number, token: string, { ms, signal }: { ms: number; 
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(`${JSON.stringify({ type: "auth", token })}\n`));
     // The listener stays after the hello: a reset before the session reads must not crash the worker.
-    socket.on("error", (error) => fail(error.message));
+    socket.on("error", (error: NodeJS.ErrnoException) => fail(error.message, error.code === "ECONNREFUSED"));
     socket.on("data", onData).on("close", onClose);
   });
 }
@@ -271,17 +280,22 @@ function expectVersion(channel: AddonChannel, expected: string): AddonChannel {
   throw new OwnNvdaError(`NVDA is ${String(channel.hello.nvda)}, expected ${expected}`);
 }
 
-async function awaitHello(settings: Settings, token: string, watched: Watched): Promise<AddonChannel> {
+async function awaitHello(settings: Settings, token: string, watched: Watched, system: System): Promise<AddonChannel> {
+  const pause = system.pause ?? ((ms: number, signal: AbortSignal) => sleep(ms, undefined, { signal }));
   const deadline = Date.now() + settings.startTimeoutMs;
   const gone = new AbortController();
   void watched.exited.then(() => gone.abort());
   let lastReason = "never asked";
   while (Date.now() < deadline && !watched.exit()) {
     const ms = Math.max(1, Math.min(HELLO_ATTEMPT_MS, deadline - Date.now()));
-    const answer = await askForHello(settings.port, token, { ms, signal: gone.signal }).catch((error: unknown) => errorText(error));
+    let refused = false;
+    const answer = await askForHello(settings.port, token, { ms, signal: gone.signal }).catch((error: unknown) => {
+      refused = (error as { refused?: boolean }).refused === true;
+      return errorText(error);
+    });
     if (typeof answer !== "string") return expectVersion(answer, settings.expectedVersion);
     lastReason = answer;
-    await sleep(RETRY_MS, undefined, { signal: gone.signal }).catch(() => undefined); // rejects only when NVDA left
+    await pause(refused ? REFUSED_RETRY_MS : RETRY_MS, gone.signal).catch(() => undefined); // rejects only when NVDA left
   }
   const exit = watched.exit();
   if (exit) throw new OwnNvdaError(`NVDA left while starting: ${exit.error ?? `code ${exit.code}, signal ${exit.signal}`}`);
@@ -353,13 +367,15 @@ async function launch(session: Omit<Session, "watched">, token: string): Promise
   const { settings, system, executable, configDir } = session;
   let watched: Watched | undefined;
   try {
-    watched = watch(system.spawn(executable, ["--config-path", configDir]));
+    const logging = settings.logFile ? ["--log-level", String(DEBUG_LEVEL.number), "--log-file", settings.logFile] : [];
+    watched = watch(system.spawn(executable, ["--config-path", configDir, ...logging]));
+    settings.onSpawned?.();
     const { pid } = watched.child;
     if (pid !== undefined) {
       const record: ProcessRecord = { pid, executable, configDir };
       await writeFile(join(settings.stateDir, RECORD_FILE), JSON.stringify(record));
     }
-    const channel = await awaitHello(settings, token, watched);
+    const channel = await awaitHello(settings, token, watched, system);
     return running({ ...session, watched }, channel, pid as number);
   } catch (error) {
     await abandon(session, watched).catch((cleanup: unknown) => {

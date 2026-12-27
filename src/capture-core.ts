@@ -260,6 +260,8 @@ export async function captureWithNvda(url: string, opts: {
     jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch;
     /** A11-814: which screen-reader stack reads the page; guidepup when absent. */
     screenReaderBackend?: ScreenReaderBackend;
+    /** A11-1046, for measuring only: a fresh NVDA with its log at debug level, and the stage times from that log. */
+    timeStart?: boolean;
     /** A11-903: how long our NVDA's session waits after each key, in ms. */
     ownStepPauseMs?: number;
     /** A11-969: our NVDA's capture presses without resting after a scroll. */
@@ -367,10 +369,15 @@ export async function captureWithNvda(url: string, opts: {
     // died mid-flight can leave NVDA running but unresponsive, and reusing that is how one bad
     // capture poisons every capture after it.
     await stopAndCleanup(diag, browser, {
-      keepScreenReader: !!opts.reuseScreenReader && succeeded, reuseBrowser,
+      keepScreenReader: keepsScreenReader(opts, succeeded), reuseBrowser,
     })
       .catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
   }
+}
+
+/** Kept only after a capture that succeeded, and never one logging at debug level, which is not what the next reads with. */
+function keepsScreenReader(opts: { reuseScreenReader?: boolean; timeStart?: boolean }, succeeded: boolean) {
+  return !!opts.reuseScreenReader && !opts.timeStart && succeeded;
 }
 
 /**
@@ -451,17 +458,19 @@ async function abandonAuthenticated({ authentication, diag, browser, reuseBrowse
  * One job -- everything here is setup that must succeed before the first keystroke means anything, and
  * every step of it is a condition being waited for rather than a duration being slept.
  *
- * @param {{ browserWaitMs: number, reuse: boolean, diag: Diag }} ctx
  */
-async function bringUpCaptureEnvironment({ browserWaitMs, reuse, backend, diag }: {
-  browserWaitMs: number; reuse: boolean; backend: ScreenReaderBackend; diag: Diag;
+async function bringUpCaptureEnvironment({ browserWaitMs, reuse, backend, timeStart, diag }: {
+  browserWaitMs: number; reuse: boolean; backend: ScreenReaderBackend; timeStart: boolean; diag: Diag;
 }) {
   await focusBrowserWindow(browserWaitMs, diag);
   // Own the pointer before anything sends a keystroke. It is a capture INPUT, not a bystander: it holds
   // hover state over whatever it rests on, and guidepup prefixes every captured action with Ctrl, which
   // Edge turns into a magnifier overlay when an image is underneath. See pointer.ts.
   await parkPointer((diag as Untyped));
-  await startScreenReader(diag, { reuse: !!reuse, backend });
+  // A11-1046: said on the capture itself: its total is not a speed figure, because the logging takes time too.
+  if (timeStart) diag.mark("timeStart", { nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
+  // A timed start has to be a start, so a kept NVDA is not used for it.
+  await startScreenReader(diag, { reuse: !!reuse && !timeStart, backend, timeStart });
   // Before anything expensive: prove speech actually comes back. A dead channel discovered here costs one
   // round trip; discovered after the read-through it costs the whole capture and a retry.
   await ensureSpeechChannel(diag);
@@ -510,7 +519,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   const maxMs = Number(opts.maxMs || DEFAULT_BUDGET_MS);
 
   await bringUpCaptureEnvironment({
-    browserWaitMs, reuse: !!opts.reuseScreenReader, backend: opts.screenReaderBackend ?? "guidepup", diag,
+    browserWaitMs, reuse: !!opts.reuseScreenReader, backend: opts.screenReaderBackend ?? "guidepup", timeStart: opts.timeStart === true, diag,
   });
 
   const deadline = Date.now() + maxMs;

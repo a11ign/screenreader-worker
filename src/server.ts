@@ -4,6 +4,8 @@
 //                    async? }   -> async:true returns 202 {captureId} at once and delivers the result to
 //                                  the store; poll GET /capture/<id>. Requires captureId.
 //                                          -> { url, screenReader, transcript, task }
+//                                             `timeStart: true`, for measuring only, starts a new NVDA logging
+//                                             at DEBUG and marks its start-up stages (A11-1046).
 //   GET  /capture/<captureId>              -> the response that POST returned, replayed verbatim,
 //                                             or 202 while it is still running, or 404 if unknown.
 //                                             Name a capture in the POST and it survives a lost socket.
@@ -48,6 +50,7 @@ import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, retentionFor } from "./auth-flow.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
+import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
@@ -749,6 +752,8 @@ function captureOptions(parsed: Untyped) {
     ownPressAtOnce: requestedPressAtOnce(parsed.ownPressAtOnce, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it, and forces `reuseBrowser: false` so the clean start runs.
     ...frozenPageOptionsFor(parsed),
+    // A11-1046: for measuring a start only. Off unless the request says `true`.
+    timeStart: parsed.timeStart === true,
   };
 }
 
@@ -1587,6 +1592,8 @@ const freeWorkerAfterCapture = createWorkerRelease({
   release: () => { busy = false; inFlight = null; },
 });
 
+const sinceAnswer = answerClock();
+
 /**
  * Drive one capture and answer with it. `busy` was claimed by the caller and is released here.
  *
@@ -1605,12 +1612,16 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     // result reaches the caller. Writing to it again would be a second response on a finished socket.
     // The store call above happens either way, which is what makes the two modes deliver the same bytes.
     if (res) send(res, status, body);
+    sinceAnswer.answered();
   };
+  const msSinceAnswer = sinceAnswer.msSinceAnswer();
   const startedAt = new Date().toISOString();
   log(`[${startedAt}] capture ${url} (nav=${opts.nav || "object"}, probeForms=${opts.probeForms}, probeFocus=${opts.probeFocus})`);
   // Ours, not the capture's, so an abandoned capture cannot take its own evidence down with it, and
   // `/progress` can read it WHILE the capture runs.
   const marks: Untyped[] = [];
+  // A11-1046: what the box had between two captures, which is where a start made ahead would fit.
+  if (msSinceAnswer !== null) marks.push({ event: "sinceLastAnswer", atMs: 0, ms: msSinceAnswer });
   const earlierAttempts: EarlierAttempt[] = [];
   inFlight = { url, startedAt, marks };
   // Clear the desktop BEFORE driving it. A modal dialog left by an earlier failure swallows every keystroke

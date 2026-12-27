@@ -243,10 +243,10 @@ class Session {
     return done;
   }
 
-  start(): Promise<void> {
+  start(timing: Pick<OwnNvdaOptions, "logFile" | "onSpawned"> = {}): Promise<void> {
     return this.serially(async () => {
       await this.shutDown(); // a session forgotten without being stopped is cold-started, never adopted
-      const nvda = await this.startNvda(this.options);
+      const nvda = await this.startNvda({ ...this.options, ...timing });
       this.running = { nvda, client: new AddonClient(nvda.channel) };
       this.failure = null;
       this.mode = null;
@@ -767,7 +767,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
       },
     },
     // guidepup's per-call options say how it captures; a step here ends on what NVDA says it has done.
-    start: () => session.start(),
+    start: (options) => session.start(options as Pick<OwnNvdaOptions, "logFile" | "onSpawned"> | undefined),
     stop: () => session.stop(),
     press: (key) => session.press(key),
     perform,
