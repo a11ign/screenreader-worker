@@ -19,9 +19,6 @@ export const KEPT_ERRORS = 200;
 export const TOLD_ERRORS = 50;
 export const DISK_LOW_BYTES = 5 * 1024 ** 3;
 
-/** The limit, or what `A11Y_DISK_LOW_MB` says in its place. */
-export const diskLimitBytes = (megabytes: string | undefined): number => (megabytes ? Number(megabytes) * 1024 ** 2 : DISK_LOW_BYTES);
-
 type Files = { read: (path: string) => string; write: (path: string, text: string) => void };
 
 const REAL_FILES: Files = {
@@ -177,12 +174,12 @@ export function noteServerCrash(path: string, errors: Pick<typeof boxErrors, "re
 }
 
 /** Told when the disk goes low, not while it stays low. A disk that cannot be read says nothing. */
-export function createDiskWatch({ freeBytes, limitBytes = DISK_LOW_BYTES, record = boxErrors.record }: { freeBytes: () => Promise<number>; limitBytes?: number; record?: RecordError }) {
+export function createDiskWatch({ freeBytes, record = boxErrors.record }: { freeBytes: () => Promise<number>; record?: RecordError }) {
   let low = false;
   return async function check() {
     let free: number;
     try { free = await freeBytes(); } catch { return; }
-    if (free < limitBytes && !low) record("disk-low");
-    low = free < limitBytes;
+    if (free < DISK_LOW_BYTES && !low) record("disk-low");
+    low = free < DISK_LOW_BYTES;
   };
 }

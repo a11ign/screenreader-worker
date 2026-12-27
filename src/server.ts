@@ -62,7 +62,7 @@ import { backendEnvironment, requestedBackend, requestedStepPause, requestedPres
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
-import { boxErrors, createDiskWatch, diskLimitBytes, noteCaptureFault, noteServerCrash } from "./box-errors.ts";
+import { boxErrors, createDiskWatch, noteCaptureFault, noteServerCrash } from "./box-errors.ts";
 import { isEntryPoint } from "./is-entry-point.ts";
 import { fileURLToPath } from "node:url";
 
@@ -134,7 +134,6 @@ const besideLog = (name: string) => join(dirname(resolve(LOG_PATH)), name);
 // A11-1061. Looked at once a minute and at start, never inside a capture.
 const DISK_CHECK_MS = 60_000;
 const checkDisk = createDiskWatch({
-  limitBytes: diskLimitBytes(process.env.A11Y_DISK_LOW_MB),
   freeBytes: async () => {
     const { bavail, bsize } = await statfs(process.cwd());
     return bavail * bsize;

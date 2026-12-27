@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { BoxError } from "./box-errors.ts";
+import { DISK_LOW_BYTES, type BoxError } from "./box-errors.ts";
 
 const SECRET = "http://secret.example/page";
 
@@ -32,8 +32,12 @@ const FAKE_GUIDEPUP = `
   export const windowsQuit = async () => {};
 `;
 
+/** The child's disk is the test's to say: \`FAKE_FREE_BYTES\` free, ample unless a test says less. */
 const REGISTER = `
-  import { registerHooks } from "node:module";
+  import fs from "node:fs/promises";
+  import { registerHooks, syncBuiltinESMExports } from "node:module";
+  fs.statfs = async () => ({ bavail: Number(process.env.FAKE_FREE_BYTES ?? 2 ** 40), bsize: 1 });
+  syncBuiltinESMExports();
   registerHooks({ resolve: (specifier, context, next) => specifier === "@guidepup/guidepup"
     ? { url: new URL("./fake-guidepup.mjs", import.meta.url).href, shortCircuit: true }
     : next(specifier, context) });
@@ -62,7 +66,7 @@ async function told(dir: string, env: Record<string, string>, done: (errors: Box
       cwd: dir,
       stdio: "ignore",
       env: { ...process.env, A11Y_PORT: String(port), A11Y_SERVER_LOG: join(dir, "worker.log"), TEMP: dir,
-        GUIDEPUP_SCREEN_READERS_PATH: dir, A11Y_DISK_LOW_MB: "0", ...env },
+        GUIDEPUP_SCREEN_READERS_PATH: dir, ...env },
     });
   const exited = once(child, "exit");
   const deadline = Date.now() + 30_000;
@@ -93,7 +97,8 @@ test("a reader that does not start, a crash of the last run and a low disk reach
   try {
     writeFileSync(join(dir, "server.log"), launcherLog(1));
     const wanted = has("reader-start-failed", "capture-server-crashed", "disk-low");
-    const first = await told(dir, { FAKE_NVDA: "refuses", A11Y_DISK_LOW_MB: "1000000000" }, wanted);
+    // A11Y_DISK_LOW_MB=0 is set to show it moves nothing: the limit is 5 GB and no setting changes it.
+    const first = await told(dir, { FAKE_NVDA: "refuses", FAKE_FREE_BYTES: String(DISK_LOW_BYTES - 1), A11Y_DISK_LOW_MB: "0" }, wanted);
     assert.equal(first.find((e) => e.kind === "reader-start-failed")!.reader, "guidepup");
     assert.equal(JSON.stringify(first).includes("secret"), false, "no message is copied");
     const kept = JSON.parse(readFileSync(join(dir, "box-errors.json"), "utf8")) as BoxError[];

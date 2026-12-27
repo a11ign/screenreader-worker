@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  BOX_ERROR_KINDS, crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, diskLimitBytes, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
+  BOX_ERROR_KINDS, crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
   watchBrowserExit, type BoxError, type BoxErrorKind,
 } from "./box-errors.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -174,9 +174,6 @@ test("a crash read twice is one entry, and no launcher log is no error", () => {
 
 test("a disk under 5 GB is told when it goes low, not while it stays, and a disk that cannot be read says nothing", async () => {
   assert.equal(DISK_LOW_BYTES, 5 * 1024 ** 3);
-  assert.equal(diskLimitBytes(undefined), DISK_LOW_BYTES);
-  assert.equal(diskLimitBytes(""), DISK_LOW_BYTES);
-  assert.equal(diskLimitBytes("2"), 2 * 1024 ** 2);
   const free: (number | Error)[] = [DISK_LOW_BYTES, DISK_LOW_BYTES - 1, 0, new Error("unreadable"), 0, DISK_LOW_BYTES, 0];
   const { said, record } = recorder();
   const check = createDiskWatch({ record, freeBytes: async () => {
