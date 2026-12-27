@@ -111,10 +111,10 @@ describe("a page that is bare when the probe reads it", () => {
   });
 
   test.each([
-    ["a page of buttons, which has no link but has tab stops", { atLoad: 311, now: 12 }],
-    ["a page of text, which had no tab stop at load", { atLoad: 0, now: 0 }],
-    ["a page whose tab stops could not be counted", { atLoad: 311, now: null }],
-  ])("is not what %s is", async (_name, page) => {
+    ["a page of buttons, with no link but with tab stops", { atLoad: 311, now: 12 }],
+    ["a page of text, with no tab stop at load", { atLoad: 0, now: 0 }],
+    ["a page whose tab stops cannot be counted", { atLoad: 311, now: null }],
+  ])("is not the verdict on %s", async (_name, page) => {
     const { result, marks, entries } = await probed(page);
     expect(result).toMatchObject({ control: null });
     expect(fake.state.keys).toContain("link");

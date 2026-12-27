@@ -4396,9 +4396,10 @@ const BARE_PAGE_WHY_START = "the page held 0 tab stops when the route-change pro
 /**
  * A11-1020: why the page in front of the route-change probe is not the page that loaded, or `null`. A page with no link and
  * no tab stop, where the load had some, is bare: its "no link" says nothing about the site. A count that could not be read
- * proves nothing. Tab stops decide, not the link read, which sees neither shadow roots nor frames.
+ * proves nothing. Tab stops decide, not the link read, which sees no link inside a frame; the count includes the frame.
+ * Neither sees into a shadow root: the count is the one the load and the reloads are judged by (A11-943).
  */
-async function barePageSince(firstLink: FirstLinkRead, diag: Diag): Promise<string | null> {
+async function whyPageIsBare(firstLink: FirstLinkRead, diag: Diag): Promise<string | null> {
   if (!firstLink.read || firstLink.link !== null) return null;
   const atLoad = tabbableAtLoadFrom(diag)?.count;
   if (!atLoad || (await tabbableCount()) !== 0) return null;
@@ -5662,7 +5663,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
     const { heading: headingBefore, firstLink } = await firstHeadingFromTop("before", diag);
-    const bare = await barePageSince(firstLink, diag);
+    const bare = await whyPageIsBare(firstLink, diag);
     if (bare) { mark({ skipped: bare }); return null; }
     await anchorToTop(startDialogHold("routeChange", diag).shouldHold);
     const titleBefore = await currentTitle(diag);
