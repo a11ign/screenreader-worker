@@ -59,6 +59,32 @@ The raw records are in `~/.local/share/a11ign/a11-943-captures` on the agents ho
 - No capture met a page that stayed empty, so the report of one is held by the tests only
   (`src/empty-after-reload-chromium.test.ts`, `src/walk-start-reload.test.ts`).
 
+## The third comparison's two captures (A11-1020)
+
+Both captures of 18182 in which the route-change probe found no link (worker 0.30.9, `a11y-worker-7`) are this fault:
+
+| mark, in order | guidepup, `fj-20261224T163418Z-09d943` | ours, `fj-20261224T163422Z-335c42` |
+|---|---|---|
+| `focusOrder.stop` | `left-page` | `left-page` |
+| `browseBufferRefreshed` after the walk | `refreshed: false`, twice | `refreshed: false`, twice |
+| `frozenPage.idle` on the reload before the presses | timed out, 20085 ms | timed out, 20074 ms |
+| `pressStartReload` | `afterReload: 0`, `error: null` (311 at load) | `afterReload: 0`, `error: null` (311 at load) |
+| `pageState` before the press walk | 0 links, 0 headings (105 and 15 before) | 0 links, 0 headings (105 and 15 before) |
+| `headingFromTop.firstLink.link` | `null` | `null` |
+
+Their transcripts and structure lists are whole because they were read before that reload.
+
+The captures kept in `~/.local/share/a11ign/a11-*` that hold a `headingFromTop` mark, read on 2026-12-27:
+
+| capture protocol | captures | first link `null` |
+|---|---|---|
+| 53 (before the fix) | 67 | 6, all of 18182, each with a reload that ended at 0 tab stops |
+| 54 to 57 (with the fix) | 1034 | 0 |
+
+The route-change probe now says so itself if it meets a bare page for any reason: where its first link read finds none,
+the page holds 0 tab stops and the load held some, it presses no link key, and `observed.routeChange` says `asked: false`
+with both numbers. No capture has met this since 0.30.12, so it is held by `src/heading-from-top.test.ts` only.
+
 ## Older captures
 
 A capture of any page whose Tab walk ended `left-page`, taken before 0.30.12, may hold readings of an empty page. Look in
