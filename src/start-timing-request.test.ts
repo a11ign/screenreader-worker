@@ -10,6 +10,12 @@ const world = rs.hoisted(() => ({ asked: [] as { timeStart?: boolean; marks: { e
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
+  // What the worker calls after an answer. `capture-core.ts` re-exports these from `capture-setup.ts`, which is a
+  // stand-in here too, and through the two they arrive undefined.
+  endCaptureBrowser: async () => undefined,
+  runningBrowserApp: () => captureSetup.runningBrowserApp(),
+  prepareNextStart: async () => undefined,
+  endPreparedStart: async () => undefined,
   captureWithNvda: async (_url: string, opts: { timeStart?: boolean; diagnosticsSink: { event: string; ms?: number }[] }) => {
     world.asked.push({ timeStart: opts.timeStart, marks: [...opts.diagnosticsSink] });
     return { transcript: ["a heading"], diagnostics: [] };

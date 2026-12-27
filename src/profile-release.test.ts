@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { endAfterPreReadFailure } from "./clean-capture.ts";
 import {
-  releaseProfile, 
+  releaseProfile,
   PROFILE_RELEASE_MAX_MS, type ProfileSeams, type ProfileProcess,
 } from "./profile-release.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -154,4 +154,3 @@ test("captureWithNvda's pre-read steps call the real collaborators with this cap
   assert.deepEqual(marks, ["cleanupFailed"], "the failed profile end is marked and does not replace the capture's own error");
   assert.equal(preReadFailureSteps({ authentication: null, diag: diag as never, browser, app: {} as never }).authenticated, false);
 });
-
