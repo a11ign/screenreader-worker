@@ -90,6 +90,25 @@ test("an NVDA that has died is replaced on what it says, and /health follows the
   assert.equal(await setup.screenReaderReady(), true);
 });
 
+test("a mute NVDA with no process is a reader that crashed; one that still runs, or cannot be asked, is not", async () => {
+  const { boxErrors } = await import("./box-errors.ts");
+  const real = setup.nvdaProcessSeams.running;
+  const crashes = () => boxErrors.recent().filter((error) => error.kind === "reader-crashed").length;
+  try {
+    for (const [running, expected] of [[async () => true, 0], [async () => { throw new Error("no tasklist"); }, 0], [async () => false, 1]] as const) {
+      setup.forgetScreenReader();
+      await setup.startScreenReader(createDiagnostics());
+      setup.nvdaProcessSeams.running = running;
+      fake.muteSessions = fake.started.length;
+      const before = crashes();
+      await setup.ensureSpeechChannel(createDiagnostics());
+      assert.equal(crashes() - before, expected);
+    }
+  } finally {
+    setup.nvdaProcessSeams.running = real;
+  }
+}, 30_000);
+
 test("a session guidepup calls running but that cannot be used is a failed start, not an adopted one", async () => {
   fake.stuck = true;
   await assert.rejects(setup.startScreenReader(createDiagnostics()), /nvda\.start failed/);
