@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { rs } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
-  FULL_WALK_MS, MAX_TAB_STOPS, STOP_LIMIT_MS, nextWalkStep, runTabWalk, stopIfAbandoned, walkLimitAt,
+  FULL_WALK_MS, LATE_WALK_MS, MAX_TAB_STOPS, STOP_LIMIT_MS, WALK_CLOSE_MS, nextWalkStep, runTabWalk, stopIfAbandoned, walkLimitAt,
   type LeftPageEvidence, type WalkSeams, type WalkState,
 } from "./tab-walk.ts";
 import { FAULT } from "./capture-faults.ts";
@@ -74,9 +74,16 @@ test("a slow page is recorded (A11-1071): 1.5 s a stop, the walk begun at the ca
   assert.equal(page.clock(), 645_000, "225 s of walk past the capture's deadline");
 });
 
-test("a walk begun past the capture's deadline still gets its full walk", async () => {
-  const page = scriptedPage({ total: 400, msPerStep: 1500, startMs: 500_000 });
+test("a walk begun 15 s past the capture's deadline still gets its full walk", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1500, startMs: 435_000 });
   assert.equal((await runTabWalk(page.seams, walkLimitAt(page.clock(), 420_000))).stop, "cap");
+});
+
+test("a walk begun 100 s past the deadline that is too slow fails with the walk's own fault, no later than the bound", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1500, startMs: 520_000 });
+  const bound = 420_000 + FULL_WALK_MS + LATE_WALK_MS;
+  await assert.rejects(runTabWalk(page.seams, walkLimitAt(page.clock(), 420_000)), (error: Error & { code?: string }) => error.code === FAULT.FOCUS_WALK_DEADLINE);
+  assert.ok(page.clock() <= bound + 1_500, `failed at ${page.clock()}, one press past ${bound} at the most`);
 });
 
 test("a walk that has its 150 stops is complete, whatever the clock says: the limit passes during the last press", async () => {
@@ -95,16 +102,25 @@ test("deadline is a failure: a walk that reaches the limit before a press throws
   });
 });
 
-test("the limit is the full walk after the later of the walk's start and the capture's deadline", () => {
+test("the limit is the full walk after the later of the start and the deadline, and no more than 15 s past a full walk after the deadline", () => {
   assert.equal(FULL_WALK_MS, 225_000);
+  assert.equal(LATE_WALK_MS, 15_000);
   assert.equal(walkLimitAt(100_000, 420_000), 645_000);
-  assert.equal(walkLimitAt(500_000, 420_000), 725_000);
+  assert.equal(walkLimitAt(430_000, 420_000), 655_000);
+  assert.equal(walkLimitAt(500_000, 420_000), 660_000);
+});
+
+test("an attempt that will be abandoned sooner stops the walk 10 s before that, so a retry's walk ends with its own fault", () => {
+  assert.equal(WALK_CLOSE_MS, 10_000);
+  assert.equal(walkLimitAt(100_000, 420_000, 500_000), 490_000);
+  assert.equal(walkLimitAt(100_000, 420_000, 900_000), 645_000);
 });
 
 test("the ladder: start-up, the budget and a full walk fit inside the hard timeout", async () => {
   const { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, WORST_CASE_STARTUP_MS } = await import("./capture-pure.ts");
   assert.equal(CAPTURE_HARD_TIMEOUT_DEFAULT_MS, 720_000);
-  assert.ok(WORST_CASE_STARTUP_MS + DEFAULT_BUDGET_MS + FULL_WALK_MS < CAPTURE_HARD_TIMEOUT_DEFAULT_MS);
+  const longestMeasuredPress = 2_300;
+  assert.ok(WORST_CASE_STARTUP_MS + DEFAULT_BUDGET_MS + FULL_WALK_MS + LATE_WALK_MS + longestMeasuredPress < CAPTURE_HARD_TIMEOUT_DEFAULT_MS);
 });
 
 /** Run the walk with press `silentAt` (1-based, counting the retry's) never answering until `answer` is called. */

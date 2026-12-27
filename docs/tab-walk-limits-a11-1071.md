@@ -23,9 +23,13 @@ Read on 2026-12-27 from job `fj-20261227T204431Z-26c08d` (guidepup, worker 0.30.
 | --- | --- |
 | One Tab press (`STOP_LIMIT_MS`) | 30 s |
 | A full walk, 150 stops at 1.5 s (`FULL_WALK_MS`) | 225 s |
-| The walk's limit (`walkLimitAt`) | the later of its start and the capture's deadline, plus 225 s |
+| The walk's limit (`walkLimitAt`) | the earliest of: the later of its start and the capture's deadline, plus 225 s; the deadline plus 240 s; 10 s before the attempt is abandoned |
 | The worker's hard timeout | 720 s = 50 start-up + 420 budget + 225 walk + 25 to close |
 | The longest answer, with up to 60 s of desktop preparation before it | 780 s |
+
+With the worst start-up the limit falls at 710 s, 10 s before the hard timeout; one press took at most 2.3 s. The latest start read was
+384 s of the 420 s budget, so no walk read on 2026-12-27 is cut by it. The third bound matters for a local retry, which has only what the
+first attempt left of the 720 s, and after a login wait, which moves the deadline.
 
 A client of the worker has to wait longer than 780 s. These are ceilings: a capture that succeeded before ends at the same time.
 The press step still stops at the capture's deadline plus 45 s, so a page whose walk ran past that has no presses, and says it ran out of

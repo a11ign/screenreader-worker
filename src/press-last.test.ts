@@ -679,3 +679,8 @@ test("a retry the walk gave up on moves no focus when the window comes forward l
   assert.equal(world.state.refocuses, 0);
   assert.deepEqual(sentAfter, { keys: 0, spoken: 0 });
 });
+
+test("a walk whose attempt is about to be abandoned fails with its own fault before it presses Tab (A11-1071)", async () => {
+  await assert.rejects(capture({}, { abandonsAtMs: Date.now() + 5_000 }), (error: Error & { code?: string }) => error.code === "focus-walk-deadline");
+  assert.equal(world.state.keys.includes("Tab"), false);
+});

@@ -651,7 +651,7 @@ async function runFocusReadings(ctx: Untyped, results: { focusContext: Untyped; 
  */
 export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: WalkRecord; pressed: Pressed; } {
   const { structure, interaction, observed, probeForms, probeTables, probeFocus,
-    probeDialog, probeArrows, probeTyping, deadline, diag, trips, site, sealed } = ctx;
+    probeDialog, probeArrows, probeTyping, deadline, abandonsAtMs, diag, trips, site, sealed } = ctx;
   // A11-819: the probes of the focus pass that press a key or a control in the dialog do not run on a sealed capture.
   const mayPress = probeFocus && sealed === null;
   /** @type {{postSubmitFields: string[], focusOrder: string[], dialogEscape: any, focusReveal: any,
@@ -714,7 +714,7 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason, beganInside, leftPage, notWalked } = await probeFocusOrderWithEventLog({
-      deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
+      deadline, abandonsAtMs, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
       prepare: ctx.prepare ?? preparationFor(null),
     });
     results.focusOrder = focusOrder;
@@ -1195,11 +1195,11 @@ async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -
  *             fields: {field: string, within?: string, nth?: number}[]},
  *           task?: string }} ctx
  */
-async function navigateByStructure({ deadline, diag, checkReadDocument, probeForms, probeFocus, probeTables, probeNavigation,
+async function navigateByStructure({ deadline, abandonsAtMs, diag, checkReadDocument, probeForms, probeFocus, probeTables, probeNavigation,
   formState, probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_,
   probeElementsList, probeOrder, task, prepare }: {
         prepare?: () => Promise<unknown>;
-        deadline: number; diag: Diag; checkReadDocument: () => Promise<void>;
+        deadline: number; abandonsAtMs?: number | undefined;  diag: Diag; checkReadDocument: () => Promise<void>;
         probeForms?: boolean; probeFocus?: boolean; probeTables?: boolean;
         probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
         probeDialog?: boolean; probeArrows?: boolean; probeTyping?: boolean; probeFocusReveal?: boolean;
@@ -1257,7 +1257,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   // observations, and making it visible is the point of the option.
   const { runSweep, runFocus, runPress, results, walk, pressed } = probePasses({
     structure, interaction, observed, activation, task, probeForms, probeTables, probeFocus,
-    probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, diag, trips, site, sealed,
+    probeDialog, probeArrows, probeTyping, probeFocusReveal, probeFocusContext: probeFocusContext_, deadline, abandonsAtMs, diag, trips, site, sealed,
     walkFollowsSweep: probeSequence(probeOrder)[0] === "sweep", prepare,
   });
   // The Elements List comparison is a reading, so it goes before the presses. It compares `structure` counts populated BY the
@@ -3398,7 +3398,7 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  * @param {{ deadline: number, diag: Diag, controlsOnPage: number, probeFocus: boolean,
  *           leftOpen: string[] | undefined }} ctx
  */
-async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
+async function probeFocusOrderWithEventLog({ deadline, abandonsAtMs, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; abandonsAtMs?: number | undefined; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
   const noWalk = { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined, leftPage: false, notWalked: undefined };
   if (!probeFocus) return noWalk;
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
@@ -3409,7 +3409,7 @@ async function probeFocusOrderWithEventLog({ deadline, diag, controlsOnPage, pro
   const install = await installFocusEventLog();
   try {
     const { stops: focusOrder, emptyReason, beganInside, leftPage } = await probeFocusOrder({
-      deadline, diag, controlsOnPage, walkStartReload,
+      deadline, abandonsAtMs, diag, controlsOnPage, walkStartReload,
       // A panel a probe left open is closed by the reload, so the walk did not cover it.
       leftOpen: walkStartReload.reloaded ? undefined : leftOpen,
     });
@@ -3584,7 +3584,7 @@ function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
 }
 
 /** @param {{ deadline: number, diag: Diag, controlsOnPage: number, leftOpen: string[] | undefined }} ctx */
-async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkStartReload }: { deadline: number; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; walkStartReload: WalkStartReload; }) {
+async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, leftOpen, walkStartReload }: { deadline: number; abandonsAtMs?: number | undefined; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; walkStartReload: WalkStartReload; }) {
   await anchorToTop(startDialogHold("focusOrder", diag).shouldHold);
   // WHERE DID THIS WALK START FROM? — architecture-audit.md §43, and `probe-side-effects.md`'s finding
   // that this probe has the identical exposure `probeFocusReveal` was fixed for.
@@ -3614,7 +3614,7 @@ async function probeFocusOrder({ deadline, diag, controlsOnPage, leftOpen, walkS
   // and 2.1.1, 2.1.2, 2.4.1, 2.4.3 and 2.1.4 all read `focusOrder` as evidence about the requested page.
   const walkedUrl = await currentPageUrl().catch(() => null);
   const walkStartedAt = Date.now();
-  const limitAt = walkLimitAt(walkStartedAt, deadline);
+  const limitAt = walkLimitAt(walkStartedAt, deadline, abandonsAtMs);
   // An empty walk is retried ONCE from a fresh reset (A11-666). A second empty walk is a fact about the page
   // or the read, and the record says which (`emptyReason`).
   // The page is calmed again right before the walk: a probe before it may have opened something that animates.

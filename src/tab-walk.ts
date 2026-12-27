@@ -6,7 +6,9 @@
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
 import { FAULT, captureFault } from "./capture-faults.ts";
-import { FOCUS_CYCLE_CONFIRM, focusOrderCycled } from "./capture-pure.ts";
+import {
+  CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, FOCUS_CYCLE_CONFIRM, WORST_CASE_STARTUP_MS, focusOrderCycled,
+} from "./capture-pure.ts";
 
 /** Presses Tab at most this many times. The walk's length is decided by the page and by this cap, never by the clock (A11-710). */
 export const MAX_TAB_STOPS = 150;
@@ -18,13 +20,28 @@ export const FULL_WALK_MS = MAX_TAB_STOPS * 1_500;
  */
 export const STOP_LIMIT_MS = 30_000;
 
+/** What the hard timeout leaves for closing the capture after the worst start-up, the whole budget and a full walk: 25 s. */
+const LADDER_CLOSE_MS = CAPTURE_HARD_TIMEOUT_DEFAULT_MS - WORST_CASE_STARTUP_MS - DEFAULT_BUDGET_MS - FULL_WALK_MS;
+/** What is left to close once the clock has stopped a walk. One press took at most 2.3 s of it when measured. */
+export const WALK_CLOSE_MS = 10_000;
+/** How much of the closing time a walk that began late may use: 15 s. */
+export const LATE_WALK_MS = LADDER_CLOSE_MS - WALK_CLOSE_MS;
+
 /**
- * When the clock stops the walk: `FULL_WALK_MS` after the later of its start and the capture's deadline, however late it began (A11-1071). A walk
- * that moves at 1.5 s a stop or faster never meets it, and it is read only before a press. A walk so slow that it meets it fails with its own code
- * and marks. One that began more than 25 s past the deadline may meet the worker's hard timeout first, and is then abandoned.
+ * When the clock stops the walk (A11-1071): the earliest of
+ * - `FULL_WALK_MS` after the later of its start and the capture's deadline;
+ * - `FULL_WALK_MS + LATE_WALK_MS` after the deadline, however late it began;
+ * - `WALK_CLOSE_MS` before `abandonsAtMs`, when the worker will abandon this attempt. A retry has only what the first attempt left of the
+ *   hard timeout, and a login wait moves the deadline later, so the deadline alone does not say when that is.
+ * A walk that moves at 1.5 s a stop and begins by the deadline never meets it. A walk that does fails with its own code and marks. It is read
+ * only before a press.
  */
-export function walkLimitAt(walkStartedAt: number, captureDeadline: number): number {
-  return Math.max(walkStartedAt, captureDeadline) + FULL_WALK_MS;
+export function walkLimitAt(walkStartedAt: number, captureDeadline: number, abandonsAtMs: number = Number.POSITIVE_INFINITY): number {
+  return Math.min(
+    Math.max(walkStartedAt, captureDeadline) + FULL_WALK_MS,
+    captureDeadline + FULL_WALK_MS + LATE_WALK_MS,
+    abandonsAtMs - WALK_CLOSE_MS,
+  );
 }
 /** The same control announced this many times running means Tab stopped moving. */
 export const TRAP_REPEATS = 2;

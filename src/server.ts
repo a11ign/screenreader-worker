@@ -886,6 +886,12 @@ const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
 /** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
 let lastAbandoned: LastAbandoned | null = null;
 
+/** One attempt under the hard timeout, told when it will be abandoned: `ms` is what is left of the one budget (A11-849, A11-1071). */
+function attemptCapture(url: Untyped, opts: Untyped, ms: number) {
+  opts.abandonsAtMs = Date.now() + ms;
+  return withHardTimeout(attempts.track(captureWithNvda(url, opts)), ms, CAPTURE_HARD_TIMEOUT_MS);
+}
+
 /**
  * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
  * first-mark readers take as the result's own. Not before: `/progress` and an abandoned retry's answer read the live list.
@@ -895,7 +901,7 @@ async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark
   const { remainingMs } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs: failed.startedAtMs, nowMs: performance.now() });
   const retryStart: number = opts.diagnosticsSink?.length ?? 0;
   try {
-    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), remainingMs, CAPTURE_HARD_TIMEOUT_MS);
+    return await attemptCapture(url, opts, remainingMs);
   } finally {
     if (opts.diagnosticsSink) {
       setAsideFailedAttempt(opts.diagnosticsSink, { from: failed.firstMark, to: retryStart }, failed.error, failed.earlier);
@@ -923,7 +929,7 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
   const firstMark: number = opts.diagnosticsSink?.length ?? 0;
   const startedAtMs = performance.now();
   try {
-    const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+    const clean = await attemptCapture(url, opts, CAPTURE_HARD_TIMEOUT_MS);
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {

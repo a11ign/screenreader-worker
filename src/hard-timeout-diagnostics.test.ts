@@ -13,12 +13,13 @@ import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importAct
 
 rs.hoisted(() => { process.env.A11Y_CAPTURE_HARD_TIMEOUT_MS = "40"; });
 
-const seen = rs.hoisted(() => ({ opts: null as { diagnosticsSink?: { event: string }[] } | null, attempts: 0 }));
+const seen = rs.hoisted(() => ({ opts: null as { diagnosticsSink?: { event: string }[]; abandonsAtMs?: number } | null, attempts: 0 }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
   captureWithNvda: (_url: string, opts: { diagnosticsSink: { event: string; atMs: number }[] }) => {
     seen.attempts += 1;
+    seen.opts = opts;
     opts.diagnosticsSink.push({ event: "dialogAtStart", atMs: 10 }, { event: "sweepReserve", atMs: 20 });
     return new Promise(() => {}); // waiting on NVDA, forever
   },
@@ -45,6 +46,7 @@ function fakeResponse() {
 test("a capture held past the hard timeout answers hard-timeout, with the marks made before it", async () => {
   const { out, res } = fakeResponse();
   // Not awaited to its end: after it has answered, the handler stops NVDA and holds the worker for the orphan, which has no NVDA to stop here.
+  const before = Date.now();
   void runCapture(res, { url: "http://127.0.0.1/", opts: {}, captureId: undefined }).catch(() => undefined);
   for (let waited = 0; out.code === undefined && waited < 5_000; waited += 10) await new Promise((r) => setTimeout(r, 10));
   assert.equal(out.code, 500);
@@ -53,4 +55,7 @@ test("a capture held past the hard timeout answers hard-timeout, with the marks 
   const events = (out.body?.diagnostics as { event: string }[]).map((m) => m.event);
   assert.ok(events.includes("dialogAtStart") && events.includes("sweepReserve"), `marks in the answer: ${events.join(",")}`);
   assert.equal(out.body?.reachedPhase, events[events.length - 1]);
+  // A11-1071: the attempt is told when it will be abandoned, 40 ms after it began, so its Tab walk can stop before that.
+  const abandonsAt = seen.opts!.abandonsAtMs!;
+  assert.ok(abandonsAt >= before + 40 && abandonsAt <= Date.now() + 40, String(abandonsAt - before));
 });
