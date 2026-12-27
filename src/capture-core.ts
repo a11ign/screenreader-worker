@@ -388,7 +388,7 @@ export async function captureWithNvda(url: string, opts: {
     if (authentication) await authentication.end();
     // Cleanup MUST be unconditional, and it was not.
     //
-    // Edge is launched before NVDA is started, and every phase in between can throw. When
+    // Edge was launched before NVDA was started (until A11-1046), and every phase in between could throw. When
     // `nvda.start` timed out, the throw skipped the cleanup call entirely and left the browser
     // running -- so each failed capture leaked one Edge. Measured on a stuck worker: EIGHT
     // orphaned msedge processes in the logged-on session, on a 4 GB guest, which is exactly

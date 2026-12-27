@@ -121,7 +121,7 @@ one (above), and a new release of NVDA can add to the list without saying so.
 
 Each capture takes an NVDA, an Edge and a profile copy that no capture has used. After a successful capture answers, the
 worker ends its NVDA and Edge and makes the next pair, so the parts above are spent between captures when a request leaves
-time for them. `cleanStartMode` (`in-capture`, `browser-ahead`, `both-ahead`, the default) says how much is made ahead, for
+time for them. `cleanStartMode` (`in-capture`, or `both-ahead`, the default; step 3 dropped `browser-ahead`) says how much is made ahead, for
 step 3's trial. Each result's `cleanStart` says whether its start was prepared and how long each part took.
 
 ## Step 3, first part: the three modes on trial boxes (2026-12-27)

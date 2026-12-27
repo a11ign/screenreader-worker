@@ -172,6 +172,13 @@ test("a browser of an earlier capture that will not end fails the capture: it ca
   expect(world.nvdaRunning).toBe(false); // started before Edge, and ended with the capture that could not have one
 });
 
+test("a capture whose NVDA will not start as new keeps no NVDA", async () => {
+  const beforeBrowser = async () => { world.nvdaRunning = true; throw new Error("adopted"); };
+  await expect(openPage("http://127.0.0.1/page", createDiagnostics(), { beforeBrowser })).rejects.toThrow("adopted");
+  await startScreenReader(createDiagnostics()); // the next one starts, over whatever the failure left
+  expect(children()).toHaveLength(0);
+});
+
 test("an NVDA that would not stop is not made ready as a new one", async () => {
   await capture("guidepup");
   world.alreadyRunning = true;

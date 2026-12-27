@@ -450,18 +450,30 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
     activeApp = app;
     current = { browser: start.value.browser, profileDir: start.value.profileDir };
     diag.mark("preparedStartTaken", { ageMs: start.ageMs });
-    await beforeBrowser?.();
+    await beforeBrowser?.().catch((error: unknown) => failedStart(diag, current!.browser, error));
     return current.browser;
   }
   taken = { notPreparedBecause: start.why, preparedAgeMs: null, partsMs: {} };
-  await beforeBrowser?.();
-  const startedAt = Date.now();
-  const started = await startBrowser(diag, app, extraArgs).catch(async (error: unknown) => {
-    if (beforeBrowser) await stopScreenReader(diag); // a capture that fails keeps no NVDA either
-    throw error;
-  });
-  taken.partsMs.browser = Date.now() - startedAt;
-  return started.browser;
+  try {
+    await beforeBrowser?.();
+    const startedAt = Date.now();
+    const started = await startBrowser(diag, app, extraArgs);
+    taken.partsMs.browser = Date.now() - startedAt;
+    return started.browser;
+  } catch (error) {
+    return failedStart(diag, null, error);
+  }
+}
+
+/** A capture that fails before it has its page keeps nothing: not its NVDA, its log level, its browser or its address. */
+async function failedStart(diag: Diag, browser: Untyped, error: unknown): Promise<never> {
+  endCaptureUrls();
+  if (browser) await stopAndCleanup(diag, browser).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
+  else {
+    await stopScreenReader(diag);
+    timeNvdaStart(false);
+  }
+  throw error;
 }
 
 /** The browser a capture left for after its answer. */

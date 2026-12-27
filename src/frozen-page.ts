@@ -355,9 +355,12 @@ function watchDocuments(forget: (sessionId: string | undefined, loaderId: string
 
 type SeenRequest = { url: string; type: string; loaderId: string };
 
+/** How long a request must have been in flight, when a whole idle wait runs out, to be taken for one that never ends. */
+const ENDLESS_AFTER_MS = IDLE_MAX_MS / 2;
+
 /** The requests each session has reported, and which of them are still in flight. */
-function requestBook() {
-  const known = new Map<string, SeenRequest>();
+export function requestBook(now: () => number = Date.now) {
+  const known = new Map<string, SeenRequest & { sentAt: number }>();
   const inFlight = new Set<string>();
   /** Addresses a whole idle wait ran out on: the page is not waited for again for them in this capture. */
   const endless = new Set<string>();
@@ -368,7 +371,7 @@ function requestBook() {
     keyOf,
     seen: (key: string) => known.get(key),
     sent(key: string, request: SeenRequest) {
-      known.set(key, request);
+      known.set(key, { ...request, sentAt: now() });
       // A stream stays open for as long as the page does, so it says nothing about whether the page is still arriving.
       if (request.type !== "EventSource" && !endless.has(request.url)) inFlight.add(key);
     },
@@ -390,10 +393,14 @@ function requestBook() {
     /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
     forgetSession: (sessionId: string) => drop((key) => key.startsWith(`${sessionId}:`)),
     size: () => inFlight.size,
-    /** After a whole idle wait ran out: what is still in flight is a poll or a stream, and holds no later wait. */
+    /** After a whole idle wait ran out: what has long been in flight is a poll or a stream, and holds no later wait. */
     giveUp() {
-      for (const key of inFlight) endless.add(known.get(key)?.url ?? "");
-      inFlight.clear();
+      for (const key of inFlight) {
+        const request = known.get(key);
+        if (!request || now() - request.sentAt < ENDLESS_AFTER_MS) continue;
+        endless.add(request.url);
+        inFlight.delete(key);
+      }
     },
   };
 }

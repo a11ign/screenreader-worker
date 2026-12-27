@@ -46,6 +46,14 @@ test("a failed preparation is reported by the next capture and not tried again b
   expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "none was made" });
 });
 
+test("one ended before its request says why to the next, once", async () => {
+  const { prepared } = harness();
+  await prepared.prepare(REQUEST);
+  await prepared.end("a timed start");
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "a timed start" });
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "none was made" });
+});
+
 test("a request during the preparation waits for it, and so does an end", async () => {
   const { world, prepared } = harness();
   void prepared.prepare(REQUEST);

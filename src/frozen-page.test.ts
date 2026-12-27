@@ -14,6 +14,7 @@ import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
   blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, resolverRuleSwitch,
   scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
+  IDLE_MAX_MS, requestBook,
 } from "./frozen-page.ts";
 
 // ---- the request field ----
@@ -165,6 +166,23 @@ test("network idle needs a quiet period, and gives up at its cap, saying so", as
   const settled = await waitForNetworkIdle(late.seams, 500, 10_000);
   assert.equal(settled.timedOut, false);
   assert.ok(settled.waitedMs >= 2_500);
+});
+
+test("giving up takes only what was in flight for half a whole wait: a request just sent is waited for again", () => {
+  let now = 0;
+  const requests = requestBook(() => now);
+  const request = (url: string) => ({ url, type: "Fetch", loaderId: "l" });
+  requests.sent("a:1", request("http://p/poll"));
+  now = IDLE_MAX_MS - 50;
+  requests.sent("a:2", request("http://p/lazy"));
+  now = IDLE_MAX_MS;
+  requests.giveUp();
+  assert.equal(requests.size(), 1, "the young one is still in flight");
+  requests.ended("2", "a");
+  requests.sent("a:3", request("http://p/poll"));
+  assert.equal(requests.size(), 0, "the one that outlasted the wait is not waited for");
+  requests.sent("a:4", request("http://p/lazy"));
+  assert.equal(requests.size(), 1);
 });
 
 test("the scroll pass stops at the bottom once the page stops growing, then returns to the top", async () => {
