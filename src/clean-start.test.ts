@@ -8,11 +8,12 @@ import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import { cleanStartRecord, requestedCleanStartMode } from "./clean-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
+import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import {
-  endPreparedStart, finishLater, openPage, prepareNextStart, startScreenReader, startTaken,
+  endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken,
 } from "./capture-setup.ts";
 
-type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string };
+type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
 const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, children: [] as unknown[], order: [] as string[] }));
 const children = () => world.children as Child[];
 
@@ -41,7 +42,7 @@ rs.mock("node:child_process", () => ({
   spawn: (_exe: string, args: string[]) => {
     const child = Object.assign(new EventEmitter(), {
       exitCode: null, signalCode: null, pid: 9, unref() {}, kill: () => true,
-      profile: args.join(" ").match(/--user-data-dir=(\S+)/)?.[1] ?? "",
+      profile: args.join(" ").match(/--user-data-dir=(\S+)/)?.[1] ?? "", args,
     });
     if (child.profile.includes("captures")) { world.children.push(child); world.order.push("browser"); } // not the seed's own
     else setImmediate(() => { (child as { exitCode: number | null }).exitCode = 0; child.emit("exit", 0, null); });
@@ -52,6 +53,7 @@ rs.mock("node:child_process", () => ({
   execFileSync: () => "",
   spawnSync: () => ({ status: 1 }),
 }));
+rs.mock("./frozen-page.ts", () => ({ ...frozenPage, openFrozenGuard: async () => { throw new Error("no guard here"); } }));
 rs.mock("./powershell.ts", () => ({ powershell: async () => ({ ok: true, stdout: world.processes }) }));
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
@@ -118,6 +120,13 @@ test.each(["guidepup", "own"] as const)("NVDA starts before Edge, made inside th
   world.order.length = 0;
   await prepareNextStart("both-ahead");
   expect(world.order).toEqual(["reader", "browser"]);
+});
+
+test("a frozen capture's pair made ahead keeps its one-host launch line, or its Edge could reach any host", async () => {
+  const frozen = { frozenPage: { clock: "2026-01-01T00:00:00.000Z" } };
+  await expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), frozen)).rejects.toThrow("no guard here");
+  await prepareNextStart("both-ahead");
+  expect(open().map((child) => child.args.join(" "))).toEqual([expect.stringContaining(frozenPage.resolverRuleSwitch("127.0.0.1"))]);
 });
 
 test("in-capture: nothing is made between the captures", async () => {
