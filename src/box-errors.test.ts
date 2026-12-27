@@ -6,10 +6,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, diskLimitBytes, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
+  BOX_ERROR_KINDS, crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, diskLimitBytes, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
   watchBrowserExit, type BoxError, type BoxErrorKind,
 } from "./box-errors.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
+import { WORKER_FILES } from "./worker-files.ts";
 
 const AT = Date.parse("2026-12-27T12:00:00.000Z");
 const temp = () => join(mkdtempSync(join(tmpdir(), "box-errors-")), "box-errors.json");
@@ -35,6 +36,17 @@ test("the list is told in the shape control reads", () => {
   assert.match(first!.id, /^[A-Za-z0-9._:-]{1,80}$/);
   assert.notEqual(first!.id, second!.id, "two events at one moment are two entries");
   assert.equal(first!.reader, "none");
+});
+
+test("200 errors are kept, 50 are told, and every kind a box tells is read back after a restart", () => {
+  assert.deepEqual([KEPT_ERRORS, TOLD_ERRORS], [200, 50]);
+  assert.deepEqual([...BOX_ERROR_KINDS], SAMPLE.map((entry) => entry.kind));
+  const path = temp();
+  writeFileSync(path, JSON.stringify(SAMPLE));
+  const errors = createBoxErrors();
+  errors.keepIn(path, assert.fail);
+  assert.deepEqual(errors.recent(), SAMPLE);
+  assert.ok(WORKER_FILES.includes("box-errors.ts"), "deployed with the worker, and in its code hash");
 });
 
 test("the list survives a restart, keeps its limit and tells the newest", () => {
@@ -122,7 +134,7 @@ test("a browser this worker is ending does not count as lost, and an exception e
 });
 
 test("only an exception code is a browser's crash", () => {
-  for (const crash of [0xc0000005, 0x80000003, 0xc0000409, -1073741819]) assert.equal(isCrashExit(crash), true, `${crash}`);
+  for (const crash of [0x80000000, 0xc0000005, 0x80000003, 0xc0000409, -1073741819]) assert.equal(isCrashExit(crash), true, `${crash}`);
   for (const not of [null, 0, 1, 128, 0x7fffffff, 0xc000013a, -1073741510, 0x40010004, 0xffffffff, -1]) assert.equal(isCrashExit(not), false, `${not}`);
   let crashes = 0;
   const child = new EventEmitter();
@@ -138,7 +150,7 @@ const log = (...lines: string[]) => lines.join("\r\n");
 
 test("the launcher's line for the run before this one says whether it crashed", () => {
   for (const code of [1, 134, -1073741819]) assert.equal(crashLineBefore(log(start, "stack", exited(code), "trim", start)), exited(code), `${code}`);
-  for (const code of [0, -1, -1073741510]) assert.equal(crashLineBefore(log(start, exited(code), start)), null, `${code}`);
+  for (const code of [0, -1, -1073741510, 0x40010004]) assert.equal(crashLineBefore(log(start, exited(code), start)), null, `${code}`);
   assert.equal(crashLineBefore(log(start, exited(1), start, start)), null, "an earlier run's exit was the earlier start's to tell");
   assert.equal(crashLineBefore(log(start, start)), null, "a run killed with its launcher left no line");
   assert.equal(crashLineBefore(log(exited(1), start)), null, "one start: there is no run before this one to speak of");
@@ -149,13 +161,14 @@ test("a crash read twice is one entry, and no launcher log is no error", () => {
   const path = temp();
   writeFileSync(path, log(start, exited(1), start));
   const errors = createBoxErrors();
-  noteServerCrash(path, { errors });
-  noteServerCrash(path, { errors });
-  noteServerCrash(`${path}.absent`, { errors });
+  noteServerCrash(path, errors);
+  noteServerCrash(path, errors);
+  noteServerCrash(`${path}.absent`, errors);
   assert.deepEqual(kinds(errors.recent()), ["capture-server-crashed"]);
+  assert.match(errors.recent()[0]!.id, /^exit-[0-9a-f]{24}$/);
   writeFileSync(path, log(start, exited(0), start));
   const clean = createBoxErrors();
-  noteServerCrash(path, { errors: clean });
+  noteServerCrash(path, clean);
   assert.deepEqual(clean.recent(), []);
 });
 

@@ -169,9 +169,9 @@ export function crashLineBefore(serverLog: string): string | null {
  * Read once at start. The line's own date is in the box's locale, so the entry carries the time it was found, which the scheduled task's restart puts close
  * to the crash; its id is the line, so reading it again adds nothing.
  */
-export function noteServerCrash(path: string, { errors = boxErrors, files = REAL_FILES }: { errors?: Pick<typeof boxErrors, "record">; files?: Pick<Files, "read"> } = {}) {
+export function noteServerCrash(path: string, errors: Pick<typeof boxErrors, "record"> = boxErrors) {
   let text: string;
-  try { text = files.read(path); } catch { return; } // no launcher log: not started by the launcher
+  try { text = REAL_FILES.read(path); } catch { return; } // no launcher log: not started by the launcher
   const line = crashLineBefore(text);
   if (line) errors.record("capture-server-crashed", "none", `exit-${createHash("sha256").update(line).digest("hex").slice(0, 24)}`);
 }
