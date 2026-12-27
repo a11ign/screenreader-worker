@@ -33,7 +33,7 @@
  */
 import { setTimeout as sleep, setImmediate as yieldToIo } from "node:timers/promises";
 import { captureFault, FAULT } from "../capture-faults.ts";
-import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietWait } from "../buffer-quiet.ts";
+import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietBounds, type BufferQuietWait } from "../buffer-quiet.ts";
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
@@ -476,13 +476,13 @@ class Session {
     });
   }
 
-  quietBuffer(): Promise<BufferQuietWait> {
+  quietBuffer(bounds?: BufferQuietBounds): Promise<BufferQuietWait> {
     return this.serially(async () => {
       this.requireBuild();
       this.takeArrived(); // an update from before the wait is not one during it
       const ofThisBuffer = (event: StreamEvent) => event.type === "buffer" || (event.type === "bufferChange" && event.document === this.buffer.document);
       return waitForQuietBuffer({ buffer: () => this.buffer, next: (ms) => this.until(ofThisBuffer, ms) },
-        { quietMs: this.bounds.bufferQuietMs, ceilingMs: this.bounds.bufferCeilingMs });
+        bounds ?? { quietMs: this.bounds.bufferQuietMs, ceilingMs: this.bounds.bufferCeilingMs });
     });
   }
 
@@ -756,7 +756,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
   const perform = (command: Command) => session.press((command as OwnCommand).key);
   return {
     keyboardCommands: OWN_KEYBOARD_COMMANDS,
-    quietBuffer: () => session.quietBuffer(),
+    quietBuffer: (bounds) => session.quietBuffer(bounds),
     documentFocus: { mode: () => session.documentMode(), takeAgain: () => session.takeFocusAgain() },
     routeDocument: { mark: () => session.documentMark(), waitForNew: (before) => session.newDocument(before) },
     readingMode: {

@@ -28,7 +28,7 @@ export interface ReadingModeControl {
   leaveFocusMode(): Promise<void>;
 }
 
-import type { BufferQuietWait } from "./buffer-quiet.ts";
+import type { BufferQuietBounds, BufferQuietWait } from "./buffer-quiet.ts";
 import type { DocumentFocusControl } from "./document-focus.ts";
 import type { RouteDocumentControl } from "./route-document.ts";
 
@@ -36,8 +36,11 @@ export interface ScreenReaderSession {
   readonly keyboardCommands: Record<string, Command>;
   /** Absent where the backend cannot say, as guidepup cannot: nothing is asked of it. */
   readonly readingMode?: ReadingModeControl;
-  /** Wait until the page's buffer is quiet (A11-969). Absent where the backend cannot say, as guidepup cannot. */
-  readonly quietBuffer?: () => Promise<BufferQuietWait>;
+  /**
+   * Wait until the page's buffer is quiet (A11-969), for the caller's quiet time and limit or else the read-through's.
+   * Absent where the backend cannot say, as guidepup cannot.
+   */
+  readonly quietBuffer?: (bounds?: BufferQuietBounds) => Promise<BufferQuietWait>;
   /** Say whether it is in a document, and get back into one (A11-973). Absent where the backend cannot say, as guidepup cannot. */
   readonly documentFocus?: DocumentFocusControl;
   /** Wait for the document a key replaced the page with (A11-973). Absent where the backend cannot say, as guidepup cannot. */

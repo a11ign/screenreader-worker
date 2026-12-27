@@ -527,3 +527,11 @@ describe("what an activation after that silence logs and records", () => {
     });
   });
 });
+
+test("a caller's bounds on the wait for a quiet buffer are used in place of the read-through's (A11-1013)", async () => {
+  const { session } = await started();
+  const wait = await session.quietBuffer!({ quietMs: 20, ceilingMs: 60 });
+  expect(wait.endedBy).toBe("ceiling"); // no buffer was ever reported ready
+  expect(wait.waitedMs).toBeLessThan(1_000);
+  await session.stop();
+});

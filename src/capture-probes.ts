@@ -75,8 +75,10 @@ import {
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
-import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadWhereRefreshRefused, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
+import type { BufferQuietWait } from "./buffer-quiet.ts";
+import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { BEFORE_FIRST_SWEEP, refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
 
@@ -122,7 +124,8 @@ type Observation = { asked: boolean, complete?: boolean, why?: string, activated
 /**
  * The round-trip ledger a sweep threads through every call. `count` is the trip total the capture has always
  * reported. The three milliseconds say what those trips cost: `performMs` is the NVDA keystroke, `logMs` every
- * `spokenPhraseLog` read, `quietMs` the silence waits `awaitLateSpeech` makes. `itemMs` is the `onItem` work a sweep
+ * `spokenPhraseLog` read, `quietMs` the silence waits `awaitLateSpeech` makes and the buffer
+ * wait before an end anchor (A11-1013). `itemMs` is the `onItem` work a sweep
  * does between trips (the formField probe's activation and its speech waits), which the three trip buckets never
  * covered. The split is the instrument for #1685: a recapture reads which of the four a direction is made of.
  * The buckets are fractional milliseconds read from `performance.now()`, so a quick round is not rounded to zero.
@@ -725,7 +728,7 @@ function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: (
     // `capture-real-pages` enables neither, so this is recorded rather than solved -- but turning both on
     // for one capture makes the second one's answer unreliable, and nothing downstream would say so.
     results.focusReveal = probeFocusReveal_ && probeFocus
-      ? await probeFocusReveal({ interaction, deadline: probesEnd, diag })
+      ? await probeFocusReveal({ interaction, deadline: probesEnd, diag, prepare: ctx.prepare })
       : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason, beganInside, leftPage, notWalked } = await probeFocusOrderWithEventLog({
@@ -812,6 +815,11 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
     if (site.ended()) site.skipped.add("postSubmit"); // #1363: the form to re-read is the other site's
   };
   return { runPress, onStepPlan, pressed };
+}
+
+/** A11-1013: the walk's reload, run whatever the tab-stop count says: an earlier walk's live text does not change it. */
+async function reloadBeforeReveal({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }) {
+  return reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
 }
 
 /** The walk's reload, run again before the presses (A11-808), with its own mark. */
@@ -1752,10 +1760,29 @@ export async function crossCheckAgainstElementsList({ structure, deadline, diag 
  */
 const BASELINE_QUIET_BUDGET_MS = 20_000;
 
+/**
+ * A11-1013: how long the buffer must be unchanged before a sweep's `Control+End`, and the most that is waited. 18129 shows
+ * "Back to Top" after the footer as the page scrolls; our key came just after Chromium had counted it, landed before it, and
+ * the first link up was read without "content info landmark". That NVDA's buffer was behind the page is likely, not proven.
+ */
+export const ANCHOR_QUIET = { quietMs: 100, ceilingMs: 500 };
+
+/** The end anchor, once the buffer is quiet; guidepup cannot say when it is, and is not waited for. */
+export async function anchorAtSettledEnd(session: Pick<ScreenReaderSession, "quietBuffer">, { trips, waits, pressEnd }: {
+  trips: Trips, waits: BufferQuietWait[], pressEnd: () => Promise<void>,
+}): Promise<void> {
+  const { quietBuffer } = session;
+  if (quietBuffer) waits.push(await spendTrip(trips, "quietMs", () => quietBuffer(ANCHOR_QUIET)));
+  await spendTrip(trips, "performMs", pressEnd);
+}
+
 /** What `collectByType` reaches the page and NVDA through, as one seam so a test can run its real path (the sweep, the overrun, the mark) with scripted speech. */
 export type CollectSeams = {
   pageState: typeof markPageState; sweepIo: typeof guardedSweepIo; installLiveTextLog: typeof installLiveTextLog; walk: typeof walkSweep;
+  /** The screen reader and the key of the end anchor; the live ones when absent. */
+  endAnchor?: { session: () => Pick<ScreenReaderSession, "quietBuffer">, pressEnd: () => Promise<void> };
 };
+const LIVE_END_ANCHOR: NonNullable<CollectSeams["endAnchor"]> = { session: () => nvda, pressEnd: () => pressCaretToEnd() };
 const LIVE_COLLECT_SEAMS: CollectSeams = { pageState: markPageState, sweepIo: guardedSweepIo, installLiveTextLog, walk: walkSweep };
 
 /** A11-763: a sweep under a step plan that still reached the clock is named, so the plan's mark can say the backstop was hit. */
@@ -1810,6 +1837,8 @@ async function readFirstElement(commands: { prev: object, next: object }, ctx: S
 
 const placeField = (place: PlaceTally, keys: KeysCancelled | null) =>
   ((keys?.count ?? 0) > 0 || place.regained + place.steps > 0 || place.lost ? { place } : {});
+/** A11-1013: one wait for a quiet buffer before each `Control+End` of this walk; absent for guidepup, and where none was pressed. */
+const anchorQuietField = (waits: BufferQuietWait[]) => (waits.length ? { anchorQuiet: waits } : {});
 const sweptAgainTotals = ({ sweptAgain }: PlaceTally, { startedAt, trips }: { startedAt: number, trips: number }) =>
   (sweptAgain ? { totalMs: Date.now() - startedAt, totalTrips: trips } : {});
 
@@ -1907,6 +1936,8 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   let prevStop: string | undefined;
   // A place lost by a key outside a recorded walk (the tail step, the first element): the forward walk ends on it.
   let lostUnrecorded = false;
+  const anchorWaits: BufferQuietWait[] = [];
+  const { session, pressEnd } = seams.endAnchor ?? LIVE_END_ANCHOR;
   const type = ctx.walkAs ?? ctx.label;
   const rules = placeRules({ commands, sweepIo, tally: place, ctx, type, anchors: () => walks });
   type Direction = Awaited<ReturnType<typeof sweepInDirection>>;
@@ -1942,8 +1973,8 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
       return first.head === "read" || first.headStop === "deadline";
     },
     found: () => out.length,
-    // Counted in the ledger's `performMs`, so each direction's split still adds up to its time.
-    anchorEnd: () => spendTrip(ctx.trips, "performMs", pressCaretToEnd),
+    // Counted in the ledger's `performMs`, the wait before the end anchor in `quietMs`, so each direction's split still adds up.
+    anchorEnd: () => anchorAtSettledEnd(session(), { trips: ctx.trips, waits: anchorWaits, pressEnd }),
     anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
     escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
     tailStep: () => spendTrip(ctx.trips, "performMs", async () => {
@@ -1961,7 +1992,7 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   const walked = await seams.walk(ctx.trips, walks);
   // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
   const meeting: MeetingResult | undefined = watch?.settle(out);
-  return { out, walked, meeting, first, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
+  return { out, walked, meeting, first, anchorWaits, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
 }
 
 // Collect every element of one type, sweeping both directions (Guidepup has no
@@ -2000,7 +2031,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   const shared = { commands, sweepIo, sweepHold, seams, place };
   let keysCancelled: KeysCancelled | null = null;
   const kept = await walkKindTwiceIfLost(shared, ctx).finally(async () => { keysCancelled = (await sweepIo.endKeyCancel?.()) ?? null; });
-  const { out, prevCount, afterPrev, endedAt, tripsPrev, trips, meeting, first } = kept;
+  const { out, prevCount, afterPrev, endedAt, tripsPrev, trips, meeting, first, anchorWaits } = kept;
   const { prevOutcome, nextOutcome, prevSplit, nextSplit, forward, anchored, silentRecovery } = kept.walked;
   ctx.diag.mark(ctx.markAs ?? "sweep", {
     type: ctx.label,
@@ -2038,6 +2069,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // elements; `fromHere`: from wherever the caret was), whether the sweep started at the document's end, and, only
     // when the first step heard nothing, whether Escape and the end anchor recovered it.
     forward, anchored, silentRecovery,
+    ...anchorQuietField(anchorWaits),
     // A11-804: present only when `forward` is `fromTop`. `met`: the forward walk reached the backward walk's rows and stopped (`nextStop: "met"`), so no gap lies
     // between them; `run`: the steps that proved it, or 0; `rowsRemoved`: rows the run had recorded, which the backward half already holds; `maybeRepeated`:
     // indexes into `phrases` of forward rows that match a backward step, empty when `met`. When `met` is false the gap lies between the last row of the list
@@ -5549,9 +5581,9 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
  * The VERDICT is `focusRevealVerdict` in capture-pure.ts, so what three counts mean is decided somewhere
  * it can be tested without NVDA.
  *
- * @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx
+ * @param {{ interaction: Record<string, any>, deadline: number, diag: Diag, prepare?: () => Promise<unknown> }} ctx
  */
-export async function probeFocusReveal({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
+export async function probeFocusReveal({ interaction, deadline, diag, prepare }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; prepare?: (() => Promise<unknown>) | undefined; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusReveal", fields);
   const escape = escapeHoldFor(diag.entries, liveEscapeReads(), (fields) => diag.mark("focusRevealEscapeHeld", fields));
   try {
@@ -5560,6 +5592,9 @@ export async function probeFocusReveal({ interaction, deadline, diag }: { intera
     const heldFor = focusRevealHeldForDialogAtStart(diag.entries);
     if (heldFor !== null) { mark({ skipped: "dialogAtStart", dialog: heldFor }); return null; }
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
+    const walkable = await reloadWhereRefreshRefused(diag, () => reloadBeforeReveal({ diag, prepare: prepare ?? preparationFor(null) }));
+    // Nothing to Tab to on an empty page would read as the page's own answer.
+    if (!walkable) { mark({ skipped: "emptyAfterReload" }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THE WALK START FROM, AND WAS THAT CHOSEN OR INHERITED? — architecture-audit.md §43.
     //
