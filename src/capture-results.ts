@@ -4,7 +4,7 @@
  * ## The fault this exists for
  *
  * `send(res, 200, {...})` writes the result to a socket and the worker then retains nothing. So any socket
- * loss between "NVDA finished reading the page" and "the host parsed the JSON" throws away 30-520 s of real
+ * loss between "NVDA finished reading the page" and "the host parsed the JSON" throws away 30-720 s of real
  * screen-reader work, and the host cannot tell that outcome apart from a worker that never answered. It
  * retries, pays for the whole capture again, and on a bad network can do that repeatedly — three failures
  * in a row on one worker evicts a machine that was never faulty.

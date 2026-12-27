@@ -56,7 +56,7 @@ import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type Scrol
 import { readFocusOrUnread } from "./focus-read.ts";
 import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
-import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, type DocumentStart } from "./tab-walk.ts";
+import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { withNewDocument } from "./route-document.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
@@ -3513,10 +3513,12 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
 
 /** One Tab, then what NVDA said and where focus sits, folded into the walk by `nextWalkStep`. */
 async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll: ScrollSettleTally) {
+  stopIfAbandoned(state);
   await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
   // A11-667: NVDA is asked only once the page has stopped scrolling the focused control into view, so
   // `off screen` is not a race.
   recordScrollSettle(scroll, await waitForScrollToSettle());
+  stopIfAbandoned(state);
   // A11-726: a stop NVDA does not answer within the read's timeout is recorded as unread with its reason and the walk goes on, never a lost
   // capture. No retry here: the read already waited NAV_TIMEOUT_MS, and the next Tab's read is the retry.
   const spoken = await readFocusOrUnread(() => reportFocusedControl(), { attempts: 1 });
@@ -3531,7 +3533,7 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
 /**
  * One walk of the tab order from the document start (`runTabWalk`, tab-walk.ts, which holds the endings and the tests). This is
  * the live wiring: the presses, the CDP reads and the clock. The walk ends on the page or at `MAX_TAB_STOPS`, never on the clock
- * (A11-710): reaching `limitAt` throws `FOCUS_WALK_DEADLINE`.
+ * (A11-710): reaching `limitAt`, or a press that does not answer (A11-1071), throws `FOCUS_WALK_DEADLINE`.
  *
  * The FIRST Tab is asserted to land inside the page. When it does not, the window may simply not be in front:
  * bring it forward, reset once more and Tab again before calling the page's start unreachable.
@@ -3551,6 +3553,8 @@ async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
     confirmLeftPage: (state) => readLeftPageEvidence(lastIdentity(state)),
     retryFromLastStop: async (state) => {
       await bringPageToFront();
+      // A retry the walk gave up on while the window came forward must not move focus in a browser that may be the next capture's.
+      stopIfAbandoned(state);
       await refocusStop(lastIdentity(state));
       return pressTabAndObserve(state, scroll);
     },

@@ -1,11 +1,12 @@
 /**
  * The Tab walk's endings (A11-710), driven through `runTabWalk` over a scripted page and a fake clock, so no NVDA or browser is needed.
- * The walk's length is the page's or the cap's, never the clock's; reaching the safety limit fails the capture.
+ * The walk's length is the page's or the cap's, never the clock's; a press that does not answer, or a clock past the limit before a press, fails the capture.
  */
 import { test } from "node:test";
+import { rs } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
-  FOCUS_WALK_OVERRUN_MS, FOCUS_WALK_SAFETY_MS, MAX_TAB_STOPS, nextWalkStep, runTabWalk, walkLimitAt,
+  FULL_WALK_MS, MAX_TAB_STOPS, STOP_LIMIT_MS, nextWalkStep, runTabWalk, stopIfAbandoned, walkLimitAt,
   type LeftPageEvidence, type WalkSeams, type WalkState,
 } from "./tab-walk.ts";
 import { FAULT } from "./capture-faults.ts";
@@ -14,9 +15,9 @@ const EDGE_BACK = "Back, button, focused, Press to go back (Alt plus Left arrow)
 
 /** A page of `total` tab stops in a ring. `leaveAt`: the Tab onto that stop reports the document without focus (until recovered). */
 function scriptedPage(opts: {
-  total: number; msPerStep: number; leaveAt?: number; tabbableAfter?: number | null; recoverWorks?: boolean; uiAt?: number;
+  total: number; msPerStep: number; leaveAt?: number; tabbableAfter?: number | null; recoverWorks?: boolean; uiAt?: number; startMs?: number;
 }) {
-  let clock = 0;
+  let clock = opts.startMs ?? 0;
   let pos = -1;
   let recovered = false;
   const calls = { confirm: 0, retry: 0, restart: 0, start: 0 };
@@ -65,29 +66,118 @@ test("cap end: a 400-stop page ends at exactly the cap, at a slow pace and at a 
   }
 });
 
-test("deadline is a failure: the clock passing the safety limit throws FOCUS_WALK_DEADLINE and records no walk", async () => {
-  const page = scriptedPage({ total: 400, msPerStep: 2500 }); // passes the 200 s limit after 81 stops
-  await assert.rejects(runTabWalk(page.seams, walkLimitAt(0, 420_000)), (error: Error & { code?: string }) => {
+test("a slow page is recorded (A11-1071): 1.5 s a stop, the walk begun at the capture's deadline, ends cap with 150 stops", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1500, startMs: 420_000 });
+  const walk = await runTabWalk(page.seams, walkLimitAt(page.clock(), 420_000));
+  assert.equal(walk.stop, "cap");
+  assert.equal(walk.stops.length, MAX_TAB_STOPS);
+  assert.equal(page.clock(), 645_000, "225 s of walk past the capture's deadline");
+});
+
+test("a walk begun past the capture's deadline still gets its full walk", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1500, startMs: 500_000 });
+  assert.equal((await runTabWalk(page.seams, walkLimitAt(page.clock(), 420_000))).stop, "cap");
+});
+
+test("a walk that has its 150 stops is complete, whatever the clock says: the limit passes during the last press", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 1000 });
+  const walk = await runTabWalk(page.seams, 149_500);
+  assert.equal(walk.stop, "cap");
+  assert.equal(walk.stops.length, MAX_TAB_STOPS);
+});
+
+test("deadline is a failure: a walk that reaches the limit before a press throws FOCUS_WALK_DEADLINE and records no walk", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 2500 });
+  await assert.rejects(runTabWalk(page.seams, walkLimitAt(0, 0)), (error: Error & { code?: string }) => {
     assert.equal(error.code, FAULT.FOCUS_WALK_DEADLINE);
-    assert.match(error.message, /after 81 stop\(s\)/);
+    assert.match(error.message, /after 91 stop\(s\)/);
     return true;
   });
 });
 
-test("the limit is read after the last press too: 150 stops at 1,340 ms (201 s) against a 200 s limit fail instead of returning cap", async () => {
-  const page = scriptedPage({ total: 400, msPerStep: 1340 });
-  await assert.rejects(runTabWalk(page.seams, 200_000), (error: Error & { code?: string }) => {
-    assert.equal(error.code, FAULT.FOCUS_WALK_DEADLINE);
-    assert.match(error.message, /after 150 stop\(s\)/);
-    return true;
-  });
-  const inside = scriptedPage({ total: 400, msPerStep: 1330 }); // 199.5 s: inside the limit
-  assert.equal((await runTabWalk(inside.seams, 200_000)).stop, "cap");
+test("the limit is the full walk after the later of the walk's start and the capture's deadline", () => {
+  assert.equal(FULL_WALK_MS, 225_000);
+  assert.equal(walkLimitAt(100_000, 420_000), 645_000);
+  assert.equal(walkLimitAt(500_000, 420_000), 725_000);
 });
 
-test("the safety limit is its own start plus 200 s, and never past the capture's deadline plus 45 s", () => {
-  assert.equal(walkLimitAt(100_000, 900_000), 100_000 + FOCUS_WALK_SAFETY_MS);
-  assert.equal(walkLimitAt(300_000, 420_000), 420_000 + FOCUS_WALK_OVERRUN_MS);
+test("the ladder: start-up, the budget and a full walk fit inside the hard timeout", async () => {
+  const { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, WORST_CASE_STARTUP_MS } = await import("./capture-pure.ts");
+  assert.equal(CAPTURE_HARD_TIMEOUT_DEFAULT_MS, 720_000);
+  assert.ok(WORST_CASE_STARTUP_MS + DEFAULT_BUDGET_MS + FULL_WALK_MS < CAPTURE_HARD_TIMEOUT_DEFAULT_MS);
+});
+
+/** Run the walk with press `silentAt` (1-based, counting the retry's) never answering until `answer` is called. */
+function walkWithSilentPress(silentAt: number, opts: Parameters<typeof scriptedPage>[0]) {
+  const page = scriptedPage(opts);
+  let sent = 0;
+  let answer = (): void => undefined;
+  let keys = 0;
+  const held = (send: WalkSeams["press"]): WalkSeams["press"] => async (state) => {
+    sent += 1;
+    if (sent !== silentAt) return send(state);
+    await new Promise<void>((resolve) => { answer = resolve; });
+    stopIfAbandoned(state);
+    keys += 1;
+    return send(state);
+  };
+  const walk = runTabWalk({ ...page.seams, press: held(page.seams.press), retryFromLastStop: held(page.seams.retryFromLastStop) }, NO_LIMIT);
+  let outcome: unknown = "running";
+  walk.then((done) => { outcome = done; }, (error) => { outcome = error; });
+  return { outcome: () => outcome, answer: () => answer(), keysAfterSilence: () => keys };
+}
+
+const SILENT_PRESSES = [
+  { name: "the first Tab", silentAt: 1, opts: { total: 400, msPerStep: 800 } },
+  { name: "mid-walk", silentAt: 40, opts: { total: 400, msPerStep: 800 } },
+  { name: "the retry", silentAt: 19, opts: { total: 400, msPerStep: 800, leaveAt: 17, tabbableAfter: 129 } },
+];
+
+for (const { name, silentAt, opts } of SILENT_PRESSES) {
+  test(`a press that never answers (${name}) fails the walk after the limit for one stop, not before, and sends no further key`, async () => {
+    rs.useFakeTimers();
+    try {
+      const run = walkWithSilentPress(silentAt, opts);
+      await rs.advanceTimersByTimeAsync(STOP_LIMIT_MS - 1_000);
+      assert.equal(run.outcome(), "running");
+      await rs.advanceTimersByTimeAsync(1_000);
+      const error = run.outcome() as Error & { code?: string };
+      assert.equal(error.code, FAULT.FOCUS_WALK_DEADLINE);
+      assert.ok(error.message.includes(`Tab press ${silentAt} of the walk did not answer in 30000 ms`), error.message);
+      run.answer();
+      await rs.advanceTimersByTimeAsync(0);
+      assert.equal(run.keysAfterSilence(), 0, "the press the walk gave up on sends nothing when it wakes");
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+}
+
+test("a press that rejects after the limit is already handled, and an answered press leaves no timer behind", async () => {
+  rs.useFakeTimers();
+  try {
+    let fail: (error: Error) => void = () => undefined;
+    const page = scriptedPage({ total: 5, msPerStep: 100 });
+    const walk = runTabWalk({ ...page.seams, press: () => new Promise((_resolve, reject) => { fail = reject; }) }, NO_LIMIT);
+    const rejected = assert.rejects(walk, /did not answer/);
+    await rs.advanceTimersByTimeAsync(STOP_LIMIT_MS);
+    await rejected;
+    fail(new Error("late"));
+    await rs.advanceTimersByTimeAsync(0);
+    await runTabWalk(scriptedPage({ total: 5, msPerStep: 100 }).seams, NO_LIMIT);
+    assert.equal(rs.getTimerCount(), 0);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("three unread stops in a row still end unanswered, not the walk's fault", async () => {
+  const page = scriptedPage({ total: 400, msPerStep: 800 });
+  const unread: WalkSeams["press"] = async (state) => {
+    const step = nextWalkStep(state, { phrase: "", unread: "reportFocus timed out", inPage: true, identity: `|${state.unread.length + 1}`, pageAnswered: true });
+    return { ...step, phrase: "", unread: true };
+  };
+  assert.equal((await runTabWalk({ ...page.seams, press: unread }, NO_LIMIT)).stop, "unanswered");
 });
 
 test("an early leave is recovered: focus lost at stop 17 with 129 tabbable ahead, the retry lands, the walk goes on to the cap", async () => {
@@ -145,7 +235,7 @@ test("the sweeps stop early enough for the walk: 150 stops at the p90 pace fit i
   assert.deepEqual(preWalkDeadlines(420_000, BOTH, 0), { sweepEnds: 210_000, probesEnd: 270_000 }, "on the 420 s budget the sweeps are capped at half of it and the probes end at a fixed 270 s");
   assert.deepEqual(preWalkDeadlines(420_000, { walkRuns: false, walkFollowsSweeps: false }, 0), { sweepEnds: 420_000, probesEnd: 420_000 }, "no walk is asked for, so nothing is held back");
   assert.deepEqual(preWalkDeadlines(420_000, { walkRuns: true, walkFollowsSweeps: false }, 0), { sweepEnds: 420_000, probesEnd: 270_000 }, "focus-first: the sweeps keep the whole budget, the probes before the walk still stop at the reserve");
-  // A walk that starts when the probes must stop reaches its cap at the p90 pace (1.04 s a stop) before the safety limit.
+  // A walk that starts when the probes must stop reaches its cap at the p90 pace (1.04 s a stop) before the limit.
   const page = scriptedPage({ total: 400, msPerStep: 1040 });
   const walk = await runTabWalk(page.seams, walkLimitAt(0, FOCUS_WALK_RESERVE_MS));
   assert.equal(walk.stop, "cap");

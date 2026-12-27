@@ -6,15 +6,17 @@
  * the presses left, and on 13 of exam 5's 38 pages that evidence had to be set aside. Here are the step's decisions and the
  * order it runs them in, with the screen reader and the browser behind `PressStepIo`.
  */
-import { FOCUS_WALK_OVERRUN_MS } from "./tab-walk.ts";
 import { ACTIVATION_P90_MS } from "./sweep-budget.ts";
 import { probeKindFor } from "./capture-pure.ts";
 import { NO_KEYBOARD } from "./browse-mode-guard.ts";
 import { walkStartReloadNeeded, type WalkStartReload } from "./walk-start-reload.ts";
 
-/** The press step may run as far past the capture's deadline as the Tab walk may, and starts no press that could not end by then. */
+/** How far past the capture's soft deadline the press step, and its re-read after a submit, may run. */
+const PRESS_OVERRUN_MS = 45_000;
+
+/** The press step starts no press that could not end by `PRESS_OVERRUN_MS` past the capture's deadline. */
 export function pressStopsAt(captureDeadline: number): number {
-  return captureDeadline + FOCUS_WALK_OVERRUN_MS - ACTIVATION_P90_MS;
+  return captureDeadline + PRESS_OVERRUN_MS - ACTIVATION_P90_MS;
 }
 
 /** True when some field the sweep read earns a press. When none does, the step presses no key and loads nothing. */
@@ -78,7 +80,7 @@ export async function runPressStep(input: PressStepInput, io: PressStepIo, now: 
   }
   const notRun = await pressTheFields(input, io, now);
   if (input.leftSite()) return { notRun, postSubmitFields: [] };
-  return { notRun, postSubmitFields: await io.reread(input.captureDeadline + FOCUS_WALK_OVERRUN_MS) };
+  return { notRun, postSubmitFields: await io.reread(input.captureDeadline + PRESS_OVERRUN_MS) };
 }
 
 /** Why no field could be offered, or `null` when the walk ran. Fields it did not reach are counted as skipped. */
