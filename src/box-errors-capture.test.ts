@@ -91,6 +91,14 @@ test("a launched browser that dies of an exception is a crash, and one that cann
   assert.deepEqual(since(before), [["browser-start-failed", "none"]], "the page it then offers none of is the same failed start");
 });
 
+test("a browser with no known executable, started through a shell that cannot be spawned, did not start", async () => {
+  const before = boxErrors.recent().length;
+  launchBrowser("about:blank", diag(), preset("/no/such/browser"), { profileDir: "unused" });
+  await settle();
+  // Off Windows there is no `cmd`, so the spawn's error event is the failed start.
+  assert.deepEqual(since(before), process.platform === "win32" ? [] : [["browser-start-failed", "none"]]);
+});
+
 test("a browser the memory guard ends is not a crashed one", async () => {
   launchBrowser("about:blank", diag(), preset(import.meta.filename), { profileDir: "unused" });
   await settle();

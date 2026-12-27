@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
+  crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, diskLimitBytes, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
   watchBrowserExit, type BoxError, type BoxErrorKind,
 } from "./box-errors.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -58,6 +58,11 @@ test("what was recorded before the file was named is kept, and a file that is no
   errors.record("disk-low", "none", "early");
   errors.keepIn(path, assert.fail);
   assert.deepEqual(errors.recent().map((entry) => entry.id), [SAMPLE[0]!.id, "early"]);
+  const whole = { id: "w", at: "2026-12-27T12:00:00.000Z", kind: "disk-low", reader: "none" };
+  writeFileSync(path, JSON.stringify([{ ...whole, id: 1 }, { ...whole, at: 1 }, { ...whole, reader: "somebody" }, { ...whole, kind: "other" }, whole]));
+  const checked = createBoxErrors();
+  checked.keepIn(path, assert.fail);
+  assert.deepEqual(checked.recent(), [whole], "each field of an entry is checked");
   writeFileSync(path, "{half");
   const again = createBoxErrors();
   again.keepIn(path, assert.fail);
@@ -156,6 +161,9 @@ test("a crash read twice is one entry, and no launcher log is no error", () => {
 
 test("a disk under 5 GB is told when it goes low, not while it stays, and a disk that cannot be read says nothing", async () => {
   assert.equal(DISK_LOW_BYTES, 5 * 1024 ** 3);
+  assert.equal(diskLimitBytes(undefined), DISK_LOW_BYTES);
+  assert.equal(diskLimitBytes(""), DISK_LOW_BYTES);
+  assert.equal(diskLimitBytes("2"), 2 * 1024 ** 2);
   const free: (number | Error)[] = [DISK_LOW_BYTES, DISK_LOW_BYTES - 1, 0, new Error("unreadable"), 0, DISK_LOW_BYTES, 0];
   const { said, record } = recorder();
   const check = createDiskWatch({ record, freeBytes: async () => {

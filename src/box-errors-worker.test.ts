@@ -22,6 +22,7 @@ const FAKE_GUIDEPUP = `
     start: async () => {
       if (process.env.FAKE_NVDA === "refuses") throw new Error("no NVDA for ${SECRET}");
       if (process.env.FAKE_NVDA === "drops") setTimeout(() => { throw new Error("Cannot connect to NVDA"); }, 200);
+      if (process.env.FAKE_NVDA === "tls-reset") setTimeout(() => { throw Object.assign(new Error("read ECONNRESET\\n    at TLSWrap.onStreamRead"), { code: "ECONNRESET" }); }, 200);
       if (process.env.FAKE_NVDA === "other-socket") setTimeout(() => { throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" }); }, 200);
     },
     stop: async () => {},
@@ -111,6 +112,8 @@ test("a reader whose channel drops while it is up is a crashed reader; another s
   try {
     const errors = await told(dir, { FAKE_NVDA: "drops" }, has("reader-crashed"));
     assert.equal(errors.find((e) => e.kind === "reader-crashed")!.reader, "guidepup");
+    rmSync(join(dir, "box-errors.json"));
+    await told(dir, { FAKE_NVDA: "tls-reset" }, has("reader-crashed"));
     rmSync(join(dir, "box-errors.json"));
     assert.deepEqual(await told(dir, { FAKE_NVDA: "other-socket" }, () => true, 1_000), []);
   } finally {

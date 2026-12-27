@@ -103,11 +103,32 @@ test("a mute NVDA with no process is a reader that crashed; one that still runs,
       const before = crashes();
       await setup.ensureSpeechChannel(createDiagnostics());
       assert.equal(crashes() - before, expected);
+      if (expected) assert.equal(boxErrors.recent().at(-1)!.reader, "guidepup");
     }
   } finally {
     setup.nvdaProcessSeams.running = real;
   }
 }, 30_000);
+
+test("a dropped speech channel is a crashed reader only while one is believed up and we are not stopping it", async () => {
+  const { boxErrors } = await import("./box-errors.ts");
+  const crashes = () => boxErrors.recent().filter((error) => error.kind === "reader-crashed").length;
+  const before = crashes();
+  setup.noteReaderChannelLost();
+  assert.equal(crashes(), before, "none is up");
+  await setup.startScreenReader(createDiagnostics());
+  let release = () => {};
+  fake.stop = () => new Promise<void>((done) => { release = done; });
+  const stopping = setup.shutdownScreenReader();
+  await new Promise((done) => setTimeout(done, 50));
+  setup.noteReaderChannelLost();
+  assert.equal(crashes(), before, "our own stop drops it");
+  release();
+  await stopping;
+  await setup.startScreenReader(createDiagnostics());
+  setup.noteReaderChannelLost();
+  assert.equal(crashes(), before + 1);
+});
 
 test("a session guidepup calls running but that cannot be used is a failed start, not an adopted one", async () => {
   fake.stuck = true;

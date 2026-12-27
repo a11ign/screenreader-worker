@@ -19,6 +19,9 @@ export const KEPT_ERRORS = 200;
 export const TOLD_ERRORS = 50;
 export const DISK_LOW_BYTES = 5 * 1024 ** 3;
 
+/** The limit, or what `A11Y_DISK_LOW_MB` says in its place. */
+export const diskLimitBytes = (megabytes: string | undefined): number => (megabytes ? Number(megabytes) * 1024 ** 2 : DISK_LOW_BYTES);
+
 type Files = { read: (path: string) => string; write: (path: string, text: string) => void };
 
 const REAL_FILES: Files = {
