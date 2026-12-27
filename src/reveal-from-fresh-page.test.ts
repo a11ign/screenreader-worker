@@ -7,13 +7,15 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { rs } from "@rstest/core";
 
-import { probeFocusReveal } from "./capture-probes.ts";
+import { probeFocusReveal, probePasses } from "./capture-probes.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 
 const URL_AT_LOAD = "http://pages.test/forms";
 const COUNT = "5 suggestions available";
+// The Tab walk after the reveal walk has its own tests; the focus pass is stopped where it starts.
+const WALK_NOT_UNDER_TEST = "walk not under test";
 
-const page = rs.hoisted(() => ({ filled: true, focused: false, loads: 0, navigateFails: false, empties: false, log: [] as string[] }));
+const page = rs.hoisted(() => ({ filled: true, focused: false, loads: 0, navigateFails: false, empties: false, stopAtWalk: false, log: [] as string[] }));
 
 rs.mock("./capture-setup.ts", () => ({
   nvda: {
@@ -47,7 +49,10 @@ rs.mock("./browser-session.ts", () => ({
     page.loads += 1; page.filled = false; page.focused = false;
   },
   calmPage: async () => ({ error: null }),
-  installFocusEventLog: async () => ({ installed: true }),
+  installFocusEventLog: async () => {
+    if (page.stopAtWalk) throw new Error(WALK_NOT_UNDER_TEST);
+    return { installed: true };
+  },
   installDialogWatch: async () => ({ installed: true }),
   collectDialogWatch: async () => ({ entries: [], frames: null }),
 }));
@@ -113,4 +118,20 @@ test("a reload that fails is marked and the walk goes on over the page as it was
   assert.equal(reload?.reloaded, false);
   assert.equal(reload?.error, "navigation failed");
   assert.deepEqual(names, ["Search suggestions"]);
+});
+
+test("the focus pass hands the capture's preparation to the reveal walk's reload", async () => {
+  Object.assign(page, { filled: true, focused: false, loads: 0, navigateFails: false, empties: false, stopAtWalk: true, log: [] });
+  const entries: Entry[] = [{ event: "tabbableAtLoad", count: 3, url: URL_AT_LOAD }, await refreshMark({ held: true, mode: null })];
+  const loadsWhenPrepared: number[] = [];
+  const { runFocus, results } = probePasses({
+    probeFocus: true, probeFocusReveal: true, deadline: Date.now() + 120_000, sealed: null,
+    structure: { formFields: [] }, interaction: { sweepLog: [], stateChanges: [], formChanges: [] }, observed: {},
+    activation: {}, site: { ended: () => false, skipped: new Set() },
+    diag: { entries, mark: (event: string, fields: object) => { entries.push({ event, ...fields }); } },
+    prepare: async () => { loadsWhenPrepared.push(page.loads); },
+  });
+  await assert.rejects(runFocus(), new RegExp(WALK_NOT_UNDER_TEST));
+  assert.equal(loadsWhenPrepared[0], 1, "first on the page the reveal walk loaded again");
+  assert.deepEqual((results.focusReveal as { revealedNames?: string[] }).revealedNames, ["Search suggestions", COUNT]);
 });

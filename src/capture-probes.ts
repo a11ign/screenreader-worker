@@ -634,7 +634,7 @@ function interactionEvidence({
  * @returns {{ runSweep: () => Promise<void>, runFocus: () => Promise<void>, runPress: () => Promise<void>, results: any,
  *             walk: { leftOpen?: string[] }, pressed: { leftOpen?: string[], notRun?: string } }}
  */
-function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: WalkRecord; pressed: Pressed; } {
+export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: WalkRecord; pressed: Pressed; } {
   const { structure, interaction, observed, probeForms, probeTables, probeFocus,
     probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site, sealed } = ctx;
   // A11-819: the probes of the focus pass that press a key or a control in the dialog do not run on a sealed capture.

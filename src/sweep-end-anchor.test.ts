@@ -11,9 +11,12 @@ import { rs } from "@rstest/core";
 import { ANCHOR_QUIET, collectByType, type CollectSeams } from "./capture-probes.ts";
 import { waitForQuietBuffer, type BufferQuietBounds } from "./buffer-quiet.ts";
 
-const speech = rs.hoisted(() => ({ log: [] as string[] }));
+const speech = rs.hoisted(() => ({ log: [] as string[], keys: [] as string[] }));
 rs.mock("./capture-setup.ts", () => ({
-  nvda: { spokenPhraseLog: async () => [...speech.log], press: async () => undefined, keyboardCommands: {} },
+  nvda: {
+    spokenPhraseLog: async () => [...speech.log], press: async (key: string) => { speech.keys.push(key); }, keyboardCommands: {},
+    quietBuffer: async () => { speech.keys.push("quietBuffer"); return { endedBy: "quiet" }; },
+  },
   withTimeout: <T>(promise: Promise<T>) => promise,
   waitForSpeechQuiet: async () => ({ quiet: true }),
   NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000,
@@ -27,8 +30,9 @@ const BACK_TO_TOP: Line = { text: "Link Back to Top" };
  * `updateEveryMs` reports a change of the buffer that often, `updates` times; the last one puts "Back to Top" in it.
  * `canSayQuiet` is false for guidepup.
  */
-async function sweepLinks({ updateEveryMs = 40, updates = 1, canSayQuiet = true } = {}) {
+async function sweepLinks({ updateEveryMs = 40, updates = 1, canSayQuiet = true, live = false } = {}) {
   speech.log.length = 0;
+  speech.keys.length = 0;
   const lines = [...LINES];
   const asked: (BufferQuietBounds | undefined)[] = [];
   let caret = 0;
@@ -60,7 +64,7 @@ async function sweepLinks({ updateEveryMs = 40, updates = 1, canSayQuiet = true 
     pageState: async () => null, installLiveTextLog: async () => true,
     sweepIo: async () => ({ perform: async (cmd: object) => move((cmd as { step: 1 | -1 }).step), spokenPhraseLog: async () => [...speech.log] }),
     walk: (await import("./capture-probes.ts")).walkSweep,
-    endAnchor: { session: () => (canSayQuiet ? { quietBuffer } : {}), pressEnd: async () => { caret = lines.length - 1; } },
+    ...(live ? {} : { endAnchor: { session: () => (canSayQuiet ? { quietBuffer } : {}), pressEnd: async () => { caret = lines.length - 1; } } }),
   };
   const trips = { count: 0, performMs: 0, logMs: 0, quietMs: 0, itemMs: 0 };
   const out = await collectByType({ prev: { step: -1 }, next: { step: 1 } },
@@ -92,4 +96,9 @@ test("guidepup's anchor does not wait, and its mark says nothing of a wait", asy
   assert.equal(mark.anchorQuiet, undefined);
   assert.equal(trips.quietMs, 0);
   assert.equal(out[0], "Link logo", "the key went before the buffer had the last element");
+});
+
+test("a live sweep's end anchor asks the capture's screen reader for quiet, then presses Control+End", async () => {
+  await sweepLinks({ live: true });
+  assert.deepEqual(speech.keys.slice(0, 2), ["quietBuffer", "Control+End"]);
 });
