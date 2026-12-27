@@ -1,0 +1,109 @@
+/** A11-1061: what a capture and a browser launch say of the box, through the REAL `runCapture`, `launchBrowser` and `/health`. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { rs } from "@rstest/core";
+import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
+import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
+
+const script = rs.hoisted(() => ({ attempts: [] as string[], hold: null as Promise<void> | null }));
+
+rs.mock("./capture-core.ts", () => ({
+  ...captureCore,
+  captureWithNvda: async () => {
+    await script.hold;
+    const next = script.attempts.shift();
+    if (next) {
+      const { captureFault, FAULT } = await import("./capture-faults.ts");
+      throw captureFault(next === "browser" ? FAULT.BROWSER_LOST : FAULT.OWN_NVDA_SOCKET_CLOSED, "lost");
+    }
+    return { transcript: ["a"], diagnostics: [] };
+  },
+  endCaptureBrowser: async () => undefined,
+  prepareNextStart: async () => undefined,
+  endPreparedStart: async () => undefined,
+}));
+rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
+
+import { runCapture, server } from "./server.ts";
+import { browserOfferedNoPage, endCaptureBrowser, launchBrowser } from "./capture-setup.ts";
+import { boxErrors } from "./box-errors.ts";
+
+const since = (count: number) => boxErrors.recent().slice(count).map((e) => [e.kind, e.reader]);
+
+async function capture(attempts: string[], opts: Record<string, unknown> = {}) {
+  script.attempts = [...attempts];
+  let code = 0;
+  const res = { writeHead: (status: number) => { code = status; }, end: () => undefined, once: () => undefined };
+  await runCapture(res, { url: "http://127.0.0.1/", opts, captureId: undefined });
+  return code;
+}
+
+test("a fault the worker's own retry clears is still recorded, with the reader that was asked for", async () => {
+  const before = boxErrors.recent().length;
+  assert.equal(await capture(["browser"]), 200);
+  assert.deepEqual(since(before), [["browser-crashed", "guidepup"]]);
+});
+
+test("each failed attempt is recorded once, the retry's too", async () => {
+  const before = boxErrors.recent().length;
+  assert.equal(await capture(["socket", "socket"], { screenReaderBackend: "own" }), 500);
+  assert.deepEqual(since(before), [["reader-crashed", "own"], ["reader-crashed", "own"]]);
+});
+
+test("/health tells the errors while a capture runs", async () => {
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  let release = () => {};
+  script.hold = new Promise<void>((done) => { release = done; });
+  try {
+    const running = capture([]);
+    boxErrors.record("disk-low", "none", "while-running");
+    const { port } = server.address() as AddressInfo;
+    const body = await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { recentErrors: { id: string }[] };
+    assert.equal(body.recentErrors.at(-1)!.id, "while-running");
+    release();
+    await running;
+  } finally {
+    release();
+    script.hold = null;
+    server.close();
+  }
+});
+
+const preset = (exe: string) => ({ id: "fake", name: "fake", image: "fake.exe", suppressedFeatures: [], extraArgs: [], exes: () => [exe] }) as unknown as Parameters<typeof launchBrowser>[2];
+const diag = () => ({ mark: () => undefined, entries: [] }) as unknown as Parameters<typeof launchBrowser>[1];
+const settle = () => new Promise((done) => setTimeout(done, 300));
+
+test("a launched browser that dies of an exception is a crash, and one that cannot be spawned did not start", async () => {
+  let before = boxErrors.recent().length;
+  // A real child of our own: node refuses the browser's switches and ends with a small code, which is no crash.
+  const child = launchBrowser("about:blank", diag(), preset(process.execPath), { profileDir: "unused" })!;
+  await settle();
+  assert.deepEqual(since(before), []);
+  child.emit("exit", 0xc0000005, null);
+  assert.deepEqual(since(before), [["browser-crashed", "none"]]);
+
+  before = boxErrors.recent().length;
+  launchBrowser("about:blank", diag(), preset(import.meta.filename), { profileDir: "unused" })?.on("error", () => undefined);
+  await settle();
+  assert.deepEqual(since(before), [["browser-start-failed", "none"]]);
+  browserOfferedNoPage();
+  assert.deepEqual(since(before), [["browser-start-failed", "none"]], "the page it then offers none of is the same failed start");
+});
+
+test("a browser with no known executable, started through a shell that cannot be spawned, did not start", async () => {
+  const before = boxErrors.recent().length;
+  launchBrowser("about:blank", diag(), preset("/no/such/browser"), { profileDir: "unused" });
+  await settle();
+  // Off Windows there is no `cmd`, so the spawn's error event is the failed start.
+  assert.deepEqual(since(before), process.platform === "win32" ? [] : [["browser-start-failed", "none"]]);
+});
+
+test("a browser the memory guard ends is not a crashed one", async () => {
+  launchBrowser("about:blank", diag(), preset(import.meta.filename), { profileDir: "unused" });
+  await settle();
+  const before = boxErrors.recent().length;
+  await endCaptureBrowser(() => undefined);
+  boxErrors.browser().lost("guidepup");
+  assert.deepEqual(since(before), []);
+});

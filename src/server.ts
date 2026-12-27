@@ -23,11 +23,12 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { freemem, totalmem, uptime as osUptime } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
+import { statfs } from "node:fs/promises";
 import {
   browserAvailable, CAPTURE_PROTOCOL_VERSION, captureWithNvda, forgetScreenReader,
   screenReaderSettings,
-  screenReaderReady, shutdownScreenReader, warmUpScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
+  screenReaderReady, shutdownScreenReader, noteReaderChannelLost, warmUpScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
 import { createAttemptTracker, createWorkerRelease, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
@@ -61,6 +62,7 @@ import { backendEnvironment, requestedBackend, requestedStepPause, requestedPres
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
+import { boxErrors, createDiskWatch, noteCaptureFault, noteServerCrash } from "./box-errors.ts";
 import { isEntryPoint } from "./is-entry-point.ts";
 import { fileURLToPath } from "node:url";
 
@@ -126,6 +128,27 @@ const LOG_PATH = process.env.A11Y_SERVER_LOG || "worker.log";
 // pipe. That loop reached 354 GB. See that module's header.
 silenceStreamErrors(process.stdout);
 const log = createLogWriter({ path: LOG_PATH });
+/** Beside the log: the box's own errors, and the launcher's log that says how the last run ended. */
+const besideLog = (name: string) => join(dirname(resolve(LOG_PATH)), name);
+
+// A11-1061. Looked at once a minute and at start, never inside a capture.
+const DISK_CHECK_MS = 60_000;
+const checkDisk = createDiskWatch({
+  freeBytes: async () => {
+    const { bavail, bsize } = await statfs(process.cwd());
+    return bavail * bsize;
+  },
+});
+let diskTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Only the worker that serves keeps the file: a process that imports this module must write nothing. */
+function startBoxErrors() {
+  boxErrors.keepIn(besideLog("box-errors.json"), log);
+  noteServerCrash(besideLog("server.log"));
+  void checkDisk();
+  diskTimer = setInterval(() => { if (!busy) void checkDisk(); }, DISK_CHECK_MS);
+  diskTimer.unref();
+}
 
 /**
  * Roll `server.log` over at boot if it has grown too big.
@@ -906,6 +929,9 @@ async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark
 /** A11-61: a retried login types a code again, and may wait for a window the first attempt did not. */
 const retryExtraMs = (opts: Untyped): number => (opts.auth?.loginBlock ? LONGEST_CODE_WAIT_MS : 0);
 
+/** The reader a capture asked for; absent means guidepup, as the worker itself decides. */
+const readerOf = (opts: Untyped) => (opts.screenReaderBackend === "own" ? "own" as const : "guidepup" as const);
+
 // One capture, plus one local recovery if the fault is one this worker can clear.
 //
 // The retry happens BEFORE the response, so a caller never sees a fault the guest could have fixed
@@ -927,6 +953,8 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
+    // Here for a fault the retry below clears, which no caller ever sees.
+    noteCaptureFault(error, readerOf(opts));
     // An abandoned capture's orphan is not retried: its browser was ended, and a retry would launch another one.
     if (abandoned?.aborted || !isLocallyRecoverable(error)) throw error;
     // CIRCUIT BREAKER. Recovering is bounded at one attempt PER CAPTURE, which worker-recovery.ts
@@ -1312,6 +1340,7 @@ function respondWithHealth(res: Untyped) {
     screenReader: environment.screenReader,
     busy,
     lastAbandoned,
+    recentErrors: boxErrors.recent(),
     code: CODE_VERSION,
     environment,
   })).catch((e) => send(res, 500, { error: String((e && (e as Untyped).message) || e) }));
@@ -1654,6 +1683,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     });
   } catch (e) {
     worked.failures += 1;
+    noteCaptureFault(e, readerOf(opts));
     // The orphan of either fault below is still driving its browser, so it is ended, not just emptied.
     failure = e;
     if (isAbandonment(e)) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
@@ -1695,6 +1725,7 @@ if (IS_MAIN) server.listen(PORT, () => {
   // so a log inherited from a dead worker is retired by this very line. Rotating only HERE is what let one
   // process write 354 GB without the bound ever being consulted.
   log(`a11ign NVDA worker listening on :${PORT}`);
+  startBoxErrors();
   // Hygiene AFTER the log line and deliberately not awaited, for the same reason warm-up is not: a caller
   // must see "not ready yet" rather than silence. These used to run BEFORE the log, synchronously, which is
   // why a guest with a large Edge profile reported NOT ready for three minutes after every deploy.
@@ -1746,6 +1777,8 @@ for (const fatal of ["uncaughtException", "unhandledRejection"]) {
     const detail = (error && error.stack) || String(error);
     log(`${fatal}: ${detail}`);
     if (RECOVERABLE_SOCKET_CODES.has(error?.code) || RECOVERABLE.test(detail)) {
+      // Only NVDA's own channel, its TLS relay, says anything of the reader: another socket's reset does not.
+      if (RECOVERABLE.test(detail) || detail.includes("TLSWrap")) noteReaderChannelLost();
       forgetScreenReader();
       log("NVDA speech channel lost — forgetting it and staying up; the next capture cold-starts NVDA");
       return;
@@ -1766,6 +1799,7 @@ for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM", "SIGHUP"] : []) {
     log(`${signal}: stopping NVDA before exit`);
     if (foregroundWatchTimer) clearInterval(foregroundWatchTimer);
     if (idleMemoryTimer) clearInterval(idleMemoryTimer);
+    if (diskTimer) clearInterval(diskTimer);
     displaySampler.stop();
     versionSampler.stop();
     await cleaning;

@@ -19,7 +19,7 @@ a small Windows worker serving HTTP to a controller running anywhere:
 
 ```
 POST /capture      { url, task?, probeForms?, probeFocus?, probeTables? }  → the capture
-GET  /health       readiness, vitals, environment, code hash
+GET  /health       readiness, vitals, environment, code hash, the box's own recent errors
 GET  /diagnostics  Edge profile sizes, orphan processes, NVDA config + logs   (on demand — it walks disks)
 ```
 
