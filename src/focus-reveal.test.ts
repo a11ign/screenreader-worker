@@ -82,23 +82,17 @@ focusRevealTest("nothing appearing on focus is not a finding of any kind", () =>
  * so there is nothing to import and call. `forbidden-input-keys-parity.test.ts` documents the same
  * exception for the same reason.
  */
-focusRevealTest("the reveal probe is sequenced BEFORE the probe that walks the tab ring", () => {
+focusRevealTest("the two focus probes run last in the focus pass, and each reveal starts from a page loaded again", () => {
   // `probePasses`, where both live, moved to `capture-probes.ts` in the 2026-09-05 split.
   const source = readFileSync(
     resolve(import.meta.dirname, "./capture-probes.ts"), "utf8");
-  const reveal = source.indexOf("results.focusReveal = probeFocusReveal_");
-  // Marker updated when `probeFocusOrder`'s call site moved into `probeFocusOrderWithEventLog` (the F55
-  // focus-event log, which brackets the tab walk) -- that function IS the probe that walks the tab ring
-  // now, `probeFocusOrder` itself being one call inside it. Whatever the marker, the invariant is the one
-  // this test's own name states; the marker is just how a source-text test has to find it.
-  const order = source.indexOf("await probeFocusOrderWithEventLog");
-  focusRevealAssert.ok(reveal >= 0 && order >= 0,
-    "one of the two assignments is gone from capture-probes.ts -- this test examines nothing; find where "
-    + "the probes are sequenced now and assert the order there");
-  focusRevealAssert.ok(reveal < order,
-    "probeFocusReveal must run BEFORE probeFocusOrder. It ran after once, and its baseline census was "
-    + "then taken on a page whose whole tab ring had already been focused -- so anything revealed on "
-    + "focus was already in the baseline and all 18 of its cases read `revealed: false`.");
+  const order = ["await probeFocusOrderWithEventLog", "await probeTypedFeedback(", "await runFocusReadings("]
+    .map((call) => source.indexOf(call));
+  focusRevealAssert.ok(order.every((at) => at >= 0),
+    "a call this test reads is gone from capture-probes.ts -- find where the probes are sequenced now and assert the order there");
+  focusRevealAssert.deepEqual([...order].sort((a, b) => a - b), order, "the walk and the probes that need its focus come first (A11-1046)");
+  // Its baseline census must be of a page nothing has focused, or anything revealed on focus is already in it.
+  focusRevealAssert.match(source, /reloadBeforeProbe\(\{ diag, prepare, event: "revealStartReload" \}\);[\s\S]{0,200}?await anchorToTop/);
 });
 
 focusRevealTest("censusGrowth keeps 'we could not look' apart from 'there was nothing'", () => {

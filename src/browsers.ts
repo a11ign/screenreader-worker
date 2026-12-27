@@ -351,8 +351,8 @@ export function browserFor(request?: { browser?: string; }): BrowserPreset {
  * @param {readonly string[]} [extraArgs] switches one capture adds (frozen-page mode's resolver rule, A11-697); none by default,
  *   so every other capture's command line is what it always was
  */
-export function browserArgs(browser: BrowserPreset, url: string, extraArgs: readonly string[] = []) {
-  return chromiumArgs(browser, url, browserProfileDir(browser), extraArgs);
+export function browserArgs(browser: BrowserPreset, url: string, extraArgs: readonly string[] = [], profileDir = browserProfileDir(browser)) {
+  return chromiumArgs(browser, url, profileDir, extraArgs);
 }
 
 /** Every image name a worker might have to kill or count, whichever browser it is configured for. */

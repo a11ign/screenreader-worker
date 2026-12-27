@@ -1,0 +1,56 @@
+// A11-1046: when a start made ahead of a capture may be used. One condition broken per case.
+import { expect, test } from "@rstest/core";
+import { createPreparedStart, PREPARED_MAX_AGE_MS, type StartRequest } from "./prepared-start.ts";
+
+const REQUEST: StartRequest = { backend: "guidepup", browser: "edge", launchArgs: ["--a"] };
+
+function harness({ fails = false } = {}) {
+  const world = { now: 0, alive: true, fails, made: 0, ended: [] as string[] };
+  const prepared = createPreparedStart<number>({
+    make: async () => { if (world.fails) throw new Error("no page"); world.made += 1; return world.made; },
+    end: async (value, why) => { world.ended.push(`${value}: ${why}`); },
+    alive: async () => world.alive,
+    now: () => world.now,
+  });
+  return { world, prepared };
+}
+
+test("an unused, fresh start made for the same request is taken once", async () => {
+  const { world, prepared } = harness();
+  await prepared.prepare(REQUEST);
+  world.now = PREPARED_MAX_AGE_MS;
+  expect(await prepared.take({ ...REQUEST })).toEqual({ prepared: true, value: 1, ageMs: PREPARED_MAX_AGE_MS });
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "none was made" });
+  expect(world.ended).toEqual([]);
+});
+
+test.each([
+  ["another backend", { backend: "own" }, {}, "it was made for another backend or browser launch line"],
+  ["another browser", { browser: "chrome" }, {}, "it was made for another backend or browser launch line"],
+  ["another launch line", { launchArgs: ["--b"] }, {}, "it was made for another backend or browser launch line"],
+  ["over two minutes old", {}, { now: PREPARED_MAX_AGE_MS + 1_000 }, "it was 121 s old"],
+  ["a process gone", {}, { alive: false }, "a process of it had gone"],
+])("%s: it is ended and the capture is told why", async (_name, request, later, why) => {
+  const { world, prepared } = harness();
+  await prepared.prepare(REQUEST);
+  Object.assign(world, later);
+  expect(await prepared.take({ ...REQUEST, ...request })).toEqual({ prepared: false, why });
+  expect(world.ended).toEqual([`1: ${why}`]);
+});
+
+test("a failed preparation is reported by the next capture and not tried again before it", async () => {
+  const { world, prepared } = harness({ fails: true });
+  await prepared.prepare(REQUEST);
+  expect(world.made).toBe(0);
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "the preparation failed: no page" });
+  expect(await prepared.take(REQUEST)).toEqual({ prepared: false, why: "none was made" });
+});
+
+test("a request during the preparation waits for it, and so does an end", async () => {
+  const { world, prepared } = harness();
+  void prepared.prepare(REQUEST);
+  expect(await prepared.take(REQUEST)).toMatchObject({ prepared: true });
+  void prepared.prepare(REQUEST);
+  await prepared.end("shutdown");
+  expect(world.ended).toEqual(["2: shutdown"]);
+});

@@ -71,6 +71,10 @@ export const WORKER_FILES = [
   "ended-on-error-page.ts",
   // Clean, calmed captures (A11-667); `browser-profile.ts`, `browsers.ts` and `browser-session.ts` import it.
   "clean-capture.ts",
+  // A11-1046: every capture's clean start: its record, the start made ahead and each capture's own profile.
+  "clean-start.ts",
+  "prepared-start.ts",
+  "seed-profile.ts",
   // A11-698: the modal-dialog rule the focus reset and the walk share.
   "dialog-at-start.ts",
   // A11-743: the page dialog watch and the shape of its events; the guest runs both.

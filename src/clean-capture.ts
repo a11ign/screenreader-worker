@@ -1,6 +1,8 @@
 /**
  * What makes a capture start clean and read a calmed page (A11-667).
  *
+ * A new profile per capture holds no history (A11-1046); what is left here is the page's calming.
+ *
  * Two captures of one page disagreed for reasons that belong to the browser, not the page: capture 2 read
  * links as `visited` because capture 1 had opened them, NVDA read a focused control while the page was still
  * scrolling it into view (`off screen`), and animations moved the page between the two reads.
@@ -8,24 +10,6 @@
  * Everything here is data or a string the page receives, so a test can run the very text Edge runs.
  */
 import { FAULT } from "./capture-faults.ts";
-import { describeHolders, type HolderReading, type ProfileEnded } from "./profile-release.ts";
-
-/**
- * The profile's page-state stores, relative to the profile root, deleted before each capture's Edge starts.
- *
- * `History`, `History-journal` and `Visited Links` are what `:visited` is drawn from. CDP has no method that
- * clears history, so the files go while Edge is closed. `Local State`, `Preferences` and the profile's own
- * existence are NOT here: they are what suppress Edge's first-run surface (see `browser-profile.ts`).
- */
-export const PAGE_STATE_STORES: readonly string[] = [
-  "Default/History", "Default/History-journal", "Default/Visited Links",
-  "Default/Cookies", "Default/Cookies-journal",
-  "Default/Network/Cookies", "Default/Network/Cookies-journal",
-  "Default/Local Storage", "Default/Session Storage", "Default/IndexedDB", "Default/Service Worker",
-  "Default/Cache", "Default/Code Cache",
-  "Default/Sessions", "Default/Current Session", "Default/Current Tabs",
-  "Default/Last Session", "Default/Last Tabs",
-];
 
 /** Launch flags that calm the page from its first paint, with no CDP session to keep alive. */
 export const CALM_LAUNCH_ARGS: readonly string[] = ["--force-prefers-reduced-motion", "--disable-smooth-scrolling"];
@@ -107,51 +91,6 @@ export function recordScrollSettle(tally: ScrollSettleTally, read: { settledMs: 
   if (!read) { tally.timedOut += 1; return; }
   if (read.timedOut) tally.timedOut += 1;
   tally.maxMs = Math.max(tally.maxMs, read.settledMs);
-}
-
-type Cleared = { cleared: string[]; missing: string[]; failed: string[] };
-
-/** What `startCleanCapture` needs from the capture path, so a test can watch its order and its refusal. */
-export type CleanStartSteps = {
-  closeReusable: () => Promise<void>;
-  /** End every process of the capture profile and wait for them to go (A11-679). */
-  endProfile: () => Promise<ProfileEnded>;
-  clear: () => Cleared;
-  /** Record a clean exit in the profile, so the launch is not offered a restore (A11-910). */
-  recordCleanExit: () => Record<string, unknown>;
-  /** Only asked when a store is still locked after the second end. */
-  holders: (failed: string[]) => Promise<HolderReading>;
-  mark: (event: string, detail: Record<string, unknown>) => void;
-  refuse: (failed: string[], holders: string) => Error;
-};
-
-/**
- * Get ready to launch a clean browser: close any reused window, END the profile's browser, delete the page-state
- * stores, mark the result, record a clean exit.
- *
- * A store still locked gets exactly one more chance, after the processes are ended again. Then it throws (through
- * `refuse`, naming the holder), so the capture never launches with history.
- */
-export async function startCleanCapture(
-  { closeReusable, endProfile, clear, recordCleanExit, holders, mark, refuse }: CleanStartSteps) {
-  await closeReusable();
-  mark("profileProcessesEnded", { ...await endProfile() });
-  let result = clear();
-  let attempts = 1;
-  if (result.failed.length > 0) {
-    mark("profileProcessesEnded", { ...await endProfile(), retry: true });
-    const again = clear();
-    attempts = 2;
-    result = {
-      cleared: [...result.cleared, ...again.cleared],
-      missing: again.missing.filter((name) => !result.cleared.includes(name)),
-      failed: again.failed,
-    };
-  }
-  const reading = result.failed.length > 0 ? await holders(result.failed) : null;
-  mark("browserStateCleared", { ...result, attempts, holders: reading });
-  if (reading) throw refuse(result.failed, describeHolders(reading));
-  mark("browserExitState", recordCleanExit());
 }
 
 /** What the pre-read checks (landed, served, settled, calmed, viewport) hand to `endAfterPreReadFailure`. */

@@ -37,7 +37,8 @@ rs.mock("./own-nvda/session.ts", () => ({
 }));
 rs.mock("./capture-setup.ts", () => ({
   ...actualSetup,
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => ({}),
   assertLandedOnRequestedPage: async () => undefined,
   assertPageWasServed: async () => undefined,

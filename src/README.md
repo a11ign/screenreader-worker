@@ -55,6 +55,23 @@ npx --yes @guidepup/setup install nvda   # run from the repo: it reads the LOCAL
 > again. It hosts the Remote Access relay itself, on `127.0.0.1:6837`, with a new
 > key for each session, and needs Node 24 or later.
 
+## How a clean start works
+
+Every capture gets its own NVDA, its own Edge and its own copy of a profile, on both screen-reader backends (A11-1046; the
+figures are in [`docs/clean-start-a11-1046.md`](../docs/clean-start-a11-1046.md)).
+
+1. A capture that succeeded answers first, and `busy` is released at once. The worker then ends that capture's NVDA and Edge and
+   prepares the next pair (`prepared-start.ts`). A request that arrives meanwhile waits, and the wait is counted.
+2. A prepared start is taken only if it is unused, made for the same backend and browser launch line, both its processes run, and
+   it is at most 2 minutes old. Otherwise it is ended and the capture makes a new one. An idle worker never restarts NVDA on a timer.
+3. A profile is made once per Edge version (`seed-profile.ts`); each capture gets its own copy in a folder that is never used
+   again, removed after the capture and, if that failed, at boot.
+4. NVDA+F5 is not pressed on the first document. It is still pressed for a document that replaced it.
+5. `cleanStart` on the record says what happened: whether the start was prepared (and why not), its age, the wait for it and the
+   seconds of each part.
+
+An authenticated capture still ends its session and browser before it answers (ADR 0038).
+
 ## Running a capture (in the interactive session)
 
 `run-capture.cmd <url>` runs `capture.ts`, which launches Edge maximized, starts
@@ -128,14 +145,11 @@ reading), then `HEADING NVDA announced: "…"` (the first phrase of the transcri
 - **Do not manually `taskkill nvda.exe`.** Let Guidepup own NVDA's lifecycle via
   `nvda.start()` / `nvda.stop()`; killing it out from under Guidepup destabilises
   the speech-capture channel.
-- **A reused NVDA can go mute — still answering keystrokes, simply not speaking.**
-  Stochastic, on a survival curve: across 1,939 corpus captures ~45% of NVDA
-  instances reach the 25-capture recycle (which fired 51 times), while in a tight
-  loop on a memory-pressured host lifespans of 5-9 were measured. Do not
-  generalise from the tight loop — an earlier version of this note did, and
-  claimed the 25-recycle never fires; the corpus refutes that. Reuse is causal
-  (with `reuseScreenReader:false`, 8 of 8 ran clean, at ~48s each against ~25s
-  reused), so reuse stays and the worker retries once on a fresh NVDA before
+- **NVDA can go mute — still answering keystrokes, simply not speaking.**
+  Stochastic, on a survival curve: across 1,939 corpus captures, when the worker
+  kept NVDA for up to 25 of them, ~45% of instances reached that recycle. Since
+  A11-1046 every capture starts a new NVDA, and nothing is carried to the next.
+  The worker still retries once on a fresh NVDA before
   answering, unless the fault came too late in the hard-timeout budget for a retry to fit. If you edit this file, the thing to know is that
   `failIfScreenReaderIsMute` needs **two** signals — nothing spoken at startup
   *and* nothing heard in the read — because an empty read alone is not proof.

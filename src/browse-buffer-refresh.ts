@@ -39,16 +39,6 @@ async function whyNotPress({ holdsKeyboard, bringToFront, readingMode }: Refresh
   return (await holdsKeyboard()) ? null : NO_PAGE_KEYBOARD;
 }
 
-/** `refreshBrowseBuffer`'s marks, one per time it is asked. */
-const REFRESH_MARKS = ["browseBufferRefreshed", "browseBufferRefreshSkipped", "browseBufferRefreshFailed", "browseBufferFresh"];
-
-/** True when the latest ask was refused because the page held the keyboard and NVDA was in none of its documents (A11-1013). */
-export function lastRefreshFoundNoDocument(entries: readonly object[]): boolean {
-  const asks = (entries as readonly { event?: string; why?: string | null }[]).filter((entry) => REFRESH_MARKS.includes(String(entry.event)));
-  const last = asks.at(-1);
-  return last?.why === NO_DOCUMENT_MODE;
-}
-
 export async function pressRefreshKey<T>(seams: RefreshKeySeams<T>): Promise<RefreshKeyResult<T>> {
   const why = await whyNotPress(seams);
   if (why) return { pressed: false, why, documentReplaced: false, answer: null };

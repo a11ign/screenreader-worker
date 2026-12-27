@@ -1,4 +1,4 @@
-// A11-1046: what `captureWithNvda` does with `timeStart`. A timed start is a start, NVDA with a debug log is not kept,
+// A11-1046: what `captureWithNvda` does with `timeStart`, and when it ends what it started. A timed start says so,
 // and the capture says its total is not a speed figure. The browser and screen reader are stubs, as they are for the
 // dialog watch's capture test.
 import { expect, rs, test } from "@rstest/core";
@@ -6,16 +6,17 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 
 import { captureWithNvda } from "./capture-core.ts";
 
-const world = rs.hoisted(() => ({ starts: [] as unknown[], cleanups: [] as { keepScreenReader?: boolean }[] }));
+const world = rs.hoisted(() => ({ starts: [] as unknown[], cleanups: [] as string[] }));
 
 rs.mock("./capture-setup.ts", () => ({
-  reuseBrowserFor: () => false,
+  finishLater: () => { world.cleanups.push("after the answer"); },
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, partsMs: {} }),
   openPage: async () => ({}),
   assertLandedOnRequestedPage: async () => undefined,
   assertPageWasServed: async () => undefined,
   waitForPageToSettle: async () => undefined,
   focusBrowserWindow: async () => undefined,
-  startScreenReader: async (_diag: unknown, options: unknown) => { world.starts.push(options); return true; },
+  startScreenReader: async (_diag: unknown, options: unknown) => { world.starts.push(options); return "new"; },
   ensureSpeechChannel: async () => undefined,
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); return "Title"; },
@@ -26,7 +27,7 @@ rs.mock("./capture-setup.ts", () => ({
   markDocumentFocus: async () => undefined,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => ["Title"],
-  stopAndCleanup: async (_diag: unknown, _browser: unknown, options: { keepScreenReader?: boolean }) => { world.cleanups.push(options); },
+  stopAndCleanup: async () => { world.cleanups.push("before the answer"); },
   errMsg: (error: Error) => error.message,
 }));
 rs.mock("./pointer.ts", () => ({ parkPointer: async () => undefined }));
@@ -55,13 +56,14 @@ rs.mock("./browser-session.ts", () => ({
 }));
 
 test.each([
-  ["a timed capture", true, { reuse: false, timeStart: true }, false],
-  ["an ordinary capture", undefined, { reuse: true, timeStart: false }, true],
-])("%s: how NVDA is started and whether it is kept", async (_name, timeStart, start, kept) => {
+  ["a timed capture", true, false, "before the answer"],
+  ["an ordinary capture", undefined, false, "before the answer"],
+  ["a capture whose caller ends it after answering", undefined, true, "after the answer"],
+])("%s: how NVDA is started and when it is ended", async (_name, timeStart, finishAfterAnswer, ended) => {
   Object.assign(world, { starts: [], cleanups: [] });
-  const result = await captureWithNvda("http://127.0.0.1/", { reuseScreenReader: true, timeStart }) as { diagnostics: { event: string }[] };
-  expect(world.starts).toEqual([{ ...start, backend: "guidepup" }]);
-  expect(world.cleanups.map((c) => c.keepScreenReader)).toEqual([kept]);
+  const result = await captureWithNvda("http://127.0.0.1/", { timeStart, finishAfterAnswer }) as { diagnostics: { event: string }[] };
+  expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "guidepup" }]);
+  expect(world.cleanups).toEqual([ended]);
   const said = result.diagnostics.find((mark) => mark.event === "timeStart");
   if (timeStart) expect(said).toMatchObject({ nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
   else expect(said).toBeUndefined();

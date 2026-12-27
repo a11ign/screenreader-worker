@@ -194,14 +194,14 @@ test("a first probe that overruns its deadline leaves the second no time and the
   assert.equal(420_000 - ran.walkBeginsAt, FOCUS_WALK_RESERVE_MS - 10_000);
 });
 
-test("the one deadline is wired once and handed to every probe before the walk, as a binding and not a call", async () => {
+test("the reserve is computed once, and the two focus probes after the walk stop at the capture's deadline", async () => {
   const { readFileSync } = await import("node:fs");
   const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  assert.ok(probes.includes("results.focusReveal = probeFocusReveal_") && probes.includes("rescanFormFieldsAfterSubmit({"), "anti-vacuity: the call sites this test reads are gone, so find where they are now");
+  assert.ok(probes.includes("results.focusReveal = ctx.probeFocusReveal") && probes.includes("rescanFormFieldsAfterSubmit({"), "anti-vacuity: the call sites this test reads are gone, so find where they are now");
   assert.equal(probes.match(/preWalkDeadlines\(/g)?.length, 1, "probePasses computes the deadlines once");
   assert.match(probes, /const \{ sweepEnds, probesEnd \} = preWalkDeadlines\(/);
-  assert.match(probes, /probeFocusContext\(\{ interaction, deadline: probesEnd, diag \}\)/);
-  assert.match(probes, /probeFocusReveal\(\{ interaction, deadline: probesEnd, diag, prepare: ctx\.prepare \}\)/);
+  assert.match(probes, /probeFocusContext\(\{ interaction, deadline, diag, prepare \}\)/);
+  assert.match(probes, /probeFocusReveal\(\{ interaction, deadline, diag, prepare \}\)/);
   // A11-808: the post-submit re-read runs in the press step, after the walk, so it has no walk reserve to keep clear of.
   assert.match(probes, /rescanFormFieldsAfterSubmit\(\{ interaction, deadline: rereadBy, diag, trips \}\);/);
   assert.match(probes, /probesEndInMs: probesEnd - Date\.now\(\)/, "the sweepReserve mark says where the probes had to stop");

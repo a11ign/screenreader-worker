@@ -42,6 +42,7 @@ rs.mock("./capture-setup.ts", () => {
     anchorToTop: (holdEscape?: () => Promise<boolean>) => anchorWith({ press: (key) => world.nvda.press(key), settle: async () => undefined }, holdEscape),
     waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
     refreshBrowseBuffer: async () => undefined,
+    waitForPageToSettle: async () => undefined,
     reportedTitle: async () => "A page",
     NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
   };
@@ -54,6 +55,14 @@ rs.mock("./browser-session.ts", () => ({
   resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
   structuralCensus: async () => { world.state.onCensus(); return { formControl: 3, link: 0, graphic: 0, heading: 0, landmark: 0 }; },
   documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
+  // A11-1046: both probes load the page again first.
+  currentPageUrl: async () => "http://pages.test/banner",
+  tabbableCount: async () => 3,
+  navigateExisting: async () => undefined,
+  calmPage: async () => ({ error: null }),
+  installFocusEventLog: async () => ({ installed: true }),
+  installDialogWatch: async () => ({ installed: true }),
+  collectDialogWatch: async () => ({ entries: [], frames: null }),
 }));
 
 import { createDiagnostics } from "./capture-pure.ts";
@@ -65,6 +74,7 @@ function capture(startedWith: { open: boolean; name: string | null }) {
   Object.assign(world.state, { dialog: startedWith, escapeCloses: true, keys: [], escapes: 0, tabs: 0 });
   const diag = createDiagnostics();
   diag.mark("dialogAtStart", startedWith); // what `captureWithNvda` writes before any probe
+  diag.mark("tabbableAtLoad", { count: 3, url: "http://pages.test/banner" });
   const interaction = { sweepLog: [] as string[], stateChanges: [], formChanges: [] };
   return { diag, interaction, deadline: Date.now() + 60_000 };
 }

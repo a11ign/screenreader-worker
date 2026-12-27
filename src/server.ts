@@ -27,7 +27,7 @@ import { extname, join, resolve } from "node:path";
 import {
   browserAvailable, CAPTURE_PROTOCOL_VERSION, captureWithNvda, forgetScreenReader,
   screenReaderSettings,
-  screenReaderReady, shutdownScreenReader, warmUpScreenReader, endReusableBrowser, runningBrowserApp,
+  screenReaderReady, shutdownScreenReader, warmUpScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
 import { createAttemptTracker, createWorkerRelease, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
@@ -49,6 +49,8 @@ import { failureAnswer, retryBudget, withHardTimeout } from "./hard-timeout.ts";
 import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, retentionFor } from "./auth-flow.ts";
+import { requestedCleanStartMode, type CleanStartMode } from "./clean-start.ts";
+import { removeLeftovers } from "./seed-profile.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
@@ -198,6 +200,8 @@ async function tidyBrowserAtBoot() {
     // walk still costs what it costs, but `/health` can answer while it happens.
     await new Promise((resolve) => setImmediate(resolve));
     const profileDir = browserProfileDir(BROWSER);
+    const leftovers = await removeLeftovers(profileDir); // A11-1046: capture profiles an earlier worker could not delete
+    if (leftovers.removed || leftovers.failed) log(`capture profiles left at boot: ${leftovers.removed} removed, ${leftovers.failed} not`);
     await pruneEdgeProfile(profileDir, treeSize(profileDir)?.megabytes ?? null, log);
   } catch (error) {
     // Hygiene is not a precondition for serving. Say what went wrong and carry on.
@@ -253,27 +257,6 @@ let cleaning: Promise<void> | null = null;
  */
 const results = createResultStore();
 
-// Keep NVDA running between captures. Starting it costs ~5s, and this process serves many
-// captures in a row.
-//
-// I turned this OFF for a while on the strength of a wrong conclusion, which is worth
-// recording. A full run with reuse enabled produced markedly poorer evidence -- role words in
-// 47% of phrases against 76% before, and "heading, level N" down from 105 to 15 -- so reuse
-// looked like it was costing fidelity. It was not: the readiness gate landed in the same run
-// and was overwriting the read-through's first line with the document title (see the
-// re-anchor in capture-core). Two changes, one run, and a phrase COUNT that did not move, so
-// neither the benchmark nor capture-check noticed.
-//
-// Measured properly afterwards, same 6 pages, gate fixed, one variable at a time:
-//
-//   reuse on:  29 phrases, 23 role words (79%), 8 "heading, level", 93s
-//   reuse off: 29 phrases, 23 role words (79%), 8 "heading, level", 126s
-//
-// Identical evidence, 26% faster. capture-core recycles NVDA every 25 captures so a
-// long-lived screen reader cannot drift unnoticed -- observed firing 3 times across 90
-// captures. Set A11Y_REUSE_NVDA=0 for a fresh NVDA per capture, which remains the first thing
-// to try if captures start behaving differently as a run progresses.
-const REUSE_NVDA = process.env.A11Y_REUSE_NVDA !== "0";
 const ENVIRONMENT_CACHE_MS = 5_000;
 
 // Every probe is opt-in over the wire and defaults to off, so an old client keeps the old
@@ -728,21 +711,11 @@ function captureOptions(parsed: Untyped) {
     // Which order the two position-dependent probes run in. A NAME, never a caller-supplied list — see
     // `probeSequence`. Absent means the order that has always run, so no cached capture is affected.
     probeOrder: parsed.probeOrder === "focus-first" ? "focus-first" : undefined,
-    // The worker default is deliberately fast, but callers running a provenance or
-    // repeatability pass may require a fresh NVDA lifecycle for every capture. Keep this
-    // opt-in at the request boundary so the host's environment cannot be mistaken for the
-    // guest's process environment (A11Y_REUSE_NVDA on the host never reaches this process).
-    // Per-request so browser reuse can be ISOLATED without editing the guest's scheduled task. Absent
-    // means the fleet default (`A11Y_REUSE_BROWSER`), so nothing changes for callers that do not send it.
-    reuseBrowser: typeof parsed.reuseBrowser === "boolean" ? parsed.reuseBrowser : undefined,
     // Per-request, so comparing Edge against Chrome is one run against one guest with one NVDA rather than
     // a redeploy — the only way to hold everything else constant. Validated HERE, at the boundary, so a
     // bad value is a 400 rather than a string reaching a `taskkill` command line.
     browser: typeof parsed.browser === "string" ? resolveBrowser(parsed.browser).id : undefined,
-    reuseScreenReader: typeof parsed.reuseScreenReader === "boolean"
-      ? parsed.reuseScreenReader
-      : REUSE_NVDA,
-    // Late, so an authenticated request's `reuseBrowser: false` wins over whatever the request said (ADR 0038).
+    // Late, so what an authenticated request sets wins over whatever the request said (ADR 0038).
     ...authOptionsFor({ parsed, env }),
     // A11-814: which screen-reader stack reads the page. Refused when it is neither name.
     screenReaderBackend: requestedBackend(parsed.screenReaderBackend),
@@ -750,8 +723,11 @@ function captureOptions(parsed: Untyped) {
     ownStepPauseMs: requestedStepPause(parsed.ownStepPauseMs, requestedBackend(parsed.screenReaderBackend)),
     // A11-969: no rest before a press, for the recording that shows what scrolls. Refused without `own`.
     ownPressAtOnce: requestedPressAtOnce(parsed.ownPressAtOnce, requestedBackend(parsed.screenReaderBackend)),
-    // A11-697: a frozen copy. Refuses `auth` beside it, and forces `reuseBrowser: false` so the clean start runs.
+    // A11-697: a frozen copy. Refuses `auth` beside it.
     ...frozenPageOptionsFor(parsed),
+    // A11-1046, for the trial only: how much of the next start is made between captures. `reuseBrowser` and
+    // `reuseScreenReader` are still accepted and change nothing: every capture starts new.
+    cleanStartMode: requestedCleanStartMode(parsed.cleanStartMode),
     // A11-1046: for measuring a start only. Off unless the request says `true`.
     timeStart: parsed.timeStart === true,
   };
@@ -848,7 +824,7 @@ function markGuardAction(event: string, info?: Record<string, unknown>) {
 const browserGuard = createBrowserGuard({
   watch: browserMemory,
   closeTabs: () => closeSurplusTabs(),
-  endBrowser: () => endReusableBrowser(markGuardAction),
+  endBrowser: () => endCaptureBrowser(markGuardAction),
   // Asynchronous, unlike boot's `killStrayBrowsers`: this runs while the worker answers `/health`, and a
   // blocking `taskkill` is how a worker comes to look dead. taskkill exits non-zero when nothing matched.
   killStrays: () => execFileAsync("taskkill", ["/im", runningBrowserApp().image, "/f"], { timeout: 30_000, windowsHide: true })
@@ -1038,7 +1014,7 @@ let lastWarmAttempt = 0;
 
 function warmUpOnceIfNeeded() {
   if (warm.ok || warming) return;                                 // already warm, or in flight
-  if (busy) return;                                               // a capture has the screen reader
+  if (busy || cleaning) return;                                   // a capture, or the next one's start, has the screen reader
   if (warmAttempts >= MAX_WARM_ATTEMPTS) return;                  // gave up; say so, do not thrash
   if (Date.now() - lastWarmAttempt < WARM_RETRY_COOLDOWN_MS) return;
   lastWarmAttempt = Date.now();
@@ -1428,8 +1404,11 @@ function acceptCaptureRequest(req: Untyped, res: Untyped) {
     // not help rather than start a capture that would fail. 503, never 429: 429 means "busy" and a caller
     // re-queues it elsewhere, whereas this box is sick, which control's runner counts as a box fault.
     let memory;
+    const waitFrom = Date.now();
     try {
       await cleaning;
+      // A11-1046: the wait for the cleanup and the next start is counted in the capture's time, and said on it.
+      Object.assign(options, { preparationWaitMs: Date.now() - waitFrom });
       memory = await browserGuard.recoverLowMemory();
     } catch (error) {
       busy = false;
@@ -1582,6 +1561,10 @@ const freeWorkerAfterCapture = createWorkerRelease({
   endBrowser: (abandoned) => {
     cleaning = browserGuard.afterCapture({ abandoned })
       .catch((e) => log("  browser cleanup failed: " + e?.message))
+      // A11-1046: after the answer, so no request waits for it unless it arrives early. Nothing is made ready while an
+      // abandoned capture may still be driving.
+      .then(async () => { await (abandoned ? endPreparedStart("abandoned capture") : prepareNextStart(nextStartMode)); })
+      .catch((e) => log("  could not make the next start ready: " + e?.message))
       .finally(() => { cleaning = null; });
     return cleaning;
   },
@@ -1594,6 +1577,9 @@ const freeWorkerAfterCapture = createWorkerRelease({
 
 const sinceAnswer = answerClock();
 
+/** The last request's `cleanStartMode`, for the start made ready after it. */
+let nextStartMode: CleanStartMode = "both-ahead";
+
 /**
  * Drive one capture and answer with it. `busy` was claimed by the caller and is released here.
  *
@@ -1602,6 +1588,7 @@ const sinceAnswer = answerClock();
  * exists for -- a socket that died before the host read it.
  */
 export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureId }: Untyped) {
+  nextStartMode = opts.cleanStartMode ?? "both-ahead";
   const { deliverOnce } = retentionFor(opts);
   const answer = (status: Untyped, body: Untyped) => {
     // An authenticated response is kept for ONE delivery only (`capture-results.ts`), and never on the synchronous
@@ -1646,7 +1633,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     // Raced with the watchdog so a browser it ended fails the capture NOW, as `renderer-over-limit`, instead of
     // leaving it to the hard timeout. The capture itself cannot be cancelled; its browser is gone.
     const result = await raceWithDialogWatch(dialogWatch,
-      (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, diagnosticsSink: marks, jsDialogWatch }, orphan.signal, earlierAttempts), watchdog.failure);
+      (jsDialogWatch) => captureWithLocalRecovery(url, { ...opts, finishAfterAnswer: true, diagnosticsSink: marks, jsDialogWatch }, orphan.signal, earlierAttempts), watchdog.failure);
     const environment = backendEnvironment(currentEnvironment(), opts.screenReaderBackend);
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
@@ -1667,7 +1654,7 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     });
   } catch (e) {
     worked.failures += 1;
-    // The orphan of either fault below is still driving the reused browser, so it is ended, not just emptied.
+    // The orphan of either fault below is still driving its browser, so it is ended, not just emptied.
     failure = e;
     if (isAbandonment(e)) orphan.abort(); // the orphan must not retry on a fresh browser behind the next capture's back
     log("  capture failed: " + ((e && (e as Untyped).stack) || e));
@@ -1707,7 +1694,7 @@ if (IS_MAIN) server.listen(PORT, () => {
   // No rotate call here: the writer is seeded with the size already on disk and rotates on the append path,
   // so a log inherited from a dead worker is retired by this very line. Rotating only HERE is what let one
   // process write 354 GB without the bound ever being consulted.
-  log(`a11ign NVDA worker listening on :${PORT} (reuse NVDA: ${REUSE_NVDA})`);
+  log(`a11ign NVDA worker listening on :${PORT}`);
   // Hygiene AFTER the log line and deliberately not awaited, for the same reason warm-up is not: a caller
   // must see "not ready yet" rather than silence. These used to run BEFORE the log, synchronously, which is
   // why a guest with a large Edge profile reported NOT ready for three minutes after every deploy.
@@ -1735,7 +1722,7 @@ if (IS_MAIN) server.listen(PORT, () => {
 // minutes later with its VM up and RestartCount 5 configured, and only came back when restarted
 // by hand. Exiting therefore traded a recoverable fault for a dead worker.
 //
-// Now the worker forgets the reused NVDA and keeps serving; the next capture cold-starts one.
+// Now the worker forgets that NVDA and keeps serving; the next capture cold-starts one.
 const RECOVERABLE = /Cannot connect to NVDA|ECONNREFUSED[\s\S]*6837/i;
 
 /**
@@ -1768,11 +1755,11 @@ for (const fatal of ["uncaughtException", "unhandledRejection"]) {
   });
 }
 
-// A reused NVDA outlives the capture that started it, so it has to be stopped when this
+// An NVDA made ready ahead, or not yet ended after its answer, would outlive this process, so it has to be stopped when this
 // process goes away -- otherwise the scheduled task restarts the worker into a machine that
 // already has a screen reader running, which is how the speech channel destabilises.
 // Guarded with the listener: a process that merely IMPORTED this module must not have its SIGTERM
-// repurposed into `process.exit(0)`, and it has no reused NVDA of its own to shut down.
+// repurposed into `process.exit(0)`, and it has no NVDA of its own to shut down.
 // SIGHUP too: guidepup listens for it while NVDA is up, and any listener removes Node's own exit.
 for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM", "SIGHUP"] : []) {
   process.on(signal, async () => {
@@ -1781,6 +1768,8 @@ for (const signal of IS_MAIN ? ["SIGINT", "SIGTERM", "SIGHUP"] : []) {
     if (idleMemoryTimer) clearInterval(idleMemoryTimer);
     displaySampler.stop();
     versionSampler.stop();
+    await cleaning;
+    await endPreparedStart("shutdown");
     await shutdownScreenReader();
     process.exit(0);
   });

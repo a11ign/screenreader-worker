@@ -1717,8 +1717,8 @@ export const POST_READ_RESERVE_MS = 60_000;
 export const FOCUS_WALK_RESERVE_MS = 150_000;
 
 /**
- * Time held back from the structure sweeps for the two probes that run between the sweeps and the Tab walk (`focusContext`, `focusReveal`)
- * and for the form re-read after a submit. Check B (fj-20261219T012441Z-38fa47) measured the first two at 63 s and 65 s on 18112, after a
+ * Time held back from the structure sweeps for `focusContext` and `focusReveal` (after the Tab walk since A11-1046, between the sweeps
+ * and the walk before it) and for the form re-read after a submit. Check B (fj-20261219T012441Z-38fa47) measured the first two at 63 s and 65 s on 18112, after a
  * sweep that ended on its cut-off exactly: the reserve covered the walk but not these, so the walk began at 382 s and ended at 503 s of a
  * 420 s budget (A11-710).
  */

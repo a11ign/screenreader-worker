@@ -7,34 +7,20 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EventEmitter } from "node:events";
 import { rs } from "@rstest/core";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => ({
-  order: [] as string[], args: [] as string[], launchFails: false, offersPage: true, forgets: true,
+  order: [] as string[], args: [] as string[], offersPage: true, forgets: true,
   navigate: null as null | (() => Promise<{ loadedBy: string }>),
 }));
 
-/** A process handle that reports its exit as soon as somebody waits for it, so closing it takes no time. */
-function standInReusable() {
-  const child = new EventEmitter();
-  child.on("newListener", (event) => { if (event === "exit") setImmediate(() => child.emit("exit")); });
-  return Object.assign(child, { kill: () => true });
-}
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
-  browserAlive: async () => true,
-  launchReusable: async ({ args }: { args: string[] }) => {
-    world.order.push("launchReusable");
-    world.args = args;
-    if (world.launchFails) throw new Error("Edge did not open its DevTools port");
-    return standInReusable();
-  },
   waitForPageTarget: async () => world.offersPage,
   forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },
@@ -62,11 +48,13 @@ async function withStandInBrowser(run: (app: typeof BROWSERS.edge) => Promise<vo
   const exe = join(root, "browser.sh");
   writeFileSync(exe, "#!/bin/sh\nexit 0\n");
   chmodSync(exe, 0o755);
+  // The seed is made already (A11-1046), so what a case does to the browser is done to the capture's and not the seed's.
+  mkdirSync(join(root, "profile", "seed", "unknown"), { recursive: true });
   const saved = process.env.A11Y_EDGE_PROFILE;
   process.env.A11Y_EDGE_PROFILE = join(root, "profile");
   world.order.length = 0;
   marks.length = 0;
-  Object.assign(world, { args: [], launchFails: false, offersPage: true, forgets: true, navigate: null });
+  Object.assign(world, { args: [], offersPage: true, forgets: true, navigate: null });
   try { await run({ ...BROWSERS.edge, exes: () => [exe] }); }
   finally {
     if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
@@ -116,53 +104,30 @@ for (const [name, error] of [
   });
 }
 
-test("a clean one-shot launch opens a blank page, attaches the watch, THEN navigates, and NVDA's buffer is refreshed", opts, async () => {
+test("a launch opens a blank page, attaches the watch, THEN navigates, and NVDA+F5 is not pressed", opts, async () => {
   await withStandInBrowser(async (app) => {
-    await openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: watch });
+    await openPage(PAGE, diag, { app, backend: "own", jsDialogWatch: watch });
     assert.deepEqual(steps(), WATCHED);
     assert.deepEqual(launchedUrls(), ["about:blank"]);
-    await refreshBrowseBuffer(diag).catch(() => undefined);
-    assert.ok(!marks.some((m) => m.event === "browseBufferFresh"), "the navigated window is not taken for a fresh one");
-    assert.ok(marks.some((m) => m.event === "browseBufferRefreshed" || m.event === "browseBufferRefreshFailed"));
-  });
-});
-
-test("a reusable launch opens a blank page and is watched before it navigates, as is the reused window after it", opts, async () => {
-  await withStandInBrowser(async (app) => {
-    await openPage(PAGE, diag, { reuse: true, app, jsDialogWatch: watch });
-    assert.deepEqual(steps(), ["launchReusable", ...WATCHED]);
-    assert.ok(world.args.includes("--app=about:blank"), world.args.join(" "));
-
-    world.order.length = 0;
-    await openPage(PAGE, diag, { reuse: true, app, jsDialogWatch: watch });
-    assert.deepEqual(steps(), WATCHED.filter((step) => step !== "forget"), "no launch, so no launch page to drop");
+    await refreshBrowseBuffer(diag);
+    assert.ok(marks.some((m) => m.event === "browseBufferFresh"), "the only earlier document is about:blank");
+    assert.ok(!marks.some((m) => m.event === "browseBufferRefreshed" || m.event === "browseBufferRefreshFailed"));
   });
 });
 
 test("with no known executable the fallback launch is blank and watched too", opts, async () => {
   await withStandInBrowser(async (app) => {
-    await openPage(PAGE, diag, { reuse: true, app: { ...app, id: "none", exes: () => [] }, jsDialogWatch: watch });
+    // The edge preset, so its profile is under the test's own folder.
+    await openPage(PAGE, diag, { app: { ...app, exes: () => [] }, jsDialogWatch: watch });
     assert.deepEqual(steps(), WATCHED);
     assert.deepEqual(launchedUrls(), ["about:blank"]);
-  });
-});
-
-test("after a failed reusable launch the profile is ended, and the fallback is blank and watched", opts, async () => {
-  await withStandInBrowser(async (app) => {
-    world.launchFails = true;
-    await openPage(PAGE, diag, { reuse: true, app: { ...app, id: "other" }, jsDialogWatch: watch });
-    assert.deepEqual(steps(), ["launchReusable", ...WATCHED]);
-    assert.deepEqual(launchedUrls(), ["about:blank"]);
-    const failed = world.order.indexOf("mark:browserReuseLaunchFailed");
-    const launched = world.order.indexOf("mark:browserLaunched");
-    assert.ok(world.order.slice(failed, launched).includes("mark:profileProcessesEnded"), "the first process is ended before the second starts");
   });
 });
 
 test("a load event that does not come is marked, and the capture goes on", opts, async () => {
   await withStandInBrowser(async (app) => {
     world.navigate = async () => { throw new NavigationLoadTimeout("CDP: no Page.loadEventFired within 30000ms"); };
-    const browser = await openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: watch });
+    const browser = await openPage(PAGE, diag, { app, jsDialogWatch: watch });
     assert.ok(browser, "the browser is handed to the capture's page checks");
     assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.detail?.url, PAGE);
     assert.ok(!marks.some((m) => m.event === "browserClosed"));
@@ -173,16 +138,13 @@ for (const [name, arrange] of [
   ["offers no page to navigate", () => { world.offersPage = false; }],
   ["refuses the navigation", () => { world.navigate = async () => { throw new Error("CDP listed no page target to navigate"); }; }],
 ] as const) {
-  for (const reuse of [false, true]) {
-    test(`a cold-launched browser that ${name} fails the capture and is closed (reuse: ${reuse})`, opts, async () => {
-      await withStandInBrowser(async (app) => {
-        arrange();
-        // A different preset per case, so no reusable browser from an earlier test is taken for this cold launch.
-        await assert.rejects(() => openPage(PAGE, diag, { reuse, app: { ...app, id: `closed-${name}-${reuse}` }, jsDialogWatch: watch }), /page (to|target)/);
-        assert.ok(world.order.includes("mark:browserClosed") || world.order.includes("mark:browserQuit"), "the browser was closed");
-      });
+  test(`a launched browser that ${name} fails the capture and is closed`, opts, async () => {
+    await withStandInBrowser(async (app) => {
+      arrange();
+      await assert.rejects(() => openPage(PAGE, diag, { app, jsDialogWatch: watch }), /page (to|target)/);
+      assert.ok(world.order.includes("mark:browserClosed") || world.order.includes("mark:browserQuit"), "the browser was closed");
     });
-  }
+  });
 }
 
 test("the watch's dialog fails the open at once, without waiting for the load event", opts, async () => {
@@ -190,14 +152,14 @@ test("the watch's dialog fails the open at once, without waiting for the load ev
     let dialog: (error: Error) => void = () => undefined;
     const failure = new Promise<never>((_resolve, reject) => { dialog = reject; });
     world.navigate = () => { dialog(captureFault(FAULT.PAGE_JS_DIALOG, "page opened a JavaScript alert dialog: hi")); return new Promise(() => undefined); };
-    await assert.rejects(() => openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: { ...watch, failure } }),
+    await assert.rejects(() => openPage(PAGE, diag, { app, jsDialogWatch: { ...watch, failure } }),
       (error: Error) => faultCode(error) === "page-js-dialog");
   });
 });
 
 test("the login diagnostic's control run still ends with no buffer refresh, though the launch navigated", opts, async () => {
   await withStandInBrowser(async (app) => {
-    await openPage(PAGE, diag, { reuse: false, app, jsDialogWatch: watch });
+    await openPage(PAGE, diag, { app, jsDialogWatch: watch });
     loginMarkOverride({ diag, env: { A11Y_DIAG_SKIP_LOGIN_MARK: "1" } }).markNavigated?.();
     await refreshBrowseBuffer(diag);
     assert.ok(marks.some((m) => m.event === "browseBufferFresh"));

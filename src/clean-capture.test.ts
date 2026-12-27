@@ -2,97 +2,17 @@
 // page receives; none needs the fleet.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { clearPageState } from "./browser-profile.ts";
 import {
-  CALM_PAGE_EXPRESSION, CALM_STYLE_ID, calmingIncomplete, PAGE_STATE_STORES, SCROLL_SETTLE_EXPRESSION,
+  CALM_PAGE_EXPRESSION, CALM_STYLE_ID, calmingIncomplete, SCROLL_SETTLE_EXPRESSION,
   newScrollSettleTally, recordScrollSettle,
 } from "./clean-capture.ts";
-import { openPage, reuseBrowserFor } from "./capture-setup.ts";
-import { BROWSERS } from "./browsers.ts";
 import { authOptionsFor } from "./auth-flow.ts";
 
 const here = import.meta.dirname;
 const source = (file: string) => readFileSync(join(here, file), "utf8");
-
-/** A temporary profile holding every store, plus the files that must survive. */
-function profileWithStores(skip: string[] = []) {
-  const root = mkdtempSync(join(tmpdir(), "a11-667-profile-"));
-  const keep = ["Local State", "Default/Preferences", "Default/Web Data"];
-  for (const relative of [...PAGE_STATE_STORES, ...keep]) {
-    if (skip.includes(relative)) continue;
-    const path = join(root, ...relative.split("/"));
-    mkdirSync(join(path, ".."), { recursive: true });
-    if (relative.endsWith("Storage") || /IndexedDB|Service Worker|Cache$/.test(relative)) {
-      mkdirSync(path, { recursive: true });
-      writeFileSync(join(path, "entry"), "x");
-    } else writeFileSync(path, "x");
-  }
-  return { root, keep };
-}
-
-test("clearPageState deletes exactly the listed stores and keeps what suppresses the first-run surface", () => {
-  const { root, keep } = profileWithStores();
-  try {
-    const result = clearPageState(root);
-    assert.deepEqual(result.cleared, [...PAGE_STATE_STORES]);
-    assert.deepEqual(result.missing, []);
-    assert.deepEqual(result.failed, []);
-    for (const relative of PAGE_STATE_STORES) assert.equal(existsSync(join(root, ...relative.split("/"))), false, relative);
-    for (const relative of keep) assert.equal(existsSync(join(root, ...relative.split("/"))), true, `${relative} must survive`);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("the list names the history that `visited` is drawn from", () => {
-  for (const name of ["Default/History", "Default/History-journal", "Default/Visited Links"]) {
-    assert.ok(PAGE_STATE_STORES.includes(name), name);
-  }
-  for (const never of ["Local State", "Default/Preferences", "Preferences"]) {
-    assert.ok(!PAGE_STATE_STORES.includes(never), `${never} suppresses the first-run surface`);
-  }
-});
-
-test("clearPageState reports a store that is not there as missing", () => {
-  const { root } = profileWithStores(["Default/History", "Default/Local Storage"]);
-  try {
-    const result = clearPageState(root);
-    assert.deepEqual(result.missing, ["Default/History", "Default/Local Storage"]);
-    assert.equal(result.cleared.length, PAGE_STATE_STORES.length - 2);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("clearPageState reports an unremovable store as failed, does not throw, and clears the rest", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
-  const { root } = profileWithStores();
-  const locked = join(root, "Default", "Local Storage");
-  chmodSync(locked, 0o500); // a directory that cannot have its entries unlinked
-  try {
-    const result = clearPageState(root);
-    assert.deepEqual(result.failed, ["Default/Local Storage"]);
-    assert.ok(result.cleared.includes("Default/History"));
-  } finally {
-    chmodSync(locked, 0o700);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a capture clears the stores and launches fresh by default, and skips both when reuse is requested", () => {
-  assert.equal(reuseBrowserFor({}), false, "reuse is off unless a request or A11Y_REUSE_BROWSER=1 asks");
-  assert.equal(reuseBrowserFor({ reuseBrowser: true }), true);
-  assert.equal(reuseBrowserFor({ reuseBrowser: false }), false);
-  const setup = source("capture-setup.ts");
-  const open = setup.slice(setup.indexOf("export async function openPage("));
-  const body = open.slice(0, open.indexOf("\n}\n"));
-  const fresh = body.indexOf("if (!reuse) {");
-  const clear = body.indexOf("await startClean(diag, app)");
-  const launch = body.indexOf("return launchWatchedBrowser(url, diag, app);", fresh);
-  const skipped = body.indexOf('{ skipped: "reuse requested" }');
-  assert.ok(fresh >= 0 && clear > fresh && launch > clear, "clear before the fresh launch, on the not-reused path");
-  assert.ok(setup.indexOf("discardReusable(diag, \"browserDiscarded\", { why: \"clean capture\" })") < setup.indexOf("clearPageState(profileDir)"), "any reused window is closed before the stores go");
-  assert.ok(skipped > launch, "the reused path marks the clearing as skipped");
-});
 
 test("an authenticated capture still never reuses the browser", () => {
   const auth = { login: [{ goto: "http://pages/login" }] };
@@ -250,65 +170,4 @@ test("the page is calmed once it settles and again right before the Tab walk", (
 test("the new module ships with the worker", () => {
   assert.match(source("worker-files.ts"), /"clean-capture\.ts"/);
   assert.match(source("worker-files.ts"), /"profile-release\.ts"/);
-});
-
-test("openPage's fresh path launches only after the clean start, so a refusal stops the launch", () => {
-  const setup = source("capture-setup.ts");
-  const open = setup.slice(setup.indexOf("export async function openPage("));
-  const body = open.slice(0, open.indexOf("\n}\n"));
-  const clean = body.indexOf("await startClean(diag, app);");
-  assert.ok(clean >= 0 && clean < body.indexOf("return launchWatchedBrowser(url, diag, app);"), "startClean is awaited before the launch");
-  // A11-1046: the end is skipped only for a profile whose browser was seen to exit, and is otherwise the real one.
-  assert.match(setup, /endProfile: \(\) => endProfileForCleanStart\(app\),\n\s+clear: \(\) => clearPageState\(profileDir\)/,
-    "the real end and the real clear are what startClean runs");
-  assert.match(setup, /if \(releasedProfile !== browserProfileDir\(app\)\) return releaseProfile\(profileSeams\(app\)\);/);
-  assert.match(setup, /startCleanCapture\(\{[\s\S]*?refuse: \(failed, holders\) => captureFault\(FAULT\.BROWSER_STATE_NOT_CLEARED/);
-});
-
-test("openPage itself refuses a capture whose store cannot be deleted, and launches nothing", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 20_000 }, async () => {
-  const { root } = profileWithStores();
-  const locked = join(root, "Default", "Local Storage");
-  chmodSync(locked, 0o500);
-  const saved = process.env.A11Y_EDGE_PROFILE;
-  process.env.A11Y_EDGE_PROFILE = root;
-  const marks: string[] = [];
-  try {
-    await assert.rejects(
-      () => openPage("http://pages/case/good", { mark: (event: string) => { marks.push(event); } } as never, { reuse: false, app: BROWSERS.edge }),
-      (error: Error & { code?: string }) => error.code === "browser-state-not-cleared");
-    assert.ok(marks.includes("browserStateCleared"), "the refusal still says which store");
-    assert.ok(!marks.includes("browserLaunched"), "nothing was launched");
-  } finally {
-    if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
-    chmodSync(locked, 0o700);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("openPage's real clean start ends the profile first, then refuses naming why the holder is unknown, and launches nothing", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 60_000 }, async () => {
-  const { root } = profileWithStores();
-  const locked = join(root, "Default", "Local Storage");
-  chmodSync(locked, 0o500);
-  const saved = process.env.A11Y_EDGE_PROFILE;
-  process.env.A11Y_EDGE_PROFILE = root;
-  const marks: { event: string; detail?: Record<string, unknown> }[] = [];
-  try {
-    await assert.rejects(
-      () => openPage("http://pages/case/good", { mark: (event: string, detail?: Record<string, unknown>) => { marks.push({ event, detail }); } } as never, { reuse: false, app: BROWSERS.edge }),
-      (error: Error & { code?: string }) => error.code === "browser-state-not-cleared"
-        && /Default\/Local Storage/.test(error.message) && /the holder could not be read/.test(error.message));
-    const events = marks.map((m) => m.event);
-    assert.deepEqual(events.filter((e) => e === "profileProcessesEnded").length, 2, "ended once, and again before the one retry");
-    assert.ok(events.indexOf("profileProcessesEnded") < events.indexOf("browserStateCleared"), "ended before the stores are judged");
-    const ended = marks[events.indexOf("profileProcessesEnded")]!.detail as { listError?: string };
-    assert.ok(ended.listError, "no PowerShell here, so the awaited image-wide fallback ran and said why");
-    const cleared = marks.find((m) => m.event === "browserStateCleared")!.detail as { attempts: number; holders: { ok: boolean } };
-    assert.equal(cleared.attempts, 2);
-    assert.equal(cleared.holders.ok, false);
-    assert.ok(!events.includes("browserLaunched"), "nothing was launched");
-  } finally {
-    if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
-    chmodSync(locked, 0o700);
-    rmSync(root, { recursive: true, force: true });
-  }
 });

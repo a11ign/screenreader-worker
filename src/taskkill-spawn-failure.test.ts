@@ -19,7 +19,7 @@ rs.mock("node:child_process", () => ({
 
 test("a browser it did not start is closed by taskkill, and a taskkill that cannot start is a mark", async () => {
   const diag = createDiagnostics();
-  await stopAndCleanup(diag, null, { keepScreenReader: false, reuseBrowser: false });
+  await stopAndCleanup(diag, null);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(diag.entries).toContainEqual(expect.objectContaining({ event: "browserQuit", error: "spawn cmd ENOENT" }));
 });

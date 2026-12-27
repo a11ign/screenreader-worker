@@ -20,7 +20,8 @@ const world = rs.hoisted(() => {
 });
 
 rs.mock("./capture-setup.ts", () => ({
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => {
     const cdp = await connect(world.port);
     await cdp.send("Page.enable");

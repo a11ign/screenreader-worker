@@ -39,7 +39,7 @@ rs.mock("./powershell.ts", () => ({ powershell: async () => { world.powershell +
 
 import { createDiagnostics } from "./capture-pure.ts";
 import {
-  ensureSpeechChannel, focusBrowserWindow, forgetScreenReader, launchBrowser, shutdownScreenReader, startClean, startScreenReader, stopAndCleanup, warmUpScreenReader,
+  ensureSpeechChannel, focusBrowserWindow, forgetScreenReader, launchBrowser, shutdownScreenReader, startBrowser, startScreenReader, stopAndCleanup, warmUpScreenReader,
 } from "./capture-setup.ts";
 import { browserFor } from "./browsers.ts";
 import { closeBrowserOverCdp } from "./browser-session.ts";
@@ -64,7 +64,7 @@ afterEach(async () => {
 
 const events = (diag: ReturnType<typeof createDiagnostics>) => diag.entries.map((e) => e.event);
 const found = (diag: ReturnType<typeof createDiagnostics>, event: string) => diag.entries.find((e) => e.event === event) as Record<string, unknown> | undefined;
-const start = (diag: ReturnType<typeof createDiagnostics>, timeStart = false) => startScreenReader(diag, { reuse: false, backend: "guidepup", timeStart });
+const start = (diag: ReturnType<typeof createDiagnostics>, timeStart = false) => startScreenReader(diag, { backend: "guidepup", timeStart });
 /** The capture's next step after a start: NVDA speaks, and only then is its log read. */
 const firstSpeech = (diag: ReturnType<typeof createDiagnostics>) => ensureSpeechChannel(diag);
 
@@ -125,7 +125,7 @@ describe("starting NVDA", () => {
 
 test("a warm-up after a timed capture starts NVDA without the debug log", async () => {
   await start(createDiagnostics(), true);
-  await stopAndCleanup(createDiagnostics(), null, { keepScreenReader: false, reuseBrowser: false });
+  await stopAndCleanup(createDiagnostics(), null);
   await warmUpScreenReader();
   expect(world.startOptions.at(-1)).toStrictEqual(PLAIN);
 });
@@ -170,12 +170,12 @@ function devTools(browser: FakeBrowser | null) {
 const app = browserFor();
 const close = async (browser: FakeBrowser) => {
   const diag = createDiagnostics();
-  await stopAndCleanup(diag, browser, { keepScreenReader: true, reuseBrowser: false });
+  await stopAndCleanup(diag, browser);
   return diag;
 };
 const cleanStart = async () => {
   const diag = createDiagnostics();
-  await startClean(diag, app);
+  await startBrowser(diag, app, []);
   return found(diag, "profileProcessesEnded")!;
 };
 

@@ -63,7 +63,7 @@ beforeEach(async () => {
 });
 
 test("NVDA is started without restoring an installed one, and waits 500 ms for a first phrase", async () => {
-  await setup.startScreenReader(createDiagnostics(), { reuse: false });
+  await setup.startScreenReader(createDiagnostics());
   assert.deepEqual(fake.started, [{ restoreUserScreenReader: false, captureOptions: { initialTimeout: 500 } }]);
 });
 
@@ -78,12 +78,11 @@ test("an open relay port is not proof of life: nothing has started or spoken, so
   }
 });
 
-test("a kept NVDA that has died is replaced on what it says, and /health follows the probe", async () => {
-  await setup.startScreenReader(createDiagnostics(), { reuse: false });
+test("an NVDA that has died is replaced on what it says, and /health follows the probe", async () => {
+  await setup.startScreenReader(createDiagnostics());
   assert.equal(await setup.screenReaderReady(), true, "a successful start");
   fake.muteSessions = 1;
   const diag = createDiagnostics();
-  await setup.startScreenReader(diag, { reuse: true });
   await setup.ensureSpeechChannel(diag);
   assert.equal(fake.stops, 1, "the mute NVDA was stopped");
   assert.equal(fake.started.length, 2, "and a new one started");
@@ -93,12 +92,12 @@ test("a kept NVDA that has died is replaced on what it says, and /health follows
 
 test("a session guidepup calls running but that cannot be used is a failed start, not an adopted one", async () => {
   fake.stuck = true;
-  await assert.rejects(setup.startScreenReader(createDiagnostics(), { reuse: false }), /nvda\.start failed/);
+  await assert.rejects(setup.startScreenReader(createDiagnostics()), /nvda\.start failed/);
   assert.equal(await setup.screenReaderReady(), false);
 }, 20_000);
 
 test("the liveness probe waits guidepup's full second for its phrase", async () => {
-  await setup.startScreenReader(createDiagnostics(), { reuse: false });
+  await setup.startScreenReader(createDiagnostics());
   await setup.ensureSpeechChannel(createDiagnostics());
   assert.deepEqual(fake.performed, [{ captureOptions: { initialTimeout: 1000 } }]);
 });
@@ -115,13 +114,13 @@ test("the one-shot CLI stops NVDA and exits on a signal", async () => {
 });
 
 test("a stopped NVDA is no longer reported as answering", async () => {
-  await setup.startScreenReader(createDiagnostics(), { reuse: false });
+  await setup.startScreenReader(createDiagnostics());
   await setup.shutdownScreenReader();
   assert.equal(await setup.screenReaderReady(), false);
 });
 
 test("a hung nvda.stop() is abandoned at 35 s, after guidepup's own 30 s limit on the quit", async () => {
-  await setup.startScreenReader(createDiagnostics(), { reuse: false });
+  await setup.startScreenReader(createDiagnostics());
   fake.stop = () => new Promise<void>(() => undefined);
   rs.useFakeTimers();
   try {

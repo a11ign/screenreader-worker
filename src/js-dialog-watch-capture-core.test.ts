@@ -9,7 +9,8 @@ import type { JsDialogWatch } from "./js-dialog-watch.ts";
 const seen = rs.hoisted(() => ({ opener: "", watch: undefined as unknown }));
 
 rs.mock("./capture-setup.ts", () => ({
-  reuseBrowserFor: () => false,
+  finishLater: () => undefined,
+  startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async (_url: string, _diag: unknown, options: { jsDialogWatch?: unknown }) => { seen.opener = "openPage"; seen.watch = options.jsDialogWatch; return {}; },
   openFrozenPage: async (_url: string, _diag: unknown, options: { jsDialogWatch?: unknown }) => { seen.opener = "openFrozenPage"; seen.watch = options.jsDialogWatch; return { browser: {}, guard: null }; },
   assertLandedOnRequestedPage: async () => undefined,

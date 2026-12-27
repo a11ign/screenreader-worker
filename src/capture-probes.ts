@@ -75,7 +75,7 @@ import {
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
-import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadWhereRefreshRefused, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -624,6 +624,21 @@ function interactionEvidence({
 }
 
 /**
+ * A11-1046: `focusContext` and `focusReveal` move focus and load the page, so they run AFTER the scored walk and the probes
+ * that need its focus. Each forces its own reload, so each sees a page nothing has focused: 3.2.1 asks what the FIRST focus
+ * of a control does, and 1.4.13 needs a census from before any focus.
+ */
+async function runFocusReadings(ctx: Untyped, results: { focusContext: Untyped; focusReveal: Untyped }, mayLoadAndFocus: boolean) {
+  const { interaction, deadline, diag, prepare } = ctx;
+  results.focusContext = ctx.probeFocusContext && mayLoadAndFocus
+    ? await probeFocusContext({ interaction, deadline, diag, prepare })
+    : null;
+  results.focusReveal = ctx.probeFocusReveal && mayLoadAndFocus
+    ? await probeFocusReveal({ interaction, deadline, diag, prepare })
+    : null;
+}
+
+/**
  * The two position-dependent reading groups, and the press step after them, built as closures over one capture's accumulators.
  *
  * Extracted because they are one job -- deciding what each pass RUNS and in what order within itself --
@@ -636,15 +651,9 @@ function interactionEvidence({
  */
 export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runFocus: () => Promise<void>; runPress: () => Promise<void>; results: Untyped; walk: WalkRecord; pressed: Pressed; } {
   const { structure, interaction, observed, probeForms, probeTables, probeFocus,
-    probeDialog, probeArrows, probeTyping, probeFocusReveal: probeFocusReveal_, deadline, diag, trips, site, sealed } = ctx;
+    probeDialog, probeArrows, probeTyping, deadline, diag, trips, site, sealed } = ctx;
   // A11-819: the probes of the focus pass that press a key or a control in the dialog do not run on a sealed capture.
   const mayPress = probeFocus && sealed === null;
-  // READ from ctx, NOT destructured-and-renamed. Renaming it out of the object removed it from the
-  // `...flags` that `recordWhatWasAsked` spreads, so `observed.focusContext` reported `asked: false` while
-  // the probe was demonstrably running — its own diagnostic mark sat in the same capture saying
-  // `focused: true`. Two records of one fact disagreeing is this repo's most-recorded defect, and the
-  // rename existed only to dodge a name collision with the function.
-  const probeFocusContext_ = ctx.probeFocusContext;
   /** @type {{postSubmitFields: string[], focusOrder: string[], dialogEscape: any, focusReveal: any,
    *           arrowNavigation: any, typedFeedback: any, focusContext: any, focusEvents: any}} */
   const results: {
@@ -660,9 +669,8 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
   const { runPress, onStepPlan, pressed } = pressPass(ctx, results, walk);
   let swept = false;
   let typingRan = false;
-  // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`; every probe between
-  // them and the walk (`focusContext`, `focusReveal`) stops at the same `probesEnd`, a fixed time, so two probes
-  // together cannot cross the walk's reserve. Never recompute it per probe: its half-remaining cap moves with the clock.
+  // A11-710, A11-724: the walk's time is held back ONCE, here, from one clock reading. The sweeps end at `sweepEnds`. A11-1046:
+  // `focusContext` and `focusReveal` run after the walk, so `probesEnd` is only reported and they stop at the capture's deadline.
   const { sweepEnds, probesEnd } = preWalkDeadlines(deadline, { walkRuns: Boolean(probeFocus), walkFollowsSweeps: ctx.walkFollowsSweep !== false });
   const runSweep = async () => {
     swept = true;
@@ -670,8 +678,10 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
     // A11-943: nor is an empty page swept as if it were the page.
     if (!pageTakesKeys(walk)) { walk.sweepsRefused = true; return; }
     // A11-913: under `focus-first` the typing probe ran already, and the sweeps must not read the digits it typed.
-    if (typingRan && results.typedFeedback?.typed !== false) {
-      walk.keysBlocked = await reloadBeforeSweeps({ diag, prepare: ctx.prepare ?? preparationFor(null) });
+    // A11-1046: nor the focus the two probes after the walk left there.
+    const digitsTyped = typingRan && results.typedFeedback?.typed !== false;
+    if (digitsTyped || focusProbesLoaded(diag)) {
+      walk.keysBlocked = await reloadBeforeSweeps({ diag, prepare: ctx.prepare ?? preparationFor(null), digitsTyped });
       if (walk.keysBlocked) { walk.sweepsRefused = true; return; }
     }
     const marksBefore = diag.entries.length;
@@ -702,34 +712,6 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
   // `focus-first`, where the sweep has not run at all.
   const runFocus = async () => {
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
-    // FIRST, BEFORE `probeFocusOrder`, and this ordering is the whole correctness of the probe.
-    //
-    // 3.2.1 asks what happens the FIRST time a control is focused. `probeFocusOrder` walks the entire tab
-    // order, so by the time it has finished, every control on the page has already been focused once — and
-    // a page that renames itself on focus has already renamed itself. Measured 2026-09-02: the probe ran
-    // second and read `titleBefore: "Results for the reference you typed"`, which is the CHANGED title, so
-    // it compared the failure against itself and reported no change on all 28 cases.
-    //
-    // That is this file's rule that a probe's precondition is established by ANOTHER probe, so where it
-    // sits in the sequence is part of its correctness — the same rule `anchorToTop`'s Escape and the
-    // dialog probe are already here for. `probeFocusOrder` anchors to the top itself, so it is unaffected
-    // by running second.
-    results.focusContext = probeFocusContext_ && probeFocus
-      ? await probeFocusContext({ interaction, deadline: probesEnd, diag })
-      : null;
-    // 1.4.13, and BEFORE `probeFocusOrder` for the identical reason `focusContext` above is: the reveal
-    // baseline must be a census of a page nothing has focused yet. It ran after, and every one of its 18
-    // cases came back BLIND -- `probeFocusOrder` walks the whole tab ring, so the panel this probe exists
-    // to catch was already open when it took its "before".
-    //
-    // TWO PROBES HERE NOW REQUIRE A PRISTINE PAGE, and only one of them can have it. `focusContext` needs
-    // an untouched TITLE and this needs an untouched CENSUS, and each walks the tab order, so whichever
-    // runs second has a baseline the first may have moved. No corpus case enables both and
-    // `capture-real-pages` enables neither, so this is recorded rather than solved -- but turning both on
-    // for one capture makes the second one's answer unreliable, and nothing downstream would say so.
-    results.focusReveal = probeFocusReveal_ && probeFocus
-      ? await probeFocusReveal({ interaction, deadline: probesEnd, diag, prepare: ctx.prepare })
-      : null;
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
     const { focusOrder, focusEvents, emptyReason, beganInside, leftPage, notWalked } = await probeFocusOrderWithEventLog({
       deadline, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
@@ -763,6 +745,8 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
     results.typedFeedback = typingRan
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
+    // Not `keysReachThePage`: a sealed capture presses no probe key, and these two still read it, holding their Escape.
+    await runFocusReadings(ctx, results, Boolean(probeFocus) && !walk.keysBlocked && !walk.notWalked && !site.ended());
   };
   return { runSweep, runFocus, runPress, results, walk, pressed };
 }
@@ -798,7 +782,7 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
   const runPress = async () => {
     const { notRun, postSubmitFields } = await runPressStep({
       fields: structure.formFields, gates: { probeForms, task }, captureDeadline: deadline,
-      forceReload: mustReloadBeforePressing(results) || Boolean(walk.keysBlocked),
+      forceReload: mustReloadBeforePressing({ ...results, focusProbeLoaded: focusProbesLoaded(diag) }) || Boolean(walk.keysBlocked),
       offer: activation.onFormField, skipUnoffered: activation.skipUnoffered, leftSite: site.ended,
     }, {
       reload: (force) => reloadBeforePressing({ force, diag, prepare: ctx.prepare ?? preparationFor(null) }),
@@ -817,9 +801,16 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
   return { runPress, onStepPlan, pressed };
 }
 
-/** A11-1013: the walk's reload, run whatever the tab-stop count says: an earlier walk's live text does not change it. */
-async function reloadBeforeReveal({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }) {
-  return reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
+/** Whether `focusContext` or `focusReveal` loaded the page and moved its focus. */
+function focusProbesLoaded(diag: Diag): boolean {
+  return diag.entries.some((entry) => entry.event === "contextStartReload" || entry.event === "revealStartReload");
+}
+
+/** The walk's reload, forced before a probe that must see a page nothing has focused (A11-1046). */
+async function reloadBeforeProbe({ diag, prepare, event }: { diag: Diag; prepare: (() => Promise<unknown>) | undefined; event: string }) {
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare ?? preparationFor(null)), { force: true });
+  diag.mark(event, reload);
+  return reload;
 }
 
 /** The walk's reload, run again before the presses (A11-808), with its own mark. */
@@ -833,11 +824,16 @@ async function reloadBeforePressing({ force, diag, prepare }: { force: boolean; 
  * Load the page again, and put NVDA back where the sweeps start: browse mode, at the document's end. Answers why the
  * sweeps may not run, as `takeKeyboardBack` does.
  */
-async function reloadBeforeSweeps({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<string | undefined> {
+async function reloadBeforeSweeps({ diag, prepare, digitsTyped }: { diag: Diag; prepare: () => Promise<unknown>; digitsTyped: boolean }): Promise<string | undefined> {
   const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
   diag.mark("sweepStartReload", reload);
-  if (reload.error) return `the page could not be loaded again after the typing probe: ${reload.error}`;
-  return (await establishBrowseMode(diag)) ? undefined : NO_KEYBOARD;
+  if (reload.error) return `the page could not be loaded again after the probes before the sweeps: ${reload.error}`;
+  const marksBefore = diag.entries.length;
+  if (await establishBrowseMode(diag)) return undefined;
+  // It also answers false where it held its Escape for a dialog open at the start. NVDA may then be in focus mode only where
+  // digits went into a field; after the focus probes alone, which restore browse mode themselves, the sweeps run (A11-1046).
+  const caretPlaced = diag.entries.slice(marksBefore).some((entry) => entry.event === "establishBrowseMode");
+  return caretPlaced && !digitsTyped ? undefined : NO_KEYBOARD;
 }
 
 /** Whether the key probes may press. After a walk that left the page, takes the keyboard back first and records on `walk` when they may not. */
@@ -1321,7 +1317,7 @@ async function navigateByStructure({ deadline, diag, checkReadDocument, probeFor
   recordKeysNotSent({ observed, walk,
     // The two channels about a form: a configured one is not filled, and unswept fields are none to press.
     form: Boolean(formState) || Boolean(probeForms && walk.sweepsRefused),
-    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping }, entries: diag.entries });
+    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping, focusContext: probeFocusContext_, focusReveal: probeFocusReveal }, entries: diag.entries });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
   markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
     flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });
@@ -5055,10 +5051,11 @@ const KEY_NOT_PRESSED_WHY = "focus stayed in a field, so the probe pressed no ke
 /** The probes that mark themselves under their channel's name. The sweeps and the walk record how they ended. */
 const PROBE_CHANNELS = ["dialogEscape", "arrowNavigation", "typedFeedback", "focusContext", "focusReveal", "routeChange"];
 
-type ProbeMark = { event?: string; skipped?: unknown; error?: unknown };
+type ProbeMark = { event?: string; skipped?: unknown; error?: unknown; why?: unknown };
 
 /** Why this probe's mark says the page was never asked, or `undefined` when it was. */
-function whyNotAsked({ skipped, error }: ProbeMark): string | undefined {
+function whyNotAsked({ skipped, error, why }: ProbeMark): string | undefined {
+  if (skipped === "reloadFailed" || skipped === "emptyAfterReload") return `the page could not be loaded again before the probe: ${String(why)}`;
   if (skipped === KEY_NOT_PRESSED_WHY) return KEY_NOT_PRESSED_WHY;
   if (typeof skipped === "string" && skipped.startsWith(BARE_PAGE_WHY_START)) return skipped;
   if (skipped === "deadline") return "the capture ran out of time before the probe could ask the page";
@@ -5179,11 +5176,13 @@ async function currentTitle(diag: Diag) {
  *
  * @param {{ interaction: Record<string, any>, deadline: number, diag: any }} ctx
  */
-export async function probeFocusContext({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; }) {
+export async function probeFocusContext({ interaction, deadline, diag, prepare }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; prepare?: (() => Promise<unknown>) | undefined; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusContext", fields);
   const escape = escapeHoldFor(diag.entries, liveEscapeReads(), (fields) => diag.mark("focusContextEscapeHeld", fields));
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
+    const reload = await reloadBeforeProbe({ diag, prepare, event: "contextStartReload" });
+    if (reload.error) { mark({ skipped: "reloadFailed", why: reload.error }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THIS WALK START FROM? — the same §43 exposure `probeFocusOrder` and `probeFocusReveal`
     // share, and `probe-side-effects.md`'s finding that this probe never had the fix either. `anchorToTop`
@@ -5609,9 +5608,9 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare }:
     const heldFor = focusRevealHeldForDialogAtStart(diag.entries);
     if (heldFor !== null) { mark({ skipped: "dialogAtStart", dialog: heldFor }); return null; }
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    const walkable = await reloadWhereRefreshRefused(diag, () => reloadBeforeReveal({ diag, prepare: prepare ?? preparationFor(null) }));
-    // Nothing to Tab to on an empty page would read as the page's own answer.
-    if (!walkable) { mark({ skipped: "emptyAfterReload" }); return null; }
+    // A11-1046: always, so this probe sees a page nothing has focused. An empty page answers as an error here too.
+    const reload = await reloadBeforeProbe({ diag, prepare, event: "revealStartReload" });
+    if (reload.error) { mark({ skipped: reload.stayedEmpty ? "emptyAfterReload" : "reloadFailed", why: reload.error }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THE WALK START FROM, AND WAS THAT CHOSEN OR INHERITED? — architecture-audit.md §43.
     //

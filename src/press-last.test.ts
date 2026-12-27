@@ -568,6 +568,7 @@ test("what earns a reload, what forbids a press, and what there is to press", ()
   const none = { dialogEscape: null, arrowNavigation: null, typedFeedback: null };
   assert.equal(mustReloadBeforePressing(none), false);
   for (const probe of Object.keys(none)) assert.equal(mustReloadBeforePressing({ ...none, [probe]: {} }), true, probe);
+  assert.equal(mustReloadBeforePressing({ ...none, focusProbeLoaded: true }), true, "focusContext or focusReveal loaded and focused the page");
   const failed = { ...RELOAD, atWalk: 9, error: "navigation timed out" };
   assert.equal(pressRefusal(failed, false), "navigation timed out");
   assert.equal(pressRefusal({ ...RELOAD, error: "no mark" }, false), null, "no reload was wanted");

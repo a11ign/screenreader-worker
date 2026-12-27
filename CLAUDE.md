@@ -110,7 +110,7 @@ A guest whose NVDA is broken can produce ZERO failures — the worker's retry ab
 
 A freshly booted worker used to fail its first capture, every time, invisibly retried by the run. The worker now retries once itself first. [Fix →](docs/nvda-worker-runbook.md#a-freshly-booted-worker-used-to-fail-its-first-capture-every-time)
 
-NVDA's mute rate is stochastic and tied to host load, not a fixed lifespan — ~45% survive to the 25-capture recycle. Leave `MAX_CAPTURES_PER_NVDA` at 25. [Measurements →](docs/nvda-worker-runbook.md#what-degrades-is-nvdas-speech-channel-not-the-vm-and-it-fails-on-a-survival-curve)
+NVDA's mute rate is stochastic and tied to host load, not a fixed lifespan — ~45% survived to the 25-capture recycle the worker had until A11-1046, which starts a new NVDA for every capture. [Measurements →](docs/nvda-worker-runbook.md#what-degrades-is-nvdas-speech-channel-not-the-vm-and-it-fails-on-a-survival-curve)
 
 Recovery is keyed on `FAULT.*` codes, never on `error.message` — a reworded comment would silently break message-based matching in production. [Why →](docs/nvda-worker-runbook.md#recovery-is-keyed-on-fault-codes-never-on-message-text)
 
@@ -123,10 +123,10 @@ Anything a human has to remember is something that does not happen. What runs it
   correct resting state.
 - **The dataset page server** is leased and refcounted — a one-case run once killed a server a 48-capture `evidence:check` was still using, silently, because Edge serves its own error page on a dead port. The last holder out stops it; a crashed holder cannot pin it forever. [Incident →](docs/operational-lessons.md#the-page-server-refcounting-incident)
 
-- **NVDA** — the worker cold-starts it when it has gone and recycles it every 25 captures; a failed
-  capture always stops it. Nothing may restart it while a worker is *idle* (see above for why).
-- **Edge** — `captureWithNvda`'s `finally` closes it unconditionally, which is what stopped failed
-  captures leaking eight orphaned processes onto a 4 GB guest.
+- **NVDA and Edge** — every capture starts from a clean state (A11-1046): its own NVDA, its own Edge and its own copy of a
+  profile made once per Edge version. After a capture answers, the worker ends both and prepares the next pair; a failed
+  capture and an authenticated one end them before answering. An idle worker never restarts NVDA on a timer (see above for why).
+  [`src/prepared-start.ts`](src/prepared-start.ts), [`docs/clean-start-a11-1046.md`](docs/clean-start-a11-1046.md)
 
 **Three env vars govern where the page server lives and where a worker fetches from it, all with
 sensible defaults you will not need to touch unless something is already using port 5050 or 8765:**
@@ -163,9 +163,9 @@ Two captures of a FROZEN page must be identical (A11-697). A request with `froze
   > It defaulted to `codex` until 2026-08-04 — a gate that does not exercise what ships is not a gate. `JUDGE_BACKEND=openai` also works against a local server (Ollama, LM Studio, vLLM). See `packages/cli/README.md` for the consumer-facing config, [the incident](docs/operational-lessons.md#judge_backend-defaulted-to-codex-until-2026-08-04) for why it mattered.
 
 - Don't manually `taskkill nvda.exe` — let Guidepup own NVDA's lifecycle, or the speech-capture channel destabilises. Killing the worker with `Stop-Process` orphans its NVDA; guidepup quits it on the next cold start, but expect to see it.
-- The worker keeps NVDA alive between captures (recycled every 25). `A11Y_REUSE_NVDA=0` reverts to a fresh NVDA per capture — the first thing to try if captures drift as a run progresses.
+- No NVDA and no Edge profile is carried from one capture to the next (A11-1046). `A11Y_REUSE_NVDA`, `A11Y_REUSE_BROWSER` and the request fields `reuseScreenReader`/`reuseBrowser` are accepted and change nothing.
 - The guest is provisioned as an **appliance**: Windows Update may install but not reboot, and Edge's background mode, startup boost and auto-updater are off. It used to reboot itself mid-run and leak Edge processes.
-Capture timing has TWO populations. On the ~12 s CORPUS capture the largest phase is `windowsActivate`, ~10 s / ~37%, and keeping Edge alive is the only real fix. On a REAL page it is ~0.3 s — one tenth of one percent — and `sweep` leads. [Both measurements →](docs/nvda-worker-runbook.md#capture-timing-and-the-windowsactivate-cost-analysis-from-environment-facts)
+Capture timing has TWO populations. On the ~12 s CORPUS capture the largest phase was `windowsActivate`, ~10 s / ~37%, when these were measured (before A11-1046, when keeping Edge alive was the only fix). On a REAL page it is ~0.3 s — one tenth of one percent — and `sweep` leads. [Both measurements →](docs/nvda-worker-runbook.md#capture-timing-and-the-windowsactivate-cost-analysis-from-environment-facts)
 ## The capture path — `capture-probes.ts`, `capture-pure.ts`, `browser-session.ts`
 
 **These rules govern `src/capture-probes.ts`, `src/capture-pure.ts` and `src/browser-session.ts`** (moved here from a retired role brief, #2406, so they load for whoever edits those files).

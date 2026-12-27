@@ -38,16 +38,16 @@ afterAll(() => {
 
 test("each backend is stopped before the other starts, and a restart mid-capture stays on the capture's own", async () => {
   const diag = createDiagnostics();
-  await startScreenReader(diag, { reuse: true, backend: "guidepup" });
-  await startScreenReader(diag, { reuse: true, backend: "own" });
-  await startScreenReader(diag, { reuse: false }); // the mute-channel restart names no backend
-  await startScreenReader(diag, { reuse: true, backend: "guidepup" });
+  await startScreenReader(diag, { backend: "guidepup" });
+  await startScreenReader(diag, { backend: "own" });
+  await startScreenReader(diag); // the mute-channel restart names no backend
+  await startScreenReader(diag, { backend: "guidepup" });
   expect(calls).toEqual(["guidepup start", "guidepup stop", "own start", "own stop", "own start", "own stop", "guidepup start"]);
   expect(nvda).toHaveProperty("getSettings");
 });
 
 test("a warm-up beside a capture leaves the capture's NVDA running", async () => {
-  await startScreenReader(createDiagnostics(), { reuse: true, backend: "own" });
+  await startScreenReader(createDiagnostics(), { backend: "own" });
   calls.length = 0;
   expect((await warmUpScreenReader()).ok).toBe(true);
   expect(calls).toEqual([]);
@@ -55,7 +55,7 @@ test("a warm-up beside a capture leaves the capture's NVDA running", async () =>
 
 test("our NVDA's buffer refresh is given the page budget, not one key's", { timeout: 30_000 }, async () => {
   const diag = createDiagnostics();
-  await startScreenReader(diag, { reuse: true, backend: "own" });
+  await startScreenReader(diag, { backend: "own" });
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
   await refreshBrowseBuffer(diag);
   expect(diag.entries.map((entry) => entry.event)).toContain("browseBufferRefreshed");
