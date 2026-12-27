@@ -83,8 +83,11 @@ boxes. All four have a `timersHeld` mark. Both boxes were put back on the manife
 
 - **No time-out in four.** On 0.30.25, with the same body, guidepup timed out on 18114 in 8 of 8.
 - **Two readings are empty without a time-out.** The activation returned, and all that was heard after the key was
-  "Announcement bar, Carousel", words of the pressed control, which the probe drops. So the plan's pass, four non-empty
-  `announced`, is not met. No saved guidepup capture of 18114 before these has such a line. Why "Loading page" was not
-  heard is not read: the captures hold no later speech of that step.
+  "Announcement bar, Carousel", words of the pressed control, which the probe drops. No saved guidepup capture of 18114
+  before these has such a line. Nobody has read why "Loading page" was not heard: the captures hold no later speech of
+  that step.
+- The plan asked for four non-empty `announced`. The ticket's Decisions of 2026-12-27 pass step 2 on no route time-out
+  and leave the two empty readings to a separate decision.
+- Only held captures were taken. Nothing here says what a free page records on 0.30.28.
 - The time `act()` itself took is not marked, so how much of the 10 s these used is not known.
 
