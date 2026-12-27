@@ -44,6 +44,12 @@ with `NVDA+space` up to three times, and marks what it found as `readMode`; NVDA
 that long after each key
 (typed text counts as one); it is a 400 without `"own"`.
 
+**A deploy can ask this release which builds of our NVDA it takes** (A11-1060), before a capture fails with
+`own-nvda-build-outdated`. `node dist/own-nvda-build.mjs` answers for the install on the box, and `--list` for a build's
+`*.files.sha256` on stdin, with one line of JSON: `installed` (`null` for a list), `accepted`, `found`, `needed` and `lacks`.
+It exits non-zero only when it cannot answer. **A new need or a new build of the add-on is added to the table in
+[`src/own-nvda/builds.ts`](src/own-nvda/builds.ts)**; a build the table does not list is refused.
+
 **An `own` capture makes sure NVDA is in the page** (A11-973). `documentReady` checks the window's title, which the
 browser's window has whether or not NVDA is in the page. So once a capture, after the title and before anything reads the
 page, an NVDA with no browse or focus mode is asked to take its focus again, and up to 5 s is waited for a ready buffer;

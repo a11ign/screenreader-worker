@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
 
 import { codeVersion as codeVersionOfSource } from "../src/code-version.ts";
 import { bakeDeclaration, bakeModule } from "./write-code-version.ts";
@@ -77,6 +78,14 @@ test("`codeVersion()` with no argument, from the built package, is the hash of t
   const fromSource: string = codeVersionOfSource(join(packageDir, "src"));
   assert.match(fromSource, /^[0-9a-f]{16}$/, "the reference reading is a hash, so the equality below is not between two empty values");
   assert.equal(built.codeVersion(), fromSource);
+});
+
+test("the built own-NVDA checker answers when run as a program (A11-1060): a deploy runs it, and a silent exit 0 is no answer", () => {
+  requireBuilt();
+  const list = `${"0".repeat(64)}  userConfig/addons/nvdaSpeechStream/manifest.ini\n`;
+  const result = spawnSync(process.execPath, [join(distDir, "own-nvda-build.mjs"), "--list"], { input: list, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).accepted, false);
 });
 
 test("the build step that bakes the hash refuses output it does not recognise, and accepts what Rslib emits today", () => {
