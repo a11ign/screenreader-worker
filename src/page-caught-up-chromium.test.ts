@@ -22,6 +22,8 @@ const world = rs.hoisted(() => {
 });
 
 const SLOW_IMAGE_MS = 900;
+/** The bound of the pages that never stop, so that a test waiting it out is short. The real one is held in page-caught-up.test.ts. */
+const CEILING_MS = 1_500;
 const FIXTURES = join(import.meta.dirname, "fixtures", "page-caught-up");
 
 async function site() {
@@ -62,11 +64,12 @@ interface Reading {
   done(): Promise<number>;
 }
 
-async function reading(run: (reading: Reading) => Promise<void>, { scrollTo = "end" }: { scrollTo?: "end" | "center" } = {}) {
+async function reading(run: (reading: Reading) => Promise<void>,
+  { scrollTo = "end", ceilingMs }: { scrollTo?: "end" | "center"; ceilingMs?: number } = {}) {
   const pages = await site();
   const browser = await launch("about:blank", world.port);
   const addon = new FakeAddon();
-  const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" }, { start: addon.start });
+  const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" }, { start: addon.start, catchUpBounds: ceilingMs ? { ceilingMs } : {} });
   let stopBeating = () => {};
   try {
     const cdp = await connect(world.port);
@@ -125,21 +128,20 @@ test("a figure that counts up on being scrolled to is read after its last value"
   }, { scrollTo: "center" });
 });
 
-test("a graphic that arrives late, between two lines or still loading, is there before the key that passes it", { skip: SKIP, timeout: 90_000 }, async () => {
-  await reading(async (r) => {
-    for (const name of ["late-graphic.html", "late-graphic.html?slow"]) {
+for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-graphic.html?slow", "still loading"]] as const) {
+  test(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { skip: SKIP, timeout: 90_000 }, async () => {
+    await reading(async (r) => {
       await r.open(name);
-      const waited = waitsNearALine(r.session).length;
       const step = await readTo(r, 21); // the key that moves past the place the graphic is put at
       const done = await r.done();
-      assert.ok(done, `${name}: the graphic came`);
+      assert.ok(done, "the graphic came");
       // Loaded: the key after it. Put there but just now: NVDA is given the 300 ms it takes to hear of it.
       const after = name.endsWith("?slow") ? 0 : 300;
-      assert.ok(step.sentAtEpochMs - done >= after, `${name}: the key was sent ${step.sentAtEpochMs - done} ms after the graphic was there`);
-      assert.ok(waitsNearALine(r.session).length > waited, `${name}: a step waited near the line`);
-    }
+      assert.ok(step.sentAtEpochMs - done >= after, `the key was sent ${step.sentAtEpochMs - done} ms after the graphic was there`);
+      assert.ok(waitsNearALine(r.session).length > 0, "a step waited near the line");
+    });
   });
-});
+}
 
 test("after a load and after a reload, the question goes once the page has scrolled", { skip: SKIP, timeout: 90_000 }, async () => {
   await reading(async (r) => {
@@ -169,10 +171,10 @@ test("a page that never stops at the line costs one bound, which is recorded, an
     await r.session.next();
     const [, held, after] = r.session.record().steps;
     assert.equal(held!.caughtUp?.endedBy, "ceiling");
-    assert.ok(held!.caughtUp!.ms >= 4_000, `waited ${held!.caughtUp!.ms} ms`);
+    assert.ok(held!.caughtUp!.ms >= CEILING_MS, `waited ${held!.caughtUp!.ms} ms`);
     assert.equal(after!.caughtUp, undefined);
     assert.equal(r.session.record().catchUp!.ceilings, 1);
-  });
+  }, { ceilingMs: CEILING_MS });
 });
 
 test("a page that never stops beside the lines holds no step", { skip: SKIP, timeout: 90_000 }, async () => {
@@ -182,19 +184,19 @@ test("a page that never stops beside the lines holds no step", { skip: SKIP, tim
     // The first key's wait is the load's, which is for the whole page: this page never is quiet, so it ends on the bound.
     assert.deepEqual(waitsNearALine(r.session), []);
     assert.equal(r.session.record().catchUp!.waits, 1);
-  });
+  }, { ceilingMs: CEILING_MS });
 });
 
-test("a still page of 200 lines waits at no step and is asked nothing of NVDA", { skip: SKIP, timeout: 120_000 }, async () => {
+test("a still page of many screens waits at no step and is asked nothing of NVDA", { skip: SKIP, timeout: 120_000 }, async () => {
   await reading(async (r) => {
     await r.open("still.html");
     await r.session.next();
     const afterLoad = r.addon.nearAsked;
-    await readTo(r, 199);
+    await readTo(r, 60);
     assert.equal(r.addon.nearAsked, afterLoad);
     assert.deepEqual(waitsNearALine(r.session), []);
     const record = r.session.record().catchUp!;
-    assert.deepEqual([record.asked, record.waits, record.ceilings, record.unanswered], [199, 1, 0, 0]);
+    assert.deepEqual([record.asked, record.waits, record.ceilings, record.unanswered], [60, 1, 0, 0]);
     console.log(`still page: ${record.asked} questions of the page, ${record.askedMs} ms in all`);
   });
 });

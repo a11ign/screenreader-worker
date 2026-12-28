@@ -24,7 +24,7 @@ key in a document, which waits for the load: at least 500 ms. `near` is asked on
 was updated since the last key, so a page whose text stands directly in `<body>` (where `near` answers with the whole
 document's rectangle) pays nothing while it is still.
 
-On the generated still page of 200 lines, 199 keys waited at no step but the first and NVDA was asked nothing after it
+On the generated still page, 60 lines read over many screens, the keys waited at no step but the first and NVDA was asked nothing after it
 (`src/page-caught-up-chromium.test.ts`, which prints the total time of its questions). The times on the boxes are step 3's.
 
 ## What it does not see

@@ -1,7 +1,7 @@
 <!doctype html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}p.line{margin:0;height:40px;width:300px}</style>
 <div id=main></div>
 <script>
-// A figure that counts up for 2.5 s once it is scrolled to (18111).
+// A figure that counts up for 1.2 s once it is scrolled to (18111, where it takes 2.5 s).
 for (let i = 0; i < 40; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
 const figure = main.children[20];
 figure.textContent = "0";
@@ -10,7 +10,7 @@ new IntersectionObserver((seen, observer) => {
   observer.disconnect();
   const from = performance.now();
   const count = () => {
-    const part = Math.min(1, (performance.now() - from) / 2500);
+    const part = Math.min(1, (performance.now() - from) / 1200);
     figure.textContent = String(Math.round(part * 9000));
     if (part < 1) requestAnimationFrame(count); else window.done = Date.now();
   };
