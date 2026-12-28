@@ -30,12 +30,17 @@ export const CATCH_UP_BOUNDS = {
   loadQuietMs: 500,
   /** Over a 2.5 s count, and with a Tab's own waits still under the worker's 6 s (`NAV_TIMEOUT_MS`). */
   ceilingMs: 4_000,
-  /** An Enter has 5 s in all, so the wait before it is short and comes out of its load's budget. */
-  activationCeilingMs: 1_000,
+  /**
+   * Before an Enter or a Space (5 s in all, and the wait comes out of its load's budget) and before typed text (6 s in all,
+   * of which the characters take most).
+   */
+  shortCeilingMs: 1_000,
   /** All the waits near a line in one capture together. Waits after a load do not count towards it. */
   captureCeilingMs: 20_000,
-  /** How often a load's quiet is asked about. */
-  loadAskEveryMs: 50,
+  /** How often a load's quiet, and a line that moved with nothing changing, are asked about. */
+  askEveryMs: 50,
+  /** For how long a load's wait asks a page that does not answer: a document being replaced cannot. */
+  unansweredMs: 1_000,
 };
 
 export type CatchUpBounds = typeof CATCH_UP_BOUNDS;
@@ -67,7 +72,7 @@ export interface CatchUpRecord {
   waitedMs: number;
   /** Waits that ended on a bound, and keys not waited for because the capture's bound was spent. */
   ceilings: number;
-  /** Keys for which the page or NVDA did not answer a question: pressed without it. */
+  /** Keys for which the page or NVDA left a question unanswered. */
   unanswered: number;
 }
 
@@ -103,6 +108,8 @@ export class CatchUp {
   /** The document the last key was pressed in. */
   private origin: number | null = null;
   private nearWaitedMs = 0;
+  /** A question before this key went unanswered. */
+  private missedOne = false;
   private readonly totals: CatchUpRecord = { asked: 0, askedMs: 0, waits: 0, waitedMs: 0, ceilings: 0, unanswered: 0 };
 
   constructor(bounds: Partial<CatchUpBounds> = {}) {
@@ -114,28 +121,36 @@ export class CatchUp {
   }
 
   /** Before a key: `null` when it was not held, else what the wait was. */
-  async beforeKey(io: CatchUpIo, { activation = false }: { activation?: boolean } = {}): Promise<CaughtUp | null> {
+  async beforeKey(io: CatchUpIo, { short = false }: { short?: boolean } = {}): Promise<CaughtUp | null> {
     this.totals.asked += 1;
-    const ceilingMs = activation ? this.bounds.activationCeilingMs : this.bounds.ceilingMs;
+    this.missedOne = false;
+    try {
+      return await this.held(io, short ? this.bounds.shortCeilingMs : this.bounds.ceilingMs);
+    } finally {
+      if (this.missedOne) this.totals.unanswered += 1;
+    }
+  }
+
+  private async held(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp | null> {
     const page = await this.askPage(io, null);
     if (!page) return null;
     const loaded = page.origin !== this.origin;
     this.origin = page.origin;
-    if (loaded) return this.afterLoad(io, ceilingMs, !activation);
-    return page.changed || io.changedSinceKey() ? this.nearTheLine(io, ceilingMs, !activation) : null;
+    if (loaded) return this.afterLoad(io, ceilingMs);
+    return page.changed || io.changedSinceKey() ? this.nearTheLine(io, ceilingMs) : null;
   }
 
   private async askPage(io: CatchUpIo, rect: PageRect | null): Promise<PageAnswer | null> {
     const startedAt = io.now();
     const answer = await io.page.ask({ rect, recentMs: this.bounds.nearQuietMs });
     this.totals.askedMs += io.now() - startedAt;
-    if (!answer) this.totals.unanswered += 1;
+    if (!answer) this.missedOne = true;
     return answer;
   }
 
   private async askNvda(io: CatchUpIo): Promise<NearAnswer | null> {
     const answer = await io.near();
-    if (!answer) this.totals.unanswered += 1;
+    if (!answer) this.missedOne = true;
     return answer;
   }
 
@@ -156,39 +171,49 @@ export class CatchUp {
     return page && { near, page };
   }
 
-  private async nearTheLine(io: CatchUpIo, ceilingMs: number, rememberNeverStopping: boolean): Promise<CaughtUp | null> {
+  private async nearTheLine(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp | null> {
     const startedAt = io.now();
-    let at = await this.look(io);
-    if (!at || !this.changingNear(io, at.page)) return null;
+    let seen = await this.look(io);
+    if (!seen || !this.changingNear(io, seen.page)) return null;
     const left = this.bounds.captureCeilingMs - this.nearWaitedMs;
     if (left <= 0) {
       this.totals.ceilings += 1;
       return null;
     }
-    const whole = ceilingMs <= left; // cut short by the capture's bound, a change has not shown that it never stops
-    const deadline = io.now() + Math.min(ceilingMs, left);
+    const boundMs = Math.min(ceilingMs, left);
+    const deadline = startedAt + boundMs; // the first questions are part of the wait
     let missing: Missing = "page";
     while (io.now() < deadline) {
-      const stillMs = this.stillNear(io, at.page);
+      const stillMs = this.stillNear(io, seen.page);
       if (stillMs < this.bounds.nearQuietMs) {
-        missing = (at.page.nearStillForMs ?? Infinity) < this.bounds.nearQuietMs ? "page" : "buffer";
+        missing = (seen.page.nearStillForMs ?? Infinity) < this.bounds.nearQuietMs ? "page" : "buffer";
         await io.listen(Math.min(this.bounds.nearQuietMs - stillMs, deadline - io.now()));
-        const page = await this.askPage(io, at.near.rect);
+        const page = await this.askPage(io, seen.near.rect);
         if (!page) return this.waited(io, "near", startedAt, atCeiling("page"));
-        at = { near: at.near, page };
+        seen = { near: seen.near, page };
         continue;
       }
       await io.marker();
       const again = await this.look(io);
       if (!again) return this.waited(io, "near", startedAt, atCeiling("line"));
-      if (same([again.near.rect, again.near.text], [at.near.rect, at.near.text]) && this.stillNear(io, again.page) >= this.bounds.nearQuietMs) {
+      if (same([again.near.rect, again.near.text], [seen.near.rect, seen.near.text]) && this.stillNear(io, again.page) >= this.bounds.nearQuietMs) {
         return this.waited(io, "near", startedAt, QUIET);
       }
       missing = "line";
-      at = again;
+      seen = again;
+      // A line that moves with nothing changing (an animation) must not be asked about without pause.
+      await io.listen(Math.min(this.bounds.askEveryMs, deadline - io.now()));
     }
-    if (whole && rememberNeverStopping) await io.page.ignore();
+    await this.rememberNeverStopping(io, boundMs, missing);
     return this.waited(io, "near", startedAt, atCeiling(missing));
+  }
+
+  /**
+   * What the page still changes after the whole bound is not waited for again. A shorter wait (an activation's, or one the
+   * capture's bound cut short) has not shown that a change never stops, and nor has a wait for something else.
+   */
+  private async rememberNeverStopping(io: CatchUpIo, waitedForMs: number, missing: Missing): Promise<void> {
+    if (waitedForMs >= this.bounds.ceilingMs && missing === "page") await io.page.ignore();
   }
 
   private changingNear(io: CatchUpIo, page: PageAnswer): boolean {
@@ -206,33 +231,38 @@ export class CatchUp {
     return page.stillForMs < this.bounds.loadQuietMs ? "page" : "buffer";
   }
 
-  private async afterLoad(io: CatchUpIo, ceilingMs: number, rememberNeverStopping: boolean): Promise<CaughtUp> {
+  private async afterLoad(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp> {
     const startedAt = io.now();
     const deadline = startedAt + ceilingMs;
     let focus = (await this.askNvda(io))?.focus ?? null;
     let quietFrom = startedAt;
     let missing: Missing = "load";
+    let answeredAt = startedAt;
     while (io.now() < deadline) {
       const page = await this.askPage(io, null);
-      if (!page) return this.waited(io, "load", startedAt, atCeiling("load"));
+      if (!page) {
+        if (io.now() - answeredAt >= this.bounds.unansweredMs) return this.waited(io, "load", startedAt, atCeiling("load"));
+        await io.listen(Math.min(this.bounds.askEveryMs, deadline - io.now()));
+        continue;
+      }
+      answeredAt = io.now();
       if (page.origin !== this.origin) { // replaced during the wait
         this.origin = page.origin;
         quietFrom = io.now();
       }
       const stillMs = Math.min(page.stillForMs, sinceBuffer(io), io.now() - quietFrom);
       if (page.ready && !io.bufferLoading() && stillMs >= this.bounds.loadQuietMs) {
-        const now = (await this.askNvda(io))?.focus ?? null;
-        if (same(focus, now)) return this.waited(io, "load", startedAt, QUIET);
-        focus = now;
+        const focusNow = (await this.askNvda(io))?.focus ?? null;
+        if (same(focus, focusNow)) return this.waited(io, "load", startedAt, QUIET);
+        focus = focusNow;
         quietFrom = io.now();
         missing = "focus";
         continue;
       }
       missing = this.holdingTheLoad(io, page);
-      await io.listen(Math.min(this.bounds.loadAskEveryMs, deadline - io.now()));
+      await io.listen(Math.min(this.bounds.askEveryMs, deadline - io.now()));
     }
-    // A page still changing after the whole bound has parts that never stop: a later step near one does not wait for it.
-    if (ceilingMs >= this.bounds.ceilingMs && rememberNeverStopping) await io.page.ignore();
+    await this.rememberNeverStopping(io, ceilingMs, missing);
     return this.waited(io, "load", startedAt, atCeiling(missing));
   }
 }

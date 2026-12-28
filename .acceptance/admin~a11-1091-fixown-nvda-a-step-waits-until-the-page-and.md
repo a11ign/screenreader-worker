@@ -9,5 +9,5 @@
 Acceptance:
 
 ```bash
-pnpm exec tsc --noEmit && pnpm exec rstest run src/page-caught-up.test.ts src/page-caught-up-chromium.test.ts src/own-nvda src/screen-reader-backend src/own-nvda-build.test.ts src/press-end-request.test.ts src/press-last.test.ts
+pnpm exec tsc --noEmit && pnpm exec rstest run src/page-changes.test.ts src/page-caught-up.test.ts src/page-caught-up-chromium.test.ts src/own-nvda src/screen-reader-backend src/own-nvda-build.test.ts src/press-end-request.test.ts src/press-last.test.ts
 ```

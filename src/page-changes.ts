@@ -65,9 +65,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
 
   const elementOf = (node) => !node ? null : node.nodeType === 1 ? node : node.nodeType === 11 ? node.host ?? null : node.parentElement ?? (node.parentNode && node.parentNode.host) ?? null;
   const ours = (node) => node.nodeType === 1 && node.hasAttribute("${ANCHOR_MARK}");
-  const note = (element, holder) => {
+  /** \`beside\`: the element did not change itself, a neighbour of it was removed. */
+  const note = (element, holder, beside = false) => {
     if (!element || ignored.has(element) || (holder && ignoredHolders.has(holder))) return;
-    changed.set(element, { at: now(), holder });
+    changed.set(element, { at: now(), holder, beside });
     activityAt = now();
   };
 
@@ -80,7 +81,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     if (!removed.length) return;
     // What a removal leaves is where its neighbours are: the parent may be the whole body.
     const beside = [record.previousSibling, record.nextSibling].filter((n) => n && n.nodeType === 1);
-    for (const element of beside.length ? beside : [elementOf(record.target)]) note(element, record.target);
+    for (const element of beside.length ? beside : [elementOf(record.target)]) note(element, record.target, true);
   };
   const take = (records) => {
     for (const record of records) {
@@ -117,21 +118,29 @@ export const PAGE_CHANGES_INSTALL = `(() => {
 
   const touches = (element, rect) => {
     const r = element.getBoundingClientRect();
-    if (!r.width && !r.height && !r.x && !r.y) return false; // no box: not shown
+    if (!shown(r)) return false; // no box
     const d = devicePixelRatio;
     const edge = r.width && r.height ? 0 : 1; // an image with no size yet is a point, which may sit on the rectangle's edge
     return r.left < (rect.left + rect.width) / d + edge && r.right > rect.left / d - edge
       && r.top < (rect.top + rect.height) / d + edge && r.bottom > rect.top / d - edge;
   };
   /** A lazy image far out of view is not loading, and will not until something scrolls to it. */
+  const shown = (r) => r.width || r.height || r.x || r.y;
   const loading = () => [...roots].flatMap((root) => [...root.querySelectorAll("img")]).filter((img) => {
     if (img.complete || ignored.has(img)) return false;
     if (img.loading !== "lazy") return true;
     const r = img.getBoundingClientRect();
-    return r.bottom > -innerHeight && r.top < 2 * innerHeight;
+    return shown(r) && r.bottom > -innerHeight && r.top < 2 * innerHeight;
   });
-  const opaque = (rect) => [...roots].flatMap((root) => [...root.querySelectorAll("*")])
-    .filter((el) => el.localName === "iframe" || el.localName === "frame" || el.localName === "object" || (el.localName.includes("-") && !el.shadowRoot))
+  // A custom element given its shadow root after the watch went in made no mutation: found here, and watched from now on.
+  const mayHide = (el) => {
+    if (el.shadowRoot && !roots.has(el.shadowRoot)) {
+      watchWithin(el);
+      return true;
+    }
+    return el.localName === "iframe" || el.localName === "frame" || el.localName === "object" || (el.localName.includes("-") && !el.shadowRoot);
+  };
+  const opaque = (rect) => [...roots].flatMap((root) => [...root.querySelectorAll("*")]).filter(mayHide)
     .some((el) => touches(el, rect));
 
   const answer = ({ rect, recentMs }) => {
@@ -159,8 +168,9 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     },
     ignore: () => {
       for (const [element, entry] of last.near) {
-        ignored.add(element);
-        if (entry.holder) ignoredHolders.add(entry.holder);
+        if (!entry.beside) ignored.add(element);
+        // Never the whole page: a widget that keeps appending to the body must not hide a dialog put there later.
+        if (entry.holder && entry.holder !== document.body && entry.holder !== document.documentElement) ignoredHolders.add(entry.holder);
         changed.delete(element);
       }
       for (const img of last.images) ignored.add(img);
@@ -186,6 +196,7 @@ export function watchPageChanges({ open = openPageSession, answerMs = PAGE_ANSWE
   };
 
   const evaluate = async (expression: string): Promise<unknown> => {
+    if (closed) throw new Error("the page watch is closed"); // a question under way must not open a socket again
     if (session?.dropped()) drop();
     session ??= open();
     const live = session;

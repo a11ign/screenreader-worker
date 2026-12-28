@@ -198,3 +198,45 @@ test("a still page of 200 lines waits at no step and is asked nothing of NVDA", 
     console.log(`still page: ${record.asked} questions of the page, ${record.askedMs} ms in all`);
   });
 });
+
+test("what the watch remembers as never stopping is the widget, never the body it is put into or the element beside a removal", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    const ask = async () => (await watch.ask({ rect: null, recentMs: 5_000 }))!.changed;
+    await ask();
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<div id=advert>one</div>")`);
+    assert.equal(await ask(), true);
+    await watch.ignore();
+    await cdp.evaluate(`advert.textContent = "two"`);
+    assert.equal(await ask(), false, "the widget itself is not waited for again");
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<div role=dialog>Late</div>")`);
+    assert.equal(await ask(), true, "something else put into the body still is");
+    await watch.ignore();
+    await cdp.evaluate(`main.children[5].remove()`);
+    assert.equal(await ask(), true);
+    await watch.ignore();
+    await cdp.evaluate(`main.children[5].textContent = "changed"`);
+    assert.equal(await ask(), true, "the neighbour of a removal did not change, so it is not ignored");
+    watch.close();
+  });
+});
+
+test("a hidden lazy image is not one that is loading, and a shadow root attached late is found and then watched", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-card style=display:block;height:20px></x-card>")`);
+    const watch = watchPageChanges();
+    const everywhere = { left: 0, top: 0, width: 800, height: 600 };
+    const ask = async () => (await watch.ask({ rect: everywhere, recentMs: 100 }))!;
+    await ask();
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<img loading=lazy style=display:none src=/never.png>")`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal((await ask()).changed, false, "the hidden image never loads and is not waited for");
+    await cdp.evaluate(`document.querySelector("x-card").attachShadow({ mode: "open" }).innerHTML = "<p>inside</p>"`);
+    assert.equal((await ask()).opaque, true, "found by the question, which could not have seen it change");
+    await cdp.evaluate(`document.querySelector("x-card").shadowRoot.querySelector("p").textContent = "new"`);
+    assert.equal((await ask()).changed, true, "and watched from then on");
+    watch.close();
+  });
+});

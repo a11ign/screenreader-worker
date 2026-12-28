@@ -612,7 +612,7 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
 // Before a key, the page near it and NVDA's buffer are waited for (A11-1091).
 const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false };
 const changing: PageAnswer = { ...still, changed: true, stillForMs: 0, nearStillForMs: 0 };
-const CATCH_UP = { nearQuietMs: 30, loadQuietMs: 30, ceilingMs: 150, activationCeilingMs: 60, captureCeilingMs: 1_000, loadAskEveryMs: 5 };
+const CATCH_UP = { nearQuietMs: 30, loadQuietMs: 30, ceilingMs: 150, shortCeilingMs: 60, captureCeilingMs: 1_000, askEveryMs: 5, unansweredMs: 50 };
 
 /** A session whose capture has a page that says what `answer` says. */
 async function reading(answer: (question: PageQuestion) => PageAnswer | null = () => still, bounds: Partial<StepBounds> = BOUNDS) {
@@ -718,6 +718,34 @@ describe("an activation's and typed text's waits (A11-1091)", () => {
     const step = session.record().steps[1]!;
     expect(step.caughtUp).toMatchObject({ endedBy: "ceiling" });
     expect(step.windowMs).toBeLessThanOrEqual(120 + 200 - step.caughtUp!.ms - step.preparation!.ms);
+  });
+
+  test("typed text's wait has the short bound: its characters take most of the worker's 6 s", async () => {
+    let held = false;
+    const { session } = await reading(() => (held ? changing : still));
+    await session.next();
+    held = true;
+    await session.type("ab");
+    const typed = session.record().steps[1]!;
+    expect(typed.caughtUp).toMatchObject({ endedBy: "ceiling" });
+    expect(typed.caughtUp!.ms).toBeLessThan(CATCH_UP.ceilingMs);
+  });
+
+  test("time spent on a question that held nothing comes out of an Enter's load too", async () => {
+    let silent = false;
+    const { addon, session } = await reading(() => still, { ...BOUNDS, loadingAfterKeyMs: 200 });
+    await session.next();
+    session.beginCapture({ page: {
+      ask: async () => { if (!silent) return still; await new Promise((resolve) => setTimeout(resolve, 40)); return null; },
+      ignore: async () => undefined, close: () => undefined,
+    } });
+    await session.next();
+    silent = true;
+    addon.reply = () => [gesture, scriptDone, nvdaEvent("stateChange"), buffer("loading"), settled];
+    await session.press("Enter");
+    const step = session.record().steps.at(-1)!;
+    expect(step.caughtUp).toBeUndefined();
+    expect(step.windowMs).toBeLessThanOrEqual(165);
   });
 
   test("typed text asks the page once, not once a character", async () => {

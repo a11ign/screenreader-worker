@@ -83,7 +83,7 @@ follows, unless focus types. The wait counts against the capture's `maxMs`. guid
 [the rule and its sources](docs/page-caught-up-a11-1091.md)). The page is asked what changed; where something changed near
 what the key will read, the key waits until nothing has changed there for 300 ms and NVDA says the same place and text
 twice. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
-ends on a bound (4 s, 1 s before an Enter or a Space, 20 s a capture for the waits near a line) and the record says so:
+ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture for the waits near a line) and the record says so:
 `caughtUp` on a step that waited, `catchUp` for the capture, in `ownNvdaRecord`. `ownCatchUp: false` leaves the waits out,
 for measuring only; it is a 400 without `"own"` or when it is not a boolean. It needs a build whose add-on's `hello` says
 `nearLine`.

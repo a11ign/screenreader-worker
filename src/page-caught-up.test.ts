@@ -92,7 +92,7 @@ describe("near the line", () => {
   test("an activation waits its shorter bound, and remembers nothing: 1 s does not show a change never stops", async () => {
     const rule = await seen();
     const { io, log } = world({ page: () => ({ ...still, changed: true, stillForMs: 0, nearStillForMs: 0 }) });
-    expect(await rule.beforeKey(io, { activation: true })).toMatchObject({ endedBy: "ceiling", ms: CATCH_UP_BOUNDS.activationCeilingMs });
+    expect(await rule.beforeKey(io, { short: true })).toMatchObject({ endedBy: "ceiling", ms: CATCH_UP_BOUNDS.shortCeilingMs });
     expect(log).not.toContain("ignore");
   });
 
@@ -130,6 +130,23 @@ describe("near the line: what the page cannot see, and what is not answered", ()
     const rule = await seen();
     const { io } = world({ page: (_at, { rect }) => ({ ...still, opaque: Boolean(rect) }), bufferAt: (at) => at, changedSinceKey: true });
     expect(await rule.beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "buffer" });
+  });
+
+  test("the questions before the wait are part of its bound", async () => {
+    const rule = await seen();
+    const slow = world({ page: () => ({ ...still, changed: true, nearStillForMs: 0 }) });
+    const near = slow.io.near;
+    slow.io.near = async () => { await slow.io.listen(500); return near(); };
+    const held = await rule.beforeKey(slow.io);
+    expect(held!.ms).toBeLessThan(CATCH_UP_BOUNDS.ceilingMs + 600);
+  });
+
+  test("a line that moves with nothing changing is not asked about without pause, and nothing is remembered", async () => {
+    const rule = await seen();
+    const { io, log } = world({ page: changingUntil(1_000), near: (at) => ({ ...NEAR, rect: { ...RECT, top: at } }) });
+    expect(await rule.beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "line" });
+    expect(log.filter((entry) => entry === "near").length).toBeLessThanOrEqual(CATCH_UP_BOUNDS.ceilingMs / CATCH_UP_BOUNDS.askEveryMs + 2);
+    expect(log).not.toContain("ignore");
   });
 
   test("NVDA saying no place presses the key", async () => {
@@ -205,9 +222,29 @@ describe("after a load", () => {
     expect(await rule.beforeKey(later.io)).toMatchObject({ why: "near", endedBy: "ceiling", ms: 100 });
   });
 
+  test("a load that never completes is not taken for a page that never stops", async () => {
+    const { io, log } = world({ page: () => ({ ...still, ready: false, stillForMs: 0 }) });
+    expect(await new CatchUp().beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "load" });
+    expect(log).not.toContain("ignore");
+  });
+
+  test("a document being replaced, which cannot answer for a moment, is asked again", async () => {
+    const rule = new CatchUp();
+    const { io, now } = world({ page: (at) => (at > 1_000 && at < 1_300 ? null : still) });
+    expect(await rule.beforeKey(io)).toMatchObject({ why: "load", endedBy: "quiet" });
+    expect(now()).toBeGreaterThanOrEqual(1_500);
+    expect(rule.record().unanswered).toBe(1); // one key, however many questions
+  });
+
+  test("a page that stays unanswering after a load is given up after 1 s", async () => {
+    const { io, now } = world({ page: (at) => (at > 1_000 ? null : still) });
+    expect(await new CatchUp().beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "load" });
+    expect(now()).toBeLessThan(1_000 + CATCH_UP_BOUNDS.unansweredMs + 2 * CATCH_UP_BOUNDS.askEveryMs);
+  });
+
   test("an activation's wait after a load has the activation's bound", async () => {
     const { io, log } = world({ page: () => ({ ...still, stillForMs: 0 }) });
-    expect(await new CatchUp().beforeKey(io, { activation: true })).toMatchObject({ ms: 1_000 });
+    expect(await new CatchUp().beforeKey(io, { short: true })).toMatchObject({ ms: 1_000 });
     expect(log).not.toContain("ignore");
   });
 });

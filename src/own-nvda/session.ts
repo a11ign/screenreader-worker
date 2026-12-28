@@ -137,6 +137,8 @@ interface Step {
   preparation?: Preparation;
   /** The wait before the key for the page and the buffer to catch up, on a step that waited. */
   caughtUp?: CaughtUp;
+  /** What asking and waiting before the key took, whether or not it was held. */
+  heldMs: number;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
@@ -156,7 +158,7 @@ interface Preparation {
 
 /** What the capture's diagnostics carry of this backend. */
 export interface OwnNvdaRecord {
-  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id">[];
+  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id" | "heldMs">[];
   /** Speech that arrived after its step had ended, with its cause. */
   late: (Utterance & { afterStep: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
@@ -219,6 +221,13 @@ function endingEventOf({ events }: Step): Step["endingEvent"] {
   const first = [...events].find(([name]) => ENDING_EVENTS.activation.includes(name));
   return first && { name: first[0], ms: first[1] };
 }
+
+/** What asking the page came to before a key. */
+interface Asked {
+  caughtUp: CaughtUp | null;
+  heldMs: number;
+}
+const NOT_ASKED: Asked = { caughtUp: null, heldMs: 0 };
 
 class Session {
   private running: Running | null = null;
@@ -358,9 +367,9 @@ class Session {
   act(): Promise<void> {
     return this.serially(async () => {
       await this.pause();
-      const caughtUp = await this.awaitCaughtUp("activation"); // before NVDA is silenced: the wait may let it speak
+      const asked = await this.awaitCaughtUp(true); // before NVDA is silenced: the wait may let it speak
       const preparation = await this.stopReading();
-      await this.step(nvdaKey("Enter"), () => "activation", { preparation, asked: caughtUp });
+      await this.step(nvdaKey("Enter"), () => "activation", { preparation, asked });
       this.pausedUntil = Date.now() + this.stepPauseMs;
     });
   }
@@ -404,10 +413,11 @@ class Session {
     return this.serially(async () => {
       await this.pause();
       // The record names no character: what was typed is the author's, and a field may hold a secret.
-      let asked: CaughtUp | null | undefined; // the page is asked once a call, before the first character
+      // The page is asked once a call, before the first character.
+      let asked = await this.awaitCaughtUp(true);
       for (const character of text) {
         await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed", asked });
-        asked = null;
+        asked = NOT_ASKED;
       }
       this.pausedUntil = Date.now() + this.stepPauseMs;
     });
@@ -731,14 +741,14 @@ class Session {
   }
 
   private async step(key: string, kindNow: () => Kind,
-    { recordAs = key, preparation, asked }: { recordAs?: string; preparation?: Preparation; asked?: CaughtUp | null } = {}): Promise<void> {
+    { recordAs = key, preparation, asked }: { recordAs?: string; preparation?: Preparation; asked?: Asked } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
-    // `undefined` asks here; `act()` and `type()` have asked already.
-    const caughtUp = asked === undefined ? await this.awaitCaughtUp(kindNow()) : asked;
+    // `act()` and `type()` have asked already.
+    const { caughtUp, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(),
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), heldMs,
       ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}) };
     this.current = step;
     this.pressing = step;
@@ -765,9 +775,10 @@ class Session {
   }
 
   /** The one place a key waits for the page near it, and NVDA's buffer, to have caught up (`page-caught-up.ts`). */
-  private async awaitCaughtUp(kind: Kind): Promise<CaughtUp | null> {
-    if (!this.catchUp || !this.page) return null;
-    return this.catchUp.beforeKey({
+  private async awaitCaughtUp(short: boolean): Promise<Asked> {
+    if (!this.catchUp || !this.page) return NOT_ASKED;
+    const startedAt = Date.now();
+    const caughtUp = await this.catchUp.beforeKey({
       page: this.page,
       near: () => this.near(),
       marker: () => this.ping(),
@@ -776,7 +787,8 @@ class Session {
       changedSinceKey: () => this.bufferChanges > this.bufferChangesAtKey,
       bufferLoading: () => this.buffer.state === "loading",
       now: Date.now,
-    }, { activation: kind === "activation" });
+    }, { short });
+    return { caughtUp, heldMs: Date.now() - startedAt };
   }
 
   /** Where the next key reads. `null` when the add-on could not be asked, with NVDA's main thread still answering. */
@@ -844,11 +856,10 @@ class Session {
    * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter
    * (a held page's is longer, A11-1038, and this does not use the difference). A preparation that used all of that leaves the load no wait at all.
    */
-  private loadBudget({ preparation, sentAtEpochMs, caughtUp }: Step): number {
+  private loadBudget({ preparation, sentAtEpochMs, heldMs }: Step): number {
     const { activationMs, loadingAfterKeyMs } = this.bounds;
-    const waited = caughtUp?.ms ?? 0;
-    if (!preparation) return Math.max(0, loadingAfterKeyMs - waited);
-    const spent = Date.now() - sentAtEpochMs + preparation.ms + waited;
+    if (!preparation) return Math.max(0, loadingAfterKeyMs - heldMs);
+    const spent = Date.now() - sentAtEpochMs + preparation.ms + heldMs;
     return Math.max(0, Math.min(loadingAfterKeyMs, activationMs + loadingAfterKeyMs - spent));
   }
 
