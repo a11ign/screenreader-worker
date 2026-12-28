@@ -16,7 +16,7 @@ function rig(read: () => BrowserProcess[]) {
   const calls: string[] = [];
   const marks: string[] = [];
   const guard = createBrowserGuard({
-    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: read() }) }),
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: read(), programs: [] }) }),
     closeTabs: async () => { calls.push("closeTabs"); },
     endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0,
@@ -39,7 +39,7 @@ test("a process over the limit mid-capture ends the browser and fails the captur
   processes = [{ pid: 3, type: "renderer", mb: 5300 }];
   await guard.watchTick();
   assert.deepEqual(calls, ["endBrowser"]);
-  assert.deepEqual(marks, ["rendererMemory", "rendererMemory", "browserEnded"], "one timeline mark per tick, then the end");
+  assert.deepEqual(marks, ["boxMemory", "rendererMemory", "rendererMemory", "browserEnded"], "the box, one mark per tick, then the end");
   await new Promise((r) => setImmediate(r));
   assert.equal(faultCode(outcome), FAULT.RENDERER_OVER_LIMIT);
   assert.match((outcome as Error).message, /renderer process 3 at 5300 MB \(limit 2048 MB\)/);
@@ -84,7 +84,7 @@ test("a tick that began in one capture cannot end the next capture's browser", a
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => {
       if (hold) await new Promise<void>((r) => { release = r; });
-      return { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }] };
+      return { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }], programs: [] };
     } }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
@@ -136,7 +136,7 @@ test("a readable tick resets the unreadable count", async () => {
   const calls: string[] = [];
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => readable
-      ? { ok: true, processes: [] } : { ok: false, reason: "timed out" } }),
+      ? { ok: true, processes: [], programs: [] } : { ok: false, reason: "timed out" } }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
   });
@@ -153,30 +153,50 @@ test("each tick of a capture adds one rendererMemory mark, in order; a tick afte
   const marked: { event: string; info?: Record<string, unknown> }[] = [];
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [
-      { pid: 1, type: "browser", mb: 100 }, { pid: 3, type: "renderer", mb: sizes[tick++] ?? 1700 }] }) }),
+      { pid: 1, type: "browser", mb: 100 }, { pid: 3, type: "renderer", mb: sizes[tick++] ?? 1700 }], programs: [] }) }),
     closeTabs: async () => undefined, endBrowser: async () => undefined, killStrays: async () => undefined,
     freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined,
     mark: (event, info) => marked.push({ event, info }),
   });
   const capture = guard.beginCapture();
   await guard.watchTick(); await guard.watchTick(); await guard.watchTick();
-  assert.deepEqual(marked.map((m) => m.event), ["rendererMemory", "rendererMemory", "rendererMemory"]);
-  assert.deepEqual(marked.map((m) => m.info?.largestMb), [400, 900, 1700]);
-  assert.equal(marked[0].info?.processType, "renderer");
-  assert.equal(marked[0].info?.processCount, 2);
-  assert.equal(marked[0].info?.atMs, undefined, "the server stamps the capture-relative atMs; the guard must not overwrite it");
+  assert.deepEqual(marked.map((m) => m.event), ["boxMemory", "rendererMemory", "rendererMemory", "rendererMemory"]);
+  const ticks = marked.slice(1);
+  assert.deepEqual(ticks.map((m) => m.info?.largestMb), [400, 900, 1700]);
+  assert.equal(ticks[0].info?.processType, "renderer");
+  assert.equal(ticks[0].info?.processCount, 2);
+  assert.equal(ticks[0].info?.atMs, undefined, "the server stamps the capture-relative atMs; the guard must not overwrite it");
   capture.end();
   await guard.watchTick();
-  assert.equal(marked.length, 3, "a tick after the capture ended adds no mark");
+  assert.equal(marked.length, 4, "a tick after the capture ended adds no mark");
+});
+
+test("the capture's marks say what the box had free at its start and at each tick, and what held it (A11-1095)", async () => {
+  let free = 6100;
+  const programs = [800, 700, 600, 500, 400, 300, 200].map((mb, i) => ({ name: `p${i}.exe`, mb, count: 1 }));
+  const marked: { event: string; info?: Record<string, unknown> }[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [], programs }) }),
+    closeTabs: async () => undefined, endBrowser: async () => undefined, killStrays: async () => undefined,
+    freeMemoryMb: () => free, floorMb: 1536, recoveryMs: 0, log: () => undefined,
+    mark: (event, info) => marked.push({ event, info }),
+  });
+  guard.beginCapture();
+  assert.deepEqual([...marked], [{ event: "boxMemory", info: { freeMb: 6100 } }]);
+  free = 2500;
+  await guard.watchTick();
+  assert.equal(marked[1].info?.freeMb, 2500);
+  assert.deepEqual(marked[1].info?.programs, programs.slice(0, 6), "the 6 largest are named");
+  assert.equal(marked[1].info?.programsMb, 3500, "all of them are summed");
 });
 
 test("a throwing mark sink does not stop the watchdog ending an over-limit browser (A11-700)", async () => {
   const calls: string[] = [];
   const guard = createBrowserGuard({
-    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }] }) }),
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }], programs: [] }) }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); }, killStrays: async () => undefined,
     freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined,
-    mark: (event) => { if (event === "rendererMemory") throw new Error("sink gone"); },
+    mark: (event) => { if (event !== "browserEnded") throw new Error("sink gone"); },
   });
   guard.beginCapture().failure.catch(() => undefined);
   await guard.watchTick();

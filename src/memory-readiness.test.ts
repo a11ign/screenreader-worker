@@ -19,7 +19,7 @@ function rig(freeReadings: number[]) {
   let clock = 0;
   let reads = 0;
   const guard = createBrowserGuard({
-    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [] }) }),
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [], programs: [] }) }),
     closeTabs: async () => undefined,
     endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => { calls.push("killStrays"); },
