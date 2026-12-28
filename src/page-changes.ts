@@ -159,6 +159,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   // else \`for(CComVariant& child : varChildren)\` in the order \`getAccessibleChildren\` gives. That tree is the DOM's
   // flattened tree (a shadow root's children in the host, slotted nodes in their slot), except that Chromium moves what
   // \`aria-owns\` names under its owner, after the owner's own children. NVDA itself reads no \`aria-owns\`.
+  // That is Chromium's buffer: NVDA's \`source/NVDAObjects/IAccessible/chromium.py\`
+  // makes \`ChromeVBuf\` a \`GeckoVBuf\`, which \`source/virtualBuffers/gecko_ia2.py\` opens as \`backendName="gecko_ia2"\`.
   const owned = () => {
     const owners = new Map();
     for (const root of roots) {
