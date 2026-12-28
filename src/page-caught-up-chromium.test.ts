@@ -128,7 +128,8 @@ test("a figure that counts up on being scrolled to is read after its last value"
   }, { scrollTo: "center" });
 });
 
-for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-graphic.html?slow", "still loading"]] as const) {
+for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-graphic.html?slow", "still loading"],
+  ["late-graphic.html?beside", "put into a column beside them"], ["late-graphic.html?restyled", "put beside them and restyled"]] as const) {
   test(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { skip: SKIP, timeout: 90_000 }, async () => {
     await reading(async (r) => {
       await r.open(name);

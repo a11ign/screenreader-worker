@@ -2,6 +2,8 @@
 <div id=main></div>
 <script>
 // A graphic put between two lines when the line above it is scrolled into view (18141). Its source comes late with ?slow.
+// With ?beside it goes into a column to the right of the lines, as 18141's logo does: read between them, not between their boxes.
+// ?restyled is ?beside with the graphic's own style changed right after it is put in.
 for (let i = 0; i < 40; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
 new IntersectionObserver((seen, observer) => {
   if (!seen.some((e) => e.isIntersecting)) return;
@@ -13,5 +15,9 @@ new IntersectionObserver((seen, observer) => {
   else window.done = Date.now();
   img.src = location.search === "?slow" ? "/slow.svg" : "data:image/svg+xml,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%2740%27 height=%2740%27/>";
   main.children[20].after(img);
+  if (location.search === "?beside" || location.search === "?restyled") {
+    Object.assign(img.style, { position: "absolute", left: "500px", top: `${main.children[21].offsetTop}px` });
+  }
+  if (location.search === "?restyled") setTimeout(() => { img.style.opacity = "0.9"; }, 0);
 }).observe(main.children[20]);
 </script>

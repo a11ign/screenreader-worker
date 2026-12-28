@@ -60,7 +60,8 @@ const WORLD = "a11ignCaughtUp";
 export const PAGE_CHANGES_INSTALL = `(() => {
   if (globalThis.a11ign) return;
   const now = () => performance.now();
-  /** element -> { at, holder }: \`holder\` is the parent an element was put into, so a slot that replaces its children is known. */
+  /** element -> { at, holder, beside, put }: \`holder\` is the parent an element was put into, so a slot that replaces its
+   *  children is known; \`put\` says it came into the page, and stays said while its later changes are still remembered. */
   const changed = new Map();
   const ignored = new WeakSet();
   const ignoredHolders = new WeakSet();
@@ -79,7 +80,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const note = (element, holder, beside = false) => {
     if (!element || ignored.has(element) || (holder && ignoredHolders.has(holder))) return;
     changedAt = activityAt = now();
-    changed.set(element, { at: changedAt, holder, beside });
+    const put = (holder !== null && !beside) || changed.get(element)?.put === true;
+    changed.set(element, { at: changedAt, holder, beside, put });
   };
 
   const childList = (record) => {
@@ -134,12 +136,14 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   watch(document);
   if (document.documentElement) watchWithin(document.documentElement);
 
-  const touches = (element, rect) => {
+  /** \`anyColumn\`: only the height is compared. What comes into the page at a line's height may be read between it and the
+   *  next from a column beside them (18141), so its left and right say nothing of when NVDA reads it. */
+  const touches = (element, rect, anyColumn = false) => {
     const r = element.getBoundingClientRect();
     if (!shown(r)) return false; // no box
     const d = devicePixelRatio;
     const edge = r.width && r.height ? 0 : 1; // an image with no size yet is a point, which may sit on the rectangle's edge
-    return r.left < (rect.left + rect.width) / d + edge && r.right > rect.left / d - edge
+    return (anyColumn || (r.left < (rect.left + rect.width) / d + edge && r.right > rect.left / d - edge))
       && r.top < (rect.top + rect.height) / d + edge && r.bottom > rect.top / d - edge;
   };
   /** A lazy image far out of view is not loading, and will not until something scrolls to it. */
@@ -166,8 +170,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     const at = now();
     for (const [element, entry] of changed) if (entry.at < at - recentMs) changed.delete(element);
     const images = loading();
-    const near = rect ? [...changed].filter(([element]) => element.isConnected && touches(element, rect)) : [...changed];
-    const nearImages = rect ? images.filter((img) => touches(img, rect)) : images;
+    const near = rect ? [...changed].filter(([element, entry]) => element.isConnected && touches(element, rect, entry.put)) : [...changed];
+    const nearImages = rect ? images.filter((img) => touches(img, rect, true)) : images;
     last = { near, images: nearImages };
     return {
       origin: performance.timeOrigin, ready: document.readyState === "complete",
