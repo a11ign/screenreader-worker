@@ -3014,7 +3014,7 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
         error: String((error as Error)?.message ?? error) };
     }
     seen = step.seen;
-    repeats = step.repeats ?? 0;
+    if (step.stop !== "silent") repeats = step.repeats ?? 0; // silence breaks no run: the late phrase may be the same again
     // Late speech is not the end of the page — see `awaitLateSpeech`.
     if (step.stop === "silent") {
       step = await awaitLateSpeech({ step, prev, repeats, label, trips });

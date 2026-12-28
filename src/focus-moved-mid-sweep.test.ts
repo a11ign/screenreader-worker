@@ -7,11 +7,12 @@ import { rs } from "@rstest/core";
 import { strict as assert } from "node:assert";
 import test from "node:test";
 
-import { collectByType, guardedSweepIo, walkSweep, type CollectSeams } from "./capture-probes.ts";
-import type { CancelledKey, FocusDescriptor } from "./browse-mode-guard.ts";
+import { collectByType, guardedSweepIo, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
+import { focusMoveWatch, type CancelledKey, type FocusDescriptor, type FocusMove } from "./browse-mode-guard.ts";
 
 rs.mock("./capture-setup.ts", () => ({
-  nvda: { keyboardCommands: {} },
+  // Late speech is read from NVDA itself, past the sweep's io: a test puts it on `globalThis.lateSpeech`.
+  nvda: { keyboardCommands: {}, spokenPhraseLog: async () => (globalThis as { lateSpeech?: string[] }).lateSpeech ?? [] },
   ensureGuidepup: async () => undefined,
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
@@ -249,10 +250,17 @@ test("a focus read that fails between two good ones on the same element is no mo
   assert.deepEqual(swept.keys, untouched.keys);
 });
 
+/** The end anchor at the top: the backward walk hears nothing, and the forward walk presses every control. */
+function forwardPresses(takes?: Takes): World {
+  const page = world(FIELDS, { start: -1, takes });
+  page.end = -1;
+  return page;
+}
+
 test("the press walk: a press that moves the focus takes no row back, and each control is offered once", async () => {
   const offered: string[] = [];
-  const page = world(FIELDS, { start: -1 });
-  const untouched = await sweep(world(FIELDS, { start: -1 }), { onItem: () => undefined });
+  const page = forwardPresses();
+  const untouched = await sweep(forwardPresses(), { onItem: () => undefined });
   const swept = await sweep(page, { onItem: (phrase) => {
     offered.push(phrase);
     // The press sends the focus to what it opened, and the cursor stays where the next key reads on.
@@ -261,7 +269,23 @@ test("the press walk: a press that moves the focus takes no row back, and each c
   assert.deepEqual(swept.keys, untouched.keys);
   assert.deepEqual(swept.list, untouched.list);
   assert.deepEqual(offered, untouched.list);
+  assert.equal(offered.length, FIELDS.length);
   assert.equal(swept.mark.place, undefined);
+});
+
+test("the press walk: a move that is the page's own takes no row back either, so no control is pressed twice", async () => {
+  for (const at of [2, 4, FIELDS.length - 1]) {
+    const offered: string[] = [];
+    let taken = false;
+    const page = forwardPresses((send) => {
+      if (taken || send.key !== "next" || send.at !== at - 1) return null;
+      taken = true;
+      return "row";
+    });
+    await sweep(page, { onItem: (phrase) => { offered.push(phrase); } });
+    assert.equal(taken, true);
+    assert.equal(offered.length, new Set(offered).size, `after row ${at}: ${offered.join("; ")}`);
+  }
 });
 
 test("a stop voided by a move more often than it may be is placeLost, never a short list that says complete", async () => {
@@ -289,4 +313,192 @@ test("the press walk: a row heard again presses nothing, so a move there is the 
   };
   const swept = await sweep(page, { onItem: () => undefined });
   assert.ok((swept.mark.place?.regained ?? 0) >= 1, "the sweep went back to its place");
+});
+
+test("a move between the check and the first key is seen: the check's reads are what a key's read is compared with", async () => {
+  const page = world(FIELDS);
+  let moved = false;
+  // The first end anchor is where the page takes the focus, after the check and before any key.
+  Object.defineProperty(page, "end", { get: () => {
+    if (!moved) {
+      moved = true;
+      queueMicrotask(() => { page.state.at = BUTTON; page.state.focus = { ...body, tag: "button", element: "1:1", focusEvents: 1, focusedAt: Date.now() }; });
+    }
+    return FIELDS.length;
+  } });
+  const swept = await sweep(page);
+  assertWhole(swept, FIELDS, "");
+});
+
+test("a page that moves the focus on every arrival never reads as browse mode lost", async () => {
+  const page = world(FIELDS);
+  const perform = page.perform;
+  page.perform = async (command) => {
+    await perform(command);
+    if (page.state.at === 4) Object.assign(page.state, { at: BUTTON, focus: { ...body, tag: "button", element: "1:1", focusEvents: page.state.taken += 1, focusedAt: Date.now() } });
+  };
+  const swept = await sweep(page);
+  assert.equal(swept.mark.place!.sweptAgain, true, "the second try ran");
+  assert.ok(!Object.values(swept.observed.stop!).includes("browseModeNotEstablished"), JSON.stringify(swept.observed.stop));
+});
+
+test("a field that keeps taking the focus on the way back is still browse mode not established, not a move", async () => {
+  const page = world(FIELDS);
+  const perform = page.perform;
+  let events = 0;
+  page.perform = async (command) => {
+    await perform(command);
+    if (events > 0 || page.state.at === 4) page.state.focus = { ...body, tag: "input", type: "text", element: "1:9", focusEvents: events += 1 };
+  };
+  const swept = await sweep(page);
+  assert.equal(swept.observed.stop?.prev, "browseModeNotEstablished");
+});
+
+test("a listener that cannot be armed after a move is browse mode not established", async () => {
+  const page = world(FIELDS, { takes: takesAt(reading(5), "row") });
+  page.keys.setKeyCancel = async () => { if (page.state.taken > 0) throw new Error("gone"); };
+  const swept = await sweep(page);
+  assert.equal(swept.observed.stop?.prev, "browseModeNotEstablished");
+});
+
+test("the reads a walk makes for itself wait for no scroll that has not happened", async () => {
+  const asked: boolean[] = [];
+  const page = world(FIELDS);
+  const readSettled = async (_previous: string | null, always: boolean) => { asked.push(always); return { scroll: "0,0", focus: page.state.focus, waitedMs: 0 }; };
+  Object.assign(page.io, { readSettled });
+  await sweep(page, { maxSteps: 3, onItem: () => undefined });
+  assert.ok(asked.length > 3);
+  assert.ok(!asked.includes(true));
+});
+
+test("a walk that ends on a row asks once for it: no read for the rows before", async () => {
+  const count = async (maxSteps: number) => {
+    const page = world(MANY);
+    let reads = 0;
+    const readFocus = page.io.readFocus;
+    page.io.readFocus = async () => { reads += 1; return readFocus(); };
+    const io = { ...(await guardedSweepIo("sweep:heading", { entries: [], mark: () => undefined } as never, page.io)), perform: page.perform, spokenPhraseLog: page.spokenPhraseLog, liveTexts: async () => [] };
+    reads = 0;
+    await sweepInDirection(PREV, context({ maxSteps }), io);
+    return reads;
+  };
+  // One before each key and one for the last row.
+  assert.deepEqual([await count(3), await count(6)], [4, 7]);
+});
+
+const context = (extra: Record<string, unknown> = {}) => ({
+  label: "heading", out: [] as string[], seenKeys: new Set<string>(), trips: { count: 0, performMs: 0, logMs: 0, quietMs: 0, itemMs: 0 },
+  deadline: Infinity, diag: {} as never, onItem: null, ...extra,
+});
+
+/**
+ * One direction over a scripted NVDA: `said[n]` is what the n-th key speaks (`""`: nothing yet, it comes late).
+ * `moves[n]`: the read before the n-th key finds the focus moved. `ends`: the keys after which a walk's end finds it moved.
+ */
+async function scripted(said: string[], { moves = {}, ends = [], maxSteps }: { moves?: Record<number, FocusMove>, ends?: number[], maxSteps?: number } = {}) {
+  const log: string[] = [];
+  const late = globalThis as { lateSpeech?: string[] };
+  let keys = 0;
+  let asked = 0;
+  const io = {
+    perform: async () => {
+      const phrase = said[keys] ?? "no next heading";
+      keys += 1;
+      if (phrase.startsWith("late:")) late.lateSpeech = [...log, phrase.slice(5)];
+      else if (phrase) log.push(phrase);
+      else late.lateSpeech = [...log]; // nothing, and nothing later
+    },
+    spokenPhraseLog: async () => {
+      const now = [...log];
+      if (late.lateSpeech && now.length < late.lateSpeech.length) { const held = late.lateSpeech.at(-1)!; queueMicrotask(() => log.push(held)); }
+      return now;
+    },
+    liveTexts: async () => [],
+    consumeStrayMove: () => { const move = moves[asked] ?? null; asked += 1; return move; },
+    movedSince: async () => (ends.includes(keys) ? { focusedAt: null } : null),
+  };
+  const ctx = context({ maxSteps });
+  const result = await sweepInDirection(PREV, ctx, io);
+  late.lateSpeech = undefined;
+  return { result: result as { stop: string, steps: number, stopPhrase?: string, silentRetries?: number }, out: ctx.out, keys };
+}
+
+const OLD: FocusMove = { focusedAt: null };
+const NEWER: FocusMove = { focusedAt: Number.MAX_SAFE_INTEGER };
+
+test("a row is taken back three times and no more: the fourth doubt ends the walk placeLost, naming where", async () => {
+  const three = await scripted(["Item a", "Item b", "Item b", "Item b", "Item b"], { moves: { 2: OLD, 3: OLD, 4: OLD } });
+  assert.deepEqual([three.out, three.result.stop], [["Item a", "Item b"], "exhausted"]);
+  const four = await scripted(["Item a", "Item b", "Item b", "Item b", "Item b"], { moves: { 2: OLD, 3: OLD, 4: OLD, 5: OLD } });
+  assert.deepEqual(four.result, { stop: "placeLost", steps: 2, stopPhrase: "Item b" });
+});
+
+test("a row is kept only when it is the one taken back, heard again after a focus newer than its key", async () => {
+  const kept = await scripted(["Item a", "Item b", "Item b"], { moves: { 2: NEWER, 3: NEWER } });
+  assert.deepEqual([kept.out, kept.keys], [["Item a", "Item b"], 4]);
+  const other = await scripted(["Item a", "Stolen", "Item b", "Item b"], { moves: { 2: NEWER, 3: NEWER } });
+  assert.deepEqual([other.out, other.keys], [["Item a", "Item b"], 5], "another row there is read again");
+});
+
+const SAME = "Item a";
+
+test("after a row is taken back its repeats are counted from nothing", async () => {
+  const same = Array.from({ length: 50 }, () => SAME);
+  const untouched = await scripted(same);
+  assert.deepEqual([untouched.result.stop, untouched.keys], ["repeat", 26]);
+  // Taken back before the eleventh key: that key's row is the first of a new count.
+  const swept = await scripted(same, { moves: { 10: OLD } });
+  assert.deepEqual([swept.result.stop, swept.keys], ["repeat", 36]);
+});
+
+test("a stop is voided three times in one place and no more", async () => {
+  const end = "no next heading";
+  const three = await scripted(["Item a", end, end, end, end], { ends: [2, 3, 4] });
+  assert.deepEqual([three.result.stop, three.keys], ["exhausted", 5]);
+  const four = await scripted(["Item a", end, end, end, end], { ends: [2, 3, 4, 5] });
+  assert.deepEqual([four.result.stop, four.keys], ["placeLost", 5]);
+});
+
+test("a voided stop uses up none of the walk's cap", async () => {
+  const swept = await scripted(["Item a", "no next heading", "Item b", "Item c", "Item d"], { ends: [2], maxSteps: 3 });
+  assert.deepEqual([swept.out, swept.keys], [["Item a", "Item b", "Item c"], 4]);
+});
+
+test("late speech is still a row, its repeats still count, and silence still says how often it was asked", async () => {
+  const late = await scripted(["Item a", "late:Item b", "Item c"]);
+  assert.deepEqual([late.out, late.result.stop], [["Item a", "Item b", "Item c"], "exhausted"]);
+  const repeated = await scripted(Array.from({ length: 50 }, (_, at) => (at === 10 ? `late:${SAME}` : SAME)));
+  assert.deepEqual([repeated.result.stop, repeated.keys], ["repeat", 26]);
+  const silent = await scripted(["Item a", ""]);
+  assert.deepEqual([silent.result.stop, silent.result.silentRetries, silent.result.steps], ["silent", 3, 1]);
+});
+
+test("the focus watch: what is a move and what is not", () => {
+  const at = (element: string | null | undefined, focusEvents?: number, focusedAt?: number) => ({ ...body, element, focusEvents, focusedAt });
+  const moved = (...reads: FocusDescriptor[]) => {
+    const watch = focusMoveWatch();
+    reads.forEach(watch.see);
+    return watch.take();
+  };
+  assert.equal(moved(at("a", 1)), null, "the first read");
+  assert.equal(moved(at("a", 1), null, at("a", 1)), null, "a failed read between");
+  assert.equal(moved(at("a", 1), at(null, 1)), null, "back to the body with no event");
+  assert.equal(moved(at("a", 1), at(undefined, 1)), null, "a read that names no element");
+  assert.equal(moved(at(null, undefined), at(null, 0)), null, "no count is a count of none");
+  assert.deepEqual(moved(at("a", 1), at("b", 1)), { focusedAt: null }, "another element, no time known");
+  assert.deepEqual(moved(at("a", 1), at("a", 2, 7)), { focusedAt: 7 }, "another event");
+});
+
+/** The walks still meet, and remove the same rows, when a row of either is taken back. */
+test("a row taken back is unheard by the meeting too", async () => {
+  const options = { label: "heading", maxSteps: 12, census: MANY.length };
+  const meeting = (swept: Awaited<ReturnType<typeof sweep>>) => swept.mark.meeting as { met: boolean, run: number, rowsRemoved: number };
+  const untouched = await sweep(world(MANY, { button: 1.5 }), options);
+  for (const [name, takes] of [
+    ["backward", takesAt((send) => send.key === "prev" && send.at === 8, "row")],
+    ["forward", takesAt((send) => send.key === "next" && send.at === 4, "row")],
+  ] as const) {
+    const swept = await sweep(aged(world(MANY, { button: 1.5, takes })), options);
+    assert.deepEqual(meeting(swept), meeting(untouched), name);
+  }
 });
