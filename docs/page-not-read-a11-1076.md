@@ -34,7 +34,8 @@ When the load event does not come in time (`navigateExisting`), `readyState` `lo
 `page-never-drew`; a drawn page, such as one with a late picture, is captured as before. A reload inside a capture that ends
 so is recorded `stayedEmpty`, and the probes after it do not read the page.
 
-The older gates (`screen-reader-mute`, the wrong-window check, `read-only-blank`) run first and keep their names.
+The older gates (`screen-reader-mute`, the wrong-window check, `read-only-blank`) run first and keep their names, so a read of
+nothing but `blank` is still `read-only-blank`: `blank` lines reach this table only beside a title or an address.
 
 ## Not checked on a box
 

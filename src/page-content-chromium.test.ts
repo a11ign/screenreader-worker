@@ -21,12 +21,12 @@ const head = "<!doctype html><html lang=en><head><title>A page</title>";
 const whole = (body: string, extra = "") => `${head}${extra}</head><body>${body}</body></html>`;
 
 /** Serves `page` at `/`; `held` leaves the response open after it, and every other path never answers. */
-async function load(page: string, held: boolean, body: (outcome: unknown) => Promise<void>) {
+async function load(page: string, held: boolean, body: (outcome: unknown) => Promise<void>, type = "text/html; charset=utf-8") {
   const open: ServerResponse[] = [];
   const server = createServer((req, res) => {
     open.push(res);
     if (req.url !== "/") return;
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.writeHead(200, { "content-type": type });
     if (held) res.write(page);
     else res.end(page);
   });
@@ -80,6 +80,16 @@ for (const [name, body, expected] of [
   ["is built in a shadow root", `<div id=h></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, true)],
   ["is built in a shadow root that is aria-hidden", `<div id=h aria-hidden=true></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, false)],
   ["is built in a same-origin frame", `<iframe srcdoc="<p>Framed words.</p>"></iframe>`, answer(true, true)],
+  ["says its title in another case", "<p>A Page.</p>", answer(true, true, true)],
+  ["says its title in two elements", "<p>A <b>page</b></p>", answer(true, true, true)],
+  ["has text in a hidden frame", `<p>A page</p><iframe style="visibility:hidden" srcdoc="<p>Framed words.</p>"></iframe>`, answer(true, true, true)],
+  ["has a video's fallback text", "<p>A page</p><video>Your browser plays no video.</video>", answer(true, true, true)],
+  ["has text in a closed details", "<p>A page</p><details><summary>A page</summary>Folded words.</details>", answer(true, true, true)],
+  ["has text a shadow host does not slot", `<div id=h>Unslotted words.</div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>A page</p>"</script>`, answer(true, true, true)],
+  ["is built in a closed shadow root", `<div id=h></div><script>document.getElementById("h").attachShadow({mode:"closed"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, false)],
+  ["draws only generated content", `<style>#g::before { content: "Generated." }</style><div id=g></div>`, answer(true, false)],
+  ["draws only a background", `<div style="width:50px;height:50px;background:red"></div>`, answer(true, false)],
+  ["holds an empty box of no height", "<div></div><span></span>", answer(false, false)],
 ] as const) {
   test(`a page that ${name}`, OPTIONS, async () => {
     await load(whole(body), false, async (outcome) => {
@@ -88,3 +98,10 @@ for (const [name, body, expected] of [
     });
   });
 }
+
+test("an SVG document that draws is drawn, though it has no body", OPTIONS, async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50"/></svg>`;
+  await load(svg, false, async () => {
+    assert.equal((await readPageContent())?.drawn, true);
+  }, "image/svg+xml");
+});
