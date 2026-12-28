@@ -260,7 +260,7 @@ async function endOrLeaveForAfterAnswer({ opts, succeeded, browser, diag }: {
  *
  * @param {string} url
  * @param {{
- *   task?: string, steps?: number, maxMs?: number, nav?: string,
+ *   task?: string, steps?: number, maxMs?: number, nav?: string, abandonsAtMs?: number,
  *   probeForms?: boolean, probeTables?: boolean, probeFocus?: boolean,
  *   probeNavigation?: boolean, probeElementsList?: boolean, probeOrder?: string,
  *   finishAfterAnswer?: boolean, preparationWaitMs?: number,
@@ -280,7 +280,7 @@ async function endOrLeaveForAfterAnswer({ opts, succeeded, browser, diag }: {
  * has to keep working across a deploy.
  */
 export async function captureWithNvda(url: string, opts: {
-    task?: string; steps?: number; maxMs?: number; nav?: string;
+    task?: string; steps?: number; maxMs?: number; nav?: string; abandonsAtMs?: number;
     probeForms?: boolean; probeTables?: boolean; probeFocus?: boolean;
     probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
     /** A11-1046: leave a successful capture's NVDA and browser for the caller to end after it has answered. */
@@ -609,6 +609,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   failIfReadOnlyBlank(transcript, diag);
   const { structure, interaction, media, formInputs, observed } = await navigateByStructureThenAudit({
     deadline, diag,
+    // A11-1071: when the worker will abandon this attempt, so the Tab walk can stop with its own fault before then.
+    abandonsAtMs: opts.abandonsAtMs,
     // A11-782: the frozen guard's preparation, so the walk's reload prepares the page as the load did. Absent without `frozenPage`.
     prepare,
     // A11-750 / A11-760: the probes call this once, before the route probe leaves the page.

@@ -33,6 +33,12 @@ const world = rs.hoisted(() => {
     refreshes: 0,
     /** A11-969: what the page answers, in turn, when asked how long ago it scrolled; past the end, never. */
     sinceScroll: [] as number[], scrollsAsked: 0,
+    /** A11-1071: a CDP read that stalls a Tab press, before NVDA is asked (the scroll wait) or before the retry's Tab (the refocus). */
+    onScrollSettle: undefined as (() => Promise<void>) | undefined,
+    onRefocus: undefined as (() => Promise<void>) | undefined,
+    onBringToFront: undefined as (() => Promise<void>) | undefined,
+    refocuses: 0,
+    tabbableAhead: 0,
   };
   const elements = (): Element[] => state.empty ? [] : [
     { type: "heading", say: () => "Title, heading, level 1" },
@@ -123,7 +129,7 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, ...over,
     });
   };
   const load = async () => {
@@ -186,9 +192,15 @@ rs.mock("./browser-session.ts", () => {
       if (world.state.empty) { const now = Date.now(); Date.now = () => now + 6_000; }
       return world.tabbable().length;
     },
-    bringPageToFront: async () => { if (world.state.frontGivesKeyboard) world.state.inToolbar = false; },
+    bringPageToFront: async () => {
+      await world.state.onBringToFront?.();
+      if (world.state.frontGivesKeyboard) world.state.inToolbar = false;
+    },
     calmPage: async () => ({ error: null }),
-    waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
+    waitForScrollToSettle: async () => {
+      await world.state.onScrollSettle?.();
+      return { settled: true, waitedMs: 0 };
+    },
     msSinceScroll: async () => { world.state.scrollsAsked += 1; return world.state.sinceScroll.shift() ?? null; },
     installLiveTextLog: async () => undefined,
     readLiveTexts: async () => [],
@@ -201,8 +213,8 @@ rs.mock("./browser-session.ts", () => {
         : params.expression?.startsWith("(window.__a11ignCancelKeys") ? true : { installed: true, framesNotWatched: 0 } } }),
     }),
     FOCUS_RESTORE_EXPRESSION: "",
-    readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: 0 }),
-    refocusStop: async () => undefined,
+    readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: world.state.tabbableAhead }),
+    refocusStop: async () => { world.state.refocuses += 1; await world.state.onRefocus?.(); },
   };
 });
 
@@ -629,4 +641,46 @@ test("our NVDA rests before a press that follows a scroll, and the pressWalk mar
 test("ownPressAtOnce leaves the rest out, and guidepup never rests", async () => {
   assert.deepEqual(await pressed("own", true), { asked: 0, rests: undefined });
   assert.deepEqual(await pressed("guidepup"), { asked: 0, rests: undefined });
+});
+
+/** Run the capture with one CDP read stalled for longer than a stop is given, then let it answer; what was sent to NVDA afterwards. */
+async function captureWithStalledPress(page: Partial<typeof world.state>, stall: "onScrollSettle" | "onRefocus" | "onBringToFront") {
+  rs.useFakeTimers();
+  try {
+    let answer: (() => void) | undefined;
+    const stalled = () => answer ? Promise.resolve() : new Promise<void>((resolve) => { answer = resolve; });
+    let outcome: unknown;
+    capture({ ...page, [stall]: stalled }).then((done) => { outcome = done; }, (error) => { outcome = error; });
+    for (let waited = 0; outcome === undefined && waited < 200_000; waited += 100) await rs.advanceTimersByTimeAsync(100);
+    const sent = { keys: world.state.keys.length, spoken: world.state.log.length };
+    answer?.();
+    await rs.advanceTimersByTimeAsync(5_000);
+    return { outcome: outcome as Error & { code?: string }, sentAfter: { keys: world.state.keys.length - sent.keys, spoken: world.state.log.length - sent.spoken } };
+  } finally {
+    rs.useRealTimers();
+  }
+}
+
+test("a Tab press the walk gave up on asks NVDA nothing when its scroll wait answers (A11-1071)", async () => {
+  const { outcome, sentAfter } = await captureWithStalledPress({}, "onScrollSettle");
+  assert.equal(outcome.code, "focus-walk-deadline");
+  assert.deepEqual(sentAfter, { keys: 0, spoken: 0 });
+});
+
+test("a retry the walk gave up on presses no Tab when its refocus answers (A11-1071)", async () => {
+  const { outcome, sentAfter } = await captureWithStalledPress({ toolbarAtEnd: true, tabbableAhead: 3 }, "onRefocus");
+  assert.equal(outcome.code, "focus-walk-deadline");
+  assert.deepEqual(sentAfter, { keys: 0, spoken: 0 });
+});
+
+test("a retry the walk gave up on moves no focus when the window comes forward late (A11-1071)", async () => {
+  const { outcome, sentAfter } = await captureWithStalledPress({ toolbarAtEnd: true, tabbableAhead: 3 }, "onBringToFront");
+  assert.equal(outcome.code, "focus-walk-deadline");
+  assert.equal(world.state.refocuses, 0);
+  assert.deepEqual(sentAfter, { keys: 0, spoken: 0 });
+});
+
+test("a walk whose attempt is about to be abandoned fails with its own fault before it presses Tab (A11-1071)", async () => {
+  await assert.rejects(capture({}, { abandonsAtMs: Date.now() + 5_000 }), (error: Error & { code?: string }) => error.code === "focus-walk-deadline");
+  assert.equal(world.state.keys.includes("Tab"), false);
 });
