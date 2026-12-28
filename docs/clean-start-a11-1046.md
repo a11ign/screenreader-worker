@@ -278,7 +278,21 @@ between the two modes or between job orders, 18160 after 18101 included, in the 
 
 All nine trial boxes were put back on the manifest at 00:39Z on 2026-12-28 and read back, and our NVDA taken off 13, 14, 15 and 16.
 
+## Step 3, third part: one load fewer, and the add-on build
+
+**The load after `keyboardReturn` is gone.** After a walk that left the page, `focusContext` starts on the load that gave
+the keyboard back (`contextStartReload` says `loadedBy: "keyboardReturn"`, `reloaded: false`). It loads its own where
+that load did not give the keyboard back by itself, or where the dialog, arrow or typing probe ran on it.
+`focusReveal` and the press step load as before. `CAPTURE_PROTOCOL_VERSION` is 60. **Not measured:** the roughly 4 s a
+page it should save is the load times above, not a timing of this change.
+
+**Our NVDA needs `documentApi`.** A worker from this change refuses an add-on whose `hello` lacks it
+(`own-nvda-build-outdated`). The build that says it is run `52179708849` (commit `7aa12806`), and it is not installed on
+any box: a trial puts it on with `own-nvda.yml -e` (control, `docs/fleet-jobs.md`), and the pin in control's
+`ansible/files/own-nvda.json` has to move with the worker's pin. A deploy also asks the release which builds it takes
+(A11-1060), so it fails on a box that still holds an older one.
+
 ### Still to do in step 3
 
-Try dropping the reload after `keyboardReturn` and time each page again; have the worker require the add-on build that
-says `documentApi` once one is built and installed.
+Time each page again, on the release that holds this change, with that add-on build on the box of our NVDA. That run
+is also the first time either the build's `documentApi` or the failed UIA read is seen on a box.

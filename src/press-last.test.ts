@@ -407,6 +407,31 @@ test("a walk that leaves the page: the keyboard is put back before the presses, 
   assert.equal(result.interaction.stateChanges.length, 1, "the menu was pressed");
 });
 
+test("focusContext starts on the load that gave the keyboard back, and the presses still load the page after it", async () => {
+  const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true });
+  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
+  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
+  assert.equal(result.marks("pressStartReload")[0]!.forced, true);
+  assert.notEqual(result.marks("focusContext")[0]!.skipped, "reloadFailed");
+});
+
+test("focusReveal loads its own page after focusContext, which moved the focus", async () => {
+  const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true, probeFocusReveal: true });
+  assert.equal(result.marks("revealStartReload")[0]!.reloaded, true);
+});
+
+for (const probe of ["probeDialog", "probeArrows", "probeTyping"]) {
+  test(`${probe} ran on the keyboard's load, so focusContext loads its own`, async () => {
+    const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true, [probe]: true });
+    assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+  });
+}
+
+test("a window brought to the front is not the load's state, so focusContext loads its own", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true }, { probeFocusContext: true });
+  assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+});
+
 test("a load that does not give the keyboard back: the window is brought to the front", async () => {
   const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true });
   assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
