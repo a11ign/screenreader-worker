@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { markToolbarCleanupDone, writeCleanExit } from "./browser-profile.ts";
+import { writeCleanExit } from "./browser-profile.ts";
 import { openPage } from "./capture-setup.ts";
 import { BROWSERS } from "./browsers.ts";
 
@@ -61,7 +61,7 @@ test("openPage copies the seed into a new profile and records a clean exit on it
   const exe = join(root, "browser.sh");
   writeFileSync(exe, "");
   // A seed already made for this browser, whose own browser had to be ended.
-  cpSync(join(root, "Default"), join(root, "seed", "unknown.2", "Default"), { recursive: true });
+  cpSync(join(root, "Default"), join(root, "seed", "unknown", "Default"), { recursive: true });
   const saved = process.env.A11Y_EDGE_PROFILE;
   process.env.A11Y_EDGE_PROFILE = root;
   const marks: string[] = [];
@@ -84,25 +84,4 @@ test("openPage copies the seed into a new profile and records a clean exit on it
     if (saved === undefined) delete process.env.A11Y_EDGE_PROFILE; else process.env.A11Y_EDGE_PROFILE = saved;
     remove();
   }
-});
-
-test("A11-1046: Edge's toolbar cleanup is marked done, so it does not run in a capture, and every other value is kept", () => {
-  const had = { ...crashed, toolbar_declutter: { undo: { last_time: "1" } } };
-  const { root, path, remove } = profile(JSON.stringify(had));
-  try {
-    markToolbarCleanupDone(root);
-    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")),
-      { ...had, toolbar_declutter: { undo: { last_time: "1" }, new_user_cleanup_triggered: true } });
-  } finally { remove(); }
-});
-
-test("A11-1046: a seed with no toolbar settings yet gets them, and one with no Preferences says why not", () => {
-  const made = profile(JSON.stringify(crashed));
-  const bare = profile(null);
-  try {
-    markToolbarCleanupDone(made.root);
-    assert.deepEqual(JSON.parse(readFileSync(made.path, "utf8")).toolbar_declutter, { new_user_cleanup_triggered: true });
-    assert.throws(() => markToolbarCleanupDone(bare.root), /could not be marked: no Preferences file/);
-    assert.equal(existsSync(bare.path), false);
-  } finally { made.remove(); bare.remove(); }
 });

@@ -20,7 +20,7 @@ import { once } from "node:events";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { BROWSERS, browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
-import { markToolbarCleanupDone, writeCleanExit } from "./browser-profile.ts";
+import { writeCleanExit } from "./browser-profile.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
@@ -328,10 +328,7 @@ export async function endCaptureProfile(diag: Diag, why: string, app: BrowserPre
 /** What every launch opens on, so that nothing of the page runs before the capture is listening. */
 const BLANK_PAGE = "about:blank";
 
-/**
- * A seed profile: `about:blank` in a new profile, asked to close, so its first-run state is settled and it has seen no
- * page; then what Edge would otherwise do, and announce, during a capture is marked as done.
- */
+/** A seed profile: `about:blank` in a new profile, asked to close, so its first-run state is settled and it has seen no page. */
 async function makeSeed(diag: Diag, app: BrowserPreset, exe: string, dir: string) {
   const child = spawn(exe, reusableArgs(BLANK_PAGE, browserArgs(app, BLANK_PAGE, [], dir)), { stdio: "ignore" });
   child.on("error", (e) => diag.mark("browserError", { error: errMsg(e) }));
@@ -353,7 +350,6 @@ async function makeSeed(diag: Diag, app: BrowserPreset, exe: string, dir: string
     boxErrors.browserLaunched().didNotStart();
     throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, "the seed profile's browser never offered a page");
   }
-  markToolbarCleanupDone(dir);
 }
 
 /**

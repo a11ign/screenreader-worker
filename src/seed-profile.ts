@@ -16,8 +16,6 @@ import { errorText } from "./error-text.ts";
 
 const SEEDS = "seed";
 const CAPTURES = "captures";
-/** Raised when what a seed holds changes, so that a box does not go on copying one made before. */
-const SEED_STATE = 2;
 
 /** A version string as one folder name: a browser that reports none still gets one seed. */
 const folderName = (version: string) => version.replace(/[^\w.-]/g, "_") || "unknown";
@@ -27,7 +25,7 @@ const folderName = (version: string) => version.replace(/[^\w.-]/g, "_") || "unk
  * whole, so a half-made one is never copied. `make` leaves a closed profile in the folder it is given.
  */
 export async function ensureSeed({ root, version, make }: { root: string; version: string; make: (dir: string) => Promise<void> }): Promise<string> {
-  const seed = join(root, SEEDS, `${folderName(version)}.${SEED_STATE}`);
+  const seed = join(root, SEEDS, folderName(version));
   if (existsSync(seed)) return seed;
   const making = `${seed}.making`;
   await rm(making, { recursive: true, force: true });
