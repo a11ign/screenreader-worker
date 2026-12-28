@@ -116,7 +116,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     const wait = new Promise((resolve) => {
       // Called by both: the one that comes second must not end a later scroll's wait.
       const done = () => { if (frames === wait) frames = null; resolve(); };
-      requestAnimationFrame(() => requestAnimationFrame(done));
+      // Two frames can run back to back, before the task that tells the page what has come into view: a task after them.
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)));
       setTimeout(done, 100);
     });
     frames = wait;
