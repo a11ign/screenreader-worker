@@ -150,8 +150,7 @@ describe("the wait for a quiet buffer", () => {
     const addon = new FakeAddon();
     addon.sendsBufferChanges = false;
     const session = actualSession.ownNvdaSession(OPTIONS, { start: addon.start });
-    await session.start();
-    const error = await session.quietBuffer!().then(() => null, (e: unknown) => e);
+    const error = await session.start().then(() => null, (e: unknown) => e);
     expect(faultCode(error)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
     expect(faultCode(session.fault())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });

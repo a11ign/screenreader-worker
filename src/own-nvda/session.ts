@@ -264,7 +264,13 @@ class Session {
       this.running = { nvda, client: new AddonClient(nvda.channel) };
       this.failure = null;
       // Here, and not at first use: the check that NVDA speaks would judge an outdated add-on mute, and restart it.
-      this.requireBuild();
+      try {
+        this.requireBuild();
+      } catch (outdated) {
+        // A refused NVDA is not left running; a stop that fails must not take the refusal's place.
+        await this.shutDown().catch(() => undefined);
+        throw outdated;
+      }
       this.mode = null;
       this.modeInDoubt = false;
       this.outsideDocument = false;

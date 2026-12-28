@@ -53,6 +53,16 @@ describe("the phrase log", () => {
     const { addon, session } = await started();
     addon.sendsScriptSpeech = false;
     await session.stop();
+    const stops = addon.stopped;
+    expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+    expect(addon.stopped).toBe(stops + 1); // the refused NVDA is not left running
+  });
+
+  test("a refused NVDA that will not stop still fails as an old build (A11-1046)", async () => {
+    const addon = new FakeAddon();
+    addon.sendsScriptSpeech = false;
+    const stuck = async () => ({ ...await addon.start(), stop: async () => { throw new Error("will not stop"); } });
+    const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" }, { start: stuck });
     expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 
