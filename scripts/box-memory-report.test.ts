@@ -149,7 +149,7 @@ test("an entry with no box or no record file is no capture, and a manifest with 
 test("an ended capture whose record is missing, unparsable or holds no capture fails the report, naming the file", () => {
   withJob([{ free: 6000 }, { free: 6000 }], (dir) => {
     const file = join(dir, "p1.json");
-    for (const text of ["{not json", "null", "{}", JSON.stringify({ capture: "cut" })]) {
+    for (const text of ["{not json", "null", "{}", JSON.stringify({ capture: "cut" }), JSON.stringify({ capture: null })]) {
       writeFileSync(file, text);
       assert.throws(() => loadJob(dir), /unreadable record .*p1\.json: /, text);
     }
