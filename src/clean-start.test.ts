@@ -165,7 +165,7 @@ test("the record says what happened: not prepared and why, or prepared and how o
 });
 
 test("a browser of an earlier capture that will not end fails the capture: it cannot start clean", { timeout: 30_000 }, async () => {
-  world.processes = JSON.stringify([{ ProcessId: 4312, CommandLine: `msedge.exe --user-data-dir=${join(folder, "profile")}`, WorkingSetSize: 1 }]);
+  world.processes = JSON.stringify([{ ProcessId: 4312, Name: "msedge.exe", CommandLine: `msedge.exe --user-data-dir=${join(folder, "profile")}`, WorkingSetSize: 1 }]);
   const diag = createDiagnostics();
   await expect(capture("guidepup", diag)).rejects.toMatchObject({ code: "browser-state-not-cleared" });
   // A11-1086: the 10 s profile release, at its value.

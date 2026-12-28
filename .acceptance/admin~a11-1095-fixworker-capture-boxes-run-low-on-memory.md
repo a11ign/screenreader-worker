@@ -7,6 +7,6 @@ programs, Edge, NVDA and node, and the sum of all programs. `/health.browserMemo
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/browser-memory src/renderer-watchdog src/memory-readiness src/after-capture-cleanup scripts/box-memory-report
+pnpm exec rstest run src/browser-memory src/renderer-watchdog src/memory-readiness src/after-capture-cleanup src/clean-start scripts/box-memory-report
 pnpm run typecheck
 ```
