@@ -3,6 +3,10 @@
  * `waitForDocument`, `refuseForeignWindow` (its live `returnToPage`) and `readWithRetry` over a fake NVDA whose Escape closes
  * the dialog; only what needs Windows or CDP is stubbed. It asserts nothing about what a real NVDA speaks.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";

@@ -6,6 +6,11 @@
  *
  * The last case drives a real Chromium's native `showModal()` dialog, and skips with its reason where none is installed.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
+const realSetImmediate = globalThis.setImmediate; // read before any test fakes it
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
@@ -277,6 +282,9 @@ test("a typing probe whose field the page will not let go of is recorded as not 
 });
 
 test("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { skip: SKIP, timeout: 60_000 }, async () => {
+  standInTimers.useRealClock();
+  standInTimers.useStandInClock("real-pace");
+  assert.equal(globalThis.setImmediate, realSetImmediate, "over a real browser the clock is at real pace, never run on");
   const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=consent><button>Accept</button></dialog><script>consent.showModal()</script>")}`;
   const browser = await launch(page);
   const cdp = await connect(browser.port);
@@ -304,6 +312,9 @@ test("in a real Chromium a trusted Escape closes a showModal() dialog, and the g
 });
 
 test("in a real Chromium the guard's blur leaves a showModal() dialog's field for the dialog itself, not body", { skip: SKIP, timeout: 60_000 }, async () => {
+  standInTimers.useRealClock();
+  standInTimers.useStandInClock("real-pace");
+  assert.equal(globalThis.setImmediate, realSetImmediate, "over a real browser the clock is at real pace, never run on");
   const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=signup><h2>Sign up</h2><input autofocus></dialog><script>signup.showModal()</script>")}`;
   const browser = await launch(page);
   const cdp = await connect(browser.port);

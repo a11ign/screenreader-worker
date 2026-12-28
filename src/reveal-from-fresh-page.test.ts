@@ -3,6 +3,10 @@
  * through the real `probeFocusReveal` over a modelled 18128: a search box whose live region fills when it takes focus,
  * already filled by the walk before. NVDA and the browser are scripted; no capture is involved.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";

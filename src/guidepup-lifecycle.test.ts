@@ -5,6 +5,11 @@
  * guidepup needs a screen reader, so a fake stands in for it. Every test here has been written to be red on the
  * worker as it was with guidepup 0.31.0, except the two that keep a shutdown behaviour.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
+const realSetImmediate = globalThis.setImmediate; // read before any test fakes it
 import { rs, test, beforeEach } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -52,6 +57,8 @@ const { exitOnSignals } = await import("./capture.ts");
 const { guidepupNvdaFolder, redactRelaySecrets } = await import("./diagnostics.ts");
 
 beforeEach(async () => {
+  // The seams took the real `Date.now` when the module was loaded, so their deadline would wait out real seconds.
+  setup.nvdaProcessSeams.now = () => Date.now();
   fake.stop = async () => undefined;
   await setup.shutdownScreenReader();
   setup.forgetScreenReader();
@@ -68,6 +75,9 @@ test("NVDA is started without restoring an installed one, and waits 500 ms for a
 });
 
 test("an open relay port is not proof of life: nothing has started or spoken, so /health says no NVDA", async () => {
+  standInTimers.useRealClock();
+  standInTimers.useStandInClock("real-pace");
+  assert.equal(globalThis.setImmediate, realSetImmediate, "over a real socket the clock is at real pace, never run on");
   // guidepup 0.41.1 hosts the relay in this process, so the port answers whether or not NVDA is there.
   const relay = createServer((socket) => socket.destroy());
   await new Promise<void>((done) => relay.listen(6837, "127.0.0.1", done));

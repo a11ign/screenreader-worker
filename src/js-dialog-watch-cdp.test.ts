@@ -4,9 +4,11 @@
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { rs } from "@rstest/core";
 
 import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
+import * as standInTimers from "./stand-in-clock.ts";
 import { dialogPage, launch, MESSAGE, navigate, SKIP, until } from "./js-dialog-chromium-harness.ts";
 
 async function raceAgainstDialog(watch: ReturnType<typeof createJsDialogWatch>) {
@@ -63,7 +65,27 @@ test("a dialog already open when the watch attaches is NOT re-reported by Chromi
   try {
     const observer = await navigate(browser.port, page.url);
     await until("Chromium to report the dialog open", 20_000, async () => observer.events.includes("Page.javascriptDialogOpening"));
-    await watch.attach(browser.port);
+    // The call's 10 s bound, at its real value on the stand-in clock: from the moment the watch sends `Page.enable`.
+    let enableSent!: () => void;
+    const sent = new Promise<void>((resolve) => { enableSent = resolve; });
+    const send = WebSocket.prototype.send;
+    rs.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, data) {
+      if (String(data).includes('"Page.enable"')) enableSent();
+      return send.call(this, data);
+    });
+    standInTimers.useStandInClock("real-pace");
+    let attached = false;
+    const attaching = watch.attach(browser.port).finally(() => { attached = true; });
+    await sent;
+    const sentAt = Date.now();
+    await rs.advanceTimersByTimeAsync(9_000);
+    await standInTimers.realPause(100);
+    assert.equal(attached, false, "the call is still waited for at 9 s");
+    await rs.advanceTimersByTimeAsync(1_500);
+    await standInTimers.advanceUntil(attaching, 100);
+    assert.ok(Date.now() - sentAt < 12_000, `given up at 10 s, not ${Date.now() - sentAt} ms in`);
+    standInTimers.useRealClock();
+    // Three real seconds, which only real time can give: nothing from Chromium may come in them.
     const quiet = await Promise.race([
       watch.failure.then(() => "rejected", () => "rejected"),
       new Promise<string>((resolve) => setTimeout(() => resolve("quiet"), 3_000)),
@@ -76,6 +98,8 @@ test("a dialog already open when the watch attaches is NOT re-reported by Chromi
     );
     observer.close(); // only now: closing it can dismiss the dialog
   } finally {
+    standInTimers.useRealClock();
+    rs.restoreAllMocks();
     watch.end();
     await browser.stop();
     await page.close();

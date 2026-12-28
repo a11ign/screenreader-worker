@@ -1,5 +1,9 @@
 // A11-1046, step 1, at the capture path: what `nvda.start` is given, what is marked around a start and a stop, the
 // retry that waits for the failed NVDA to go, and the browser closed by request whose exit frees the profile.
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { afterAll, afterEach, beforeEach, describe, expect, rs, test } from "@rstest/core";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -259,6 +263,19 @@ describe("closing the browser", () => {
     expect(found(diag, "browserClosed")).toMatchObject({ forced: false });
     await cleanStart();
     expect(world.powershell).toBeGreaterThan(0);
+  });
+
+  // A11-1086: the 8 s exit bound at its value, once for the request and once for the close by image name.
+  test("a browser that takes the close and never exits is waited for 8 s each way, then killed", async () => {
+    const browser = new FakeBrowser();
+    devTools(browser);
+    browser.leave = () => {};
+    const began = Date.now();
+    const diag = await close(browser);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(16_000);
+    expect(Date.now() - began).toBeLessThan(17_000);
+    expect(found(diag, "browserClosed")).toMatchObject({ forced: true });
+    expect(browser.kills).toBe(1);
   });
 
   test("a browser whose process had already gone is not waited for", async () => {

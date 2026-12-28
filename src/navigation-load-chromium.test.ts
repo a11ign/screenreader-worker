@@ -8,6 +8,9 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rs } from "@rstest/core";
+// A11-1086: the 8 s bound is waited out on the stand-in clock.
+import * as standInTimers from "./stand-in-clock.ts";
 import { waitForNavigationLoaded } from "./navigation-load.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "navigation-load", "leaves-before-load.html");
@@ -123,9 +126,22 @@ test("a page that leaves before its own load, answered 204, opens as `stopped-co
 });
 
 test("the same page times out when only `Page.loadEventFired` is waited for (the wait before A11-726)", { skip: SKIP, timeout: 30_000 }, async () => {
-  const loadEventOnly: typeof waitForNavigationLoaded = (args) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`CDP: no Page.loadEventFired within ${args.timeoutMs}ms`)), args.timeoutMs);
-    args.socket.onMessage((m) => { if (m.method === "Page.loadEventFired") { clearTimeout(timer); resolve({ loadedBy: "load-event" }); } });
-  });
-  await assert.rejects(navigate(loadEventOnly), { message: /no Page\.loadEventFired within 8000ms/ });
+  const loadEventOnly: typeof waitForNavigationLoaded = async (args) => {
+    standInTimers.useStandInClock("real-pace");
+    let settled = false;
+    const waited = new Promise<{ loadedBy: "load-event" }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`CDP: no Page.loadEventFired within ${args.timeoutMs}ms`)), args.timeoutMs);
+      args.socket.onMessage((m) => { if (m.method === "Page.loadEventFired") { clearTimeout(timer); resolve({ loadedBy: "load-event" }); } });
+    });
+    waited.catch(() => undefined).finally(() => { settled = true; });
+    await standInTimers.realPause(2_000); // real time for the page, so a load event it had would have come
+    await rs.advanceTimersByTimeAsync(5_500);
+    assert.equal(settled, false, "still waited for after 7.5 s");
+    return standInTimers.advanceUntil(waited);
+  };
+  try {
+    await assert.rejects(navigate(loadEventOnly), { message: /no Page\.loadEventFired within 8000ms/ });
+  } finally {
+    standInTimers.useRealClock();
+  }
 });

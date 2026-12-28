@@ -1,5 +1,10 @@
 // Held timers, the half that needs no browser (A11-974, A11-985): the record the reports build, the moves of the page's
 // clock, and the wrappers around the worker's own page scripts.
+import { rs } from "@rstest/core";
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";

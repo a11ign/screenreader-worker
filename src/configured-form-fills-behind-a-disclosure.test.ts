@@ -4,6 +4,10 @@
  * `runConfiguredForm` with its real walk, open, fill and submit. Only the screen reader and the browser are
  * fake, so this proves the wiring and not what NVDA says on a real page.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
