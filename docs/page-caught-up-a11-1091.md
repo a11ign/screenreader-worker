@@ -17,6 +17,19 @@ Plain headless Chromium at 1920x960 on the served development pages, no screen r
 So on 18133 and 18182 the rule waits for the state the page settles in, which after that restore is still scrolled. Whether
 guidepup's answer, 6 s after the reload, is the same is not known from these; step 3's captures say.
 
+## What "near" means
+
+The ticket's Decision: reading order, not shape on the screen. NVDA's buffer is filled in the order of the browser's
+accessibility tree (`GeckoVBufBackend_t::fillVBuf`, quoted at `page-changes.ts`), so what the page puts in, or an image still
+loading, is near when it lies between the current line and the next in the document's flattened tree, wherever it is drawn.
+`aria-owns` is followed: Chromium moves what it names under its owner. A change to what was already there is near when it
+touches the two lines' rectangle.
+
+The add-on's `near` gives one rectangle around both lines, not one a line. The two elements are therefore the first and the
+last, in reading order, that hold text or a control and overlap that rectangle. Another column's element inside the rectangle
+widens the range, which makes a key wait that need not; it never lets one go early. Where none is found, what came in is judged
+by the lines' height in any column, and `catchUp.byHeight` counts those questions.
+
 ## What it costs a still page
 
 One question of the page a key (an evaluate in an isolated world), and no question of NVDA. The one exception is the first
@@ -96,10 +109,44 @@ itself enough to reach 3%** (4.3 s, with 1.1 to 1.6 s of load waits in it).
 character carries it. A change that a key passed shows in the next step's `sinceChangeMs`, counted back from that
 question, unless a later change has replaced it.
 
-### What remains
+## The boxes (step 3, second pass, 2026-12-28)
 
-1. Run the boxes on the release with this record. From it: 18141's missed key, what a question still costs a still page and
-   how much of that is `frameMs`, whether `near` answers `wholeDocument` on the three still pages (the ticket's Decision
-   then asks for the line's own rectangle), and what 18142's waits near a line are for.
-2. Make a still page at most 3% slower, and fix 18141's miss.
-3. Run 18182 often enough, both sides, to say whether the rule raises the failure rate, and find what its differing capture waited for.
+**Not passed**, with the rule by rectangle that this pass ran (worker 0.37.2, code `db1619fc621c847f`, boxes 11 to 16, same
+add-on and body as the first pass, one job a capture). The rule by reading order above has not run on a box.
+
+| Page | Rule on | Rule off |
+|---|---|---|
+| 18111 | The ticket's two units read as guidepup reads them. One line is ours only (a settled counter); with the rule off that unit varies | 2 units differ |
+| 18133 | 366 units alike | 2 differ |
+| 18141 | **The logo line is missed, 3 of 3** | missed, 3 of 3 |
+| 18180 | No difference put down to a reader | 3 link units missed by ours |
+| 18182 | **5 of 9 captures failed** `browse-mode-not-proven`, both readers and guidepup alike (its own ticket). One capture of ours survived; it differs in 4 `escape` units ("off screen") | one survived, no such difference |
+
+**18141's cause.** In all three captures the page had changed 51 to 74 ms before the key, `near` answered, and nothing touched
+its rectangle. Served at 1896x988 the two lines span x 366 to 1131, and the logo is put in at x 1163 to 1530, a column beside
+the next heading that it is read before.
+
+**18180 and 18109** end their load waits on the 4 s bound: their pages type without stop.
+
+### The still pages' added time, split
+
+Median of three captures a side, seconds. "Asked" and "waited" are `catchUp`'s own sums with the rule on; the rest is time
+neither counts (NVDA's `near`, and what differs between two runs).
+
+| Page | Added (request to answer) | Questions asked | Time waited, after a load | Time waited, near a line | The rest |
+|---|---|---|---|---|---|
+| 18100 | 4.5 (+3.0%) | 3.2 | 1.1 | 0.0 | 0.2 |
+| 18110 | 6.4 (+4.0%) | 3.2 | 1.7 | 0.3 | 1.2 |
+| 18142 | 12.2 (+8.4%) | 3.2 | 3.8 | 2.4 | 2.8 |
+
+It is both. The questions alone are about 2.1% of a page, under the 3%; the waits put all three over. The waits after a load
+are the rule's 500 ms of quiet. 18142's waits near a line are for a page that changed nothing near: an element the watch cannot
+see into touches the lines, and NVDA's buffer was updated by our own Tab's focus. A page where nothing changes should pay for
+the question only, and there it pays more.
+
+## What remains
+
+1. Run the boxes on the release with the rule by reading order: 18141, and the other pages again.
+2. Make a still page at most 3% slower: no wait near a line for NVDA's own focus update beside an element the watch cannot see
+   into (18142), and a cheaper question (asked while the previous phrase is read).
+3. Run 18182 again once its `browse-mode-not-proven` failure is fixed, and find what its differing capture waited for.
