@@ -16,13 +16,15 @@ interface Browser {
   beforeEnabled?: object[];
   /** What the page answers when asked what it holds; absent is a read that never answers. */
   content?: object;
+  /** The navigation's own time limit; absent is the default. */
+  timeoutMs?: number;
   /** Events that follow the reply to `Page.navigate`. */
   afterNavigate?: object[];
   whileWaiting?: (socket: EventTarget) => void;
 }
 
 /** What was sent, and when on the faked clock; `settledAfterMs` is when the navigation ended. */
-async function navigateAgainst({ reply, content, enableAfterMs = 0, beforeEnabled = [], afterNavigate = [], whileWaiting = () => undefined }: Browser) {
+async function navigateAgainst({ reply, content, timeoutMs, enableAfterMs = 0, beforeEnabled = [], afterNavigate = [], whileWaiting = () => undefined }: Browser) {
   const sent: { method: string; atMs: number }[] = [];
   const sockets: EventTarget[] = [];
   let startedAt = 0;
@@ -47,7 +49,7 @@ async function navigateAgainst({ reply, content, enableAfterMs = 0, beforeEnable
   try {
     startedAt = Date.now();
     let settledAfterMs = -1;
-    const outcome = navigateExisting("http://127.0.0.1:1/page").then(() => null, (e: Error) => e).finally(() => { settledAfterMs = Date.now() - startedAt; });
+    const outcome = navigateExisting("http://127.0.0.1:1/page", timeoutMs).then(() => null, (e: Error) => e).finally(() => { settledAfterMs = Date.now() - startedAt; });
     await rs.advanceTimersByTimeAsync(1_000);
     whileWaiting(sockets[0]);
     await rs.advanceTimersByTimeAsync(40_000);
@@ -143,4 +145,24 @@ test("a refused navigation is still refused, whatever the page would answer", as
   const { error, sent } = await navigateAgainst({ reply: (id) => ({ id, error: { message: "Not attached" } }), content: { ...drawn, drawn: false } });
   assert.match(String(error), /refused Page\.navigate/);
   assert.ok(!sent.some((s) => s.method === "Runtime.evaluate"));
+});
+
+test("a time limit of the caller's own ends the load wait (A11-1073)", async () => {
+  const { error, settledAfterMs } = await navigateAgainst({ reply: accepted, content: drawn, timeoutMs: 2_000 });
+  assert.match(String(error), /within 2000ms/);
+  assert.equal(settledAfterMs, 2_000);
+});
+
+test("a reply to Page.navigate that comes a second late still names the frame, so a page that stopped loading is loaded", async () => {
+  const { error } = await navigateAgainst({
+    reply: null,
+    content: { readyState: "complete", href: "http://127.0.0.1:1/page" },
+    whileWaiting: (socket) => {
+      const hear = (message: object) => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+      hear(accepted(2));
+      hear({ method: "Page.frameStartedLoading", params: { frameId: "f" } });
+      hear({ method: "Page.frameStoppedLoading", params: { frameId: "f" } });
+    },
+  });
+  assert.equal(error, null);
 });
