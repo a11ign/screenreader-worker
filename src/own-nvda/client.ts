@@ -51,6 +51,7 @@ export interface StreamEvent {
   /** `near` (A11-1091): the place and text of where the next key reads, and how the focus object stands. */
   rect?: { left: number; top: number; width: number; height: number } | null;
   focus?: { states: string[]; rect: { left: number; top: number; width: number; height: number } | null } | null;
+  wholeDocument?: boolean;
   /** `focusRetaken` (A11-973): whether `source` is a web document or inside one. */
   inDocument?: boolean;
 }

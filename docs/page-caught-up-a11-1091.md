@@ -76,9 +76,30 @@ Median seconds, request to answer. Waits and question time are per capture with 
 * The captures of one side of 18100 differ by more than 3% (152 to 174 s with the rule on). The plan's extra pairs were not run: all three still pages are over, the closest by 2.5 points.
 * Bounds, one capture each with the rule on: 18109 reached the 4 s bound 4 times (2 near a line, 2 after a load), 15 waits, 27.8 s waited, 205.6 s in all. 18176 reached none: 9 waits, 5.5 s, 236.4 s.
 
+### Where the still pages' time went, from the same records
+
+The time from one key to the next, rule on less rule off, at each place in the walk where the rule waited for nothing
+(median of three captures a side). It is mostly small (median 2 to 4 ms) with a long tail, mean 8 to 12 ms, and the tail
+is not even across the keys: `nvda+tab`, asked right after a `tab` has scrolled, costs a median 27 to 34 ms more on all
+three pages. That is two animation frames. The watch had already had the scroll's event, and held the answer for two more
+frames because the window stood elsewhere than at its last question.
+
+It now holds nothing for a window scroll whose event it had 50 ms (three frames) or longer ago. A newer one is held as
+before. On 18100 that key is 99 of about 510, some 3 s of the 9.4 s the rule added: **not measured on a box, and not by
+itself enough to reach 3%** (4.3 s, with 1.1 to 1.6 s of load waits in it).
+
+### What the record keeps of each question
+
+`question` on each step of `ownNvdaRecord`: `ms` the page took, `frameMs` of it waiting for frames, `changed`, `stillForMs`
+(since the last change or scroll anywhere), `sinceChangeMs` (since the last change of an element, a scroll not counted) and `bufferChanged`; where NVDA was asked, `near` with `answered`, `placed`,
+`wholeDocument`, and the page's `nearStillForMs` and `opaque` for that place. Typed text is asked about once a call, so only its first
+character carries it. A change that a key passed shows in the next step's `sinceChangeMs`, counted back from that
+question, unless a later change has replaced it.
+
 ### What remains
 
-1. Record what each question answered (scrolled, changed, `near` asked, its time), find 18141's cause from it, and fix it.
-2. Make the question cheaper. The ticket's Decision also asks that, over 3%, the line's own rectangle be found where `near` answers with the whole document's: check whether it does on these three pages.
+1. Run the boxes on the release with this record. From it: 18141's missed key, what a question still costs a still page and
+   how much of that is `frameMs`, whether `near` answers `wholeDocument` on the three still pages (the ticket's Decision
+   then asks for the line's own rectangle), and what 18142's waits near a line are for.
+2. Make a still page at most 3% slower, and fix 18141's miss.
 3. Run 18182 often enough, both sides, to say whether the rule raises the failure rate, and find what its differing capture waited for.
-4. Run the boxes again.

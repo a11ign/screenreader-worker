@@ -260,3 +260,62 @@ test("a question right after a scroll is answered once what the page does on see
     assert.equal(result.value.changed, true);
   });
 });
+
+test("a window scroll the watch heard of long enough ago holds no answer again, and one not yet heard of does", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    // In the page's own world, with the frames counted: how long two of them take says nothing in a headless browser.
+    await cdp.evaluate("window.frameAsks = 0; const frame = requestAnimationFrame; window.requestAnimationFrame = (run) => { window.frameAsks += 1; return frame(run); }");
+    await cdp.evaluate(PAGE_CHANGES_INSTALL);
+    const question = `globalThis.a11ign.ask({ rect: null, recentMs: 300 })`;
+    const asked = async (expression: string) => {
+      const { result } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      return result.value;
+    };
+    await cdp.evaluate("window.scrollTo(0, 500)");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await cdp.evaluate("window.frameAsks = 0");
+    const long = await asked(question);
+    assert.equal(await cdp.evaluate("window.frameAsks"), 0, "no frame was waited for");
+    assert.ok(long.frameMs < 5, `held ${long.frameMs} ms`);
+    await asked(`window.scrollTo(0, 900), ${question}`);
+    assert.equal(await cdp.evaluate("window.frameAsks"), 2, "a scroll with no event yet is waited for");
+  });
+});
+
+test("the second timer of an earlier scroll's wait does not end a later scroll's wait", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    // Frames run by hand, so that the first wait is over long before its 100 ms timer and the second ends by its timer.
+    await cdp.evaluate("window.queued = []; window.requestAnimationFrame = (run) => window.queued.push(run)");
+    await cdp.evaluate(PAGE_CHANGES_INSTALL);
+    const { result } = await cdp.send("Runtime.evaluate", {
+      expression: `(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        window.scrollTo(0, 500);
+        await sleep(30);
+        while (window.queued.length) window.queued.shift()();
+        await sleep(30);
+        window.scrollTo(0, 900);
+        await sleep(80);
+        return globalThis.a11ign.ask({ rect: null, recentMs: 300 });
+      })()`,
+      awaitPromise: true, returnByValue: true,
+    });
+    assert.ok(result.value.frameMs > 10, `held ${result.value.frameMs} ms`);
+  });
+});
+
+test("a scroll is no change of an element, and a change is", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    const ask = async () => (await watch.ask({ rect: null, recentMs: 300 }))!;
+    await ask();
+    await cdp.evaluate("window.scrollTo(0, 500)");
+    assert.equal((await ask()).sinceChangeMs, null);
+    await cdp.evaluate(`main.children[0].textContent = "new"`);
+    assert.ok((await ask()).sinceChangeMs! < 1_000);
+    watch.close();
+  });
+});
