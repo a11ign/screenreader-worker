@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}p.line{margin:0;height:40px;width:300px}</style>
+<div id=main></div>
+<script>
+// An element that scrolls into view after a load or a reload (18133, 18182).
+for (let i = 0; i < 60; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
+history.scrollRestoration = "manual";
+addEventListener("load", () => setTimeout(() => { main.children[40].scrollIntoView(); window.done = Date.now(); }, 300));
+</script>

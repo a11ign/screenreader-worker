@@ -19,6 +19,10 @@
  * nothing to the phrase log, and what is heard meanwhile is late. guidepup never gives up; this presses the key after
  * `stopReadingMs`, which is past the 5 s the worker gives an Enter on a page that is not held.
  *
+ * BEFORE A KEY (A11-1091) the page near what it reads, and NVDA's buffer, are waited for where they are still changing:
+ * the rule and its sources are in `page-caught-up.ts`. `press`, `act` and `type` (once a call) all pass through `step()`'s
+ * one question. The wait is no part of the step's own times.
+ *
  * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
  * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
@@ -37,6 +41,8 @@ import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietBounds, type BufferQu
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
+import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type NearAnswer } from "../page-caught-up.ts";
+import type { PageChanges } from "../page-changes.ts";
 import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
@@ -129,6 +135,10 @@ interface Step {
   endingEvent?: { name: string; ms: number };
   /** What was done before the key, for `act()`. */
   preparation?: Preparation;
+  /** The wait before the key for the page and the buffer to catch up, on a step that waited. */
+  caughtUp?: CaughtUp;
+  /** What asking and waiting before the key took, whether or not it was held. */
+  heldMs: number;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
@@ -148,7 +158,7 @@ interface Preparation {
 
 /** What the capture's diagnostics carry of this backend. */
 export interface OwnNvdaRecord {
-  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id">[];
+  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id" | "heldMs">[];
   /** Speech that arrived after its step had ended, with its cause. */
   late: (Utterance & { afterStep: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
@@ -159,14 +169,19 @@ export interface OwnNvdaRecord {
   modeErrors: string[];
   /** A11-1046: each API the add-on said NVDA read a document through (`virtualBuffer`, `uia`); empty from an older add-on. */
   documentApis: string[];
+  /** A11-1091: what the waits before the keys came to; absent from a capture that did not ask the page. */
+  catchUp?: CatchUpRecord;
 }
 
-export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean };
+/** `page` is the watch the waits before the keys ask (A11-1091): without one, no key waits. */
+export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null };
 
 export interface OwnSession extends ScreenReaderSession {
   /** Forget the previous capture's record and take this one's pause. The phrase log is cleared by the worker's own reset. */
   beginCapture(options?: CaptureOptions): void;
   record(): OwnNvdaRecord;
+  /** Close the capture's page watch: no later key waits. The record stays. */
+  endCapture(): void;
   /** The fault that ended this session, as the error to fail the capture with; `null` when there is none. */
   fault(): Error | null;
 }
@@ -174,6 +189,7 @@ export interface OwnSession extends ScreenReaderSession {
 export interface OwnSessionDeps {
   start?: (options: OwnNvdaOptions) => Promise<OwnNvda>;
   bounds?: Partial<StepBounds>;
+  catchUpBounds?: Partial<CatchUpBounds>;
 }
 
 interface Running {
@@ -182,10 +198,10 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation }: Step,
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp }: Step,
   mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
-    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}) };
+    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}) };
 }
 
 /**
@@ -206,6 +222,13 @@ function endingEventOf({ events }: Step): Step["endingEvent"] {
   return first && { name: first[0], ms: first[1] };
 }
 
+/** What asking the page came to before a key. */
+interface Asked {
+  caughtUp: CaughtUp | null;
+  heldMs: number;
+}
+const NOT_ASKED: Asked = { caughtUp: null, heldMs: 0 };
+
 class Session {
   private running: Running | null = null;
   private log: string[] = [];
@@ -220,6 +243,12 @@ class Session {
   private speechHeard = 0;
   private cancelsHeard = 0;
   private bufferChanges = 0;
+  /** When the focused document's buffer was last updated, and how many updates there had been at the last key. */
+  private bufferChangedAt: number | null = null;
+  private bufferChangesAtKey = 0;
+  private page: PageChanges | null = null;
+  private catchUp: CatchUp | null = null;
+  private readonly catchUpBounds: Partial<CatchUpBounds>;
   private failure: (Error & { code: string }) | null = null;
   private nextId = 0;
   private lastGestureAt = 0;
@@ -244,7 +273,8 @@ class Session {
   private readonly startNvda: (options: OwnNvdaOptions) => Promise<OwnNvda>;
   private readonly bounds: StepBounds;
 
-  constructor(options: OwnNvdaOptions, { start = startOwnNvda, bounds = {} }: OwnSessionDeps = {}) {
+  constructor(options: OwnNvdaOptions, { start = startOwnNvda, bounds = {}, catchUpBounds = {} }: OwnSessionDeps = {}) {
+    this.catchUpBounds = catchUpBounds;
     this.options = options;
     this.startNvda = start;
     this.bounds = { ...STEP_BOUNDS, ...bounds };
@@ -293,7 +323,12 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture({ stepPauseMs = 0, pressAtOnce = false }: CaptureOptions = {}): void {
+  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null }: CaptureOptions = {}): void {
+    this.endCapture();
+    this.page = page;
+    this.catchUp = page && new CatchUp(this.catchUpBounds);
+    this.bufferChangedAt = null;
+    this.bufferChangesAtKey = this.bufferChanges;
     this.stepPauseMs = stepPauseMs;
     this.pressAtOnce = pressAtOnce;
     this.steps = [];
@@ -306,7 +341,12 @@ class Session {
 
   record(): OwnNvdaRecord {
     return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors,
-      documentApis: [...this.documentApis] };
+      documentApis: [...this.documentApis], ...(this.catchUp ? { catchUp: this.catchUp.record() } : {}) };
+  }
+
+  endCapture(): void {
+    this.page?.close();
+    this.page = null;
   }
 
   fault(): Error | null {
@@ -327,8 +367,9 @@ class Session {
   act(): Promise<void> {
     return this.serially(async () => {
       await this.pause();
+      const asked = await this.awaitCaughtUp(true); // before NVDA is silenced: the wait may let it speak
       const preparation = await this.stopReading();
-      await this.step(nvdaKey("Enter"), () => "activation", { preparation });
+      await this.step(nvdaKey("Enter"), () => "activation", { preparation, asked });
       this.pausedUntil = Date.now() + this.stepPauseMs;
     });
   }
@@ -372,7 +413,12 @@ class Session {
     return this.serially(async () => {
       await this.pause();
       // The record names no character: what was typed is the author's, and a field may hold a secret.
-      for (const character of text) await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed" });
+      // The page is asked once a call, before the first character.
+      let asked = await this.awaitCaughtUp(true);
+      for (const character of text) {
+        await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed", asked });
+        asked = NOT_ASKED;
+      }
       this.pausedUntil = Date.now() + this.stepPauseMs;
     });
   }
@@ -426,6 +472,7 @@ class Session {
    * An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page.
    * One that lacks `focusCommand` cannot be asked for its focus, which would only show on the capture that needs it.
    * One that lacks `documentApi` never says a document is read through UIA, and its silence would pass the capture (A11-1046).
+   * One that lacks `nearLine` cannot say where the next key reads, and no step would wait for the page there (A11-1091).
    * One that lacks `scriptSpeech` cannot tell a browser's notice from the title, and would have no title here (A11-1046).
    */
   private requireBuild(): void {
@@ -433,7 +480,8 @@ class Session {
     const lacks = hello.bufferChanges !== true ? "report buffer changes"
       : hello.focusCommand !== true ? "take its focus again when asked"
       : hello.documentApi !== true ? "say which API a document is read through"
-      : hello.scriptSpeech !== true ? "say which speech a key's script made" : null;
+      : hello.scriptSpeech !== true ? "say which speech a key's script made"
+      : hello.nearLine !== true ? "say where its next key reads" : null;
     if (lacks) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, `our NVDA does not ${lacks}: install the build this worker was made for`);
   }
 
@@ -636,7 +684,10 @@ class Session {
   private noteAny(event: StreamEvent): void {
     if (event.api) this.documentApis.add(event.api);
     if (isNews(event)) this.queueEmpty = false;
-    if (event.type === "bufferChange") this.bufferChanges += 1;
+    if (event.type === "bufferChange") {
+      this.bufferChanges += 1;
+      if (event.document === this.buffer.document) this.bufferChangedAt = Date.now();
+    }
   }
 
   /** A step's own gesture is what its speech is timed from; a preparation's Control is no step's. */
@@ -690,18 +741,21 @@ class Session {
   }
 
   private async step(key: string, kindNow: () => Kind,
-    { recordAs = key, preparation }: { recordAs?: string; preparation?: Preparation } = {}): Promise<void> {
+    { recordAs = key, preparation, asked }: { recordAs?: string; preparation?: Preparation; asked?: Asked } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
+    // `act()` and `type()` have asked already.
+    const { caughtUp, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(),
-      ...(preparation ? { preparation } : {}) };
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), heldMs,
+      ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}) };
     this.current = step;
     this.pressing = step;
     let record: OwnNvdaRecord["steps"][number];
     try {
       step.sentAtEpochMs = Date.now();
+      this.bufferChangesAtKey = this.bufferChanges;
       this.send(() => client.sendKey(key, step.id));
       await this.marker(step);
       step.scriptDoneAt = Date.now();
@@ -718,6 +772,34 @@ class Session {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
     }
+  }
+
+  /** The one place a key waits for the page near it, and NVDA's buffer, to have caught up (`page-caught-up.ts`). */
+  private async awaitCaughtUp(short: boolean): Promise<Asked> {
+    if (!this.catchUp || !this.page) return NOT_ASKED;
+    const startedAt = Date.now();
+    const caughtUp = await this.catchUp.beforeKey({
+      page: this.page,
+      near: () => this.near(),
+      marker: () => this.ping(),
+      listen: async (ms) => { await this.until(() => false, ms); },
+      bufferChangedAt: () => this.bufferChangedAt,
+      changedSinceKey: () => this.bufferChanges > this.bufferChangesAtKey,
+      bufferLoading: () => this.buffer.state === "loading",
+      now: Date.now,
+    }, { short });
+    return { caughtUp, heldMs: Date.now() - startedAt };
+  }
+
+  /** Where the next key reads. `null` when the add-on could not be asked, with NVDA's main thread still answering. */
+  private async near(): Promise<NearAnswer | null> {
+    const { client } = this.connected();
+    const id = ++this.nextId;
+    this.send(() => client.sendNear(id));
+    const answer = await this.until((event) => (event.type === "near" && event.id === id) || (event.type === "error" && event.commandId === id), this.bounds.pingMs);
+    if (!answer) await this.ping(); // a frozen NVDA is a fault, not an unanswered question
+    if (answer?.type !== "near") return null;
+    return { rect: answer.rect ?? null, text: answer.text ?? null, focus: answer.focus ?? null };
   }
 
   private send(write: () => void): void {
@@ -774,10 +856,10 @@ class Session {
    * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter
    * (a held page's is longer, A11-1038, and this does not use the difference). A preparation that used all of that leaves the load no wait at all.
    */
-  private loadBudget({ preparation, sentAtEpochMs }: Step): number {
+  private loadBudget({ preparation, sentAtEpochMs, heldMs }: Step): number {
     const { activationMs, loadingAfterKeyMs } = this.bounds;
-    if (!preparation) return loadingAfterKeyMs;
-    const spent = Date.now() - sentAtEpochMs + preparation.ms;
+    if (!preparation) return Math.max(0, loadingAfterKeyMs - heldMs);
+    const spent = Date.now() - sentAtEpochMs + preparation.ms + heldMs;
     return Math.max(0, Math.min(loadingAfterKeyMs, activationMs + loadingAfterKeyMs - spent));
   }
 
@@ -852,6 +934,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
     getSettings: () => null,
     beginCapture: (capture) => session.beginCapture(capture),
     record: () => session.record(),
+    endCapture: () => session.endCapture(),
     fault: () => session.fault(),
   };
 }

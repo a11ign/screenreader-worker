@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}p.line{margin:0;height:40px;width:300px}</style>
+<div id=main></div>
+<script>
+// A graphic put between two lines when the line above it is scrolled into view (18141). Its source comes late with ?slow.
+for (let i = 0; i < 40; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
+new IntersectionObserver((seen, observer) => {
+  if (!seen.some((e) => e.isIntersecting)) return;
+  observer.disconnect();
+  const img = new Image();
+  img.alt = "A logo";
+  img.style.display = "block";
+  if (location.search === "?slow") img.onload = () => { window.done = Date.now(); };
+  else window.done = Date.now();
+  img.src = location.search === "?slow" ? "/slow.svg" : "data:image/svg+xml,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%2740%27 height=%2740%27/>";
+  main.children[20].after(img);
+}).observe(main.children[20]);
+</script>

@@ -2,7 +2,8 @@
 // The add-on is a fake: these prove the worker's half of protocol 2, not what NVDA says.
 import { describe, expect, test } from "@rstest/core";
 import { faultCode, FAULT } from "../capture-faults.ts";
-import { buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
+import { bufferChange, buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
+import type { PageAnswer, PageChanges, PageQuestion } from "../page-changes.ts";
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
@@ -605,5 +606,192 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
     addon.answersPings = false;
     expect(await speaking.marker()).toBe(false);
     expect(session.fault()).toBeNull();
+  });
+});
+
+// Before a key, the page near it and NVDA's buffer are waited for (A11-1091).
+const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false };
+const changing: PageAnswer = { ...still, changed: true, stillForMs: 0, nearStillForMs: 0 };
+const CATCH_UP = { nearQuietMs: 30, loadQuietMs: 30, ceilingMs: 150, shortCeilingMs: 60, captureCeilingMs: 1_000, askEveryMs: 5, unansweredMs: 50 };
+
+/** A session whose capture has a page that says what `answer` says. */
+async function reading(answer: (question: PageQuestion) => PageAnswer | null = () => still, bounds: Partial<StepBounds> = BOUNDS) {
+  const addon = new FakeAddon();
+  const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds, catchUpBounds: CATCH_UP });
+  await session.start();
+  const asked: (PageQuestion & { keys: number })[] = [];
+  const closed = { count: 0 };
+  const page: PageChanges = {
+    ask: async (question) => { asked.push({ ...question, keys: addon.keys.length }); return answer(question); },
+    ignore: async () => undefined,
+    close: () => { closed.count += 1; },
+  };
+  session.beginCapture({ page });
+  return { addon, session, asked, closed };
+}
+
+const waits = (session: OwnSession) => session.record().steps.map((step) => step.caughtUp && [step.caughtUp.why, step.caughtUp.endedBy]);
+
+describe("before a key, the page near it is waited for (A11-1091)", () => {
+  test("the first key in a document waits for the load; a later one on a still page asks the page once and NVDA nothing", async () => {
+    const { addon, session, asked } = await reading();
+    await session.next();
+    const nearAfterLoad = addon.nearAsked;
+    const before = asked.length;
+    await session.next();
+    expect(waits(session)).toEqual([["load", "quiet"], undefined]);
+    expect(addon.nearAsked).toBe(nearAfterLoad);
+    expect(asked.length).toBe(before + 1);
+    expect(session.record().catchUp).toMatchObject({ asked: 2, waits: 1, ceilings: 0, unanswered: 0 });
+  });
+
+  test("a change near the line holds the key, and the wait is no part of the step's times", async () => {
+    let changedUntil = 0;
+    const { addon, session } = await reading((question) => (question.rect && Date.now() < changedUntil ? changing : { ...still, changed: Date.now() < changedUntil }));
+    await session.next();
+    changedUntil = Date.now() + 60;
+    const askedAt = Date.now();
+    await session.next();
+    const step = session.record().steps[1]!;
+    expect(step.caughtUp).toMatchObject({ why: "near", endedBy: "quiet" });
+    expect(step.sentAtEpochMs).toBeGreaterThanOrEqual(changedUntil);
+    expect(step.sentAtEpochMs - askedAt).toBeGreaterThanOrEqual(step.caughtUp!.ms);
+    expect(addon.keys).toEqual(["downarrow", "downarrow"]);
+  });
+});
+
+describe("a question nobody answers, and what the page cannot see (A11-1091)", () => {
+  test.each([
+    ["never answered", () => null],
+    ["answered with an error", (question: number): Reply => ({ type: "error", where: "near", message: "no", commandId: question })],
+  ])("a near %s presses the key and is counted", async (_name, near) => {
+    const { addon, session } = await reading(() => ({ ...still, changed: true }));
+    await session.next();
+    addon.near = near;
+    await session.next();
+    expect(addon.keys).toHaveLength(2);
+    expect(session.record().catchUp!.unanswered).toBe(1);
+    expect(session.fault()).toBeNull();
+  });
+
+  test("a near unanswered by a frozen NVDA fails the capture as frozen", async () => {
+    const { addon, session } = await reading(() => ({ ...still, changed: true }));
+    await session.next();
+    addon.near = () => null;
+    addon.answersPings = false;
+    expect(await codeOf(session.next())).toBe(FAULT.OWN_NVDA_FROZEN);
+  });
+
+  test("a buffer update since the last key asks where the next one reads, and a frame there is waited for", async () => {
+    const { addon, session } = await reading((question) => ({ ...still, opaque: Boolean(question.rect) }));
+    addon.reply = () => [gesture, scriptDone, buffer("ready"), bufferChange(), settled];
+    await session.next();
+    await session.readingMode!.current();
+    await session.next();
+    expect(waits(session)).toEqual([["load", "quiet"], ["near", "quiet"]]);
+  });
+});
+
+describe("an activation's and typed text's waits (A11-1091)", () => {
+  test("an Enter's wait is bounded and comes out of what its page load gets", async () => {
+    let held = false;
+    const { addon, session } = await reading(() => (held ? changing : still), { ...BOUNDS, loadingAfterKeyMs: 200 });
+    await session.next();
+    addon.reply = () => [gesture, scriptDone, nvdaEvent("stateChange"), buffer("loading"), settled];
+    held = true;
+    await session.press("Enter");
+    const step = session.record().steps[1]!;
+    expect(step.caughtUp).toMatchObject({ endedBy: "ceiling" });
+    expect(step.caughtUp!.ms).toBeLessThan(CATCH_UP.ceilingMs);
+    expect(step.windowMs).toBe(200 - step.caughtUp!.ms);
+  });
+
+  test("act() asks before it silences NVDA, and its wait comes out of the load too", async () => {
+    let held = false;
+    const { addon, session, asked } = await reading(() => (held ? changing : still), { ...BOUNDS, activationMs: 120, loadingAfterKeyMs: 200 });
+    await session.next();
+    held = true;
+    addon.reply = (key) => (key === "control" ? says() : [gesture, scriptDone, nvdaEvent("stateChange"), buffer("loading"), settled]);
+    const before = asked.length;
+    await session.act();
+    expect(asked[before]!.keys).toBe(1); // asked with only the earlier key sent: no Control yet
+    const step = session.record().steps[1]!;
+    expect(step.caughtUp).toMatchObject({ endedBy: "ceiling" });
+    expect(step.windowMs).toBeLessThanOrEqual(120 + 200 - step.caughtUp!.ms - step.preparation!.ms);
+  });
+
+  test("typed text's wait has the short bound: its characters take most of the worker's 6 s", async () => {
+    let held = false;
+    const { session } = await reading(() => (held ? changing : still));
+    await session.next();
+    held = true;
+    await session.type("ab");
+    const typed = session.record().steps[1]!;
+    expect(typed.caughtUp).toMatchObject({ endedBy: "ceiling" });
+    expect(typed.caughtUp!.ms).toBeLessThan(CATCH_UP.ceilingMs);
+  });
+
+  test("time spent on a question that held nothing comes out of an Enter's load too", async () => {
+    let silent = false;
+    const { addon, session } = await reading(() => still, { ...BOUNDS, loadingAfterKeyMs: 200 });
+    await session.next();
+    session.beginCapture({ page: {
+      ask: async () => { if (!silent) return still; await new Promise((resolve) => setTimeout(resolve, 40)); return null; },
+      ignore: async () => undefined, close: () => undefined,
+    } });
+    await session.next();
+    silent = true;
+    addon.reply = () => [gesture, scriptDone, nvdaEvent("stateChange"), buffer("loading"), settled];
+    await session.press("Enter");
+    const step = session.record().steps.at(-1)!;
+    expect(step.caughtUp).toBeUndefined();
+    expect(step.windowMs).toBeLessThanOrEqual(165);
+  });
+
+  test("typed text asks the page once, not once a character", async () => {
+    const { session, asked } = await reading();
+    await session.next();
+    const before = asked.length;
+    await session.type("abc");
+    expect(asked.length).toBe(before + 1);
+    expect(session.record().steps).toHaveLength(4);
+  });
+});
+
+describe("the page watch over a capture (A11-1091)", () => {
+  test("with no page watch no key waits, and the record says nothing of waits", async () => {
+    const { addon, session } = await started();
+    session.beginCapture({ page: null });
+    await session.next();
+    expect(addon.nearAsked).toBe(0);
+    expect(session.record()).not.toHaveProperty("catchUp");
+  });
+
+  test("the watch is closed at the capture's end, after which no key asks it, and the record stays", async () => {
+    const { session, asked, closed } = await reading();
+    await session.next();
+    const before = asked.length;
+    session.endCapture();
+    await session.next();
+    expect(closed.count).toBe(1);
+    expect(asked.length).toBe(before);
+    expect(session.record().catchUp!.asked).toBe(1);
+  });
+
+  test("a new capture closes the watch of the one before and starts its counts and documents again", async () => {
+    const { session, closed } = await reading();
+    await session.next();
+    session.beginCapture({ page: { ask: async () => still, ignore: async () => undefined, close: () => undefined } });
+    await session.next();
+    expect(closed.count).toBe(1);
+    expect(waits(session)).toEqual([["load", "quiet"]]);
+    expect(session.record().catchUp!.asked).toBe(1);
+  });
+
+  test("an add-on that cannot say what is near is refused as outdated", async () => {
+    const addon = new FakeAddon();
+    addon.sendsNearLine = false;
+    const session = ownNvdaSession(OPTIONS, { start: addon.start });
+    expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 });

@@ -12,7 +12,7 @@ const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1
 rs.mock("@guidepup/guidepup", () => ({ nvda: { keyboardCommands: {} }, windowsActivate: async () => undefined, windowsQuit: async () => undefined }));
 rs.mock("./own-nvda/session.ts", () => ({
   ownNvdaSession: () => ({
-    start: async () => {}, stop: async () => {}, beginCapture: () => {},
+    start: async () => {}, stop: async () => {}, beginCapture: () => {}, endCapture: () => {},
     keyboardCommands: { refreshBrowseDocument: {} },
     readingMode: { current: async () => world.mode, leaveFocusMode: async () => {} },
     perform: async () => { if (world.keyFails) throw new Error("no NVDA"); world.keys += 1; world.log.push(...world.answers.splice(0, 1)); },

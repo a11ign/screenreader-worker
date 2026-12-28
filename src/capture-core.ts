@@ -256,6 +256,14 @@ async function endOrLeaveForAfterAnswer({ opts, succeeded, browser, diag }: {
   else await stopAndCleanup(diag, browser).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
 }
 
+/** What a request may leave out of the waits our NVDA's session makes. */
+interface OwnNvdaWaits {
+  /** A11-969: our NVDA's capture presses without resting after a scroll. */
+  ownPressAtOnce?: boolean;
+  /** A11-1091, for measuring only: `false` presses without waiting for the page and NVDA's buffer to catch up. */
+  ownCatchUp?: boolean;
+}
+
 /**
  * @returns {Promise<Capture>}
  *
@@ -302,13 +310,11 @@ export async function captureWithNvda(url: string, opts: {
     loadBeforeEveryProbe?: boolean;
     /** A11-903: how long our NVDA's session waits after each key, in ms. */
     ownStepPauseMs?: number;
-    /** A11-969: our NVDA's capture presses without resting after a scroll. */
-    ownPressAtOnce?: boolean;
     /** A11-1049: end the wait after a press on the browser's and NVDA's signals, with our NVDA. */
     pressEnd?: "signals";
     /** A11-1049, for measuring only: listen on after a press's wait, and count what came, in ms. */
     pressEndCheckMs?: number;
-} = {}): Promise<Capture> {
+} & OwnNvdaWaits = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
@@ -319,9 +325,9 @@ export async function captureWithNvda(url: string, opts: {
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
-  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce, {
+  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce, { catchUp: opts.ownCatchUp, press: {
     signals: opts.pressEnd === "signals", checkMs: opts.pressEndCheckMs ?? 0, mark: (fields) => diag.mark("pressWait", fields),
-  });
+  } });
   // A11-974: a held capture that never reached its `finally` must not leave this one's page scripts wrapped.
   setHoldingTimers(false);
   const { browser, guard } = await openForCapture(url, diag, app, opts);

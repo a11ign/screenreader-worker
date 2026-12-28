@@ -79,6 +79,15 @@ passed since the wait began. The `bufferQuiet` mark says `endedBy` (`quiet` or `
 fails with `own-nvda-build-outdated`. A modal that opened during the wait (`modalOpened`) is not closed by the Escape that
 follows, unless focus types. The wait counts against the capture's `maxMs`. guidepup waits for nothing and has no such mark.
 
+**Before each key an `own` capture waits for the page to have caught up** (A11-1091,
+[the rule and its sources](docs/page-caught-up-a11-1091.md)). The page is asked what changed; where something changed near
+what the key will read, the key waits until nothing has changed there for 300 ms and NVDA says the same place and text
+twice. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
+ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture for the waits near a line) and the record says so:
+`caughtUp` on a step that waited, `catchUp` for the capture, in `ownNvdaRecord`. `ownCatchUp: false` leaves the waits out,
+for measuring only; it is a 400 without `"own"` or when it is not a boolean. It needs a build whose add-on's `hello` says
+`nearLine`.
+
 Before each press of the press step an `own` capture also lets a scroll end: while anything in the top document scrolled
 in the last 250 ms it waits, at most 1 s, and the `pressWalk` mark's `rests` says how many presses waited (`count`), for how
 long (`ms`), and how often the page could not be asked (`unread`: it did not answer in time, or it is a document with no

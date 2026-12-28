@@ -470,4 +470,11 @@
  *
  * A bump: a v64 capture read the three from a new load, so what a page's script had kept was not there.
  */
-export const CAPTURE_PROTOCOL_VERSION = 65;
+/**
+ * 65 -> 66, A11-1091: before each key of our NVDA the page near what it reads, and NVDA's buffer, are waited for where they are
+ * still changing (`page-caught-up.ts`), and after a load the whole page. `ownNvdaRecord` carries what was waited.
+ *
+ * A bump: a v65 capture by our NVDA may hold a figure in the middle of its count, miss a graphic that arrived late, or say
+ * "off screen" of an element the page was still scrolling to.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 66;

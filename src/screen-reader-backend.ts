@@ -9,6 +9,7 @@ import type { OwnNvdaOptions } from "./own-nvda/lifecycle.ts";
 import type { OwnSession } from "./own-nvda/session.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
 import type { PressWaitRequest } from "./end-of-speech.ts";
+import type { PageChanges } from "./page-changes.ts";
 
 export type ScreenReaderBackend = "guidepup" | "own";
 
@@ -57,6 +58,17 @@ export function requestedPressEnd(value: unknown, backend: ScreenReaderBackend):
   throw new Error(`pressEnd is "signals", got ${JSON.stringify(value)}`);
 }
 
+/**
+ * The request's `ownCatchUp` (A11-1091), for measuring only: `false` presses each key without waiting for the page near it
+ * and NVDA's buffer to have caught up. Refused for guidepup, which has no such wait.
+ */
+export function requestedCatchUp(value: unknown, backend: ScreenReaderBackend): boolean {
+  if (value === undefined || value === null) return true;
+  if (backend !== "own") throw new Error('ownCatchUp needs screenReaderBackend "own"');
+  if (typeof value === "boolean") return value;
+  throw new Error(`ownCatchUp is true or false, got ${JSON.stringify(value)}`);
+}
+
 const MAX_PRESS_END_CHECK_MS = 5_000;
 
 /** The request's `pressEndCheckMs` (A11-1049), for measuring only: listen on after a press's wait, and count what came. */
@@ -102,7 +114,7 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 /** Our NVDA's session while it is the one this capture reads with; `null` for guidepup. A worker runs one capture at a time. */
 let reading: OwnSession | null = null;
 /** What this capture's request asked of our session, which is given it as the capture starts to read with it. */
-let requested = { stepPauseMs: 0, pressAtOnce: false };
+let requested = { stepPauseMs: 0, pressAtOnce: false, catchUp: true };
 const NO_PRESS_REQUEST: PressWaitRequest = { signals: false, checkMs: 0, mark: () => undefined };
 let pressRequest = NO_PRESS_REQUEST;
 
@@ -116,9 +128,11 @@ export function restsBeforePress(): boolean {
   return reading !== null && !requested.pressAtOnce;
 }
 
-export function readingWith(own: OwnSession | null): void {
+/** `watchPage` makes the page watch our session's waits ask; a capture that asked for no waits gets none. */
+export function readingWith(own: OwnSession | null, watchPage?: () => PageChanges): void {
   reading = own;
-  own?.beginCapture(requested);
+  const { catchUp, ...capture } = requested;
+  own?.beginCapture({ ...capture, page: catchUp && watchPage ? watchPage() : null });
 }
 
 /** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */
@@ -141,10 +155,10 @@ export function screenReaderFault(): Error | null {
  * NVDA is refused before a browser is opened for it.
  */
 export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false,
-  press: PressWaitRequest = NO_PRESS_REQUEST): void {
+  { press = NO_PRESS_REQUEST, catchUp = true }: { press?: PressWaitRequest; catchUp?: boolean } = {}): void {
   readingWith(null);
   pressRequest = press;
-  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce };
+  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce, catchUp };
   if (backend === "own") ownNvdaInstall();
 }
 
@@ -162,5 +176,6 @@ export async function runOnScreenReader<T>(phases: () => Promise<T>, diag: Pick<
     throw screenReaderFault() ?? error;
   } finally {
     markScreenReaderRecord(diag);
+    reading?.endCapture(); // also when the capture failed
   }
 }
