@@ -4,7 +4,7 @@
  *   node scripts/clean-start-table.ts <fetched job dir>...
  *
  * An "alone" job holds one page. An "after" job holds the page that used to change it, then that page. Both ran with
- * `--each-box`, so a box gives one pair. For each release, backend and page, the script counts the pairs whose transcript,
+ * `--each-box` and one pass, so a box gives one pair; a job with a second reading of a page on a box is refused. For each release, backend and page, the script counts the pairs whose transcript,
  * structure lists and `focusOrder` are the same. It prints counts and the names of the lists that differ, never a page's
  * words (ADR 0047).
  */
@@ -35,6 +35,15 @@ export function loadJob(dir: string): Job {
   }));
   return { id: manifest.job, release: manifest.trial?.version ?? "manifest", backend: manifest.body.screenReaderBackend ?? "guidepup",
     pages: manifest.pages, entries };
+}
+
+function refuseSecondReadings({ id, entries }: Job): void {
+  const seen = new Set<string>();
+  for (const { box, page } of entries) {
+    const key = `${box} ${page}`;
+    if (seen.has(key)) throw new Error(`two readings of ${page} on ${box} in ${id}: only one would be counted`);
+    seen.add(key);
+  }
 }
 
 /** One box's reading of the page in an "after" job, or why it cannot stand for one: the other page has to have come first. */
@@ -69,6 +78,7 @@ function compare(alone: Job, after: Job): Row {
 export function rowsOf(jobs: Job[]): Row[] {
   const groups = new Map<string, { alone?: Job, after?: Job }>();
   for (const job of jobs) {
+    refuseSecondReadings(job);
     const kind = job.pages.length === 1 ? "alone" : "after";
     const key = `${job.release} ${job.backend} ${job.pages.at(-1)}`;
     const group = groups.get(key) ?? {};

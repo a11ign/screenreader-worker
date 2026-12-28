@@ -348,11 +348,14 @@ async function makeSeed(diag: Diag, app: BrowserPreset, exe: string, dir: string
     // Waited for, so the seed is not renamed under it and it does not hold the DevTools port for the capture's browser.
     diag.mark("profileProcessesEnded", { why: "the seed's browser would not close", ...await releaseProfile(profileSeams(app)) });
   }
-  diag.mark("seedProfileMade", { answered, closedByRequest: outcome !== timedOut, toolbarCleanup: markToolbarCleanupDone(dir) });
+  const toolbarCleanup = markToolbarCleanupDone(dir);
+  diag.mark("seedProfileMade", { answered, closedByRequest: outcome !== timedOut, toolbarCleanup });
   if (!answered) {
     boxErrors.browserLaunched().didNotStart();
     throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, "the seed profile's browser never offered a page");
   }
+  // A seed kept without it would be copied by every later capture, so it is not kept and is made again.
+  if (!toolbarCleanup.written) throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, `the seed profile could not be marked: ${toolbarCleanup.reason}`);
 }
 
 /**

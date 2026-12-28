@@ -263,6 +263,8 @@ class Session {
       const nvda = await this.startNvda({ ...this.options, ...timing });
       this.running = { nvda, client: new AddonClient(nvda.channel) };
       this.failure = null;
+      // Here, and not at first use: the check that NVDA speaks would judge an outdated add-on mute, and restart it.
+      this.requireBuild();
       this.mode = null;
       this.modeInDoubt = false;
       this.outsideDocument = false;
@@ -432,7 +434,6 @@ class Session {
   /** The mode NVDA is in now, `null` when its focus is in no document; a document still loading is waited for. */
   documentMode(): Promise<ReadingMode | null> {
     return this.serially(async () => {
-      this.requireBuild();
       this.takeArrived();
       return this.loadedMode();
     });
@@ -532,7 +533,6 @@ class Session {
 
   quietBuffer(bounds?: BufferQuietBounds): Promise<BufferQuietWait> {
     return this.serially(async () => {
-      this.requireBuild();
       this.takeArrived(); // an update from before the wait is not one during it
       const ofThisBuffer = (event: StreamEvent) => event.type === "buffer" || (event.type === "bufferChange" && event.document === this.buffer.document);
       return waitForQuietBuffer({ buffer: () => this.buffer, next: (ms) => this.until(ofThisBuffer, ms) },

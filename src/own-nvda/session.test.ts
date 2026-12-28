@@ -53,8 +53,7 @@ describe("the phrase log", () => {
     const { addon, session } = await started();
     addon.sendsScriptSpeech = false;
     await session.stop();
-    await session.start();
-    expect(await codeOf(session.quietBuffer!())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+    expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 
   test("every utterance, with its cause, goes to the record", async () => {

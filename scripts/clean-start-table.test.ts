@@ -82,3 +82,8 @@ test("a fetched job is read from its manifest and records, and the table holds c
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a job with a second reading of a page on a box is refused, not counted from the first", () => {
+  const twice = job([OTHER, PAGE], [before, entry({}), entry({ lists: { ...LISTS, transcript: ["b"] } })]);
+  assert.throws(() => rowsOf([alone, twice]), /two readings of/);
+});
