@@ -18,16 +18,16 @@ const READ = `({ readyState: document.readyState, origin: performance.timeOrigin
 
 const REMOVE = `(() => { window.__a11ignPressWatch?.observer.disconnect(); delete window.__a11ignPressWatch; })()`;
 
-const NAVIGATION_EVENTS = ["Page.frameStartedLoading", "Page.frameNavigated", "Page.navigatedWithinDocument"];
+/** A navigation begun, or one inside the document. A commit needs no event: the new document has its own `timeOrigin`. */
+const NAVIGATION_EVENTS = ["Page.frameStartedLoading", "Page.navigatedWithinDocument"];
 
-export async function watchPageAfterPress(open: typeof openPageSession = openPageSession): Promise<PageWatch> {
-  const session = open();
+export async function watchPageAfterPress(): Promise<PageWatch> {
+  const session = openPageSession();
   let mainFrame: string | null = null;
   let loading = false;
   let navigations = 0;
   session.onEvent((method, params) => {
-    const frameId = params?.frameId ?? params?.frame?.id;
-    if (frameId !== mainFrame) return;
+    if (params?.frameId !== mainFrame) return; // a frame's own loading is not the page's
     if (method === "Page.frameStartedLoading") loading = true;
     if (method === "Page.frameStoppedLoading") loading = false;
     if (NAVIGATION_EVENTS.includes(method)) navigations += 1;

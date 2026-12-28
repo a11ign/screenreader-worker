@@ -16,6 +16,10 @@ interface Script {
 
 function world(script: Script) {
   let now = 0;
+  const pass = (ms: number) => {
+    now += ms;
+    if (!(now < 4 * END_OF_SPEECH_BOUNDS.guardMs)) throw new Error(`the wait ran past its guard: ${now}`);
+  };
   const count = (times: number[] = []) => times.filter((at) => at <= now).length;
   const markers: number[] = [];
   const io: EndOfSpeechIo = {
@@ -24,11 +28,11 @@ function world(script: Script) {
     marker: async () => {
       markers.push(now);
       const takes = script.markerMs === undefined ? 10 : script.markerMs;
-      now += takes ?? 2_000;
+      pass(takes ?? 2_000);
       return takes !== null;
     },
     now: () => now,
-    sleep: async (ms) => { now += ms; },
+    sleep: async (ms) => { pass(ms); },
   };
   return { io, markers, clock: () => now };
 }

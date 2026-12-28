@@ -23,7 +23,9 @@ const PAGES: Record<string, string> = {
     <button id=nothing>Nothing</button>
     <button id=route onclick="history.pushState({}, '', '/routed')">Route</button>
     <button id=slow onclick="location.href = '/slow'">Slow</button>
-    <p id=status role=status></p>`,
+    <button id=frame onclick="frames[0].location.href = '/about'">Frame</button>
+    <p id=status role=status></p><iframe src=/inner></iframe>`,
+  "/inner": "<p>inner</p>",
   "/about": "<title>About</title><h1>About</h1><script>setTimeout(() => document.querySelector('h1').textContent = 'About us', 200)</script>",
 };
 
@@ -54,6 +56,9 @@ test("the watch sees a navigation, a change from a timer, a route change, and no
     await press("nothing");
     await settle();
     assert.deepEqual(await watch.read(), before, "a press that changes nothing moves nothing");
+    await press("frame");
+    await settle();
+    assert.deepEqual(await watch.read(), before, "a frame's own navigation is not the page's: our add-on's bufferChange covers it");
     await press("timer");
     await until("the timer's change", 5_000, async () => (await watch.read()).revision !== before.revision);
     watch.close();

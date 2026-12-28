@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
+import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import * as endOfSpeech from "./end-of-speech.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => {
@@ -65,11 +66,34 @@ rs.mock("./page-after-press.ts", () => ({
     return { read: async () => ({ busy: false, revision: "1" }), close: async () => { world.state.closed += 1; } };
   },
 }));
-// The product's guard is 15 s; a press that reaches it here takes 100 ms.
+// The wait on a clock of its own, with the product's bounds: the 15 s guard passes at once, and so does a broken wait.
 rs.mock("./end-of-speech.ts", () => ({
   ...endOfSpeech,
-  startPressWait: (deps: Parameters<typeof endOfSpeech.startPressWait>[0]) =>
-    endOfSpeech.startPressWait({ ...deps, bounds: { quietMs: 5, guardMs: 100, pollMs: 1 } }),
+  startPressWait: (deps: Parameters<typeof endOfSpeech.startPressWait>[0]) => {
+    let at = 0;
+    const sleep = async (ms: number) => {
+      at += ms;
+      if (!(at < 4 * endOfSpeech.END_OF_SPEECH_BOUNDS.guardMs)) throw new Error(`the wait ran past its guard: ${at}`);
+    };
+    return endOfSpeech.startPressWait({ ...deps, now: () => at, sleep });
+  },
+}));
+// The probes' own page reads. With no browser to answer, each one waits out its connection.
+rs.mock("./browser-session.ts", () => ({
+  ...browserSession,
+  currentPageUrl: async () => "http://127.0.0.1/page",
+  documentTitle: async () => "Shop",
+  keepDialogWatchLog: async () => undefined,
+  installSubmitEventLog: async () => ({ installed: false }),
+  collectSubmitEventLog: async () => ({ count: 0 }),
+  focusedElementIdentity: async () => ({ inPage: true, identity: null, pageAnswered: true }),
+  documentOrigin: async () => 1,
+  restoreTopDocumentFocus: async () => null,
+  readOpenDialog: async () => null,
+  domCensus: async () => null,
+  structuralCensus: async () => null,
+  msSinceScroll: async () => null,
+  openPageSession: () => ({ evaluate: async () => null, send: async () => ({}), onEvent: () => undefined, dropped: () => false, close: () => undefined }),
 }));
 
 import { server } from "./server.ts";
@@ -222,5 +246,19 @@ describe("what follows a press that was not measured", () => {
     await activateAndCaptureDelta("Help, link", into, "route");
     await recordIfLeftTheSite({ phrase: "Help, link", interaction: into, from: "http://127.0.0.1/page", phase: "press", heard: 1 });
     expect(into.leftSite).toBeTruthy();
+  });
+});
+
+describe("what a press that changed nothing does not do", () => {
+  test("the site is not asked about, whatever the last entry says", async () => {
+    const into = { ...interaction(), leftSite: undefined as unknown, formChanges: [{ control: "Help, link", kind: "route", after: "opening new window" }] };
+    await recordIfLeftTheSite({ phrase: "Help, link", interaction: into, from: "http://127.0.0.1/page", phase: "press", heard: 1 });
+    expect(into.leftSite).toBeUndefined();
+  });
+
+  test("a capture that pressed nothing says it asked and activated nothing, not that a press was unmeasured", () => {
+    const observed: Record<string, { asked: boolean; why?: string; activated?: number }> = {};
+    recordWhatWasAsked({ observed, probeForms: true, interaction: { formChanges: [] } });
+    expect(observed.formChanges).toMatchObject({ asked: true, activated: 0 });
   });
 });

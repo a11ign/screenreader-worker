@@ -1534,7 +1534,8 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
   // #1363: the configured submit can leave the site too, and then there is no form here to re-read.
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
   if (interaction.leftSite) return;
-  if (results.postSubmitFields.length === 0 && formPressCount(interaction) > 0) {
+  // Whether there was a press to read after is `rescanFormFieldsAfterSubmit`'s own question.
+  if (results.postSubmitFields.length === 0) {
     // With `open:`, the guarded anchor (A11-852): a bare Escape here closes a panel that closes on Escape, and the fields
     // go with it. Without it the pass opened nothing, and the bare Escape still dismisses what the submit put in the way.
     const anchor = formState.open ? () => anchorForConfiguredPass("postSubmit", diag) : anchorToTop;

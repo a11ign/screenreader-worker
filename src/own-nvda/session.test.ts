@@ -564,8 +564,9 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
     const before = await speaking.revision();
     addon.send(speech(['alert'], "event"));
     addon.send({ type: "bufferChange", document: 1, count: 1, ms: null });
-    await speaking.listen(20);
-    expect(await speaking.revision()).toEqual({ speech: before.speech + 1, bufferChanges: before.bufferChanges + 1 });
+    setTimeout(() => addon.send(speech(['while listening'], "event")), 10);
+    await speaking.listen(50);
+    expect(await speaking.revision()).toEqual({ speech: before.speech + 2, bufferChanges: before.bufferChanges + 1 });
   });
 
   test("a marker is answered by NVDA's main thread, and one that is not says so without ending the session", async () => {
