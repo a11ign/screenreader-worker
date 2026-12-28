@@ -10,6 +10,7 @@ import { captureWithNvda } from "./capture-core.ts";
 import { isDialogEvent } from "./capture-events.ts";
 
 const world = rs.hoisted(() => ({
+  abandonsAtMs: undefined as number | undefined,
   calls: [] as string[], entries: null as unknown, collectThrows: false, installThrows: false,
   failProbes: false, installed: true,
 }));
@@ -48,7 +49,8 @@ rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () =
 rs.mock("./ended-on-error-page.ts", () => ({ failIfEndedOnErrorPage: async () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
   enterAndMarkSealedModal: async () => ({}),
-  navigateByStructureThenAudit: async ({ diag }: { diag: { mark: (event: string, info?: object) => void } }) => {
+  navigateByStructureThenAudit: async ({ diag, abandonsAtMs }: { diag: { mark: (event: string, info?: object) => void }; abandonsAtMs?: number }) => {
+    world.abandonsAtMs = abandonsAtMs;
     if (world.failProbes) throw new Error("probes failed");
     // The walk pressed Tab at these times (epoch ms); the stubbed page's dialog is read back at 6 s.
     const now = Date.now();
@@ -105,4 +107,10 @@ test("a capture that fails after the install still takes the watch off the page,
   world.installed = false;
   await assert.rejects(captureWithNvda("http://127.0.0.1/", {}), /probes failed/);
   assert.deepEqual(world.calls, ["install"]);
+});
+
+test("the probes are told when the worker will abandon the capture, so the Tab walk can stop first (A11-1071)", async () => {
+  reset();
+  await captureWithNvda("http://127.0.0.1/", { abandonsAtMs: 1_234_567 });
+  assert.equal(world.abandonsAtMs, 1_234_567);
 });

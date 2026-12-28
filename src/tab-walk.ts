@@ -6,21 +6,42 @@
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
 import { FAULT, captureFault } from "./capture-faults.ts";
-import { FOCUS_CYCLE_CONFIRM, focusOrderCycled } from "./capture-pure.ts";
+import {
+  CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, FOCUS_CYCLE_CONFIRM, WORST_CASE_STARTUP_MS, focusOrderCycled,
+} from "./capture-pure.ts";
 
 /** Presses Tab at most this many times. The walk's length is decided by the page and by this cap, never by the clock (A11-710). */
 export const MAX_TAB_STOPS = 150;
+/** What a full walk is given: the cap at 1.5 s a stop, above the slowest pace read on the fleet (1.35 s; docs/tab-walk-limits-a11-1071.md). */
+export const FULL_WALK_MS = MAX_TAB_STOPS * 1_500;
 /**
- * The walk's safety limit from its own start. 150 stops at the measured p90 pace (about 1.04 s) take 156 s, so a sound walk
- * reaches its cap well inside it. Reaching it FAILS the capture (`FAULT.FOCUS_WALK_DEADLINE`): a walk the clock cut short is never recorded.
+ * The longest one Tab press may take, the retry's included. The longest gap read between two presses of a walk that was moving was 2.3 s. On
+ * the limit the capture FAILS (`FAULT.FOCUS_WALK_DEADLINE`): NVDA or the browser has stopped answering.
  */
-export const FOCUS_WALK_SAFETY_MS = 200_000;
-/** How far past the capture's soft deadline the walk may still run: the hard timeout leaves 520 - 420 - 50 s of start-up allowance. */
-export const FOCUS_WALK_OVERRUN_MS = 45_000;
+export const STOP_LIMIT_MS = 30_000;
 
-/** When the walk's safety limit falls: its own start plus `FOCUS_WALK_SAFETY_MS`, and never past the capture's deadline plus `FOCUS_WALK_OVERRUN_MS`. */
-export function walkLimitAt(walkStartedAt: number, captureDeadline: number): number {
-  return Math.min(walkStartedAt + FOCUS_WALK_SAFETY_MS, captureDeadline + FOCUS_WALK_OVERRUN_MS);
+/** What the hard timeout leaves for closing the capture after the worst start-up, the whole budget and a full walk: 25 s. */
+const LADDER_CLOSE_MS = CAPTURE_HARD_TIMEOUT_DEFAULT_MS - WORST_CASE_STARTUP_MS - DEFAULT_BUDGET_MS - FULL_WALK_MS;
+/** What is left to close once the clock has stopped a walk. One press took at most 2.3 s of it when measured. */
+export const WALK_CLOSE_MS = 10_000;
+/** How much of the closing time a walk that began late may use: 15 s. */
+export const LATE_WALK_MS = LADDER_CLOSE_MS - WALK_CLOSE_MS;
+
+/**
+ * When the clock stops the walk (A11-1071): the earliest of
+ * - `FULL_WALK_MS` after the later of its start and the capture's deadline;
+ * - `FULL_WALK_MS + LATE_WALK_MS` after the deadline, however late it began;
+ * - `WALK_CLOSE_MS` before `abandonsAtMs`, when the worker will abandon this attempt. A retry has only what the first attempt left of the
+ *   hard timeout, and a login wait moves the deadline later, so the deadline alone does not say when that is.
+ * A walk that moves at 1.5 s a stop and begins by the deadline never meets it. A walk that does fails with its own code and marks. It is read
+ * only before a press.
+ */
+export function walkLimitAt(walkStartedAt: number, captureDeadline: number, abandonsAtMs: number = Number.POSITIVE_INFINITY): number {
+  return Math.min(
+    Math.max(walkStartedAt, captureDeadline) + FULL_WALK_MS,
+    captureDeadline + FULL_WALK_MS + LATE_WALK_MS,
+    abandonsAtMs - WALK_CLOSE_MS,
+  );
 }
 /** The same control announced this many times running means Tab stopped moving. */
 export const TRAP_REPEATS = 2;
@@ -92,6 +113,8 @@ export interface WalkState {
   /** One entry per recorded stop, null where no exact identity could be read. */
   identities: (string | null)[];
   repeats: number;
+  /** Set when a press passed `STOP_LIMIT_MS`: that press may still be running, and must send no further key (`stopIfAbandoned`). */
+  abandoned?: boolean;
 }
 
 export interface WalkStep {
@@ -267,8 +290,9 @@ export interface WalkResult {
 
 /**
  * One walk of the tab order from the document start (A11-710). It ends at `cycled`, `stalled`, a confirmed `left-page`,
- * `silent`, `browser-lost` or `cap`, and never because time ran out: when the clock passes `limitAt`, before a press or after the last, it THROWS
- * `FOCUS_WALK_DEADLINE` and returns nothing, so no silently short `focusOrder` can be recorded.
+ * `silent`, `unanswered`, `browser-lost` or `cap`, and never because time ran out: when the clock has passed `limitAt` before a press, or a press
+ * has not answered in `STOP_LIMIT_MS`, it THROWS `FOCUS_WALK_DEADLINE` and returns nothing, so no silently short `focusOrder` can be recorded.
+ * A walk that has ended is returned whatever the clock says (A11-1071).
  *
  * A CDP `left-page` (`document.hasFocus()` false) is not always the page's end: on 18114 one pass lost focus after 17
  * stops where the other went on for 129. So it is confirmed before it ends the walk. No tabbable element ahead is a real
@@ -282,7 +306,7 @@ export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops:
     state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
     pressTimes: [], walkEndedAtMs: null,
   };
-  const seams = withPressClock(rawSeams, result.pressTimes);
+  const seams = withPressLimits(rawSeams, result.pressTimes);
   let recovered = 0;
   for (let i = 0; i < maxStops; i += 1) {
     if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
@@ -301,19 +325,39 @@ export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops:
     if (!step.unread) result.lastPhrase = step.phrase;
     if (step.end) { result.stop = step.end; result.leftPageBy = step.leftPageBy; break; }
   }
-  // The limit is also read AFTER the last press: a walk whose final press crossed it took longer than the limit allows, whatever ended it.
-  if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
   result.walkEndedAtMs = seams.now();
   return result;
 }
 
-/** The seams, with each Tab press (`press` and the retry's) stamped into `pressTimes` just before it is sent. */
-function withPressClock(seams: WalkSeams, pressTimes: number[]): WalkSeams {
-  return {
-    ...seams,
-    press: (state) => { pressTimes.push(seams.now()); return seams.press(state); },
-    retryFromLastStop: (state) => { pressTimes.push(seams.now()); return seams.retryFromLastStop(state); },
+/** The seams, with each Tab press (`press` and the retry's) stamped into `pressTimes` just before it is sent, and given `STOP_LIMIT_MS`. */
+function withPressLimits(seams: WalkSeams, pressTimes: number[]): WalkSeams {
+  const limited = (send: WalkSeams["press"]) => (state: WalkState) => {
+    pressTimes.push(seams.now());
+    return answeredInTime(send(state), state, pressTimes.length);
   };
+  return { ...seams, press: limited(seams.press), retryFromLastStop: limited(seams.retryFromLastStop) };
+}
+
+/** `press`, or the walk's fault once `STOP_LIMIT_MS` has passed without its answer. A press that rejects later is already handled by the race. */
+async function answeredInTime(press: Promise<WalkPress>, state: WalkState, pressNumber: number): Promise<WalkPress> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      state.abandoned = true;
+      reject(captureFault(FAULT.FOCUS_WALK_DEADLINE,
+        `Tab press ${pressNumber} of the walk did not answer in ${STOP_LIMIT_MS} ms, after ${state.stops.length} recorded stop(s)`));
+    }, STOP_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([press, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Called before each key a press sends: one the walk gave up on must not type into the screen reader of the capture after it. */
+export function stopIfAbandoned(state: WalkState): void {
+  if (state.abandoned) throw captureFault(FAULT.FOCUS_WALK_DEADLINE, "the Tab walk gave up on this press");
 }
 
 /** The walk's first Tab, asserted to land inside the page: when it does not, bring the window forward, reset and Tab again once. */
