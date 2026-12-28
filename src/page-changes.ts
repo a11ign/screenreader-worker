@@ -38,6 +38,8 @@ export interface PageAnswer {
   nearStillForMs: number | null;
   /** An element that may hold what the watch cannot see touches `rect`; `false` with no `rect`, which is not looked for. */
   opaque: boolean;
+  /** No element of the two lines was found, so what came into the page was judged by their height, in any column. */
+  byHeight: boolean;
   /** For how long the page held this answer for the frames after a scroll. */
   frameMs: number;
 }
@@ -136,8 +138,6 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   watch(document);
   if (document.documentElement) watchWithin(document.documentElement);
 
-  /** \`anyColumn\`: only the height is compared. What comes into the page at a line's height may be read between it and the
-   *  next from a column beside them (18141), so its left and right say nothing of when NVDA reads it. */
   const touches = (element, rect, anyColumn = false) => {
     const r = element.getBoundingClientRect();
     if (!shown(r)) return false; // no box
@@ -146,6 +146,62 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return (anyColumn || (r.left < (rect.left + rect.width) / d + edge && r.right > rect.left / d - edge))
       && r.top < (rect.top + rect.height) / d + edge && r.bottom > rect.top / d - edge;
   };
+
+  // WHAT COMES INTO THE PAGE IS NEAR BY READING ORDER, NOT BY WHERE IT IS DRAWN (the ticket's Decision; 18141's logo stands
+  // beside the heading it is read before). NVDA's buffer is filled in the order of the browser's accessibility tree:
+  // \`GeckoVBufBackend_t::fillVBuf\` (\`nvdaHelper/vbufBackends/gecko_ia2/gecko_ia2.cpp\`) follows an object's text, filling
+  // each embedded object where its character stands (\`childPacc = linkGetter->next()\` ... \`fillVBuf(childPacc,\`), and
+  // else \`for(CComVariant& child : varChildren)\` in the order \`getAccessibleChildren\` gives. That tree is the DOM's
+  // flattened tree (a shadow root's children in the host, slotted nodes in their slot), except that Chromium moves what
+  // \`aria-owns\` names under its owner, after the owner's own children. NVDA itself reads no \`aria-owns\`.
+  const owned = () => {
+    const owners = new Map();
+    for (const root of roots) {
+      for (const owner of root.querySelectorAll("[aria-owns]")) {
+        owner.getAttribute("aria-owns").split(/\\s+/).forEach((id, index) => {
+          const element = id && (root.getElementById ?? root.ownerDocument.getElementById).call(root, id);
+          if (element && !element.contains(owner) && !owners.has(element)) owners.set(element, { owner, index });
+        });
+      }
+    }
+    return owners;
+  };
+  const pathTo = (element, owners) => {
+    const path = [];
+    for (let node = element; node && !path.includes(node); node = owners.get(node)?.owner ?? node.assignedSlot ?? elementOf(node.parentNode)) path.unshift(node);
+    return path;
+  };
+  /** Negative when \`a\` is read before \`b\`, positive when after; 0 when one holds the other. */
+  const order = (a, b, owners) => {
+    const [one, other] = [pathTo(a, owners), pathTo(b, owners)];
+    const at = one.findIndex((node, i) => node !== other[i]);
+    if (at < 0 || at >= other.length) return 0;
+    const rank = (node) => owners.get(node)?.index ?? -1;
+    if (rank(one[at]) !== rank(other[at])) return rank(one[at]) - rank(other[at]);
+    return one[at].compareDocumentPosition(other[at]) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  };
+  const REPLACED = "img,svg,input,select,textarea,button,video,canvas,iframe,object,hr";
+  const holdsContent = (el) => el.matches(REPLACED) || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+  const overlaps = (element, rect) => {
+    const r = element.getBoundingClientRect();
+    const d = devicePixelRatio;
+    return r.width > 0 && r.height > 0 && r.left < (rect.left + rect.width) / d && r.right > rect.left / d
+      && r.top < (rect.top + rect.height) / d && r.bottom > rect.top / d;
+  };
+  /**
+   * Whether an element that came into the page, or an image still loading, is read between the two lines: not wholly before
+   * the first element \`rect\` holds nor wholly after the last, what came in itself not counted. \`null\` when \`rect\` holds none.
+   */
+  const between = (rect, arrived) => {
+    const owners = owned();
+    const lines = [...roots].flatMap((root) => [...root.querySelectorAll("*")])
+      .filter((el) => holdsContent(el) && overlaps(el, rect) && !arrived.some((a) => a.contains(el)));
+    if (!lines.length) return null;
+    const first = lines.reduce((a, b) => (order(b, a, owners) < 0 ? b : a));
+    const last = lines.reduce((a, b) => (order(b, a, owners) > 0 ? b : a));
+    return (element) => order(element, first, owners) >= 0 && order(element, last, owners) <= 0;
+  };
+
   /** A lazy image far out of view is not loading, and will not until something scrolls to it. */
   const shown = (r) => r.width || r.height || r.x || r.y;
   const loading = () => [...roots].flatMap((root) => [...root.querySelectorAll("img")]).filter((img) => {
@@ -170,8 +226,15 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     const at = now();
     for (const [element, entry] of changed) if (entry.at < at - recentMs) changed.delete(element);
     const images = loading();
-    const near = rect ? [...changed].filter(([element, entry]) => element.isConnected && touches(element, rect, entry.put)) : [...changed];
-    const nearImages = rect ? images.filter((img) => touches(img, rect, true)) : images;
+    const arrived = [...changed].filter(([element, entry]) => entry.put && element.isConnected).map(([element]) => element).concat(images);
+    // Looked for only when something came in: it walks the whole page.
+    const read = rect && arrived.length ? between(rect, arrived) : null;
+    const byHeight = Boolean(rect) && arrived.length > 0 && !read;
+    const comesBetween = read ?? ((element) => touches(element, rect, true));
+    const near = rect
+      ? [...changed].filter(([element, entry]) => element.isConnected && (entry.put ? comesBetween(element) : touches(element, rect)))
+      : [...changed];
+    const nearImages = rect ? images.filter(comesBetween) : images;
     last = { near, images: nearImages };
     return {
       origin: performance.timeOrigin, ready: document.readyState === "complete",
@@ -181,6 +244,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       nearStillForMs: nearImages.length ? 0 : near.length ? Math.min(...near.map(([, entry]) => at - entry.at)) : null,
       // Read only when it can matter: it walks the whole page.
       opaque: rect ? opaque(rect) : false,
+      byHeight,
     };
   };
 

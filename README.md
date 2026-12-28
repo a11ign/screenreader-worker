@@ -82,7 +82,9 @@ follows, unless focus types. The wait counts against the capture's `maxMs`. guid
 **Before each key an `own` capture waits for the page to have caught up** (A11-1091,
 [the rule and its sources](docs/page-caught-up-a11-1091.md)). The page is asked what changed; where something changed near
 what the key will read, the key waits until nothing has changed there for 300 ms and NVDA says the same place and text
-twice. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
+twice. "Near" is reading order for what comes into the page and for images still loading (between the current line and the
+next in the document, wherever it is drawn), and the two lines' rectangle for a change to what was there; `catchUp.byHeight`
+counts the questions where no element of the lines was found and height alone decided. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
 ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture for the waits near a line) and the record says so:
 `caughtUp` on a step that waited, `catchUp` for the capture, in `ownNvdaRecord`, and on each step the page was asked before
 `question`, what was asked and answered (typed text is asked about once a call). `ownCatchUp: false` leaves the waits out,

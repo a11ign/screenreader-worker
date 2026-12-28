@@ -4,7 +4,7 @@ import { CATCH_UP_BOUNDS, CatchUp, type CatchUpBounds, type CatchUpIo, type Near
 import type { PageAnswer, PageQuestion } from "./page-changes.ts";
 
 const RECT = { left: 0, top: 0, width: 100, height: 20 };
-const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null };
+const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null, byHeight: false };
 const NEAR: NearAnswer = { rect: RECT, text: "next", focus: { states: [], rect: null } };
 
 /** A page and an NVDA described by what they say at a moment of the fake clock. */
@@ -68,6 +68,12 @@ describe("near the line", () => {
     expect(await rule.beforeKey(io)).toMatchObject({ why: "near", endedBy: "quiet" });
     expect(now()).toBe(2_300);
     expect(log.slice(-3)).toEqual(["marker", "near", "page:near"]);
+  });
+
+  test("an answer judged by height alone is counted", async () => {
+    const rule = await seen();
+    await rule.beforeKey(world({ page: (_at, { rect }) => ({ ...still, changed: true, stillForMs: 0, byHeight: rect !== null }) }).io);
+    expect(rule.record().byHeight).toBe(1);
   });
 
   test.each([

@@ -11,7 +11,7 @@ import { rs } from "@rstest/core";
 
 import { FakeAddon, gesture, nearAnswer, scriptDone, settled } from "./own-nvda/fake-addon.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
-import { PAGE_CHANGES_INSTALL, watchPageChanges } from "./page-changes.ts";
+import { PAGE_CHANGES_INSTALL, watchPageChanges, type PageRect } from "./page-changes.ts";
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 
 const world = rs.hoisted(() => {
@@ -130,7 +130,8 @@ test("a figure that counts up on being scrolled to is read after its last value"
 
 for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-graphic.html?slow", "still loading"],
   ["late-graphic.html?beside", "put into a column beside them"], ["late-graphic.html?restyled", "put beside them and restyled"],
-  ["late-graphic.html?slow-beside", "still loading beside them"]] as const) {
+  ["late-graphic.html?slow-beside", "still loading beside them"], ["late-graphic.html?slow-lazy-beside", "a lazy image beside them"],
+  ["late-graphic.html?far", "between them in the document and drawn far away"], ["late-graphic.html?lazy-far", "a lazy image drawn far away"]] as const) {
   test(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { skip: SKIP, timeout: 90_000 }, async () => {
     await reading(async (r) => {
       await r.open(name);
@@ -138,12 +139,62 @@ for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-
       const done = await r.done();
       assert.ok(done, "the graphic came");
       // Loaded: the key after it. Put there but just now: NVDA is given the 300 ms it takes to hear of it.
-      const after = name.includes("slow") ? 0 : 300;
+      const after = name.includes("slow") && !name.includes("far") ? 0 : 300;
       assert.ok(step.sentAtEpochMs - done >= after, `the key was sent ${step.sentAtEpochMs - done} ms after the graphic was there`);
       assert.ok(waitsNearALine(r.session).length > 0, "a step waited near the line");
     });
   });
 }
+
+for (const [name, place] of [["?before", "before the current line"], ["?after", "after the next line"],
+  ["?slow-lazy-before", "a lazy image before the current line"], ["?slow-lazy-after", "a lazy image after the next line"]] as const) {
+  test(`a graphic drawn at the lines' height but put ${place} in the document holds no step`, { skip: SKIP, timeout: 90_000 }, async () => {
+    await reading(async (r) => {
+      await r.open(`late-graphic.html${name}`);
+      await readTo(r, 23);
+      assert.ok(await r.cdp.evaluate("Boolean(document.querySelector('img'))"), "the graphic was put in");
+      assert.deepEqual(waitsNearALine(r.session), []);
+    });
+  });
+}
+
+test("what comes into the page is placed as the browser's tree reads it: aria-owns and slots move it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    // Lines 2 and 3, as `near` would give them.
+    const rect = await cdp.evaluate(NEAR(2)).then((near: { rect: PageRect }) => near.rect);
+    const near = async (put: string) => {
+      await watch.ask({ rect, recentMs: 0 });
+      await cdp.evaluate(put);
+      const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
+      assert.equal(answer.byHeight, false);
+      await cdp.evaluate("new Promise((resolve) => setTimeout(resolve, 20))");
+      return answer.nearStillForMs !== null;
+    };
+    const lines = "document.querySelectorAll('p.line')";
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<div id=late style=position:absolute;left:600px;top:0></div>")`);
+    assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=first>new</b>")`), false, "after both lines in the document");
+    await cdp.evaluate(`${lines}[2].setAttribute("aria-owns", "none owned")`);
+    assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=owned>new</b>")`), true, "the same place, owned by a line");
+    await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-box></x-box>"); document.querySelector("x-box").attachShadow({ mode: "open" }).innerHTML = "<slot name=s></slot>"`);
+    assert.equal(await near(`document.querySelector("x-box").insertAdjacentHTML("beforeend", "<b slot=s style=position:absolute;left:600px;top:80px>new</b>")`), false, "slotted before the lines");
+    watch.close();
+  });
+});
+
+test("with no element found for the lines, what came in is judged by their height, and the answer says so", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    const rect = { left: 2_000, top: 0, width: 10, height: 40 }; // nothing is drawn there
+    await watch.ask({ rect, recentMs: 0 });
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<b style=position:absolute;left:600px;top:10px>new</b>")`);
+    const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
+    assert.deepEqual([answer.byHeight, answer.nearStillForMs !== null], [true, true]);
+    watch.close();
+  });
+});
 
 test("after a load and after a reload, the question goes once the page has scrolled", { skip: SKIP, timeout: 90_000 }, async () => {
   await reading(async (r) => {

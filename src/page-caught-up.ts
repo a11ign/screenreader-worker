@@ -94,6 +94,8 @@ export interface CatchUpRecord {
   ceilings: number;
   /** Keys for which the page or NVDA left a question unanswered. */
   unanswered: number;
+  /** Questions about a place where no element of the lines was found, so height alone judged what came into the page. */
+  byHeight: number;
 }
 
 export interface CatchUpIo {
@@ -135,7 +137,7 @@ export class CatchUp {
   /** A question before this key went unanswered. */
   private missedOne = false;
   private question: Question | null = null;
-  private readonly totals: CatchUpRecord = { asked: 0, askedMs: 0, waits: 0, waitedMs: 0, ceilings: 0, unanswered: 0 };
+  private readonly totals: CatchUpRecord = { asked: 0, askedMs: 0, waits: 0, waitedMs: 0, ceilings: 0, unanswered: 0, byHeight: 0 };
 
   constructor(bounds: Partial<CatchUpBounds> = {}) {
     this.bounds = { ...CATCH_UP_BOUNDS, ...bounds };
@@ -177,6 +179,7 @@ export class CatchUp {
     const answer = await io.page.ask({ rect, recentMs: this.bounds.nearQuietMs });
     this.totals.askedMs += io.now() - startedAt;
     if (!answer) this.missedOne = true;
+    if (answer?.byHeight) this.totals.byHeight += 1;
     return answer;
   }
 

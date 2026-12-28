@@ -610,7 +610,7 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
 });
 
 // Before a key, the page near it and NVDA's buffer are waited for (A11-1091).
-const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null };
+const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null, byHeight: false };
 const changing: PageAnswer = { ...still, changed: true, stillForMs: 0, nearStillForMs: 0 };
 const CATCH_UP = { nearQuietMs: 30, loadQuietMs: 30, ceilingMs: 150, shortCeilingMs: 60, captureCeilingMs: 1_000, askEveryMs: 5, unansweredMs: 50 };
 
