@@ -249,6 +249,7 @@ test("a field that takes focus each time the scroll arrives at the top loses no 
 
 /** Puts a button before the first section and focuses it, once, when the scroll brings "Food" into the upper half. */
 const FOCUS_A_BUTTON = `(() => {
+  document.documentElement.style.scrollBehavior = "auto";
   const button = Object.assign(document.createElement("button"), { id: "b", textContent: "Stolen" });
   button.style.cssText = "position: fixed; top: 0; right: 0";
   document.querySelector("main").prepend(button);
@@ -262,14 +263,12 @@ const FOCUS_A_BUTTON = `(() => {
 })()`;
 
 test("a button the page focuses after a scroll loses no heading (A11-1080)", { skip: SKIP, timeout: 90_000 }, async () => {
-  let untouched: string[] = [];
-  await onFixture("?nofocus", async (page) => { untouched = (await collectHeadings(page)).list; });
+  // One page load: the untouched page's list is the four headings the first test of this file reads.
   await onFixture("?nofocus", async (page) => {
     await page.cdp.evaluate(FOCUS_A_BUTTON);
     const { list, observed, mark } = await collectHeadings(page);
     assert.equal(await page.cdp.evaluate("window.stolen"), 1, "the page did take the focus");
-    assert.equal(untouched.length, 4);
-    assert.deepEqual(list, untouched);
+    assert.deepEqual(list, HEADINGS_BACKWARD);
     assert.equal(observed.complete, true);
     assert.equal(mark.keysCancelled.count, 0, "a button cancels no key");
     assert.ok(mark.place.regained >= 1);
