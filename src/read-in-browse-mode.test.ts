@@ -6,8 +6,7 @@
 // A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
-beforeEach(() => standInTimers.useStandInClock());
-afterEach(() => standInTimers.useRealClock());
+standInTimers.useStandInClockForEachTest();
 import { afterAll, beforeAll, beforeEach, expect, rs, test, afterEach } from "@rstest/core";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

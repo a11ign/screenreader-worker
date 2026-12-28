@@ -7,11 +7,10 @@
 // A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
-beforeEach(() => standInTimers.useStandInClock());
-afterEach(() => standInTimers.useRealClock());
+standInTimers.useStandInClockForEachTest();
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rs, afterEach, beforeEach } from "@rstest/core";
+import { rs } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
 import { runConfiguredForm } from "./capture-probes.ts";

@@ -3,12 +3,11 @@
  * `collectByType`. The listener, the page's focus and NVDA's speech are scripted; `quick-nav-press-chromium.test.ts` has
  * the listener in a real page.
  */
-import { afterEach, beforeEach, rs } from "@rstest/core";
+import { rs } from "@rstest/core";
 // A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
-beforeEach(() => standInTimers.useStandInClock());
-afterEach(() => standInTimers.useRealClock());
+standInTimers.useStandInClockForEachTest();
 import { strict as assert } from "node:assert";
 import test from "node:test";
 

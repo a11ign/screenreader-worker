@@ -6,12 +6,11 @@
  *
  *     import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
  *     rs.mock("node:timers/promises", () => ({ ...standInTimers }));
- *     beforeEach(() => standInTimers.useStandInClock());
- *     afterEach(() => standInTimers.useRealClock());
+ *     standInTimers.useStandInClockForEachTest();
  *
  * A file whose code under test sleeps only through the global timers needs no `rs.mock`.
  */
-import { rs } from "@rstest/core";
+import { afterEach, beforeEach, rs } from "@rstest/core";
 
 /**
  * `run-on`: everything the test meets is fake, so the clock goes to the next timer as soon as the work at hand is done.
@@ -93,4 +92,10 @@ export async function advanceUntil<T>(work: Promise<T>, stepMs = 500): Promise<T
 
 export function useRealClock(): void {
   rs.useRealTimers();
+}
+
+/** Every test of the calling file, or of its `describe`, on the stand-in clock, and the real one back after it. */
+export function useStandInClockForEachTest(pace?: Pace): void {
+  beforeEach(() => useStandInClock(pace));
+  afterEach(() => useRealClock());
 }

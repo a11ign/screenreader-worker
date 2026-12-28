@@ -8,9 +8,8 @@
 // A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
-beforeEach(() => standInTimers.useStandInClock());
-afterEach(() => standInTimers.useRealClock());
-import { rs, test, beforeEach, afterEach } from "@rstest/core";
+standInTimers.useStandInClockForEachTest();
+import { rs, test, beforeEach } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
