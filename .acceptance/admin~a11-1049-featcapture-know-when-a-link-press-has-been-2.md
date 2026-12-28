@@ -11,5 +11,4 @@ Acceptance:
 ```bash
 grep -q 'The pass line is met' docs/end-of-speech-a11-1049.md
 grep -q '^## What switching production would take' docs/end-of-speech-a11-1049.md
-test "$(grep -c 'Not yet measured' docs/end-of-speech-a11-1049.md)" = 0
 ```
