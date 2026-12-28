@@ -77,11 +77,13 @@ test("a dialog already open when the watch attaches is NOT re-reported by Chromi
     let attached = false;
     const attaching = watch.attach(browser.port).finally(() => { attached = true; });
     await sent;
+    const sentAt = Date.now();
     await rs.advanceTimersByTimeAsync(9_000);
     await standInTimers.realPause(100);
     assert.equal(attached, false, "the call is still waited for at 9 s");
     await rs.advanceTimersByTimeAsync(1_500);
     await standInTimers.advanceUntil(attaching, 100);
+    assert.ok(Date.now() - sentAt < 12_000, `given up at 10 s, not ${Date.now() - sentAt} ms in`);
     standInTimers.useRealClock();
     // A real second, which only real time can give: nothing from Chromium may come in it.
     const quiet = await Promise.race([

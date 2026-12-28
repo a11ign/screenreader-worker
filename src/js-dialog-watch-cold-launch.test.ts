@@ -112,12 +112,14 @@ test("a page showing content whose load event has not come after 30 s is marked 
       let handedOn = false;
       const opening = openPage(url, diag as never, { app }).finally(() => { handedOn = true; });
       await loading; // the page's own request: the navigation is under way, so the load bound is running
+      const askedAt = Date.now();
       await rs.advanceTimersByTimeAsync(29_000);
       await standInTimers.realPause(200);
       assert.equal(handedOn, false, "not handed on before the 30 s are up");
       assert.equal(marks.some((m) => m.event === "pageLoadTimedOut"), false);
       await rs.advanceTimersByTimeAsync(1_500);
       browser = await standInTimers.advanceUntil(opening, 100);
+      assert.ok(Date.now() - askedAt < 32_000, `handed on when the 30 s were up, not ${Date.now() - askedAt} ms in`);
       assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
       const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
       assert.equal(await cdp.evaluate("history.length"), 1, "Back does not lead to the blank page the launch opened on");

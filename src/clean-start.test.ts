@@ -98,8 +98,7 @@ beforeEach(async () => {
 type Backend = "guidepup" | "own";
 
 /** The start of one capture, as `captureWithNvda` makes it, ended as after its answer. */
-async function capture(backend: Backend) {
-  const diag = createDiagnostics();
+async function capture(backend: Backend, diag = createDiagnostics()) {
   let reader: Awaited<ReturnType<typeof startScreenReader>> | undefined;
   const beforeBrowser = async () => { reader = await startScreenReader(diag, { backend }); };
   const browser = await openPage("http://127.0.0.1/page", diag, { backend, beforeBrowser });
@@ -167,7 +166,12 @@ test("the record says what happened: not prepared and why, or prepared and how o
 
 test("a browser of an earlier capture that will not end fails the capture: it cannot start clean", { timeout: 30_000 }, async () => {
   world.processes = JSON.stringify([{ ProcessId: 4312, CommandLine: `msedge.exe --user-data-dir=${join(folder, "profile")}`, WorkingSetSize: 1 }]);
-  await expect(capture("guidepup")).rejects.toMatchObject({ code: "browser-state-not-cleared" });
+  const diag = createDiagnostics();
+  await expect(capture("guidepup", diag)).rejects.toMatchObject({ code: "browser-state-not-cleared" });
+  // A11-1086: the 10 s profile release, at its value.
+  const { waitedMs } = diag.entries.find((entry) => entry.event === "profileProcessesEnded") as unknown as { waitedMs: number };
+  expect(waitedMs).toBeGreaterThanOrEqual(10_000);
+  expect(waitedMs).toBeLessThan(11_000);
   expect(children()).toHaveLength(0);
   expect(world.nvdaRunning).toBe(false); // started before Edge, and ended with the capture that could not have one
 });

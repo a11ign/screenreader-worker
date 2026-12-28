@@ -266,6 +266,19 @@ describe("closing the browser", () => {
     expect(world.powershell).toBeGreaterThan(0);
   });
 
+  // A11-1086: the 8 s exit bound at its value, once for the request and once for the close by image name.
+  test("a browser that takes the close and never exits is waited for 8 s each way, then killed", async () => {
+    const browser = new FakeBrowser();
+    devTools(browser);
+    browser.leave = () => {};
+    const began = Date.now();
+    const diag = await close(browser);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(16_000);
+    expect(Date.now() - began).toBeLessThan(17_000);
+    expect(found(diag, "browserClosed")).toMatchObject({ forced: true });
+    expect(browser.kills).toBe(1);
+  });
+
   test("a browser whose process had already gone is not waited for", async () => {
     const browser = new FakeBrowser();
     browser.exitCode = 0;

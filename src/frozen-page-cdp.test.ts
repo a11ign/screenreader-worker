@@ -342,7 +342,7 @@ test("a request that outlasted a whole idle wait is not waited for again in the 
     await guard.close();
     const idle = marks.filter((m) => m.event === "frozenPage").map((m) => m.detail!.idle as { waitedMs: number; timedOut: boolean });
     assert.deepEqual(idle.map((i) => i.timedOut), [true, false]);
-    assert.ok(idle[0]!.waitedMs >= 10_000, `the first wait lasted the whole 10 s, not ${idle[0]!.waitedMs} ms`);
+    assert.ok(idle[0]!.waitedMs >= 10_000 && idle[0]!.waitedMs < 12_000, `the first wait lasted the whole 10 s, not ${idle[0]!.waitedMs} ms`);
   } finally {
     standInTimers.useRealClock();
     await browser.stop();
