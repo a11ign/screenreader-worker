@@ -292,7 +292,125 @@ any box: a trial puts it on with `own-nvda.yml -e` (control, `docs/fleet-jobs.md
 `ansible/files/own-nvda.json` has to move with the worker's pin. A deploy also asks the release which builds it takes
 (A11-1060), so it fails on a box that still holds an older one.
 
-### Still to do in step 3
+## Step 4: the proof and the time, on 0.35.2 (2026-12-28)
 
-Time each page again, on the release that holds this change, with that add-on build on the box of our NVDA. That run
-is also the first time either the build's `documentApi` or the failed UIA read is seen on a box.
+Trial `@a11ign/screenreader-worker@0.35.2`, our NVDA from add-on run `52179708849`, frozen pages, probes on. All jobs are
+`fj-20261228T…` and are named by the rest of their id.
+
+### One box smoke, and two things first seen on a box
+
+- Smoke on box 7 (A11-707): `043158Z-32e496` (guidepup), `043205Z-0af1e6` (ours). 4 captures done, structure found, no
+  `reportFocus timed out`, no empty read; the gate report on each says `CORRECTNESS: ok`.
+- `documentApi`: our captures report `virtualBuffer`, no unsupported frames.
+- The failed UIA read: with `[UIA] allowInChromium = 2` in our NVDA's configuration, `045855Z-05dde7` failed
+  `read-through-uia`, was made again and failed again. With the configuration restored, `050404Z-01e7ee` passed.
+
+### A page after the page that used to change it
+
+Five boxes (6, 11, 12, 14, 16), one pair a box: the page alone, and the page after 18101. Compared: transcript, structure
+lists, `focusOrder` (`scripts/clean-start-table.ts`).
+
+| Backend | 18158 | 18160 | 18506 | 18514 | 18662 |
+|---|---|---|---|---|---|
+| guidepup | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| our NVDA | 5 of 5 | 5 of 5 | 5 of 5 | **4 of 5** | 5 of 5 |
+
+Today's release (0.30.28), 18160 only: 0 of 5 on both backends (`focusOrder`, transcript). Jobs: today `042449Z-118292`,
+`042454Z-37a057`, `042508Z-0ab49d`, `042521Z-10789f`; 0.35.2, 20 jobs `051428Z-13d310` to `051811Z-0ad5d3`.
+
+**The one differing capture** (`051747Z-0e497e`, box 6, ours, 18514): the transcript has 172 lines, not 167; a link and
+three graphics of the page's scrolling hero, and the link and heading before them again. Structure lists and `focusOrder`
+are the same. No focus event and no dialog is recorded then, and none of these lines is in 18101. The likely cause, from
+the page's own script and not recorded by the capture: the page shows its hero panels by scroll position, NVDA's cursor
+scrolls the page, and the panels enter the buffer above the cursor mid-read. The pair was then repeated 5 times on box 16
+(`093353Z-285212`, `093358Z-24122a`, `093411Z-2a5b67`, `093424Z-106d10`, `093436Z-3d4eae`): all 5 the same. So it is 1
+in 20 of our 0.35.2 captures of 18514, and 0 in 14 of guidepup's. A11-1050 was told to count it on both readers.
+
+### Time per page
+
+Request to answer, seconds, the median of the timed captures (two, or four for 18160); the first capture of each job is
+not timed. Start to start equals it in these back-to-back jobs, but for three samples 27 to 127 s longer.
+
+guidepup: today is 0.30.7, the pinned release, on box 15.
+
+| Page | 0.30.7 | 0.35.2 | Change | Again, on box 16: 0.30.7, 0.35.2 |
+|---|---|---|---|---|
+| 18101 | 326 | not timed | | |
+| 18158 | 271 | 275 | +1.6% | |
+| 18160 | 468 | 447 | -4.4% | |
+| 18506 | 416 | 377 | -9.5% | 419, 382 (-8.8%) |
+| 18514 | 329 | 348 | +5.8% | 329, 340 (+3.3%) |
+| 18662 | 244 | 226 | -7.3% | 246, 238 (-3.5%) |
+
+our NVDA: today is 0.30.28 (our reader is not in production), on box 13.
+
+| Page | 0.30.28 | 0.35.2 | Change | Again, on box 16: 0.30.28, 0.35.2 |
+|---|---|---|---|---|
+| 18101 | 157 | 169 | +7.5% | 159, 170 (+6.8%) |
+| 18158 | 139 | 141 | +1.2% | |
+| 18160 | 211 | 221 | +4.7% | |
+| 18506 | 187 | 195 | +3.9% | |
+| 18514 | 152 | 169 | +11% | 153, 169 (+11%) |
+| 18662 | 151 | 133 | -12% | 148, 130 (-12%) |
+
+Jobs: 0.30.7 `041716Z-0a0ace`, `085057Z-14de33`; 0.35.2 guidepup `055500Z-35df7a`, `055504Z-20bc8a`, `071228Z-18b4f8`,
+`071241Z-1a52d9`; ours 0.30.28 `042631Z-2b6a35`, `042636Z-37d740`, `042648Z-2edab8`, `042700Z-3dda4c`; 0.35.2
+`052752Z-141e98`, `052757Z-161123`, `052809Z-14258d`, `052821Z-34eba1`, `071253Z-314524`, `071306Z-0f7f64`; again 0.30.28 on box 16 `113949Z-16e247`,
+`113952Z-02de57`.
+
+**Not taken, and why:** 0.30.28 on box 15 (the ticket's Decision: step 3 measured the same cost with both readers); 18101
+with 0.35.2 guidepup; 18100.
+
+**The goal, no page slower than today, is missed**: guidepup 18514, and ours on 18101, 18160, 18506 and 18514. No
+production change is asked for.
+
+### The seconds saved, the `focusContext` reading and the probes
+
+- **The load step 3 removed saved nothing on these pages.** It is skipped only when the reload after a walk gives the
+  keyboard back by itself. On 0.35.2 `keyboardReturn` says `bringToFront` in all 84 cases seen, and on 0.30.x `reload` in all
+  42. Why a new profile's reload does not give it back was not looked into. Times beside step 3's 0.33.1 agree: 18158 and
+  18160 are within 2 s on both readers.
+- **`focusContext`** reads the same on 0.35.2 as on 0.30.x on every page compared, but 18662: 0.30.x always names one
+  control there, and 0.35.2 names one of several from capture to capture. It is not one of the compared lists.
+- No probe was reported as not observed in any 0.35.2 capture.
+
+### The notice in a new profile
+
+Edge says "Send feedback button removed from toolbar" in new profiles, and it was taken for a page's title or for proof of
+speech.
+
+**No setting that stops it was found.** Once Edge has done that cleanup, a capture profile holds
+`toolbar_declutter.new_user_cleanup_triggered` and `toolbar_declutter.undo.last_time`. The seed on box 16 was given the
+first, then both, and Edge did it again:
+
+| Seed on box 16 | Our captures whose record holds the notice | Jobs |
+|---|---|---|
+| as made | 3 of 3 | `095145Z-03e5a6` |
+| the first setting | 10 of 10 | `101117Z-35afda` |
+| both settings | 3 of 3 | `112706Z-1cbfb2` |
+
+A capture profile copied from the seed with the first setting held a new `undo.last_time` afterwards. The 10 guidepup
+captures with the first setting (`101120Z-1e0caf`) record no notice; guidepup keeps no speech from between keys, so that
+says nothing. All 16 captures of ours had the right title. The worker makes its seed as before, and the box's seed was
+restored.
+
+What is left to try is Edge's `UserFeedbackAllowed` policy (`SOFTWARE\Policies\Microsoft\Edge`), which turns Edge's
+feedback feature off. Its page does not mention the toolbar button, and it was not tried: it changes a box's setup.
+
+Our NVDA attributes the notice to the title key, with the same cause and source as the title. The add-on now says whether a
+key's script made each utterance (`inScript`, add-on run `52270420110`), and the worker takes the title and the current
+line only from those. guidepup gives no such signal, so **with guidepup nothing stops the notice being taken for the
+title**. Neither the add-on build nor this worker change has run on a box.
+
+It does not explain the long 18514 capture: all ten captures of that job pair record the notice before the first key.
+
+### Not done: the self-agreement gate
+
+The gate was run on 0.35.2 (`071318Z-0ce39e`) and cancelled when the notice fix was asked for: the gate that counts runs
+on the release with the fix, which does not exist yet. The pin does not move.
+
+### The boxes
+
+Boxes 7, 13 and 15 went back to 0.30.7 (read back) as each one's work ended. Boxes 6, 11, 12 and 14 were given to A11-1050
+on 0.35.2 with the add-on, which puts them back. Box 16 was last: our add-on removed, the seed restored, and
+back on 0.30.7 (read back, ready).
