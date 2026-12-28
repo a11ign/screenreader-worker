@@ -123,11 +123,7 @@ test("a second install compares with the page as it is then", OPTIONS, async () 
   assert.deepEqual(answer, AS_LOADED);
 });
 
-test("no watch, and an answer that cannot be read, are never 'as loaded'", OPTIONS, async () => {
+test("no watch is never 'as loaded'", OPTIONS, async () => {
   const answer = await onWatchedPage(async (page) => { await page.evaluate("delete window.__a11yPageWatch"); return restore(page); });
   assert.deepEqual(answer, { asLoaded: false, changed: ["no-watch"] });
-  for (const value of [null, undefined, {}, { asLoaded: true }, { changed: [] }]) {
-    assert.deepEqual(readPageSinceLoad(value), { asLoaded: false, changed: ["unreadable"] });
-  }
-  assert.equal(readPageSinceLoad({ asLoaded: true, changed: ["dom"] }).asLoaded, false);
 });

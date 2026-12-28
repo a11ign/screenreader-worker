@@ -6,7 +6,7 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 
 import { captureWithNvda } from "./capture-core.ts";
 
-const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], cleanups: [] as string[] }));
+const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], cleanups: [] as string[], probes: [] as { loadBeforeEveryProbe?: boolean }[] }));
 
 rs.mock("./capture-setup.ts", () => ({
   finishLater: () => { world.cleanups.push("after the answer"); },
@@ -47,7 +47,10 @@ rs.mock("./read-through-uia.ts", () => ({ failIfReadThroughUia: () => undefined 
 rs.mock("./ended-on-error-page.ts", () => ({ failIfEndedOnErrorPage: async () => undefined }));
 rs.mock("./capture-probes.ts", () => ({
   enterAndMarkSealedModal: async () => ({}),
-  navigateByStructureThenAudit: async () => ({ structure: {}, interaction: {}, media: null, formInputs: null, observed: {} }),
+  navigateByStructureThenAudit: async (options: { loadBeforeEveryProbe?: boolean }) => {
+    world.probes.push(options);
+    return { structure: {}, interaction: {}, media: null, formInputs: null, observed: {} };
+  },
 }));
 rs.mock("./browser-session.ts", () => ({
   installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
@@ -76,4 +79,10 @@ test.each([
   const said = result.diagnostics.find((mark) => mark.event === "timeStart");
   if (timeStart) expect(said).toMatchObject({ nvdaLogLevel: "DEBUG", totalIsNotASpeedFigure: true });
   else expect(said).toBeUndefined();
+});
+
+test.each([[true, true], [undefined, false]])("loadBeforeEveryProbe %s: the probes are told %s (A11-1046)", async (asked, told) => {
+  Object.assign(world, { probes: [] });
+  await captureWithNvda("http://127.0.0.1/", { loadBeforeEveryProbe: asked });
+  expect(world.probes[0]!.loadBeforeEveryProbe).toBe(told);
 });

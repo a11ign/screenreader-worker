@@ -6,7 +6,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ asked: [] as { timeStart?: boolean; marks: { event: string; ms?: number }[] }[] }));
+const world = rs.hoisted(() => ({ asked: [] as { timeStart?: boolean; loadBeforeEveryProbe?: boolean; marks: { event: string; ms?: number }[] }[] }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -16,8 +16,8 @@ rs.mock("./capture-core.ts", () => ({
   runningBrowserApp: () => captureSetup.runningBrowserApp(),
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { timeStart?: boolean; diagnosticsSink: { event: string; ms?: number }[] }) => {
-    world.asked.push({ timeStart: opts.timeStart, marks: [...opts.diagnosticsSink] });
+  captureWithNvda: async (_url: string, opts: { timeStart?: boolean; loadBeforeEveryProbe?: boolean; diagnosticsSink: { event: string; ms?: number }[] }) => {
+    world.asked.push({ timeStart: opts.timeStart, loadBeforeEveryProbe: opts.loadBeforeEveryProbe, marks: [...opts.diagnosticsSink] });
     return { transcript: ["a heading"], diagnostics: [] };
   },
 }));
@@ -51,4 +51,9 @@ test("timeStart is on only for `true`, and the gap since the last answer is mark
   expect(gap?.ms).toBeGreaterThanOrEqual(0);
 
   expect((await capture({})).timeStart).toBe(false);
+});
+
+test("loadBeforeEveryProbe reaches the capture only for `true` (A11-1046)", async () => {
+  expect((await capture({ loadBeforeEveryProbe: true })).loadBeforeEveryProbe).toBe(true);
+  expect((await capture({ loadBeforeEveryProbe: "yes" })).loadBeforeEveryProbe).toBe(false);
 });

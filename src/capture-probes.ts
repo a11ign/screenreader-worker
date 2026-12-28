@@ -833,7 +833,8 @@ async function pageSinceLoad(diag: Diag, loadBeforeEveryProbe: boolean | undefin
 
 /** What a load's mark adds (A11-1046): why it was made, or that it was left out and on what ground. */
 function loadOrSkip(reload: WalkStartReload, since: PageSinceLoad) {
-  const skipped = since.asLoaded && !reload.reloaded && !reload.error;
+  // A load that was asked for and failed is not one that was spared: it says why in `error`.
+  const skipped = !reload.reloaded && !reload.error;
   return { changed: since.changed, ...(skipped ? { skipped: "pageAsLoaded" } : {}) };
 }
 

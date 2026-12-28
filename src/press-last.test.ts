@@ -458,9 +458,17 @@ test("a page as loaded that no longer holds its count of tab stops is still load
   assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
 });
 
+test("a load that was made and failed is not marked as one left out", async () => {
+  const result = await capture({ navigationFails: true }, BOTH_PROBES);
+  const mark = result.marks("contextStartReload")[0]!;
+  assert.match(String(mark.error), /navigation timed out/);
+  assert.equal(mark.skipped, undefined);
+});
+
 test("a capture that began in a dialog is loaded as before, whatever the page watch would say", async () => {
   const result = await capture({ asLoaded: true }, { probeFocusContext: true }, () => undefined, { dialogAtStart: true });
-  assert.deepEqual(result.marks("contextStartReload")[0]!.changed, ["dialog-at-start"]);
+  const { changed, reloaded } = result.marks("contextStartReload")[0]!;
+  assert.deepEqual({ changed, reloaded }, { changed: ["dialog-at-start"], reloaded: true });
 });
 
 test("a keyboard that did not come back: the load before the presses is made whatever the page watch would say", async () => {
