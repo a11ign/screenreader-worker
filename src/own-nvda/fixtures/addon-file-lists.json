@@ -44,5 +44,11 @@
     "d0841d4a83da07feb37bdc7a73ea763956c822493272bde42f7cc524c3ba0298  userConfig/addons/nvdaSpeechStream/globalPlugins/nvdaSpeechStream/recording.py",
     "d4ab5adeb86e53b95b2ce3d4277dd46e9b7a55422ae9f0b6c55980b5a60b0cfb  userConfig/addons/nvdaSpeechStream/globalPlugins/nvdaSpeechStream/stream.py",
     "fd15a88127a4ba8b1d78592f728a25d1859ee70d52992d2902a83de6e30b3c3a  userConfig/addons/nvdaSpeechStream/manifest.ini"
+  ],
+  "52270420110": [
+    "5a1c80373b8b6ceaca3db4a215b6b729c4dd7d40adf48435b236e03b46063642  userConfig/addons/nvdaSpeechStream/globalPlugins/nvdaSpeechStream/__init__.py",
+    "d0841d4a83da07feb37bdc7a73ea763956c822493272bde42f7cc524c3ba0298  userConfig/addons/nvdaSpeechStream/globalPlugins/nvdaSpeechStream/recording.py",
+    "d4ab5adeb86e53b95b2ce3d4277dd46e9b7a55422ae9f0b6c55980b5a60b0cfb  userConfig/addons/nvdaSpeechStream/globalPlugins/nvdaSpeechStream/stream.py",
+    "fd15a88127a4ba8b1d78592f728a25d1859ee70d52992d2902a83de6e30b3c3a  userConfig/addons/nvdaSpeechStream/manifest.ini"
   ]
 }

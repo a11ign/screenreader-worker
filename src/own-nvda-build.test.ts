@@ -14,8 +14,8 @@ import LISTS from "./own-nvda/fixtures/addon-file-lists.json" with { type: "json
 import { ownNvdaSession } from "./own-nvda/session.ts";
 
 const OLDER = 51221135139;
-const RIGHT = 52179708849;
-const NEEDED = "run 52179708849 (commit 7aa12806)";
+const RIGHT = 52270420110;
+const NEEDED = "run 52270420110 (commit b7a64c71)";
 
 const scratch = mkdtempSync(join(tmpdir(), "own-nvda-build-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -76,29 +76,30 @@ describe("the table of builds", () => {
 
   test("each listed build is found by its list, named by its run and commit, and lacks what its source does not say", () => {
     const found = BUILDS.map((build) => verdictOfList(listOf(build.run).join("\n"))).map(({ found, lacks }) => [found, lacks]);
-    expect([...NEEDS]).toEqual(["strings", "mode", "bufferChanges", "focusCommand", "documentApi"]);
+    expect([...NEEDS]).toEqual(["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]);
     expect(found).toEqual([
-      ["run 51164134896 (commit 562b2a9e)", ["mode", "bufferChanges", "focusCommand", "documentApi"]],
-      ["run 51221135139 (commit 3611bdd2)", ["bufferChanges", "focusCommand", "documentApi"]],
-      ["run 51751867381 (commit e364b98d)", ["bufferChanges", "focusCommand", "documentApi"]],
-      ["run 51789975068 (commit 3b76e11d)", ["bufferChanges", "focusCommand", "documentApi"]],
-      ["run 51822856618 (commit 83d28a60)", ["focusCommand", "documentApi"]],
-      ["run 51824972782 (commit 4649a092)", ["focusCommand", "documentApi"]],
-      ["run 51856297007 (commit 51651825)", ["documentApi"]],
-      ["run 52179708849 (commit 7aa12806)", []],
+      ["run 51164134896 (commit 562b2a9e)", ["mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51221135139 (commit 3611bdd2)", ["bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51751867381 (commit e364b98d)", ["bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51789975068 (commit 3b76e11d)", ["bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51822856618 (commit 83d28a60)", ["focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51824972782 (commit 4649a092)", ["focusCommand", "documentApi", "scriptSpeech"]],
+      ["run 51856297007 (commit 51651825)", ["documentApi", "scriptSpeech"]],
+      ["run 52179708849 (commit 7aa12806)", ["scriptSpeech"]],
+      ["run 52270420110 (commit b7a64c71)", []],
     ]);
   });
 
   test("at least one listed build is taken, and run 51221135139 is not", () => {
     expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([RIGHT]);
-    expect(lackedBy(BUILDS.find((build) => build.run === OLDER)!)).toEqual(["bufferChanges", "focusCommand", "documentApi"]);
+    expect(lackedBy(BUILDS.find((build) => build.run === OLDER)!)).toEqual(["bufferChanges", "focusCommand", "documentApi", "scriptSpeech"]);
   });
 });
 
 describe("a build that is not on the box yet, from its list", () => {
   test("the older one is refused, naming both", () => {
     expect(verdictOfList(listOf(OLDER).join("\n"))).toEqual(
-      { installed: null, accepted: false, found: "run 51221135139 (commit 3611bdd2)", needed: NEEDED, lacks: ["bufferChanges", "focusCommand", "documentApi"] });
+      { installed: null, accepted: false, found: "run 51221135139 (commit 3611bdd2)", needed: NEEDED, lacks: ["bufferChanges", "focusCommand", "documentApi", "scriptSpeech"] });
   });
 
   test("the right one is taken, among the build's other files, with a byte-order mark and CRLF", () => {

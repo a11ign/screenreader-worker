@@ -11,8 +11,8 @@ export type Reply = Record<string, unknown> & { type: string; afterMs?: number }
 export const gesture: Reply = { type: "gesture", isModifier: false };
 export const scriptDone: Reply = { type: "scriptDone", after: 0 };
 export const settled: Reply = { type: "settled", after: 0 };
-export const speech = (strings: string[], trigger: "key" | "event" | "unknown" = "key"): Reply =>
-  ({ type: "speech", raw: "", strings, text: "", trigger: { kind: trigger }, source: { how: "focus" } });
+export const speech = (strings: string[], trigger: "key" | "event" | "unknown" = "key", inScript = trigger === "key"): Reply =>
+  ({ type: "speech", raw: "", strings, text: "", trigger: { kind: trigger }, source: { how: "focus" }, inScript });
 export const nvdaEvent = (name: string): Reply => ({ type: "event", name });
 export const sound = (file: string): Reply => ({ type: "sound", file });
 export const buffer = (state: string, document = 1): Reply => ({ type: "buffer", state, document });
@@ -40,6 +40,8 @@ export class FakeAddon {
   sendsFocusCommand = true;
   /** An add-on from before `documentApi` in its `hello`. */
   sendsDocumentApi = true;
+  /** An add-on from before `scriptSpeech` in its `hello`. */
+  sendsScriptSpeech = true;
   /** What each `focus` question is answered with, the `focusRetaken` first. `focusAsked` counts the questions. */
   focus: (question: number) => Reply[] = () => [focusRetaken(true)];
   focusAsked = 0;
@@ -64,7 +66,7 @@ export class FakeAddon {
   channel(unread = ""): AddonChannel {
     this.socket = this.newSocket();
     this.socket.pause();
-    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}), ...(this.sendsDocumentApi ? { documentApi: true } : {}) }, unread };
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}), ...(this.sendsDocumentApi ? { documentApi: true } : {}), ...(this.sendsScriptSpeech ? { scriptSpeech: true } : {}) }, unread };
   }
 
   /** As `startOwnNvda` would hand it over. */

@@ -33,6 +33,8 @@ export interface StreamEvent {
   strings?: string[];
   text?: string;
   trigger?: { kind: string; name?: string; key?: string; commandId?: number | null };
+  /** `speech` (A11-1046): whether a key's script made it; an add-on from before sends none. */
+  inScript?: boolean;
   /** `null` on a `focusRetaken` that found no object. */
   source?: SourceObject | null;
   name?: string;

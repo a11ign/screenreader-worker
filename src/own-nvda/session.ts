@@ -107,6 +107,8 @@ interface Utterance {
   ms: number;
   cause: StreamEvent["trigger"];
   from?: StreamEvent["source"];
+  /** Whether a key's script made it, and not an event handler meanwhile. */
+  inScript?: boolean;
 }
 
 interface Step {
@@ -185,6 +187,12 @@ function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, ended
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
     ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}) };
 }
+
+/**
+ * Keys whose answer NVDA speaks inside its own script: the title and the current line (A11-1046). What an event handler
+ * says meanwhile carries the same key as its cause (a browser's notice did), so only the script's own speech answers.
+ */
+const ANSWERED_IN_SCRIPT: readonly string[] = ["nvda+t", "nvda+uparrow"];
 
 const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
 
@@ -410,12 +418,14 @@ class Session {
    * An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page.
    * One that lacks `focusCommand` cannot be asked for its focus, which would only show on the capture that needs it.
    * One that lacks `documentApi` never says a document is read through UIA, and its silence would pass the capture (A11-1046).
+   * One that lacks `scriptSpeech` cannot tell a browser's notice from the title, and would have no title here (A11-1046).
    */
   private requireBuild(): void {
     const { hello } = this.connected().nvda.channel;
     const lacks = hello.bufferChanges !== true ? "report buffer changes"
       : hello.focusCommand !== true ? "take its focus again when asked"
-      : hello.documentApi !== true ? "say which API a document is read through" : null;
+      : hello.documentApi !== true ? "say which API a document is read through"
+      : hello.scriptSpeech !== true ? "say which speech a key's script made" : null;
     if (lacks) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, `our NVDA does not ${lacks}: install the build this worker was made for`);
   }
 
@@ -664,7 +674,7 @@ class Session {
     const step = this.current;
     // What NVDA was asked to say (`raw`) is not what guidepup logs, so there is nothing to fall back to.
     if (!event.strings) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, "our NVDA's speech has no queued strings: install the build this worker was made for");
-    const utterance = { phrase: spokenPhrase(event.strings), cause: event.trigger, from: event.source, ms: Math.round(event.t - this.lastGestureAt) };
+    const utterance = { phrase: spokenPhrase(event.strings), cause: event.trigger, from: event.source, inScript: event.inScript, ms: Math.round(event.t - this.lastGestureAt) };
     // Speech that another key caused is late, whenever it arrives. A waiting step owns what browser events say
     // during it; a script's step owns only its own.
     const trigger = event.trigger;
@@ -721,7 +731,8 @@ class Session {
   }
 
   /** The step's phrase in the log: its first utterance, which after `act()` must have come within guidepup's reading. */
-  private logged({ utterances: [first], preparation }: Step): string {
+  private logged({ key, utterances, preparation }: Step): string {
+    const first = ANSWERED_IN_SCRIPT.includes(key.toLowerCase()) ? utterances.find(({ inScript }) => inScript) : utterances[0];
     if (!first || (preparation && first.ms > this.bounds.firstSpeechMs)) return "";
     return first.phrase;
   }
