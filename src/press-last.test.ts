@@ -28,8 +28,8 @@ const world = rs.hoisted(() => {
     submit: false,
     /** NVDA answers no form-field key once `mute` is set; `goesMute` asks the test to set it after the readings. */
     goesMute: false, mute: false, focusRestores: 0,
-    /** Tab past the last stop puts the keyboard in the browser's toolbar, where NVDA's keys then go. A load gives it back. */
-    toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false, frontGivesKeyboard: false,
+    /** Tab past the last stop puts the keyboard in the browser's toolbar, where NVDA's keys then go. A load gives it back unless `loadLeavesKeyboard`. */
+    toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false, frontGivesKeyboard: false as boolean | "after-load",
     loadLandsElsewhere: false,
     /** A loaded page holds nothing, and stays so until a load after `emptyLoads` of them. */
     emptyLoads: 0, empty: false,
@@ -198,7 +198,8 @@ rs.mock("./browser-session.ts", () => {
     },
     bringPageToFront: async () => {
       await world.state.onBringToFront?.();
-      if (world.state.frontGivesKeyboard) world.state.inToolbar = false;
+      const gives = world.state.frontGivesKeyboard;
+      if (gives === true || (gives === "after-load" && world.state.navigations > 0)) world.state.inToolbar = false;
     },
     calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => {
@@ -431,8 +432,16 @@ for (const probe of ["probeDialog", "probeArrows", "probeTyping"]) {
   });
 }
 
-test("a window brought to the front is not the load's state, so focusContext loads its own", async () => {
+test("a new profile's load leaves the keyboard in the toolbar: the window is brought to the front BEFORE the load, which focusContext starts on", async () => {
   const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true }, { probeFocusContext: true });
+  assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
+  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
+  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
+});
+
+test("a window that takes the keyboard only after the load: the load is not one focusContext starts on", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: "after-load" }, { probeFocusContext: true });
+  assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
   assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
 });
 
