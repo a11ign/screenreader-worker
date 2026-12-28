@@ -856,8 +856,14 @@ async function reloadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event }:
 async function loadForFocusContext({ untouchedLoad, ...load }: ProbeLoad & { untouchedLoad: WalkStartReload | undefined }) {
   if (!untouchedLoad) return reloadBeforeProbe({ ...load, event: "contextStartReload" });
   const notNeeded: WalkStartReload = { ...untouchedLoad, reloaded: false };
-  load.diag.mark("contextStartReload", { ...notNeeded, loadedBy: "keyboardReturn" });
+  // Nothing has run on that load, so no step can have changed the page; `loadedBy` says which ground it is.
+  load.diag.mark("contextStartReload", { ...notNeeded, ...loadOrSkip(notNeeded, { asLoaded: true, changed: [] }), loadedBy: "keyboardReturn" });
   return notNeeded;
+}
+
+async function pageSinceLoadForPresses(diag: Diag, keysBlocked: boolean, loadBeforeEveryProbe: boolean | undefined): Promise<PageSinceLoad> {
+  if (keysBlocked) return { asLoaded: false, changed: ["keys-blocked"] };
+  return pageSinceLoad(diag, loadBeforeEveryProbe);
 }
 
 /**
@@ -865,7 +871,7 @@ async function loadForFocusContext({ untouchedLoad, ...load }: ProbeLoad & { unt
  * load left it (A11-1046), but never where the keyboard left the page: a load is what a press then needs.
  */
 async function reloadBeforePressing({ force, keysBlocked, diag, prepare, loadBeforeEveryProbe }: ProbeLoad & { force: boolean; keysBlocked: boolean }) {
-  const since = force && !keysBlocked ? await pageSinceLoad(diag, loadBeforeEveryProbe) : null;
+  const since = force ? await pageSinceLoadForPresses(diag, keysBlocked, loadBeforeEveryProbe) : null;
   const forced = force && !since?.asLoaded;
   const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare ?? preparationFor(null)), { force: forced });
   diag.mark("pressStartReload", { ...reload, forced, ...(since ? loadOrSkip(reload, since) : {}) });

@@ -422,7 +422,8 @@ test("a walk that leaves the page: the keyboard is put back before the presses, 
 
 test("focusContext starts on the load that gave the keyboard back, and the presses still load the page after it", async () => {
   const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true });
-  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
+  const { loadedBy, reloaded, skipped, changed } = result.marks("contextStartReload")[0]!;
+  assert.deepEqual({ loadedBy, reloaded, skipped, changed }, { loadedBy: "keyboardReturn", reloaded: false, skipped: "pageAsLoaded", changed: [] });
   assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
   assert.equal(result.marks("pressStartReload")[0]!.forced, true);
   assert.notEqual(result.marks("focusContext")[0]!.skipped, "reloadFailed");
@@ -479,7 +480,8 @@ test("a capture that began in a dialog is loaded as before, whatever the page wa
 
 test("a keyboard that did not come back: the load before the presses is made whatever the page watch would say", async () => {
   const result = await capture({ asLoaded: true, toolbarAtEnd: true, loadLeavesKeyboard: true });
-  assert.equal(result.marks("pressStartReload")[0]!.forced, true);
+  const { forced, changed, skipped } = result.marks("pressStartReload")[0]!;
+  assert.deepEqual({ forced, changed, skipped }, { forced: true, changed: ["keys-blocked"], skipped: undefined });
   assert.equal(world.state.asked, 0);
 });
 

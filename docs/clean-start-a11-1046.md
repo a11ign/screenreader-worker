@@ -464,7 +464,8 @@ Before `focusContext`, `focusReveal` and the presses, focus and scroll are put b
   a page whose tab-stop count changed; a capture that began in a dialog; a keyboard that left the page; a signal that could
   not be read. A load that failed is not watched.
 - **In the record:** `contextStartReload`, `revealStartReload` and `pressStartReload` carry `changed`, the signals that
-  differed, and `skipped: "pageAsLoaded"` where no load was made.
+  differed, and `skipped: "pageAsLoaded"` where no load was made. A `pressStartReload` for which no load was owed (no focus
+  probe ran) carries neither.
 - **Not shown by any reading:** what a page's script keeps in variables, storage or timers, a closed shadow root on a
   plain element, a style rule rewritten in place, a running animation and a canvas. A change a handler makes later than the question is not seen either.
 
