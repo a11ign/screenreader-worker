@@ -210,7 +210,7 @@ test("what came into the page is placed by what is in the page: not by overlays,
       assert.equal(await near("0", `${lines}[2].insertAdjacentHTML("afterend", ${JSON.stringify(none)})`), false, `${none} has no box`);
     }
     assert.equal(await near("0", `${lines}[2].insertAdjacentHTML("afterend", "<div style=display:contents><b>x</b></div>")`), true, "its child has one");
-    assert.equal(await near("0", `${lines}[3].replaceWith(Object.assign(new Image(), { src: "/slow.svg", width: 300, height: 40 }))`), true, "the next line, still loading");
+    assert.equal(await near(`${lines}[3].replaceWith(Object.assign(new Image(), { src: "/slow.svg", width: 300, height: 40 }))`, "0"), true, "the next line, still loading");
     assert.equal(await near(`${lines}[2].insertAdjacentHTML("afterend", "<span style=position:absolute;left:600px;top:500px></span>")`,
       "document.querySelector('span').textContent = 'Sale'"), true, "text given to an empty element between the lines");
     const ticker = `document.body.insertAdjacentHTML("beforeend", "<div id=ticker style=position:fixed;left:0;top:90px>0</div>");
