@@ -798,7 +798,7 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
       offer: activation.onFormField, skipUnoffered: activation.skipUnoffered, leftSite: site.ended,
     }, {
       reload: (force) => reloadBeforePressing({
-        force, keysBlocked: Boolean(walk.keysBlocked), loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare ?? preparationFor(null),
+        force, keysBlocked: Boolean(walk.keysBlocked), loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
       }),
       walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended }),
       reread: (rereadBy) => {

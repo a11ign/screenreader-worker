@@ -465,6 +465,12 @@ test("a load that was made and failed is not marked as one left out", async () =
   assert.equal(mark.skipped, undefined);
 });
 
+test("focus-first: the sweeps load the page after the probes, also where neither probe needed a load", async () => {
+  const result = await capture({ asLoaded: true }, { ...BOTH_PROBES, probeOrder: "focus-first" });
+  assert.equal(result.marks("contextStartReload")[0]!.reloaded, false);
+  assert.equal(result.marks("sweepStartReload")[0]!.reloaded, true);
+});
+
 test("a capture that began in a dialog is loaded as before, whatever the page watch would say", async () => {
   const result = await capture({ asLoaded: true }, { probeFocusContext: true }, () => undefined, { dialogAtStart: true });
   const { changed, reloaded } = result.marks("contextStartReload")[0]!;
