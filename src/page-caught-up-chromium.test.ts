@@ -183,6 +183,26 @@ test("what comes into the page is placed as the browser's tree reads it: aria-ow
   });
 });
 
+test("a slotted element is read where its slot is, between two lines of a shadow root", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const rect = await cdp.evaluate(`(() => {
+      document.body.insertAdjacentHTML("afterbegin", "<x-lines style=display:block></x-lines>");
+      const root = document.querySelector("x-lines").attachShadow({ mode: "open" });
+      root.innerHTML = "<p>one</p><slot></slot><p>two</p>";
+      const [one, two] = [...root.querySelectorAll("p")].map((p) => p.getBoundingClientRect());
+      const d = devicePixelRatio;
+      return { left: one.left * d, top: one.top * d, width: one.width * d, height: (two.bottom - one.top) * d };
+    })()`);
+    const watch = watchPageChanges();
+    await watch.ask({ rect, recentMs: 0 });
+    await cdp.evaluate(`document.querySelector("x-lines").insertAdjacentHTML("beforeend", "<b style=position:absolute;left:600px;top:500px>new</b>")`);
+    const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
+    assert.deepEqual([answer.byHeight, answer.nearStillForMs !== null], [false, true]);
+    watch.close();
+  });
+});
+
 test("with no element found for the lines, what came in is judged by their height, and the answer says so", { skip: SKIP, timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
