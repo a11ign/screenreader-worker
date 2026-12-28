@@ -97,6 +97,11 @@ export function markScreenReaderRecord(diag: Pick<CaptureDiagnostics, "mark">): 
   if (reading) diag.mark("ownNvdaRecord", { ...reading.record() });
 }
 
+/** What our NVDA said it read this capture's documents through; empty for guidepup, which cannot say. */
+export function documentApisRead(): readonly string[] {
+  return reading?.record().documentApis ?? [];
+}
+
 /** The fault that ended our NVDA's session during this capture, however the call that met it caught it. */
 export function screenReaderFault(): Error | null {
   return reading?.fault() ?? null;

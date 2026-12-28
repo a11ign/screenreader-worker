@@ -44,7 +44,9 @@ const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START
   // Our NVDA (A11-814): a fresh one has a new socket and a free main thread. A key NVDA would not press stays refused.
   FAULT.OWN_NVDA_SOCKET_CLOSED, FAULT.OWN_NVDA_NO_SCRIPT_DONE, FAULT.OWN_NVDA_FROZEN, FAULT.OWN_NVDA_EVENTS_LOST,
   // A11-973: NVDA that never got into the page at its start; a fresh one asks Edge anew.
-  FAULT.OWN_NVDA_NO_DOCUMENT]);
+  FAULT.OWN_NVDA_NO_DOCUMENT,
+  // A11-1046: a race at the start of NVDA and Edge; the retry starts both again.
+  FAULT.READ_THROUGH_UIA]);
 
 /**
  * @param {unknown} error

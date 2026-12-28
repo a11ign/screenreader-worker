@@ -50,7 +50,6 @@ import { failureAnswer, retryBudget, withHardTimeout } from "./hard-timeout.ts";
 import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { createResultStore, isValidCaptureId, storedResultResponse } from "./capture-results.ts";
 import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, retentionFor } from "./auth-flow.ts";
-import { requestedCleanStartMode, type CleanStartMode } from "./clean-start.ts";
 import { removeLeftovers } from "./seed-profile.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { answerClock } from "./start-timing.ts";
@@ -748,9 +747,7 @@ function captureOptions(parsed: Untyped) {
     ownPressAtOnce: requestedPressAtOnce(parsed.ownPressAtOnce, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it.
     ...frozenPageOptionsFor(parsed),
-    // A11-1046, for the trial only: how much of the next start is made between captures. `reuseBrowser` and
-    // `reuseScreenReader` are still accepted and change nothing: every capture starts new.
-    cleanStartMode: requestedCleanStartMode(parsed.cleanStartMode),
+    // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
     // A11-1046: for measuring a start only. Off unless the request says `true`.
     timeStart: parsed.timeStart === true,
   };
@@ -1598,7 +1595,7 @@ const freeWorkerAfterCapture = createWorkerRelease({
       .catch((e) => log("  browser cleanup failed: " + e?.message))
       // A11-1046: after the answer, so no request waits for it unless it arrives early. Nothing is made ready while an
       // abandoned capture may still be driving.
-      .then(async () => { await (abandoned ? endPreparedStart("abandoned capture") : prepareNextStart(nextStartMode)); })
+      .then(async () => { await (abandoned ? endPreparedStart("abandoned capture") : prepareNextStart()); })
       .catch((e) => log("  could not make the next start ready: " + e?.message))
       .finally(() => { cleaning = null; });
     return cleaning;
@@ -1612,9 +1609,6 @@ const freeWorkerAfterCapture = createWorkerRelease({
 
 const sinceAnswer = answerClock();
 
-/** The last request's `cleanStartMode`, for the start made ready after it. */
-let nextStartMode: CleanStartMode = "both-ahead";
-
 /**
  * Drive one capture and answer with it. `busy` was claimed by the caller and is released here.
  *
@@ -1623,7 +1617,6 @@ let nextStartMode: CleanStartMode = "both-ahead";
  * exists for -- a socket that died before the host read it.
  */
 export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, captureId }: Untyped) {
-  nextStartMode = opts.cleanStartMode ?? "both-ahead";
   const { deliverOnce } = retentionFor(opts);
   const answer = (status: Untyped, body: Untyped) => {
     // An authenticated response is kept for ONE delivery only (`capture-results.ts`), and never on the synchronous

@@ -69,12 +69,13 @@ import {
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
   shutdownScreenReader, noteReaderChannelLost, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-setup.ts";
-import { forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
+import { documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
 import { failIfPageNotRead } from "./page-not-read.ts";
+import { failIfReadThroughUia } from "./read-through-uia.ts";
 import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import type { FrozenGuard, FrozenPage } from "./frozen-page.ts";
@@ -638,6 +639,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // because the route probe leaves the page on purpose and its 404 or blocked target is not a page the probes read.
   // A11-711: a page with structure whose sweeps found none of it is a failed capture, never a saved empty one.
   failIfStructureSweepsSkipped(structure, diag);
+  failIfReadThroughUia({ frames: structure.frames, documentApis: documentApisRead() }, diag);
   diag.mark("done", { transcript: transcript.length });
   return {
     url,
