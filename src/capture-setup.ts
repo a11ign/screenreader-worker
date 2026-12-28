@@ -17,7 +17,7 @@ import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { captureFault, FAULT } from "./capture-faults.ts";
+import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { BROWSERS, browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { writeCleanExit } from "./browser-profile.ts";
@@ -1407,6 +1407,7 @@ export async function startScreenReader(diag: Diag, { backend: wanted, timeStart
     boxErrors.record("reader-start-failed", backend);
     diag.mark("nvdaStart", { ok: false, error: errMsg(e) });
     await markStartStages(diag);
+    if (isOutdatedBuild(e)) throw e; // it keeps its name: as a failed start it would be retried
     throw captureFault(FAULT.SCREEN_READER_START_FAILED, "nvda.start failed: " + errMsg(e), { cause: e });
   }
 }
@@ -1480,6 +1481,8 @@ async function askNvdaToStart(diag: Diag) {
 }
 
 /** @param {Diag} diag */
+const isOutdatedBuild = (error: unknown) => faultCode(error) === FAULT.OWN_NVDA_BUILD_OUTDATED;
+
 async function startFreshWithRetry(diag: Diag) {
   let lastError;
   for (let attempt = 1; attempt <= NVDA_START_ATTEMPTS; attempt += 1) {
@@ -1489,6 +1492,7 @@ async function startFreshWithRetry(diag: Diag) {
     } catch (e) {
       lastError = e;
       diag.mark("nvdaStartAttempt", { attempt, error: errMsg(e) });
+      if (isOutdatedBuild(e)) break; // the same add-on would be refused again
       if (attempt < NVDA_START_ATTEMPTS) diag.mark("nvdaGoneWait", await untilNvdaGone(nvdaProcessSeams, NVDA_GONE_LIMIT_MS));
     }
   }

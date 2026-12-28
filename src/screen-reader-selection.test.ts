@@ -7,10 +7,12 @@ import { afterAll, beforeAll, expect, rs, test } from "@rstest/core";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import { markWindowNavigatedByLogin, nvda, refreshBrowseBuffer, startScreenReader, warmUpScreenReader } from "./capture-setup.ts";
 
 const calls = rs.hoisted(() => [] as string[]);
+const refusal = rs.hoisted(() => ({ own: null as Error | null }));
 
 rs.mock("@guidepup/guidepup", () => ({
   nvda: { keyboardCommands: {}, start: async () => { calls.push("guidepup start"); }, stop: async () => { calls.push("guidepup stop"); } },
@@ -19,7 +21,7 @@ rs.mock("@guidepup/guidepup", () => ({
 }));
 rs.mock("./own-nvda/session.ts", () => ({
   ownNvdaSession: () => ({
-    start: async () => { calls.push("own start"); },
+    start: async () => { calls.push("own start"); if (refusal.own) throw refusal.own; },
     stop: async () => { calls.push("own stop"); },
     beginCapture: () => {},
     keyboardCommands: { refreshBrowseDocument: {} },
@@ -63,4 +65,18 @@ test("our NVDA's buffer refresh is given the page budget, not one key's", { time
   markWindowNavigatedByLogin(); // only a window that was already open has a buffer to refresh
   await refreshBrowseBuffer(diag);
   expect(diag.entries.map((entry) => entry.event)).toContain("browseBufferRefreshed");
+});
+
+test("an outdated add-on's refusal keeps its name and is not tried again (A11-1046)", async () => {
+  await startScreenReader(createDiagnostics(), { backend: "guidepup" });
+  calls.length = 0;
+  refusal.own = captureFault(FAULT.OWN_NVDA_BUILD_OUTDATED, "outdated");
+  try {
+    const error = await startScreenReader(createDiagnostics(), { backend: "own" }).then(() => null, (thrown: unknown) => thrown);
+    expect(faultCode(error)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+    expect(calls).toEqual(["guidepup stop", "own start"]);
+    expect((await warmUpScreenReader()).ok).toBe(false); // answered, not thrown: a warm-up is nobody's to catch
+  } finally {
+    refusal.own = null;
+  }
 });

@@ -160,7 +160,8 @@ test("an add-on without focusCommand is refused, whether or not it has a documen
     addon.sendsFocusCommand = false;
     addon.mode = mode;
     const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS });
-    await session.start();
+    const refused = await session.start().then(() => null, (thrown: unknown) => thrown);
+    expect(faultCode(refused)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
     const error = await ensureDocumentFocus(session, createDiagnostics(), async () => ({ ok: true }), async () => ({})).catch((thrown: Error) => thrown);
     expect(faultCode(error)).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
     expect(addon.focusAsked).toBe(0);

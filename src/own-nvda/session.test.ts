@@ -37,6 +37,35 @@ describe("the phrase log", () => {
     expect(await session.spokenPhraseLog()).toEqual([]);
   });
 
+  test("the title and the current line are what the key's script said, not a notice said under the same key (A11-1046)", async () => {
+    const { addon, session } = await started();
+    addon.reply = () => [gesture, speech(["a browser notice"], "key", false), speech(["Page title"]), scriptDone, settled];
+    await session.perform(session.keyboardCommands.reportTitle!);
+    await session.perform(session.keyboardCommands.readLine!);
+    addon.reply = () => [gesture, speech(["a browser notice"], "key", false), scriptDone, settled];
+    await session.perform(session.keyboardCommands.reportTitle!);
+    addon.reply = () => [gesture, speech(["said outside the script"], "key", false), scriptDone, settled];
+    await session.press("h");
+    expect(await session.spokenPhraseLog()).toEqual(["Page title", "Page title", "", "said outside the script"]);
+  });
+
+  test("an add-on that does not say which speech a script made fails as an old build (A11-1046)", async () => {
+    const { addon, session } = await started();
+    addon.sendsScriptSpeech = false;
+    await session.stop();
+    const stops = addon.stopped;
+    expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+    expect(addon.stopped).toBe(stops + 1); // the refused NVDA is not left running
+  });
+
+  test("a refused NVDA that will not stop still fails as an old build (A11-1046)", async () => {
+    const addon = new FakeAddon();
+    addon.sendsScriptSpeech = false;
+    const stuck = async () => ({ ...await addon.start(), stop: async () => { throw new Error("will not stop"); } });
+    const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" }, { start: stuck });
+    expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+  });
+
   test("every utterance, with its cause, goes to the record", async () => {
     const { session } = await started(() => says(['one'], ['two']));
     await session.press("h");
