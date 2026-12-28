@@ -49,9 +49,11 @@ export async function watchPageAfterPress(open: typeof openPageSession = openPag
       if (!page) return { busy: true, revision: `${navigations}|unread` };
       return { busy: loading || page.readyState !== "complete", revision: `${navigations}|${page.origin}|${page.changes}` };
     },
-    close() {
-      // The added script goes with the session; the observer in the current document is taken off first.
-      void session.evaluate(REMOVE).catch(() => undefined).finally(() => session.close());
+    async close() {
+      // The added script goes with the session; the observer in the current document is taken off first. A page that
+      // cannot be asked has nothing of the watch to take away.
+      await session.evaluate(REMOVE).catch(() => undefined);
+      session.close();
     },
   };
 }

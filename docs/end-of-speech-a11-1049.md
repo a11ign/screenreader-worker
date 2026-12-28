@@ -72,8 +72,9 @@ The quiet time is counted on the worker's clock, so a frozen page's held clock d
 - With the field on, `after` and `announced` are made from every utterance since the key: the step's `utterances`, and
   what is in `late` after it, apart from speech another key caused. The control's own words are still left out.
 - **At the guard, or when the press itself times out, nothing is recorded as silence.** `routeChange.announced` is `null`
-  with the reason in `error`. A form press adds no `formChanges` entry, and the sweep log says why. It is still counted as
-  a press, so the capture still asks whether it left the site.
+  with the reason in `error`, and `navigated` is left out. A form press adds no `formChanges` entry, and the sweep log says
+  why; when no press was measured, `observed.formChanges` says it was not asked. It is still counted as a press: the page
+  is loaded again after it, the fields are read again, and the capture still asks whether it left the site.
 - In both modes each press that reached the end of its wait leaves a `pressWait` mark: `mode`, `endedBy` (`signals`,
   `guard` or `fixed`), `missing`, `browserAt` and `nvdaAt` (ms from the key to each signal), and `ms` (from the key to the
   end of the wait). It holds no page text. For guidepup, `ms` is counted from just before `act()`.
@@ -96,6 +97,8 @@ that NVDA has spoken. So the field is refused for guidepup: a capture marked `si
 ## Limits
 
 - Words that a page sends from a timer more than 500 ms after its last change are missed.
+- Requests are not watched: a button whose `fetch` takes longer than 500 ms and changes nothing meanwhile is recorded as
+  silent. Waiting for the network to be idle would not end on a page that holds a stream or polls (A11-1046).
 - A page that never stops changing (an animation that writes `style`, a ticking clock) always reaches the guard, so its
   press is recorded as not measured, and costs 15 s.
 - A UI Automation notification or live region that the browser or NVDA's rate limiter holds longer than the quiet time and

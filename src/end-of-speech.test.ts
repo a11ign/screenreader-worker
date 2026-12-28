@@ -115,7 +115,7 @@ function pressed(script: Script, { said = ["page words"], after = [] as string[]
     marker: io.marker,
     listen: async (ms) => { seen.listened.push(ms); heard.push(...after); },
   };
-  const watchPage = async (): Promise<PageWatch> => { seen.watched += 1; return { read: io.page, close: () => { seen.closed += 1; } }; };
+  const watchPage = async (): Promise<PageWatch> => { seen.watched += 1; return { read: io.page, close: async () => { seen.closed += 1; } }; };
   const start = () => startPressWait({
     request: { signals, checkMs, mark: (fields) => seen.marks.push(fields) },
     speech: speaks ? speech : undefined, watchPage, now: io.now, sleep: io.sleep,
@@ -130,7 +130,7 @@ describe("one press", () => {
     const press = await start();
     expect(seen.watched).toBe(1);
     expect(await press.end(fixedWait)).toEqual({ phrases: ["button", "Loading page"], unmeasured: null });
-    press.close();
+    await press.close();
     expect(seen).toMatchObject({ closed: 1, fixed: 0, listened: [] });
     expect(seen.marks).toEqual([{ mode: "signals", endedBy: "signals", browserAt: QUIET, nvdaAt: QUIET + 20, ms: QUIET + 20 }]);
   });

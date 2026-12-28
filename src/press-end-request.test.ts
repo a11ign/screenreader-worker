@@ -62,7 +62,7 @@ rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: asyn
 rs.mock("./page-after-press.ts", () => ({
   watchPageAfterPress: async () => {
     world.state.watches += 1;
-    return { read: async () => ({ busy: false, revision: "1" }), close: () => { world.state.closed += 1; } };
+    return { read: async () => ({ busy: false, revision: "1" }), close: async () => { world.state.closed += 1; } };
   },
 }));
 // The product's guard is 15 s; a press that reaches it here takes 100 ms.
@@ -73,8 +73,9 @@ rs.mock("./end-of-speech.ts", () => ({
 }));
 
 import { server } from "./server.ts";
-import { activateAndCaptureDelta, probeRouteChange } from "./capture-probes.ts";
-import { createDiagnostics } from "./capture-pure.ts";
+import { activateAndCaptureDelta, probeRouteChange, recordIfLeftTheSite } from "./capture-probes.ts";
+import { createDiagnostics, recordWhatWasAsked } from "./capture-pure.ts";
+import { mustLoadAfterPressing } from "./press-last.ts";
 import { forBackend } from "./screen-reader-backend.ts";
 
 let base = "";
@@ -124,7 +125,7 @@ describe("the request", () => {
   });
 });
 
-const interaction = () => ({ sweepLog: [] as string[], stateChanges: [] as unknown[], formChanges: [] as Record<string, unknown>[], unmeasuredPresses: undefined as number | undefined });
+const interaction = () => ({ sweepLog: [] as string[], stateChanges: [] as unknown[], formChanges: [] as Record<string, unknown>[], unmeasuredPresses: undefined as unknown[] | undefined });
 
 /** A capture that asked for `pressEnd`, or did not. */
 function asked(signals: boolean) {
@@ -162,7 +163,7 @@ describe("a form press", () => {
     await activateAndCaptureDelta("Bags, button", into, "taskButton");
     expect(into.formChanges).toEqual([]);
     expect(into.sweepLog.join()).toContain("without the nvda signal");
-    expect(into.unmeasuredPresses).toBe(1);
+    expect(into.unmeasuredPresses).toMatchObject([{ control: "Bags, button", kind: "taskButton" }]);
     expect(world.state.closed).toBe(1);
   });
 });
@@ -178,7 +179,9 @@ describe("the followed link", () => {
   test("at the guard, `announced` is null with a reason, never \"\"", async () => {
     asked(true);
     world.state.answersMarker = false;
-    expect(await follow()).toMatchObject({ announced: null, error: "not measured: the guard was reached without the nvda signal", navigated: false });
+    const result = await follow();
+    expect(result).toMatchObject({ announced: null, error: "not measured: the guard was reached without the nvda signal" });
+    expect((result as { navigated?: boolean }).navigated).toBeUndefined();
   });
 
   test.each([[true, { announced: null, error: "not measured: the press did not complete" }], [false, { announced: "" }]])(
@@ -194,4 +197,30 @@ describe("the followed link", () => {
         world.nvda.act = act;
       }
     });
+});
+
+describe("what follows a press that was not measured", () => {
+  const unmeasured = { formChanges: [], stateChanges: [], unmeasuredPresses: [{ control: "Send, button" }] };
+
+  test("the page is loaded again, as after any press", () => {
+    expect(mustLoadAfterPressing(unmeasured, false)).toBe(true);
+    expect(mustLoadAfterPressing({ formChanges: [], stateChanges: [] }, false)).toBe(false);
+  });
+
+  test("an empty `formChanges` is not reported as asked, and the fields are still read again", () => {
+    const observed: Record<string, { asked: boolean; why?: string; activated?: number }> = {};
+    recordWhatWasAsked({ observed, probeForms: true, interaction: unmeasured });
+    expect(observed.formChanges).toMatchObject({ asked: false, why: "1 press(es) not measured: the end of speech was never signalled" });
+    expect(observed.postSubmitFields).toMatchObject({ asked: true });
+  });
+
+  test("a press that opened a new window leaves the site, on what was heard of it", async () => {
+    asked(true);
+    world.state.answersMarker = false;
+    world.state.said = ["Help, link", "opening new window"];
+    const into = { ...interaction(), leftSite: undefined as unknown, formChanges: [{ control: "Help, link", kind: "route", after: "" }] };
+    await activateAndCaptureDelta("Help, link", into, "route");
+    await recordIfLeftTheSite({ phrase: "Help, link", interaction: into, from: "http://127.0.0.1/page", phase: "press", heard: 1 });
+    expect(into.leftSite).toBeTruthy();
+  });
 });

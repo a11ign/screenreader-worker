@@ -24,7 +24,8 @@ export type PageReading = { busy: boolean; revision: string };
 
 export interface PageWatch {
   read(): Promise<PageReading>;
-  close(): void;
+  /** Resolves once the page holds nothing of the watch, so the next press's watch is not the one taken away. */
+  close(): Promise<void>;
 }
 
 export interface EndOfSpeechIo {
@@ -114,20 +115,20 @@ export type PressHeard = {
 export interface PressWait {
   /** After the key: wait, by the signals or by `fixedWait`, and leave the `pressWait` mark. */
   end(fixedWait: () => Promise<string[]>): Promise<PressHeard>;
-  close(): void;
+  close(): Promise<void>;
 }
 
 /** Made BEFORE the key, so the page watch sees what the key does. */
 export async function startPressWait({ request, speech, watchPage, now = Date.now, sleep, bounds }: PressWaitDeps): Promise<PressWait> {
   if (request.signals && !speech) throw new Error("pressEnd \"signals\" needs a screen reader that can say what it has queued");
-  const watch = request.signals ? await watchPage() : null;
+  // Before the watch is opened: nothing that can fail stands between opening it and handing over its `close`.
   const mark = await speech?.mark();
+  const watch = request.signals ? await watchPage() : null;
   const startedAt = now();
 
   const phrasesSinceKey = async () => (speech && mark !== undefined ? await speech.since(mark) : { phrases: [], keySentAtMs: null });
 
-  async function bySignals(page: PageWatch): Promise<{ heard: PressHeard; record: Record<string, unknown> }> {
-    const nvda = speech as PressSpeech;
+  async function bySignals(page: PageWatch, nvda: PressSpeech): Promise<{ heard: PressHeard; record: Record<string, unknown> }> {
     const end = await untilSpeechEnds({ page: () => page.read(), heard: () => nvda.revision(), marker: () => nvda.marker(), now, sleep }, bounds);
     const { phrases } = await phrasesSinceKey();
     const unmeasured = end.endedBy === "guard" ? `not measured: the guard was reached without the ${end.missing} signal` : null;
@@ -135,10 +136,10 @@ export async function startPressWait({ request, speech, watchPage, now = Date.no
   }
 
   return {
-    close: () => watch?.close(),
+    close: async () => { await watch?.close(); },
     async end(fixedWait) {
-      const { heard, record } = watch
-        ? await bySignals(watch)
+      const { heard, record } = watch && speech
+        ? await bySignals(watch, speech)
         : { heard: { phrases: await fixedWait(), unmeasured: null }, record: { endedBy: "fixed" } as Record<string, unknown> };
       const endedAt = now();
       const { phrases: atEnd, keySentAtMs } = await phrasesSinceKey();

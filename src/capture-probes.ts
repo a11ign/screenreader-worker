@@ -28,6 +28,7 @@ import {
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
   preWalkDeadlines,
+  formPressCount,
   readFocusAfterTab, routeChangeNavigated,
 } from "./capture-pure.ts";
 import {
@@ -908,7 +909,7 @@ function dialogKeepingSeams(diag: Diag, prepare: () => Promise<unknown>): WalkSt
  * Answers why the page is not known to be as loaded, or `null`.
  */
 async function loadAgainAfterPressing({ interaction, probeNavigation, formState, site, diag, prepare }: {
-        interaction: { formChanges: unknown[]; stateChanges: AnnouncedChange[] }; probeNavigation?: boolean | undefined;
+        interaction: { formChanges: unknown[]; unmeasuredPresses?: unknown[]; stateChanges: AnnouncedChange[] }; probeNavigation?: boolean | undefined;
         formState: unknown; site: { ended: () => boolean }; diag: Diag; prepare?: (() => Promise<unknown>) | undefined;
     }) {
   // A configured form has no press step, and a capture that left the site loads nothing more.
@@ -1181,8 +1182,8 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
 }
 
 /** The changes recorded, and the presses that happened and recorded none because they were not measured (A11-1049). */
-function changesCounted({ formChanges, stateChanges, unmeasuredPresses = 0 }: Record<string, Untyped>): number {
-  return formChanges.length + stateChanges.length + unmeasuredPresses;
+function changesCounted(interaction: Record<string, Untyped>): number {
+  return formPressCount(interaction as { formChanges: unknown[] }) + interaction.stateChanges.length;
 }
 
 /**
@@ -1197,13 +1198,14 @@ function changesCounted({ formChanges, stateChanges, unmeasuredPresses = 0 }: Re
  *           phase: "press" | "configuredForm" | "routeChange", heard?: number, kind?: string | null,
  *           announced?: string }} ctx — `announced` is for a press that records no change of its own
  */
-async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -1, kind = null, announced = "" }: {
+export async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -1, kind = null, announced = "" }: {
         phrase: string; interaction: Record<string, Untyped>; from: string | null;
         phase: "press" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null; announced?: string;
     }) {
   if (interaction.leftSite) return;
   if (changesCounted(interaction) === heard) return;
-  const last = interaction.formChanges.at(-1);
+  // An unmeasured press recorded no change, so what it heard is asked for here and nowhere else (A11-1049).
+  const last = interaction.lastPressUnmeasured ? interaction.unmeasuredPresses.at(-1) : interaction.formChanges.at(-1);
   const own = last?.control === phrase ? last : null;
   const left = activationLeftTheSite({
     control: phrase, kind: own?.kind ?? kind, after: own?.after ?? announced, from, now: await currentPageUrl(), phase,
@@ -1532,7 +1534,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
   // #1363: the configured submit can leave the site too, and then there is no form here to re-read.
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
   if (interaction.leftSite) return;
-  if (results.postSubmitFields.length === 0 && interaction.formChanges.length > 0) {
+  if (results.postSubmitFields.length === 0 && formPressCount(interaction) > 0) {
     // With `open:`, the guarded anchor (A11-852): a bare Escape here closes a panel that closes on Escape, and the fields
     // go with it. Without it the pass opened nothing, and the bare Escape still dismisses what the submit put in the way.
     const anchor = formState.open ? () => anchorForConfiguredPass("postSubmit", diag) : anchorToTop;
@@ -1695,7 +1697,7 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips,
   // -- and `build-realism`'s `EVIDENCE_BY_CRITERION["4.1.3"]` is `postSubmitFields.length > 0`, so the
   // criterion stayed masked and `4.1.3: 0 of 37` would not have moved. The whole point of the configured
   // form is to move it.
-  if (interaction.formChanges.length > 0) {
+  if (formPressCount(interaction as { formChanges: unknown[] }) > 0) {
     try {
       // Re-read the form fields' state after the submit. anchorToTop() handles
       // two NVDA facts that defeat a naive re-scan: an accessible form moves focus
@@ -4329,13 +4331,15 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
       );
     }
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || []).length;
+    interaction.lastPressUnmeasured = false;
     pressWait = await startPressWait({ request: pressWaitRequest(), speech: nvda.pressSpeech, watchPage: watchPageAfterPress, sleep });
     const submittedAfter = await pressCountingSubmits(kind);
     const { phrases, unmeasured } = await pressWait.end(async () => (await heardByFixedWait(before, { kind, control: phrase, interaction })).slice(before));
     // A11-1049: at the guard nothing is recorded, so it is never read as silence. Counted all the same, for #1363's question.
     if (unmeasured) {
       await submittedAfter();
-      interaction.unmeasuredPresses = (interaction.unmeasuredPresses ?? 0) + 1;
+      (interaction.unmeasuredPresses ??= []).push({ control: phrase, kind, after: pageSpeechAfter(phrase, phrases) });
+      interaction.lastPressUnmeasured = true;
       interaction.sweepLog.push(`${kind} ${JSON.stringify(phrase.slice(0, 40))} ${unmeasured}`);
       return { unmeasured, after: undefined };
     }
@@ -4375,7 +4379,7 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
     // that distinction gets lost at the next call site.
     return null;
   } finally {
-    pressWait?.close();
+    await pressWait?.close();
   }
 }
 
@@ -5745,10 +5749,11 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare }:
  * What the link's press announced. With the two-signal wait (A11-1049), a press that was not measured is `null` with why,
  * never `""`; without it, what there was before.
  */
-function announcedByRoute(activation: { after?: string | undefined; unmeasured?: string } | null): { announced: string } | { announced: null; error: string } {
+function announcedByRoute(activation: { after?: string | undefined; unmeasured?: string } | null): { announced: string } | { announced: null; error: string; navigated: undefined } {
   if (activation?.after !== undefined) return { announced: activation.after };
   if (!pressWaitRequest().signals) return { announced: "" };
-  return { announced: null, error: activation?.unmeasured ?? "not measured: the press did not complete" };
+  // Nor is "did not navigate" known of it.
+  return { announced: null, error: activation?.unmeasured ?? "not measured: the press did not complete", navigated: undefined };
 }
 
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
@@ -5823,11 +5828,12 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
       // screen reader can answer it.
       //
       nextFocusAfter,
-      ...announcedByRoute(activation),
       // #1850: derived from NVDA's own document-change announcement, replacing the unconditional literal
       // this field used to write on every successful activation -- see `routeChangeNavigated`'s own
       // comment for what a non-matching announcement can mean and why.
       navigated: routeChangeNavigated(activation?.after),
+      // After `navigated`: an unmeasured press takes it away again.
+      ...announcedByRoute(activation),
     };
     mark({
       found: true,
