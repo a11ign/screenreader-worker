@@ -4,6 +4,10 @@
  * `navigateByStructureThenAudit` runs as in production, over a fake NVDA and a fake page with a menu. Only the screen
  * reader and the browser reads are stubbed, so what a list or the Tab walk holds is what the real order of presses left.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -162,7 +166,7 @@ rs.mock("./browser-session.ts", () => {
   const button = { hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false };
   const matched = { targetMatch: "matched" };
   return {
-    currentPageUrl: async () => world.state.url,
+    currentPageUrl: async () => world.state.url, lastResolvedPageUrl: () => null,
     mediaCensus: async () => ({ elements: [] }),
     formInputCensus: async () => ({ elements: [] }),
     structuralCensus: async () => ({ ...counts(), names: [] }),

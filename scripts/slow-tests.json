@@ -1,0 +1,207 @@
+[
+  {
+    "file": "src/box-errors-worker.test.ts",
+    "title": "a reader that does not start, a crash of the last run and a low disk reach /health, and a restart keeps them",
+    "reason": "a real worker process, started twice; a clock in the test cannot reach it (9.3 s in CI)"
+  },
+  {
+    "file": "src/dialog-at-start-cdp.test.ts",
+    "title": "an aria-modal sign-up dialog with a script trap: open, and the walk still starts at the document (the skip link), on both runs (A11-724)",
+    "reason": "real Chromium: two whole runs of the walk (4.8 s in CI)"
+  },
+  {
+    "file": "src/dialog-frame-watch-capture-chromium.test.ts",
+    "title": "the real capture returns dialogOpened at step 3 for a modal in a cross-site frame, and dialogClosed when the frame goes",
+    "reason": "real Chromium: a whole capture over a cross-site frame (4.0 s in CI)"
+  },
+  {
+    "file": "src/dialog-frame-watch-chromium.test.ts",
+    "title": "a dialog that opens 2 s after load in a same-site, a cross-site and a nested frame is recorded once each",
+    "reason": "real Chromium: fixed pauses for frames to load and report (3.8 s in CI)"
+  },
+  {
+    "file": "src/dialog-watch-capture-chromium.test.ts",
+    "title": "a clock that cannot be sampled places entries from the reply's arrival, and loses none",
+    "reason": "real Chromium: the fixture opens its dialog 2 s after load, and replies are delayed (5.4 s in CI)"
+  },
+  {
+    "file": "src/dialog-watch-capture-chromium.test.ts",
+    "title": "a slow reply does not move a dialog's time",
+    "reason": "real Chromium: the fixture opens its dialog 2 s after load, and replies are delayed (3.5 s in CI)"
+  },
+  {
+    "file": "src/dialog-watch-capture-chromium.test.ts",
+    "title": "the real capture returns dialogOpened at step 3 for a dialog the page opens 2 s after load, and dialogClosed when it goes",
+    "reason": "real Chromium: the fixture opens its dialog 2 s after load, and replies are delayed (3.0 s in CI)"
+  },
+  {
+    "file": "src/dialog-watch-chromium.test.ts",
+    "title": "a dialog the page opens 2 s after load is recorded at the step it was seen, and the walk's stops are inside it",
+    "reason": "real Chromium: the fixture opens its dialog 2 s after load (3.2 s in CI)"
+  },
+  {
+    "file": "src/dialog-watch-route-change-chromium.test.ts",
+    "title": "dialogEvents keeps what the page showed before the link loaded a new document",
+    "reason": "real Chromium: the route probe's own waits (3.2 s in CI)"
+  },
+  {
+    "file": "src/frozen-page-cdp.test.ts",
+    "title": "two captures of one frozen page agree: same page text, same blocked list, lazy content loaded",
+    "reason": "real Chromium: the guard's network-idle wait and scroll pass, twice (4.1 s in CI)"
+  },
+  {
+    "file": "src/frozen-page-feed-chromium.test.ts",
+    "title": "a feed grows 10 -> 20 under the guard's preparation, again under a scroll, and a reload without preparing loses the 10",
+    "reason": "real Chromium: a feed grown under the guard's preparation and scroll (3.3 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-hidden.test.ts",
+    "title": "a hidden page that is silent past the ceiling is still void, and the mark says why",
+    "reason": "real Chromium: a hidden page's move waited to its real ceiling (8.9 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-hidden.test.ts",
+    "title": "a hidden page that is slow past the ceiling is still void, and the mark says why",
+    "reason": "real Chromium: a hidden page's move waited to its real ceiling (6.9 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-hidden.test.ts",
+    "title": "a link that opens a new tab: the hidden page's move is paid within its ceiling, and the key call returns",
+    "reason": "real Chromium: a hidden page's move waited to its real ceiling (5.0 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-hidden.test.ts",
+    "title": "a page hidden in the middle of a move ends it in time, whatever the page says of document.hidden",
+    "reason": "real Chromium: a hidden page's move waited to its real ceiling (5.3 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-walks.test.ts",
+    "title": "a one-shot of 3 s started by a key runs at the third input, and an Enter is paid at once",
+    "reason": "real Chromium: whole walks over real frames, a fresh browser for each walk (5.0 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-walks.test.ts",
+    "title": "a slogan, a carousel and what focus starts are the same at each input, for pauses of 0 and 500 ms and a slow load",
+    "reason": "real Chromium: whole walks over real frames, a fresh browser for each walk (21.1 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-walks.test.ts",
+    "title": "animations and transitions with an end are at it when the reading starts, calmed or not",
+    "reason": "real Chromium: whole walks over real frames, a fresh browser for each walk (10.3 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-walks.test.ts",
+    "title": "one action with no key is one input, a refocus is none, and a space typed into a field waits for the call",
+    "reason": "real Chromium: whole walks over real frames, a fresh browser for each walk (7.1 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp-walks.test.ts",
+    "title": "the five clocks agree after the opening and after each input, and stand still in between",
+    "reason": "real Chromium: whole walks over real frames, a fresh browser for each walk (7.8 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "a change within 1 s of a key is not unprompted; one without is",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (4.9 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "a page's own focus is not an input, and a delay the browser reads as none still fires",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (4.6 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "a same-process frame and a reload are opened; a document nobody prepares gets 2 s after its load",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (6.4 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "clearing works on running and parked ids, and the runaway-interval rule still holds",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (4.7 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "off changes nothing on the wire: the guard's calls in their order, and no timersHeld mark",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (6.5 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "the watch on a frame element outlives the page time: a frame shown and hidden after 3 s is still seen",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (8.6 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "the worker's focus anchor, gone as it came, is no change; a list the page reorders is",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (4.8 s in CI)"
+  },
+  {
+    "file": "src/held-timers-cdp.test.ts",
+    "title": "the worker's own page scripts keep the real timers: the scroll wait, the settled focus, the dialog watch, the form census",
+    "reason": "real Chromium: real frames and pauses on the page's own clock, a fresh browser for each test (7.5 s in CI)"
+  },
+  {
+    "file": "src/js-dialog-watch-cdp.test.ts",
+    "title": "a dialog already open when the watch attaches is NOT re-reported by Chromium",
+    "reason": "real Chromium: 3 s of real quiet proves nothing is re-reported (3.4 s in CI)"
+  },
+  {
+    "file": "src/launcher-published.test.ts",
+    "title": "minimise-own-console.ps1 runs, reports what it did, and never fails the launcher (A11-692)",
+    "reason": "a real PowerShell start, slow on a cold runner (6.5 s in CI)"
+  },
+  {
+    "file": "src/navigation-enable-race-chromium.test.ts",
+    "title": "leaving a page that holds its main thread still hears the load event and where the redirect ended",
+    "reason": "real Chromium: a page that holds its main thread (3.3 s in CI)"
+  },
+  {
+    "file": "src/page-after-press-chromium.test.ts",
+    "title": "the watch sees a navigation, a change from a timer, a route change, and nothing for a press that does nothing",
+    "reason": "real Chromium: the watch waits on the page's own changes (A11-1049) (6.6 s in CI)"
+  },
+  {
+    "file": "src/page-content-chromium.test.ts",
+    "title": "a page that is whole with an empty body and a deferred script that never arrives never drew",
+    "reason": "real Chromium: a page that never finishes, waited to its bound (3.1 s in CI)"
+  },
+  {
+    "file": "src/page-content-chromium.test.ts",
+    "title": "a page that sends its head and then stops (18663, 18125) never drew",
+    "reason": "real Chromium: a page that never finishes, waited to its bound (3.2 s in CI)"
+  },
+  {
+    "file": "src/page-content-chromium.test.ts",
+    "title": "a page that sends six links and then stops (18606) never drew",
+    "reason": "real Chromium: a page that never finishes, waited to its bound (3.1 s in CI)"
+  },
+  {
+    "file": "src/page-content-chromium.test.ts",
+    "title": "a whole page with a picture that never arrives is the timeout it was (18114)",
+    "reason": "real Chromium: a page that never finishes, waited to its bound (3.2 s in CI)"
+  },
+  {
+    "file": "src/quick-nav-press-chromium.test.ts",
+    "title": "a field that takes focus after the guard's read gets no letter, and the list is the same",
+    "reason": "real Chromium: whole quick-nav sweeps, with a 600 ms focus delay at each top (3.2 s in CI)"
+  },
+  {
+    "file": "src/quick-nav-press-chromium.test.ts",
+    "title": "a field that takes focus each time the scroll arrives at the top loses no heading (A11-981)",
+    "reason": "real Chromium: whole quick-nav sweeps, with a 600 ms focus delay at each top (11.7 s in CI)"
+  },
+  {
+    "file": "src/quick-nav-press-chromium.test.ts",
+    "title": "a focus in mid-sweep that takes the cursor to the field loses no heading (A11-918)",
+    "reason": "real Chromium: whole quick-nav sweeps, with a 600 ms focus delay at each top (11.5 s in CI)"
+  },
+  {
+    "file": "src/walk-start-document.test.ts",
+    "title": "a banner with dialog markup: it takes focus after an earlier reset, and the walk's own reset puts the first Tab on the document's first stop (A11-724)",
+    "reason": "real Chromium, on the real clock (3.2 s in CI)"
+  },
+  {
+    "file": "src/walk-start-document.test.ts",
+    "title": "a banner with no dialog markup (18121 read open: false): it takes focus after an earlier reset, and the walk's own reset puts the first Tab on the document's first stop (A11-724)",
+    "reason": "real Chromium, on the real clock (3.3 s in CI)"
+  }
+]

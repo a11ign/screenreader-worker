@@ -3,6 +3,10 @@
  * page, as `start-dialog-stays-open.test.ts` does it: only what needs Windows or CDP is stubbed. `enterSealedModal` is
  * faked here and driven in a real Chromium in `sealed-modal-chromium.test.ts`. It asserts nothing about what NVDA speaks.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
@@ -10,6 +14,7 @@ import { rs } from "@rstest/core";
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";
 import { createDiagnostics } from "./capture-pure.ts";
+import { faultCode } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
 
@@ -44,6 +49,10 @@ const world = rs.hoisted(() => {
     emptyWalk: false,
     /** Elements Tab can reach, apart from the 1 the walk's selector matches (A11-892). */
     tabStops: 1,
+    /** The page's own title, where the navigation landed, and what the browser says the page holds (A11-1076). */
+    pageTitle: null as string | null,
+    landed: null as string | null,
+    content: null as object | null,
     /** What the read-through returns. */
     transcript: ["A page", "Accept, button"],
     /** NVDA+F5 reaches the browser, which replaces the document. */
@@ -101,7 +110,7 @@ rs.mock("./capture-setup.ts", () => ({
   ensureSpeechChannel: async () => undefined,
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); world.state.steps.push("document"); return "A page"; },
-  requestedPageTitle: async () => null,
+  requestedPageTitle: async () => world.state.pageTitle,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => world.state.transcript,
   stopAndCleanup: async () => undefined,
@@ -162,7 +171,7 @@ rs.mock("./browser-session.ts", () => {
     installDialogWatch: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
-    endCaptureUrls: () => undefined,
+    endCaptureUrls: () => undefined, lastResolvedPageUrl: () => world.state.landed, readPageContent: async () => world.state.content,
     navigationOutcome: async () => ({ url: "http://127.0.0.1/", status: 200, responseEnd: 1 }),
   };
 });
@@ -181,7 +190,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, pageTitle: null, landed: null, content: null, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];
@@ -336,4 +345,27 @@ test("a refresh key that replaced the document at the first anchor gets the focu
     return marksOf(marks, "dialogWatchInstall").length;
   };
   assert.deepEqual([await installs(false), await installs(true)], [1, 2]);
+});
+
+// A11-1076. The default world's page content is unreadable (this file's `browser-session.ts` stub), as a browser that
+// cannot say is: an empty read fails all the same, and before the structure check names the headings.
+for (const headings of [0, 2]) {
+  test(`an empty read with no dialog and ${headings} headings fails as page-not-read (A11-1076)`, async () => {
+    await assert.rejects(() => capture({ dialog: false, headings, transcript: [] }), (error: Error) => faultCode(error) === "page-not-read");
+  });
+}
+
+test("the capture's gate is given the requested address, the landed one and the browser's answer (A11-1076)", async () => {
+  const content = { readyState: "loading", drawn: false, readable: false };
+  for (const [line, landed] of [["http: slash slash 127.0.0.1 slash", null], ["http: slash slash 127.0.0.1 slash there", "http://127.0.0.1/there"]]) {
+    await assert.rejects(() => capture({ dialog: false, transcript: [line!], landed, content }),
+      (error: Error) => faultCode(error) === "page-never-drew", String(line));
+  }
+});
+
+test("the capture's gate is given the page's own title (A11-1076)", async () => {
+  // This world's window title is empty, so a title line is told by the document's title alone.
+  const content = { readyState: "complete", drawn: true, readable: true };
+  await assert.rejects(() => capture({ dialog: false, transcript: ["Shop", "blank"], pageTitle: "Shop", content }),
+    (error: Error) => faultCode(error) === "page-not-read");
 });

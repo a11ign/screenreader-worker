@@ -3,6 +3,10 @@
  * real `refreshBrowseBuffer` and the real browse-mode check, over a fake NVDA (`createNvdaModeModel`) and a fake page. It
  * asserts nothing about what a real NVDA speaks or rebuilds.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";

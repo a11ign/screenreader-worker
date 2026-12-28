@@ -2,6 +2,10 @@
  * A11-1038: the Enter on a held page is also the page clock's move, and its bound has to cover both. The probes are the
  * real ones; the reader is a fake whose Enter is SAID to take a time, which `withTimeout` compares with its bound.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";

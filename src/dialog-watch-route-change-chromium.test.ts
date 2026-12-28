@@ -8,6 +8,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { rs } from "@rstest/core";
+// A11-1086: the probe's own waits run on the stand-in clock.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 
 import { collectDialogWatch, installDialogWatch } from "./browser-session.ts";
 import { probeRouteChange } from "./capture-probes.ts";
@@ -65,12 +68,15 @@ test("dialogEvents keeps what the page showed before the link loaded a new docum
     };
     assert.equal((await installDialogWatch()).installed, true);
     const diag = createDiagnostics();
-    await probeRouteChange({ interaction: { sweepLog: [], stateChanges: [], formChanges: [] }, deadline: Date.now() + 60_000, diag });
+    standInTimers.useStandInClock("real-pace");
+    await standInTimers.advanceUntil(probeRouteChange({ interaction: { sweepLog: [], stateChanges: [], formChanges: [] }, deadline: Date.now() + 60_000, diag }), 50);
+    standInTimers.useRealClock();
     assert.equal(await cdp.evaluate("document.title"), "About", "the probe's link was followed");
     const { entries } = await collectDialogWatch();
     assert.deepEqual(entries?.map((entry) => [entry.kind, entry.name]), [["opened", "Join our list"]]);
     cdp.close();
   } finally {
+    standInTimers.useRealClock();
     await browser.stop();
     server.closeAllConnections();
     server.close();

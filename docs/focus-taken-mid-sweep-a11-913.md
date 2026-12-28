@@ -134,6 +134,41 @@ editable field has one. With no identity, or another one, the whole read back is
 
 Not measured: it has not run on a real NVDA or on the real page.
 
+## 5. A page moves the focus to a button or a link (A11-1080)
+
+The read before a key answers `clear` for a button, so the sweep pressed on from wherever the page had put NVDA's cursor,
+skipped what lay between, and said `complete: true` (5 of 7 form fields on the model in `src/sweep-place.test.ts`).
+
+**The rule is NVDA's** (2026.3.2, `source/browseMode.py`, `event_gainFocus`): in browse mode a focus event on any element of
+the document other than its root moves the browse cursor to it (`_set_selection(focusInfo, reason=FOCUS)`) and speaks it.
+Whether it is a text field only decides focus mode. Quick navigation does not set the page's focus (`_set_selection` calls
+`setFocus` only under `passThrough`), so the sweep's own keys are not mistaken for the page's.
+
+**Fixed:**
+
+- The focus read names the element wherever it stands (`element`), counts the document's `focusin` events (`focusEvents`)
+  and says when the last one was (`focusedAt`). The guard compares each read with the one before: a higher count, or another
+  element, is a move. The first read compared with is the check made before the sweep's first key.
+- A move found by a `clear` read sends the sweep back to its place, as a field does. No blur, no Escape, no `keyBlocked` mark.
+- **The last row is taken back**, since such a key is not cancelled: it may have read the neighbour of the button, or NVDA's
+  words for the button may be the last said. It is kept when the same row was taken back once, is heard again, and the focus
+  moved after its key was sent. A row is taken back at most three times, then the walk ends `placeLost`.
+- A walk's last step has no next key to ask, so the focus is read for it at once: a "no next" or a last row heard after a
+  move is not accepted.
+- The press walk (`onItem`) takes no row back: its presses move the focus by our own hand.
+
+Fields and cross-origin frames keep the path of sections 1 and 4.
+
+**Known limits:**
+
+- Focus moved and moved back inside a same-origin frame, or within one shadow root, between two reads is not seen.
+- A row is wrongly kept if the page moves the focus twice running at the same item and the same wrong thing is heard: the
+  page's time and the key's can be milliseconds apart in NVDA.
+
+**Not measured:** the cursor rule is read from NVDA's source. No record of a real NVDA shows a button taking the cursor
+mid-sweep, and this has not run on one. The tests drive a model (`src/focus-moved-mid-sweep.test.ts`) and, for the page-side
+read and one sweep, a real Chromium.
+
 ## Not measured
 
 No released worker holds the second attempt or the proof, so neither has run on a real NVDA. Unmeasured: how long

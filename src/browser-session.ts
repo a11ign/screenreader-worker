@@ -35,6 +35,7 @@
 import { setMaxListeners } from "node:events";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
+import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageContent } from "./page-content.ts";
 import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
@@ -469,7 +470,7 @@ const PAGE_ENABLE_TIMEOUT_MS = 5_000;
 let navigations = 0;
 
 /** @param {string} url */
-export async function navigateExisting(url: string) {
+export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE_TIMEOUT_MS) {
   // FIRST STATEMENT, BEFORE `pageTarget()`, and the position is the whole fix.
   //
   // The reset used to sit below, inside the try, after the socket opened -- and its own comment named the
@@ -533,12 +534,12 @@ export async function navigateExisting(url: string) {
         return { readyState: read?.readyState ?? null, href: read?.href ?? null };
       },
       requested: url,
-      timeoutMs: NAVIGATE_TIMEOUT_MS,
+      timeoutMs,
     });
     loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
     events.length = 0; // the redirect trail and the load that ends it are this navigation's only
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
-    waitForResult(socket, 2, NAVIGATE_TIMEOUT_MS).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
+    waitForResult(socket, 2, timeoutMs).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
     const resolveUrl = () => {
       if (mine === navigations) captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
     };
@@ -552,6 +553,10 @@ export async function navigateExisting(url: string) {
       const refusal = (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === 2)?.error;
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
       resolveUrl();
+      // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not. No answer rethrows the timeout.
+      const held = await evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      const why = whyNeverDrew(readPageContentAnswer(held));
+      if (why) throw captureFault(FAULT.PAGE_NEVER_DREW, `${error.message}: the page never drew, ${why}`, { cause: error });
       throw error;
     }
   } finally {
@@ -562,6 +567,11 @@ export async function navigateExisting(url: string) {
       void error;
     }
   }
+}
+
+/** What the browser says is on the capture's page (A11-1076), or `null` when it cannot say. */
+export async function readPageContent(): Promise<PageContent | null> {
+  return readPageContentAnswer((await evaluateOnPageTarget(pageContentExpression(RENDERED_SOURCE))).value);
 }
 
 /**

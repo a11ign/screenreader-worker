@@ -89,10 +89,17 @@ export const WORKER_FILES = [
   "document-focus.ts",
   "route-document.ts",
   "press-rest.ts",
+  // A11-1049: the two-signal wait after a press, and its page watch; `capture-probes.ts` imports them.
+  "end-of-speech.ts",
+  "page-after-press.ts",
   // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
   "dialog-frame-watch.ts",
   "pre-walk-dialog-state.ts",
   "walk-start-reload.ts",
+  // A11-1076: what the browser says is on the page, and the gate that asks it after the read; `browser-session.ts` and
+  // `capture-core.ts` import them.
+  "page-content.ts",
+  "page-not-read.ts",
   // A11-933: the page's own first link, for the heading probe's mark; `capture-probes.ts` imports it.
   "page-top.ts",
   // A11-808: the press step's decisions and order; `capture-probes.ts` imports it.

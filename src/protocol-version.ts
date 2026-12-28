@@ -442,4 +442,19 @@
  *
  * A bump: a v59 capture read such a page with one load more behind NVDA than a v60 one.
  */
-export const CAPTURE_PROTOCOL_VERSION = 60;
+/**
+ * 60 -> 61, A11-1076 / A11-1073: a read-through with nothing of the page, and a page that never drew, fail instead of
+ * answering 200.
+ *
+ * A bump: a v60 capture may be of a page that never drew or was not read.
+ *
+ * 61 -> 62, A11-1049: a request may end the wait after a press on the browser's and NVDA's signals (`pressEnd`), which
+ * reads every utterance of the press, not the first.
+ */
+/**
+ * 62 -> 63, A11-1080: a sweep goes back to its place when the page moves the focus to any element, not only a field or a
+ * frame, and reads again the row that move left in doubt.
+ *
+ * A bump: a v62 capture may lack items, or hold a row that is not of its kind, and say the list is complete.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 63;

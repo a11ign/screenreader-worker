@@ -83,7 +83,7 @@ test("#1467 WIRING: activateAndCaptureDelta records `after` through pageSpeechAf
   // `afterUnresolved`), called from here rather than inlined -- the entry it returns is still built the
   // same way, so this checks the call and the helper's own body rather than an inlined `pageSpeechAfter`.
   assert.match(delta,
-    /const \{ after, afterUnresolved \} = pageSpeechAfterRetries\(\{ phrase, log, before, kind, interaction \}\);/,
+    /const \{ after, afterUnresolved \} = pageSpeechAfterRetries\(\{ phrase, log, before: 0, kind, interaction \}\);/,
     "activateAndCaptureDelta no longer derives `after` from pageSpeechAfterRetries");
   assert.match(delta, /const entry = \{ control: phrase, kind, after,/, "the entry no longer records that `after`");
 

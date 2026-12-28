@@ -8,6 +8,7 @@ import { captureFault, FAULT } from "./capture-faults.ts";
 import type { OwnNvdaOptions } from "./own-nvda/lifecycle.ts";
 import type { OwnSession } from "./own-nvda/session.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
+import type { PressWaitRequest } from "./end-of-speech.ts";
 
 export type ScreenReaderBackend = "guidepup" | "own";
 
@@ -46,6 +47,27 @@ export function requestedPressAtOnce(value: unknown, backend: ScreenReaderBacken
 }
 
 /**
+ * The request's `pressEnd` (A11-1049): `"signals"` ends the wait after a press on the browser's and NVDA's own signals.
+ * Refused for guidepup, which cannot say what NVDA has queued, so a capture marked `signals` saw both.
+ */
+export function requestedPressEnd(value: unknown, backend: ScreenReaderBackend): "signals" | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (backend !== "own") throw new Error('pressEnd needs screenReaderBackend "own"');
+  if (value === "signals") return value;
+  throw new Error(`pressEnd is "signals", got ${JSON.stringify(value)}`);
+}
+
+const MAX_PRESS_END_CHECK_MS = 5_000;
+
+/** The request's `pressEndCheckMs` (A11-1049), for measuring only: listen on after a press's wait, and count what came. */
+export function requestedPressEndCheck(value: unknown, backend: ScreenReaderBackend): number {
+  if (value === undefined || value === null) return 0;
+  if (backend !== "own") throw new Error('pressEndCheckMs needs screenReaderBackend "own"');
+  if (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_PRESS_END_CHECK_MS) return value as number;
+  throw new Error(`pressEndCheckMs is a whole number from 0 to ${MAX_PRESS_END_CHECK_MS}, got ${JSON.stringify(value)}`);
+}
+
+/**
  * Where our NVDA is unpacked (`A11Y_OWN_NVDA_DIR`, else `%LOCALAPPDATA%\\a11ign\\own-nvda`) and where its sessions
  * write. Refused by name where it is not installed.
  */
@@ -81,6 +103,13 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 let reading: OwnSession | null = null;
 /** What this capture's request asked of our session, which is given it as the capture starts to read with it. */
 let requested = { stepPauseMs: 0, pressAtOnce: false };
+const NO_PRESS_REQUEST: PressWaitRequest = { signals: false, checkMs: 0, mark: () => undefined };
+let pressRequest = NO_PRESS_REQUEST;
+
+/** How this capture waits after a press, and where each press's `pressWait` mark goes. */
+export function pressWaitRequest(): PressWaitRequest {
+  return pressRequest;
+}
 
 /** Whether this capture rests before a press (`press-rest.ts`): our NVDA reads it, and the request did not say `ownPressAtOnce`. */
 export function restsBeforePress(): boolean {
@@ -111,8 +140,10 @@ export function screenReaderFault(): Error | null {
  * As a capture begins: nothing of an earlier capture's screen reader is this one's, and `own` on a worker without our
  * NVDA is refused before a browser is opened for it.
  */
-export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false): void {
+export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false,
+  press: PressWaitRequest = NO_PRESS_REQUEST): void {
   readingWith(null);
+  pressRequest = press;
   requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce };
   if (backend === "own") ownNvdaInstall();
 }

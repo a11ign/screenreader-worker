@@ -1171,7 +1171,7 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
         probeNavigation?: boolean; probeDialog?: boolean; probeArrows?: boolean;
         probeTyping?: boolean; probeFocusContext?: boolean; probeFocusReveal?: boolean;
         formState?: { state: string; submit: string; fields: unknown[]; } | null;
-        interaction: { formChanges: { control: string; after: string; }[]; };
+        interaction: { formChanges: { control: string; after: string; }[]; unmeasuredPresses?: unknown[] };
     }) {
   recordTheForm({ observed, probeForms, formState, interaction, postSubmitLeftOpen, pressNotRun });
   observed.focusOrder = probeFocus
@@ -1191,10 +1191,18 @@ export function recordWhatWasAsked({ observed, probeForms, probeFocus, formState
       + "the Action's `probe-navigation: false`): it ACTIVATES A LINK and can leave the page under measurement");
 }
 
+/**
+ * Every press that changed something or happened: the recorded ones, and those the two-signal wait could not measure
+ * (A11-1049), which record no change. What followed a press (a reload, a re-read, the site question) follows these too.
+ */
+export function formPressCount({ formChanges, unmeasuredPresses = [] }: { formChanges: unknown[]; unmeasuredPresses?: unknown[] | undefined }): number {
+  return formChanges.length + unmeasuredPresses.length;
+}
+
 /** `recordWhatWasAsked`'s two channels about a form: the activations and the re-read after a submit. */
 function recordTheForm({ observed, probeForms, formState, interaction, postSubmitLeftOpen, pressNotRun }: {
         observed: Record<string, { asked: boolean; why?: string; activated?: number; configured?: boolean; leftOpen?: string[] }>;
-        probeForms: boolean | undefined; formState: object | null | undefined; interaction: { formChanges: unknown[] };
+        probeForms: boolean | undefined; formState: object | null | undefined; interaction: { formChanges: unknown[]; unmeasuredPresses?: unknown[] };
         postSubmitLeftOpen: string[] | undefined; pressNotRun: string | undefined;
     }) {
   // A CONFIGURED FORM IS AN ACTIVATION, and this function did not know it.
@@ -1218,7 +1226,11 @@ function recordTheForm({ observed, probeForms, formState, interaction, postSubmi
   observed.formChanges = activated
     ? { asked: true, activated: interaction.formChanges.length, configured: Boolean(formState) }
     : notObserved("probeForms is off and no formState was configured, so no control was activated");
-  observed.postSubmitFields = activated && interaction.formChanges.length > 0
+  // A11-1049: presses that were all unmeasured say nothing about the page, so the channel is not one that was asked.
+  if (activated && interaction.formChanges.length === 0 && formPressCount(interaction) > 0) {
+    observed.formChanges = notObserved(`${formPressCount(interaction)} press(es) not measured: the end of speech was never signalled`);
+  }
+  observed.postSubmitFields = activated && formPressCount(interaction) > 0
     ? { asked: true, configured: Boolean(formState), ...(postSubmitLeftOpen ? { leftOpen: postSubmitLeftOpen } : {}) }
     : notObserved(activated
       ? (formState

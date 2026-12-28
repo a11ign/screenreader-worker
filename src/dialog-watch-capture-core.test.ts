@@ -8,9 +8,11 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 
 import { captureWithNvda } from "./capture-core.ts";
 import { isDialogEvent } from "./capture-events.ts";
+import { pressWaitRequest } from "./screen-reader-backend.ts";
 
 const world = rs.hoisted(() => ({
   abandonsAtMs: undefined as number | undefined,
+  press: undefined as { signals: boolean; checkMs: number } | undefined,
   calls: [] as string[], entries: null as unknown, collectThrows: false, installThrows: false,
   failProbes: false, installed: true,
 }));
@@ -52,6 +54,9 @@ rs.mock("./capture-probes.ts", () => ({
   enterAndMarkSealedModal: async () => ({}),
   navigateByStructureThenAudit: async ({ diag, abandonsAtMs }: { diag: { mark: (event: string, info?: object) => void }; abandonsAtMs?: number }) => {
     world.abandonsAtMs = abandonsAtMs;
+    const { signals, checkMs, mark } = pressWaitRequest();
+    world.press = { signals, checkMs };
+    mark({ ms: 1 });
     if (world.failProbes) throw new Error("probes failed");
     // The walk pressed Tab at these times (epoch ms); the stubbed page's dialog is read back at 6 s.
     const now = Date.now();
@@ -62,7 +67,7 @@ rs.mock("./capture-probes.ts", () => ({
 rs.mock("./browser-session.ts", () => ({
   calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
-  endCaptureUrls: () => undefined,
+  endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null,
   installFocusEventLog: async () => undefined,
   tabbableCount: async () => 1,
   currentPageUrl: async () => "http://127.0.0.1/",
@@ -114,4 +119,13 @@ test("the probes are told when the worker will abandon the capture, so the Tab w
   reset();
   await captureWithNvda("http://127.0.0.1/", { abandonsAtMs: 1_234_567 });
   assert.equal(world.abandonsAtMs, 1_234_567);
+});
+
+test("how a press is waited for reaches the probes, and each press's mark reaches the diagnostics (A11-1049)", async () => {
+  reset();
+  await captureWithNvda("http://127.0.0.1/", {});
+  assert.deepEqual(world.press, { signals: false, checkMs: 0 });
+  const result = await captureWithNvda("http://127.0.0.1/", { pressEnd: "signals", pressEndCheckMs: 300 }) as { diagnostics: { event: string }[] };
+  assert.deepEqual(world.press, { signals: true, checkMs: 300 });
+  assert.ok(result.diagnostics.some((mark) => mark.event === "pressWait"));
 });

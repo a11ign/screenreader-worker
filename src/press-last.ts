@@ -7,7 +7,7 @@
  * order it runs them in, with the screen reader and the browser behind `PressStepIo`.
  */
 import { ACTIVATION_P90_MS } from "./sweep-budget.ts";
-import { probeKindFor } from "./capture-pure.ts";
+import { probeKindFor, formPressCount } from "./capture-pure.ts";
 import { NO_KEYBOARD } from "./browse-mode-guard.ts";
 import { walkStartReloadNeeded, type WalkStartReload } from "./walk-start-reload.ts";
 
@@ -33,8 +33,8 @@ export function mustReloadBeforePressing(ran: { dialogEscape: unknown; arrowNavi
  * After the presses: a submit, task or toggle may have left another page under the end-of-capture checks, and a
  * disclosure not shown closed would be under the route-change probe.
  */
-export function mustLoadAfterPressing(pressed: { formChanges: unknown[]; stateChanges: { restored?: boolean | null }[] }, probeNavigation: boolean | undefined): boolean {
-  if (pressed.formChanges.length > 0) return true;
+export function mustLoadAfterPressing(pressed: { formChanges: unknown[]; unmeasuredPresses?: unknown[] | undefined; stateChanges: { restored?: boolean | null }[] }, probeNavigation: boolean | undefined): boolean {
+  if (formPressCount(pressed) > 0) return true;
   return Boolean(probeNavigation) && pressed.stateChanges.some((change) => change.restored !== true);
 }
 

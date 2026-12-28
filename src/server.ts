@@ -57,7 +57,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
-import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce } from "./screen-reader-backend.ts";
+import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -745,6 +745,9 @@ function captureOptions(parsed: Untyped) {
     ownStepPauseMs: requestedStepPause(parsed.ownStepPauseMs, requestedBackend(parsed.screenReaderBackend)),
     // A11-969: no rest before a press, for the recording that shows what scrolls. Refused without `own`.
     ownPressAtOnce: requestedPressAtOnce(parsed.ownPressAtOnce, requestedBackend(parsed.screenReaderBackend)),
+    // A11-1049: the two-signal wait after a press, and the listening that measures what it missed. Refused without `own`.
+    pressEnd: requestedPressEnd(parsed.pressEnd, requestedBackend(parsed.screenReaderBackend)),
+    pressEndCheckMs: requestedPressEndCheck(parsed.pressEndCheckMs, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it.
     ...frozenPageOptionsFor(parsed),
     // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
@@ -1665,9 +1668,6 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     const environment = backendEnvironment(currentEnvironment(), opts.screenReaderBackend);
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
-    if (result.transcript.length === 0) {
-      log("  WARNING: 0 phrases. If afterStart.lastSpoken is empty, NVDA is running but not speaking — restart/reboot the worker.");
-    }
     worked.captures += 1;
     answer(200, {
       ...result,

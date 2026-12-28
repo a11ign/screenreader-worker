@@ -23,7 +23,7 @@ rs.mock("./capture-setup.ts", () => ({
 rs.mock("./browser-session.ts", () => ({
   calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
-  endCaptureUrls: () => undefined,
+  endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null,
   installFocusEventLog: async () => undefined,
   enterSealedModal: async () => ({ sealed: false, entered: false, moved: false, name: null, focused: null, why: "no modal seals the page" }),
   readOpenDialog: async () => null,

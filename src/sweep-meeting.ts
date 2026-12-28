@@ -105,7 +105,8 @@ export type MeetingResult = {
 /**
  * Watches one forward walk from the top. `hear` is called after every step that heard an announcement, with the row count
  * after that step has been recorded; it answers true when the walks have met, which ends the walk. `settle` then removes the
- * rows the run recorded, or marks the possible repeats when the walks did not meet.
+ * rows the run recorded, or marks the possible repeats when the walks did not meet. `unhear` takes the last step back, when
+ * its row is read again (A11-1080).
  */
 export function watchMeeting({ backward, census, rowsAtStart }: {
   backward: readonly string[]; census: number | null; rowsAtStart: number;
@@ -122,6 +123,11 @@ export function watchMeeting({ backward, census, rowsAtStart }: {
       forward.push(phrase);
       meeting = findMeeting({ backward, forward, census });
       return meeting.met;
+    },
+    unhear(): void {
+      forward.pop();
+      rowsNow = rowsBefore.pop() ?? rowsAtStart;
+      meeting = NOT_MET;
     },
     settle(rows: string[]): MeetingResult {
       if (!meeting.met || meeting.start === null) {

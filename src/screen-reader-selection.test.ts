@@ -1,4 +1,8 @@
 // `capture-setup.ts` points `nvda` at the backend a capture asks for (A11-814, step 6), stopping the other one first.
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { afterAll, beforeAll, expect, rs, test } from "@rstest/core";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
