@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 
 const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
 
@@ -194,4 +194,36 @@ test("a load that failed, or landed elsewhere, is not watched: a later step may 
     assert.notEqual((await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s)).error, null);
     assert.equal(calls.includes("page-watch"), false, calls.join());
   }
+});
+
+// --- A11-1046: the one decision whether a probe's load is made -----------------------------------------------------------
+
+const AT_LOAD = { count: 278, url: URL_AT_LOAD };
+const decide = async (ask: () => Promise<unknown>, over: { heldBecause?: string; owed?: boolean; counts?: number[] } = {}) => {
+  const { s, calls } = seams(over.counts ?? [278]);
+  const { reload, said } = await reloadUnlessAsLoaded(AT_LOAD, s, { ask, ...over });
+  assert.equal(calls.includes(`navigate ${URL_AT_LOAD}`), reload.reloaded);
+  return { reloaded: reload.reloaded, ...said };
+};
+
+test("only a watch that answers 'nothing changed' leaves the load out", async () => {
+  assert.deepEqual(await decide(async () => ({ asLoaded: true, changed: [] })), { reloaded: false, changed: [], skipped: "pageAsLoaded" });
+});
+
+for (const [answer, ask, changed] of [
+  ["the page changed", async () => ({ asLoaded: false, changed: ["dom"] }), ["dom"]],
+  ["no watch was installed", async () => ({ asLoaded: false, changed: ["no-watch"] }), ["no-watch"]],
+  ["the question failed", async () => { throw new Error("Inspected target navigated or closed"); }, ["watch-failed"]],
+  ["there is no answer", async () => undefined, ["unreadable"]],
+] as const) {
+  test(`${answer}: the page is loaded, and the mark says why`, async () => {
+    assert.deepEqual(await decide(ask), { reloaded: true, changed: [...changed] });
+  });
+}
+
+test("a reason to load without asking is obeyed, and a load nobody owes follows the count alone", async () => {
+  const never = async () => assert.fail("the watch was asked");
+  assert.deepEqual(await decide(never, { heldBecause: "asked" }), { reloaded: true, changed: ["asked"] });
+  assert.deepEqual(await decide(never, { owed: false }), { reloaded: false });
+  assert.deepEqual(await decide(never, { owed: false, counts: [217, 278] }), { reloaded: true, changed: ["tab-count"] });
 });

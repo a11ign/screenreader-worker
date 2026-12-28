@@ -43,7 +43,7 @@ const world = rs.hoisted(() => {
     onBringToFront: undefined as (() => Promise<void>) | undefined,
     refocuses: 0,
     /** A11-1046: what the page watch answers, and how often it was asked. */
-    asLoaded: false, asked: 0,
+    asLoaded: false, watchFails: false, asked: 0,
     tabbableAhead: 0,
   };
   const elements = (): Element[] => state.empty ? [] : [
@@ -135,7 +135,7 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, asked: 0, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, ...over,
     });
   };
   const load = async () => {
@@ -171,6 +171,7 @@ rs.mock("./browser-session.ts", () => {
     installPageStateWatch: async () => {},
     restorePageAsLoaded: async () => {
       world.state.asked += 1;
+      if (world.state.watchFails) throw new Error("the page did not answer");
       return world.state.asLoaded ? { asLoaded: true, changed: [] } : { asLoaded: false, changed: ["dom"] };
     },
     currentPageUrl: async () => world.state.url, lastResolvedPageUrl: () => null,
@@ -420,13 +421,12 @@ test("a walk that leaves the page: the keyboard is put back before the presses, 
   assert.equal(result.interaction.stateChanges.length, 1, "the menu was pressed");
 });
 
-test("focusContext starts on the load that gave the keyboard back, and the presses still load the page after it", async () => {
-  const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true });
-  const { loadedBy, reloaded, skipped, changed } = result.marks("contextStartReload")[0]!;
-  assert.deepEqual({ loadedBy, reloaded, skipped, changed }, { loadedBy: "keyboardReturn", reloaded: false, skipped: "pageAsLoaded", changed: [] });
-  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
-  assert.equal(result.marks("pressStartReload")[0]!.forced, true);
-  assert.notEqual(result.marks("focusContext")[0]!.skipped, "reloadFailed");
+test("after a walk that left the page, focusContext asks the watch of the keyboard's load like any other (A11-1046)", async () => {
+  const result = await capture({ toolbarAtEnd: true, asLoaded: true }, { probeFocusContext: true });
+  const { reloaded, skipped, changed } = result.marks("contextStartReload")[0]!;
+  assert.deepEqual({ reloaded, skipped, changed }, { reloaded: false, skipped: "pageAsLoaded", changed: [] });
+  assert.equal(world.state.navigations, 1, "the keyboard's load alone");
+  assert.equal(result.marks("pressStartReload")[0]!.forced, false);
 });
 
 const PROBE_LOADS = ["contextStartReload", "revealStartReload", "pressStartReload"] as const;
@@ -490,24 +490,10 @@ test("focusReveal loads its own page after focusContext, which moved the focus",
   assert.equal(result.marks("revealStartReload")[0]!.reloaded, true);
 });
 
-for (const probe of ["probeDialog", "probeArrows", "probeTyping"]) {
-  test(`${probe} ran on the keyboard's load, so focusContext loads its own`, async () => {
-    const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true, [probe]: true });
-    assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
-  });
-}
-
-test("a new profile's load leaves the keyboard in the toolbar: the window is brought to the front BEFORE the load, which focusContext starts on", async () => {
-  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true }, { probeFocusContext: true });
+test("a new profile's load leaves the keyboard in the toolbar: the window is brought to the front BEFORE the load", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true, asLoaded: true }, { probeFocusContext: true });
   assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
-  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
-  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
-});
-
-test("a window that takes the keyboard only after the load: the load is not one focusContext starts on", async () => {
-  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: "after-load" }, { probeFocusContext: true });
-  assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
-  assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+  assert.equal(result.marks("contextStartReload")[0]!.skipped, "pageAsLoaded");
 });
 
 test("a load that does not give the keyboard back: the window is brought to the front", async () => {
@@ -786,4 +772,9 @@ test("a retry the walk gave up on moves no focus when the window comes forward l
 test("a walk whose attempt is about to be abandoned fails with its own fault before it presses Tab (A11-1071)", async () => {
   await assert.rejects(capture({}, { abandonsAtMs: Date.now() + 5_000 }), (error: Error & { code?: string }) => error.code === "focus-walk-deadline");
   assert.equal(world.state.keys.includes("Tab"), false);
+});
+
+test("every probe's load goes through the one decision: a watch that fails loads all three and says so (A11-1046)", async () => {
+  const result = await capture({ asLoaded: true, watchFails: true, toolbarAtEnd: false }, BOTH_PROBES);
+  assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["watch-failed"] }));
 });

@@ -78,8 +78,7 @@ import {
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
-import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
-import type { PageSinceLoad } from "./page-state-watch.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -633,14 +632,11 @@ function interactionEvidence({
  * A11-1046: `focusContext` and `focusReveal` move focus, so they run AFTER the scored walk and the probes that need its
  * focus. Each wants a page nothing has changed: 3.2.1 asks what the FIRST focus of a control does, and 1.4.13 needs a census
  * from before any focus. So each loads the page again, unless the page is still as its last load left it.
- *
- * `focusContext` starts on the load that gave the keyboard back where nothing has touched it since (`walk.untouchedLoad`).
  */
-async function runFocusReadings(ctx: Untyped, results: { focusContext: Untyped; focusReveal: Untyped }, mayLoadAndFocus: boolean,
-  untouchedLoad: WalkStartReload | undefined) {
+async function runFocusReadings(ctx: Untyped, results: { focusContext: Untyped; focusReveal: Untyped }, mayLoadAndFocus: boolean) {
   const { interaction, deadline, diag, prepare, loadBeforeEveryProbe } = ctx;
   results.focusContext = ctx.probeFocusContext && mayLoadAndFocus
-    ? await probeFocusContext({ interaction, deadline, diag, prepare, untouchedLoad, loadBeforeEveryProbe })
+    ? await probeFocusContext({ interaction, deadline, diag, prepare, loadBeforeEveryProbe })
     : null;
   results.focusReveal = ctx.probeFocusReveal && mayLoadAndFocus
     ? await probeFocusReveal({ interaction, deadline, diag, prepare, loadBeforeEveryProbe })
@@ -750,13 +746,12 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
     // LAST of the four that ride the focus probe, because it is the only one that CHANGES THE PAGE'S
     // CONTENT. Escape, an arrow and a Tab leave the field as they found it; six digits do not, and a later
     // probe reading a form this one has filled in is measuring our own input.
-    forgetUntouchedLoad(walk, keysReachThePage, [probeDialog, probeArrows, probeTyping]);
     typingRan = Boolean(probeTyping && keysReachThePage);
     results.typedFeedback = typingRan
       ? await probeTypedFeedback({ interaction, deadline, diag })
       : null;
     // Not `keysReachThePage`: a sealed capture presses no probe key, and these two still read it, holding their Escape.
-    await runFocusReadings(ctx, results, Boolean(probeFocus) && !walk.keysBlocked && !walk.notWalked && !site.ended(), walk.untouchedLoad);
+    await runFocusReadings(ctx, results, Boolean(probeFocus) && !walk.keysBlocked && !walk.notWalked && !site.ended());
   };
   return { runSweep, runFocus, runPress, results, walk, pressed };
 }
@@ -766,8 +761,6 @@ type WalkRecord = {
   leftOpen?: string[] | undefined; emptyReason?: string | undefined; beganInside?: boolean | null | undefined;
   /** A11-882: why no key may be pressed after a walk that left the page. Absent when the walk stayed, or the page was put back. */
   keysBlocked?: string | undefined;
-  /** A11-1046: the load that gave the keyboard back, while nothing has pressed a key or focused anything on it. */
-  untouchedLoad?: WalkStartReload | undefined;
   /** A11-943: why the Tab walk was not run: the reloaded page stayed empty, so no key probe runs on it either. */
   notWalked?: string | undefined;
   /** A11-882: the sweeps came after that walk and were not run. */
@@ -797,8 +790,10 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
       forceReload: mustReloadBeforePressing({ ...results, focusProbeLoaded: focusProbesRan(diag) }) || Boolean(walk.keysBlocked),
       offer: activation.onFormField, skipUnoffered: activation.skipUnoffered, leftSite: site.ended,
     }, {
-      reload: (force) => reloadBeforePressing({
-        force, keysBlocked: Boolean(walk.keysBlocked), loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
+      // A11-808's load, with its own mark. `force` says whether one is owed: a probe moved the page, or the keyboard left it.
+      reload: (force) => loadBeforeProbe({
+        event: "pressStartReload", owed: force, keysBlocked: Boolean(walk.keysBlocked),
+        loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
       }),
       walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended }),
       reread: (rereadBy) => {
@@ -820,61 +815,29 @@ function focusProbesRan(diag: Diag): boolean {
   return diag.entries.some((entry) => entry.event === "contextStartReload" || entry.event === "revealStartReload");
 }
 
-/**
- * A11-1046: whether this load may be left out. Puts focus and scroll back first. `changed` says why it may not: `asked` where
- * the request said to load before every probe, in which case nothing on the page is touched.
- */
-async function pageSinceLoad(diag: Diag, loadBeforeEveryProbe: boolean | undefined): Promise<PageSinceLoad> {
-  if (loadBeforeEveryProbe) return { asLoaded: false, changed: ["asked"] };
+/** Why a probe's load is made without asking the page's watch (A11-1046); `null` where it is asked. */
+function loadHeldBecause(diag: Diag, loadBeforeEveryProbe: boolean | undefined, keysBlocked: boolean): string | null {
+  // A load is then what a press needs.
+  if (keysBlocked) return "keys-blocked";
+  if (loadBeforeEveryProbe) return "asked";
   // A capture that began in a dialog holds its Escape, so only a load is known to put NVDA back in browse mode.
-  if (focusRevealHeldForDialogAtStart(diag.entries) !== null) return { asLoaded: false, changed: ["dialog-at-start"] };
-  return restorePageAsLoaded();
-}
-
-/** What a load's mark adds (A11-1046): why it was made, or that it was left out and on what ground. */
-function loadOrSkip(reload: WalkStartReload, since: PageSinceLoad) {
-  // A load that was asked for and failed is not one that was spared: it says why in `error`.
-  const skipped = !reload.reloaded && !reload.error;
-  return { changed: since.changed, ...(skipped ? { skipped: "pageAsLoaded" } : {}) };
+  return focusRevealHeldForDialogAtStart(diag.entries) === null ? null : "dialog-at-start";
 }
 
 type ProbeLoad = { diag: Diag; prepare: (() => Promise<unknown>) | undefined; loadBeforeEveryProbe?: boolean | undefined };
 
-/** The walk's reload before a probe, left out where the page is as its last load left it and holds as many tab stops (A11-1046). */
-async function reloadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event }: ProbeLoad & { event: string }) {
-  const since = await pageSinceLoad(diag, loadBeforeEveryProbe);
+/**
+ * The load before a probe or before the presses, and its mark (A11-1046): `reloadUnlessAsLoaded` decides. The mark is written
+ * either way, as the press step reads `contextStartReload` and `revealStartReload` as "a focus probe moved this page's focus".
+ */
+async function loadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event, owed = true, keysBlocked = false }: ProbeLoad & {
+  event: string; owed?: boolean; keysBlocked?: boolean;
+}) {
   const seams = dialogKeepingSeams(diag, prepare ?? preparationFor(null));
-  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), seams, { force: !since.asLoaded });
-  diag.mark(event, { ...reload, ...loadOrSkip(reload, since) });
-  return reload;
-}
-
-/**
- * `focusContext`'s load, not made where `untouchedLoad` already is one (A11-1046). Its mark is written either way, as the press step
- * reads it as "a focus probe moved this page's focus".
- */
-async function loadForFocusContext({ untouchedLoad, ...load }: ProbeLoad & { untouchedLoad: WalkStartReload | undefined }) {
-  if (!untouchedLoad) return reloadBeforeProbe({ ...load, event: "contextStartReload" });
-  const notNeeded: WalkStartReload = { ...untouchedLoad, reloaded: false };
-  // Nothing has run on that load, so no step can have changed the page; `loadedBy` says which ground it is.
-  load.diag.mark("contextStartReload", { ...notNeeded, ...loadOrSkip(notNeeded, { asLoaded: true, changed: [] }), loadedBy: "keyboardReturn" });
-  return notNeeded;
-}
-
-async function pageSinceLoadForPresses(diag: Diag, keysBlocked: boolean, loadBeforeEveryProbe: boolean | undefined): Promise<PageSinceLoad> {
-  if (keysBlocked) return { asLoaded: false, changed: ["keys-blocked"] };
-  return pageSinceLoad(diag, loadBeforeEveryProbe);
-}
-
-/**
- * The walk's reload, run again before the presses (A11-808), with its own mark. `force` is left out where the page is as its last
- * load left it (A11-1046), but never where the keyboard left the page: a load is what a press then needs.
- */
-async function reloadBeforePressing({ force, keysBlocked, diag, prepare, loadBeforeEveryProbe }: ProbeLoad & { force: boolean; keysBlocked: boolean }) {
-  const since = force ? await pageSinceLoadForPresses(diag, keysBlocked, loadBeforeEveryProbe) : null;
-  const forced = force && !since?.asLoaded;
-  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare ?? preparationFor(null)), { force: forced });
-  diag.mark("pressStartReload", { ...reload, forced, ...(since ? loadOrSkip(reload, since) : {}) });
+  const { reload, forced, said } = await reloadUnlessAsLoaded(tabbableAtLoadFrom(diag), seams, {
+    ask: restorePageAsLoaded, heldBecause: loadHeldBecause(diag, loadBeforeEveryProbe, keysBlocked), owed,
+  });
+  diag.mark(event, { ...reload, forced, ...said });
   return reload;
 }
 
@@ -902,11 +865,6 @@ async function keyboardAfterWalk({ leftPage, walk, diag, prepare, mayPress }: {
   return mayPress && pageTakesKeys(walk);
 }
 
-/** A key probe that ran pressed on the page, so the load is not one nothing has touched (A11-1046). */
-function forgetUntouchedLoad(walk: WalkRecord, keysReachThePage: boolean, keyProbes: readonly unknown[]): void {
-  if (keysReachThePage && keyProbes.some(Boolean)) walk.untouchedLoad = undefined;
-}
-
 /** Whether the walk left the page one that keys reach and that is worth reading: not after A11-882's loss or A11-943's empty page. */
 const pageTakesKeys = (walk: WalkRecord) => !(walk.keysBlocked ?? walk.notWalked);
 
@@ -917,13 +875,13 @@ const pageTakesKeys = (walk: WalkRecord) => !(walk.keysBlocked ?? walk.notWalked
  *
  * The window comes first because a load does not move the keyboard out of the toolbar. It looked as if it did while the NVDA+F5
  * guard of a reused window brought the page forward inside the load (`pressRefreshKey`); a capture's own window has no such key
- * (A11-1046). Brought forward first, the load is one nothing has focused, and `focusContext` starts on it.
+ * (A11-1046). Brought forward first, the load is one nothing has focused.
  *
  * Marked `keyboardReturn`: `by` is `bringToFront` where bringing the window forward gave the keyboard back, `reload` where the
  * load did without it. `keysBlocked` says why no key may be pressed: the page does not say it holds the keyboard after all of it,
- * or the load did not leave the page that was asked for. `untouchedLoad` is that load, where the page held the keyboard at its end.
+ * or the load did not leave the page that was asked for.
  */
-async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<Pick<WalkRecord, "keysBlocked" | "untouchedLoad">> {
+async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<Pick<WalkRecord, "keysBlocked">> {
   const holdsKeyboard = async () => (await readFocusDescriptor().catch(() => null))?.hasFocus === true;
   await bringPageToFront();
   const broughtFirst = await holdsKeyboard();
@@ -938,7 +896,7 @@ async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => 
   diag.mark("keyboardReturn", { by, reload });
   if (!by) return { keysBlocked: NO_KEYBOARD };
   if (reload.reloaded && reload.error) return { keysBlocked: `the page could not be loaded again after the walk left it: ${reload.error}` };
-  return { untouchedLoad: heldAtLoad && reload.reloaded ? reload : undefined };
+  return {};
 }
 
 /** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */
@@ -5411,12 +5369,12 @@ async function currentTitle(diag: Diag) {
  *
  * @param {{ interaction: Record<string, any>, deadline: number, diag: any }} ctx
  */
-export async function probeFocusContext({ interaction, deadline, diag, prepare, untouchedLoad, loadBeforeEveryProbe }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; prepare?: (() => Promise<unknown>) | undefined; untouchedLoad?: WalkStartReload | undefined; loadBeforeEveryProbe?: boolean | undefined; }) {
+export async function probeFocusContext({ interaction, deadline, diag, prepare, loadBeforeEveryProbe }: { interaction: Record<string, Untyped>; deadline: number; diag: Untyped; prepare?: (() => Promise<unknown>) | undefined; loadBeforeEveryProbe?: boolean | undefined; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("focusContext", fields);
   const escape = escapeHoldFor(diag.entries, liveEscapeReads(), (fields) => diag.mark("focusContextEscapeHeld", fields));
   try {
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
-    const reload = await loadForFocusContext({ diag, prepare, untouchedLoad, loadBeforeEveryProbe });
+    const reload = await loadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event: "contextStartReload" });
     if (reload.error) { mark({ skipped: "reloadFailed", why: reload.error }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THIS WALK START FROM? — the same §43 exposure `probeFocusOrder` and `probeFocusReveal`
@@ -5844,7 +5802,7 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     if (heldFor !== null) { mark({ skipped: "dialogAtStart", dialog: heldFor }); return null; }
     if (Date.now() > deadline) { mark({ skipped: "deadline" }); return null; }
     // A11-1046: so this probe sees a page nothing has changed. An empty page answers as an error here too.
-    const reload = await reloadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event: "revealStartReload" });
+    const reload = await loadBeforeProbe({ diag, prepare, loadBeforeEveryProbe, event: "revealStartReload" });
     if (reload.error) { mark({ skipped: reload.stayedEmpty ? "emptyAfterReload" : "reloadFailed", why: reload.error }); return null; }
     await anchorToTop(escape.shouldHold);
     // WHERE DID THE WALK START FROM, AND WAS THAT CHOSEN OR INHERITED? — architecture-audit.md §43.

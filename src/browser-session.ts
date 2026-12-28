@@ -33,7 +33,7 @@
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
 import { setMaxListeners } from "node:events";
-import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION, readPageSinceLoad, type PageSinceLoad } from "./page-state-watch.ts";
+import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageContent } from "./page-content.ts";
@@ -2322,14 +2322,12 @@ export async function installPageStateWatch(): Promise<void> {
   }
 }
 
-/** Put focus and scroll back where the last load left them, and say whether the page is as that load left it (A11-1046). */
-export async function restorePageAsLoaded(): Promise<PageSinceLoad> {
-  try {
-    return readPageSinceLoad((await evaluateOnPageTarget(PAGE_WATCH_RESTORE_EXPRESSION)).value);
-  } catch (error) {
-    void error;
-    return readPageSinceLoad(null);
-  }
+/**
+ * Put focus and scroll back where the last load left them, and ask whether the page is as that load left it (A11-1046). The
+ * page's answer is returned unread and a failure is thrown: `reloadUnlessAsLoaded` (walk-start-reload.ts) decides.
+ */
+export async function restorePageAsLoaded(): Promise<unknown> {
+  return (await evaluateOnPageTarget(PAGE_WATCH_RESTORE_EXPRESSION)).value;
 }
 
 /** Is a modal dialog open right now (A11-698)? `null` when the page cannot be read: never "no dialog". */

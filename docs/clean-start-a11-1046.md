@@ -457,6 +457,9 @@ captures read as on 0.35.2 and `keyboardReturn` followed by a reloading `context
 
 The ticket's Decision of 2026-12-28 on the three loads. Every load is followed by a watch (`src/page-state-watch.ts`).
 Before `focusContext`, `focusReveal` and the presses, focus and scroll are put back and the watch is asked what changed.
+One function decides for all three, `reloadUnlessAsLoaded` (`src/walk-start-reload.ts`). It leaves a load out only where
+the watch answers that nothing changed. No watch, a question that failed or no answer: load. This replaces step 3's own
+rule for `focusContext` after `keyboardReturn` (`loadedBy: "keyboardReturn"`): the watch of that load is asked like any other.
 
 - **Read:** DOM mutations (open shadow roots too), the address, window and inner scroll, the focused element, the selection,
   form and media state, style-sheet rule counts, open popovers and modals, and `input`, `change`, `submit` and `toggle` events.
@@ -474,4 +477,3 @@ with `loadBeforeEveryProbe: true` and 5 without. `focusContext`, `focusReveal`, 
 `postSubmitFields` must be the same, unit for unit. A difference the shorter way causes keeps that load, written here with
 its page and cause. Then those pages are timed against today's release on the same box. The ticket gives this half a day;
 without the proof by then, the loads stay.
-
