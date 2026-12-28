@@ -44,7 +44,9 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
+      # Depth 2, for `HEAD^1`: the slow-test check below compares its list with the base's.
       - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
       # pnpm/action-setup reads the version out of `packageManager`, and comes before setup-node because `cache: pnpm`
       # shells out to it.
       - uses: pnpm/action-setup@v6
@@ -72,6 +74,10 @@ jobs:
           A11Y_RSTEST_SUMMARY_FILE: ${{ runner.temp }}/rstest-summary.json
       - if: github.event.pull_request.draft != true
         run: node --import tsx scripts/browser-tests-ran.ts "${{ runner.temp }}/rstest-summary.json"
+      # No test over 5 s unless `scripts/slow-tests.json` names it with a reason, and that list only shrinks (A11-1086). Not on a draft, whose
+      # browser tests are skipped: a listed test must have run to be judged.
+      - if: github.event.pull_request.draft != true
+        run: node --import tsx scripts/slow-tests.ts "${{ runner.temp }}/rstest-summary.json"
       # A full run must leave the tree as it found it. `--ignored` matters: `worker.log` is ignored, so plain
       # `git status` stays clean even when the tests still write it (A11-806).
       - name: A full test run leaves the working tree clean
