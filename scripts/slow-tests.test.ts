@@ -51,15 +51,22 @@ test("an entry that names a test the run does not hold fails", () => {
   assert.deepEqual(verdicts(found), ["listed, but the run holds no such test: src/a.test.ts :: renamed"]);
 });
 
+test("a new entry for a test the run does not hold gets both problems, and a long run is given in seconds", () => {
+  const found = problems(report(["quick", 3]), [entry("gone")], []);
+  assert.deepEqual(verdicts(found), ["added to the list, which only shrinks: src/a.test.ts :: gone", "listed, but the run holds no such test: src/a.test.ts :: gone"]);
+  assert.deepEqual(verdicts(problems(report(["slow", 60000]), [], null)), ["over 5.0 s (60.0 s): src/a.test.ts :: slow"]);
+});
+
 test("an entry whose test took under 1 s fails; one at 1 s, and one whose test was skipped, do not", () => {
   assert.deepEqual(verdicts(problems(report(["t", 999]), [entry("t")], null)), ["listed, but it took under 1.0 s: src/a.test.ts :: t"]);
   assert.deepEqual(problems(report(["t", 1000]), [entry("t")], null), []);
-  assert.deepEqual(problems(report(["t", 0, "skip"]), [entry("t")], null), []);
+  for (const status of ["skip", "todo"]) assert.deepEqual(problems(report(["t", 0, status]), [entry("t")], null), [], status);
 });
 
-test("two tests of one title are judged by the slower one", () => {
-  assert.deepEqual(problems(report(["t", 6000], ["t", 3]), [entry("t")], null), []);
-  assert.deepEqual(verdicts(problems(report(["t", 6000], ["t", 3]), [], null)), ["over 5.0 s (6.0 s): src/a.test.ts :: t"]);
+test("two unlisted tests of one title are judged by the slower one, and one entry does not cover two", () => {
+  const twice = report(["t", 6000], ["t", 3]);
+  assert.deepEqual(verdicts(problems(twice, [], null)), ["over 5.0 s (6.0 s): src/a.test.ts :: t"]);
+  assert.deepEqual(verdicts(problems(twice, [entry("t")], null)), ["listed, but 2 tests have this title: src/a.test.ts :: t"]);
 });
 
 test("an entry the base list does not hold fails: the list only shrinks", () => {

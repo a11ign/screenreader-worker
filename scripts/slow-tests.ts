@@ -20,34 +20,41 @@ export type Report = { files: { testPath: string; results: Result[] }[] };
 const keyOf = (file: string, title: string) => `${file} :: ${title}`;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** The longest run of each test, `undefined` where it was skipped. Two tests can share a title; the slower one answers for both. */
-function durations(report: Report): Map<string, number | undefined> {
-  const longest = new Map<string, number | undefined>();
+/** Every run of each test by its key, `undefined` where it was skipped. Two tests of one file can share a title, and so a key. */
+function durations(report: Report): Map<string, (number | undefined)[]> {
+  const took = new Map<string, (number | undefined)[]>();
   for (const file of report.files) {
     for (const result of file.results) {
       const key = keyOf(file.testPath, result.fullName);
       const ran = result.status === "skip" || result.status === "todo" ? undefined : result.duration;
-      longest.set(key, ran === undefined ? longest.get(key) : Math.max(ran, longest.get(key) ?? 0));
+      took.set(key, [...(took.get(key) ?? []), ran]);
     }
   }
-  return longest;
+  return took;
 }
 
-function unlisted(took: Map<string, number | undefined>, listed: Set<string>): string[] {
+/** 0 for a test that was skipped. */
+const longest = (runs: (number | undefined)[]) => Math.max(0, ...runs.map((ms) => ms ?? 0));
+
+function unlisted(took: Map<string, (number | undefined)[]>, listed: Set<string>): string[] {
   return [...took]
-    .filter(([key, ms]) => (ms ?? 0) > LIMIT_MS && !listed.has(key))
-    .map(([key, ms]) => `over ${seconds(LIMIT_MS)} (${seconds(ms!)}): ${key}. Make it faster: a test that waits out a bound uses `
+    .filter(([key, runs]) => longest(runs) > LIMIT_MS && !listed.has(key))
+    .map(([key, runs]) => `over ${seconds(LIMIT_MS)} (${seconds(longest(runs))}): ${key}. Make it faster: a test that waits out a bound uses `
       + "src/stand-in-clock.ts, and one with a real browser waits for the browser's event.");
 }
 
-function entryProblems(entry: Entry, took: Map<string, number | undefined>, base: Set<string> | null): string[] {
+function entryProblems(entry: Entry, took: Map<string, (number | undefined)[]>, base: Set<string> | null): string[] {
   const key = keyOf(entry.file, entry.title);
   const found: string[] = [];
   if (!entry.reason?.trim()) found.push(`no reason: ${key}`);
   if (base && !base.has(key)) found.push(`added to the list, which only shrinks: ${key}. A renamed or moved test counts as new, so it must be fast.`);
-  if (!took.has(key)) return [...found, `listed, but the run holds no such test: ${key}. Remove the entry.`];
-  const ms = took.get(key);
-  if (ms !== undefined && ms < UNNEEDED_MS) found.push(`listed, but it took under ${seconds(UNNEEDED_MS)}: ${key}. Remove the entry.`);
+  const runs = took.get(key);
+  if (!runs) return [...found, `listed, but the run holds no such test: ${key}. Remove the entry.`];
+  // One entry answers for one test: otherwise a second test of the same title is slow for free.
+  if (runs.length > 1) found.push(`listed, but ${runs.length} tests have this title: ${key}. Give each its own.`);
+  if (runs.every((ms) => ms !== undefined) && longest(runs) < UNNEEDED_MS) {
+    found.push(`listed, but it took under ${seconds(UNNEEDED_MS)}: ${key}. Remove the entry.`);
+  }
   return found;
 }
 
