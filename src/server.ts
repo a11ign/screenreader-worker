@@ -909,6 +909,12 @@ const ABANDONED_SETTLE_CAP_MS = CAPTURE_HARD_TIMEOUT_MS;
 /** The last abandonment and how its wait ended, for `/health`. `settled: false` while the orphan still runs. */
 let lastAbandoned: LastAbandoned | null = null;
 
+/** One attempt under the hard timeout, told when it will be abandoned: `ms` is what is left of the one budget (A11-849, A11-1071). */
+function attemptCapture(url: Untyped, opts: Untyped, ms: number) {
+  opts.abandonsAtMs = Date.now() + ms;
+  return withHardTimeout(attempts.track(captureWithNvda(url, opts)), ms, CAPTURE_HARD_TIMEOUT_MS);
+}
+
 /**
  * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
  * first-mark readers take as the result's own. Not before: `/progress` and an abandoned retry's answer read the live list.
@@ -918,7 +924,7 @@ async function retryAndSetAside(url: Untyped, opts: Untyped, failed: { firstMark
   const { remainingMs } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs: failed.startedAtMs, nowMs: performance.now() });
   const retryStart: number = opts.diagnosticsSink?.length ?? 0;
   try {
-    return await withHardTimeout(attempts.track(captureWithNvda(url, opts)), remainingMs, CAPTURE_HARD_TIMEOUT_MS);
+    return await attemptCapture(url, opts, remainingMs);
   } finally {
     if (opts.diagnosticsSink) {
       setAsideFailedAttempt(opts.diagnosticsSink, { from: failed.firstMark, to: retryStart }, failed.error, failed.earlier);
@@ -949,7 +955,7 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
   const firstMark: number = opts.diagnosticsSink?.length ?? 0;
   const startedAtMs = performance.now();
   try {
-    const clean = await withHardTimeout(attempts.track(captureWithNvda(url, opts)), CAPTURE_HARD_TIMEOUT_MS);
+    const clean = await attemptCapture(url, opts, CAPTURE_HARD_TIMEOUT_MS);
     consecutiveRecoveries = 0;
     return clean;
   } catch (error) {
@@ -1453,7 +1459,7 @@ function acceptCaptureRequest(req: Untyped, res: Untyped) {
     if (captureId) results.begin(captureId);
     // ASYNC IS THE POINT OF THIS ROUTE, and the synchronous path is what it replaces.
     //
-    // A capture is 12-520 s of work and the synchronous form holds a connection open, SILENT, for all of
+    // A capture is 12-720 s of work and the synchronous form holds a connection open, SILENT, for all of
     // it: the worker writes status and body together at the end, so nothing crosses the wire in between.
     // Every NAT, firewall and Wi-Fi power-save in the path reads that as an idle connection and reaps it.
     // Measured 2026-08-28: 9 of 40 responses lost, while the WORKERS reported 0 failures across 242
@@ -1513,7 +1519,7 @@ let inFlight: Untyped = null;
  * How long desktop preparation may take before the capture goes ahead without it.
  *
  * Three PowerShell calls. Measured on this fleet, one has taken 8 s and then 25 s on a loaded guest, so
- * the bound is generous against that and still an order of magnitude under the capture's own 520 s —
+ * the bound is generous against that and still an order of magnitude under the capture's own 720 s —
  * which is sized for reading a page, not for tidying a desktop.
  */
 const DESKTOP_PREPARE_TIMEOUT_MS = 60_000;
@@ -1554,7 +1560,7 @@ function withTimeoutMs(promise: Promise<Untyped>, ms: number, label: string) {
  * is a worker answering `/health`, reporting `ready`, and never taking work, which is exactly what was
  * observed for three and a half hours while every readiness check stayed green.
  *
- * Its own bound, not the capture's: `CAPTURE_HARD_TIMEOUT_MS` is 520 s and is sized for a page read,
+ * Its own bound, not the capture's: `CAPTURE_HARD_TIMEOUT_MS` is 720 s and is sized for a page read,
  * whereas preparation is three PowerShell calls that are pathological past a few seconds.
  *
  * THE ABANDONED CALL KEEPS RUNNING -- losing the race does not cancel it -- so it is handed a signal it can

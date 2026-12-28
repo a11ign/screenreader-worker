@@ -1710,7 +1710,7 @@ export const POST_READ_RESERVE_MS = 60_000;
 /**
  * Time held back from the structure sweeps for the Tab walk (A11-710). The sweeps used to spend the whole budget
  * (18112's link sweep alone ran to 448 s of 420), so the walk began at 477 s and got no stops at all. 150 stops at the measured
- * p90 pace of about 1.04 s take 156 s; the reserve is that, less what the walk's own safety limit (`FOCUS_WALK_OVERRUN_MS`) allows past the deadline.
+ * p90 pace of about 1.04 s take 156 s. The walk may run past the capture's deadline (`walkLimitAt`), so the reserve need not hold all of that.
  * Like `POST_READ_RESERVE_MS`, the trade is deliberate: a sweep that stops early reports it (`prevStop`/`nextStop`), a walk that
  * never ran records nothing about the page's tab order.
  */
@@ -1749,8 +1749,11 @@ export function preWalkDeadlines(
   };
 }
 
-/** What the worker abandons a capture at. The default only; `server.ts` keeps its env override. */
-export const CAPTURE_HARD_TIMEOUT_DEFAULT_MS = 520_000;
+/**
+ * What the worker abandons a capture at. The default only; `server.ts` keeps its env override. Sized for a full Tab walk that starts late
+ * (A11-1071): 50 s of start-up, the 420 s budget, the walk's `FULL_WALK_MS` (225 s) and 25 s to close. A client has to wait longer than this.
+ */
+export const CAPTURE_HARD_TIMEOUT_DEFAULT_MS = 720_000;
 
 /**
  * Worst observed time from request to NVDA being ready, which the budget does NOT include but the hard
