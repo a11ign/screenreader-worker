@@ -442,4 +442,8 @@
  *
  * A bump: a v59 capture read such a page with one load more behind NVDA than a v60 one.
  */
-export const CAPTURE_PROTOCOL_VERSION = 60;
+/**
+ * 60 -> 62, A11-1049: a request may end the wait after a press on the browser's and NVDA's signals (`pressEnd`), which
+ * reads every utterance of the press, not the first. 61 is A11-1076's (#245).
+ */
+export const CAPTURE_PROTOCOL_VERSION = 62;

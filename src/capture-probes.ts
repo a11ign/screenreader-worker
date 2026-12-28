@@ -39,7 +39,9 @@ import {
   installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
 import { restAfterScroll, restsFromNow, type RestTally } from "./press-rest.ts";
-import { restsBeforePress } from "./screen-reader-backend.ts";
+import { pressWaitRequest, restsBeforePress } from "./screen-reader-backend.ts";
+import { startPressWait } from "./end-of-speech.ts";
+import { watchPageAfterPress } from "./page-after-press.ts";
 import {
   guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
   type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
@@ -1164,7 +1166,7 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
       // Timed in a `finally` so a probe that THROWS still charges the budget. A failing activation costs
       // the same wall clock as a working one, and not charging it would let a page of broken controls
       // spend the whole capture while the mark reported an untouched budget.
-      const heard = interaction.formChanges.length + interaction.stateChanges.length;
+      const heard = changesCounted(interaction);
       return operateControl(phrase, { probeForms, deadline, interaction, task })
         .finally(() => { spentMs += Date.now() - at; })
         // #1363: ASKED AFTER EVERY ACTIVATION, whether the browser is still on the page's site.
@@ -1176,6 +1178,11 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
         budgetMs: Math.max(0, stopsAt - startedAt), spentMs, allowed, skipped }), ...(cap !== null ? { cap } : {}) });
     },
   };
+}
+
+/** The changes recorded, and the presses that happened and recorded none because they were not measured (A11-1049). */
+function changesCounted({ formChanges, stateChanges, unmeasuredPresses = 0 }: Record<string, Untyped>): number {
+  return formChanges.length + stateChanges.length + unmeasuredPresses;
 }
 
 /**
@@ -1195,7 +1202,7 @@ async function recordIfLeftTheSite({ phrase, interaction, from, phase, heard = -
         phase: "press" | "configuredForm" | "routeChange"; heard?: number; kind?: string | null; announced?: string;
     }) {
   if (interaction.leftSite) return;
-  if (interaction.formChanges.length + interaction.stateChanges.length === heard) return;
+  if (changesCounted(interaction) === heard) return;
   const last = interaction.formChanges.at(-1);
   const own = last?.control === phrase ? last : null;
   const left = activationLeftTheSite({
@@ -1520,7 +1527,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
     await recordIfLeftTheSite({ phrase: record.control, interaction, from: pageUrl, phase: "configuredForm", announced });
     if (interaction.leftSite) return declineAfterOpening({ formState, interaction, diag, open: record });
   }
-  const heard = interaction.formChanges.length + interaction.stateChanges.length;
+  const heard = changesCounted(interaction);
   await probeConfiguredForm({ formState, interaction, deadline, diag, open });
   // #1363: the configured submit can leave the site too, and then there is no form here to re-read.
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
@@ -4288,7 +4295,8 @@ async function pressCountingSubmits(kind: string): Promise<() => Promise<boolean
 }
 
 /** @param {string} phrase @param {Record<string, any>} interaction @param {string} kind */
-async function activateAndCaptureDelta(phrase: string, interaction: Record<string, Untyped>, kind: string) {
+export async function activateAndCaptureDelta(phrase: string, interaction: Record<string, Untyped>, kind: string) {
+  let pressWait: Awaited<ReturnType<typeof startPressWait>> | null = null;
   try {
     // Settle BEFORE reading the baseline, or something already in flight is attributed to this
     // activation. Measured: one capture of `filter-status-silent/bad` in the corpus recorded
@@ -4321,29 +4329,19 @@ async function activateAndCaptureDelta(phrase: string, interaction: Record<strin
       );
     }
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || []).length;
+    pressWait = await startPressWait({ request: pressWaitRequest(), speech: nvda.pressSpeech, watchPage: watchPageAfterPress, sleep });
     const submittedAfter = await pressCountingSubmits(kind);
-    let log = await waitForAnnouncement(before, kind);
-    // A CONTROL THAT ANNOUNCES ITS OWN STATE STARTS THE SETTLE CLOCK, and a polite live region loses the
-    // race to it. MEASURED 2026-09-01, six repeats of one unchanged page: the region reached the delta
-    // 2 times in 6, and `gate:stability` reported `VARIES formChanges counts 1,1,1,1,1,1` -- the count
-    // never moved, only the CONTENT, which is precisely the rot a count-based check cannot see.
-    //
-    // The mechanism is exact rather than suspected. `waitForAnnouncement` waits for the first phrase and
-    // then for quiet; a BUTTON announces nothing of its own, so the first phrase IS the live region and
-    // `filter-status-silent` has always been reliable. A checkbox says "checked" first, which satisfies
-    // "something was said" and starts the quiet window -- and `aria-live="polite"` means *speak when
-    // idle*, so the region deliberately waits for the silence that ends that window.
-    //
-    // So when everything heard so far is the control's OWN state, nothing has been heard FROM THE PAGE
-    // yet and the wait is not finished. Asking again is a condition, not a longer sleep: a page that
-    // truly says nothing pays one more quiet window and still reports the empty delta that IS the
-    // finding.
-    log = await waitPastControlState(log, before, kind, interaction);
-    // #1105: same shape as the control-state wait above, for NVDA's own "not yet" placeholder on a
-    // submit that navigated -- see `waitPastUnresolvedTitle`'s comment for the measured rate.
-    log = await waitPastUnresolvedTitle(log, before, { kind, control: phrase, interaction });
-    const { after, afterUnresolved } = pageSpeechAfterRetries({ phrase, log, before, kind, interaction });
-    const heard = log.slice(before).map(String).join(" | ");
+    const { phrases, unmeasured } = await pressWait.end(async () => (await heardByFixedWait(before, { kind, control: phrase, interaction })).slice(before));
+    // A11-1049: at the guard nothing is recorded, so it is never read as silence. Counted all the same, for #1363's question.
+    if (unmeasured) {
+      await submittedAfter();
+      interaction.unmeasuredPresses = (interaction.unmeasuredPresses ?? 0) + 1;
+      interaction.sweepLog.push(`${kind} ${JSON.stringify(phrase.slice(0, 40))} ${unmeasured}`);
+      return { unmeasured, after: undefined };
+    }
+    const log = phrases;
+    const { after, afterUnresolved } = pageSpeechAfterRetries({ phrase, log, before: 0, kind, interaction });
+    const heard = log.map(String).join(" | ");
     const submitted = await submittedAfter();
     interaction.sweepLog.push(`${kind} ${JSON.stringify(phrase.slice(0, 40))} -> ${JSON.stringify(after)}`
       + (heard.trim() === after ? "" : ` heard=${JSON.stringify(heard)}`));
@@ -4376,7 +4374,33 @@ async function activateAndCaptureDelta(phrase: string, interaction: Record<strin
     // nothing" are opposite findings on the criteria this feeds, and returning undefined for both is how
     // that distinction gets lost at the next call site.
     return null;
+  } finally {
+    pressWait?.close();
   }
+}
+
+/** Today's wait: the first words, then quiet, and a second look for the two answers that are not the page's yet. */
+async function heardByFixedWait(before: number, { kind, control, interaction }: { kind: string; control: string; interaction: Untyped; }): Promise<string[]> {
+  let log = await waitForAnnouncement(before, kind);
+  // A CONTROL THAT ANNOUNCES ITS OWN STATE STARTS THE SETTLE CLOCK, and a polite live region loses the
+  // race to it. MEASURED 2026-09-01, six repeats of one unchanged page: the region reached the delta
+  // 2 times in 6, and `gate:stability` reported `VARIES formChanges counts 1,1,1,1,1,1` -- the count
+  // never moved, only the CONTENT, which is precisely the rot a count-based check cannot see.
+  //
+  // The mechanism is exact rather than suspected. `waitForAnnouncement` waits for the first phrase and
+  // then for quiet; a BUTTON announces nothing of its own, so the first phrase IS the live region and
+  // `filter-status-silent` has always been reliable. A checkbox says "checked" first, which satisfies
+  // "something was said" and starts the quiet window -- and `aria-live="polite"` means *speak when
+  // idle*, so the region deliberately waits for the silence that ends that window.
+  //
+  // So when everything heard so far is the control's OWN state, nothing has been heard FROM THE PAGE
+  // yet and the wait is not finished. Asking again is a condition, not a longer sleep: a page that
+  // truly says nothing pays one more quiet window and still reports the empty delta that IS the
+  // finding.
+  log = await waitPastControlState(log, before, kind, interaction);
+  // #1105: same shape as the control-state wait above, for NVDA's own "not yet" placeholder on a
+  // submit that navigated -- see `waitPastUnresolvedTitle`'s comment for the measured rate.
+  return waitPastUnresolvedTitle(log, before, { kind, control, interaction });
 }
 
 /**
@@ -5717,6 +5741,16 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare }:
   }
 }
 
+/**
+ * What the link's press announced. With the two-signal wait (A11-1049), a press that was not measured is `null` with why,
+ * never `""`; without it, what there was before.
+ */
+function announcedByRoute(activation: { after?: string | undefined; unmeasured?: string } | null): { announced: string } | { announced: null; error: string } {
+  if (activation?.after !== undefined) return { announced: activation.after };
+  if (!pressWaitRequest().signals) return { announced: "" };
+  return { announced: null, error: activation?.unmeasured ?? "not measured: the press did not complete" };
+}
+
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
 export async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   if (sealedModalName(diag.entries ?? []) !== null) return null; // A11-819: it activates a link; `markReadInModal` says why
@@ -5789,7 +5823,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
       // screen reader can answer it.
       //
       nextFocusAfter,
-      announced: activation?.after ?? "",
+      ...announcedByRoute(activation),
       // #1850: derived from NVDA's own document-change announcement, replacing the unconditional literal
       // this field used to write on every successful activation -- see `routeChangeNavigated`'s own
       // comment for what a non-matching announcement can mean and why.
@@ -5799,7 +5833,8 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
       found: true,
       titleChanged: titleBefore !== titleAfter,
       viewChanged: headingBefore !== headingAfter,
-      announcedChars: result.announced.length,
+      announcedChars: result.announced?.length ?? null,
+      ...("error" in result ? { unmeasured: result.error } : {}),
       ...(focusAfter.unmeasured ? { nextFocusAfterUnmeasured: focusAfter.unmeasured } : {}),
     });
     return result;

@@ -38,13 +38,16 @@ test("#1105 WIRING: activateAndCaptureDelta retries past an unresolved title bef
   assert.notEqual(at, -1, "activateAndCaptureDelta no longer exists under that name");
   const body = source.slice(at);
   const delta = body.slice(0, body.indexOf("\n}\n"));
-  assert.match(delta, /log = await waitPastUnresolvedTitle\(log, before, \{ kind, control: phrase, interaction \}\);/,
+  const waitAt = source.indexOf("async function heardByFixedWait");
+  const wait = source.slice(waitAt, source.indexOf("\n}\n", waitAt));
+  assert.match(wait, /return waitPastUnresolvedTitle\(log, before, \{ kind, control, interaction \}\);/,
     "the delta no longer waits again for a title that has not resolved yet");
+  assert.match(delta, /await heardByFixedWait\(before, \{ kind, control: phrase, interaction \}\)/, "the delta no longer takes the fixed wait");
   assert.match(delta,
-    /const \{ after, afterUnresolved \} = pageSpeechAfterRetries\(\{ phrase, log, before, kind, interaction \}\);/,
+    /const \{ after, afterUnresolved \} = pageSpeechAfterRetries\(\{ phrase, log, before: 0, kind, interaction \}\);/,
     "the delta no longer derives `after` and `afterUnresolved` together");
   // The retry runs BEFORE `after` is read from the final log, or it cannot change what gets recorded.
-  assert.ok(delta.indexOf("waitPastUnresolvedTitle") < delta.indexOf("pageSpeechAfterRetries"),
+  assert.ok(delta.indexOf("heardByFixedWait") < delta.indexOf("pageSpeechAfterRetries"),
     "the unresolved-title retry must run before `after` is read, not after");
   assert.match(delta, /\.\.\.\(afterUnresolved \? \{ afterUnresolved: true \} : \{\}\)/,
     "the entry no longer records that its `after` is unresolved rather than an announcement");
