@@ -27,7 +27,10 @@ touches the two lines' rectangle.
 
 The add-on's `near` gives one rectangle around both lines, not one a line. The two elements are therefore the first and the
 last, in reading order, that hold text or a control and overlap that rectangle. Another column's element inside the rectangle
-widens the range, which makes a key wait that need not; it never lets one go early. Where none is found, what came in is judged
+widens the range, which makes a key wait that need not. What is laid over the page (a fixed or sticky box, a hidden menu) is
+not taken for a line, unless nothing else is there; where a line itself is in a fixed header and the next is below it, the
+range starts at the lower one, and something put in between the two could be passed. "Came in" lasts 300 ms: a later change to
+it is a change to what was there. Where none is found, what came in is judged
 by the lines' height in any column, and `catchUp.byHeight` counts those questions.
 
 ## What it costs a still page

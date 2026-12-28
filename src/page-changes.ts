@@ -192,10 +192,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return r.width > 0 && r.height > 0 && r.left < (rect.left + rect.width) / d && r.right > rect.left / d
       && r.top < (rect.top + rect.height) / d && r.bottom > rect.top / d;
   };
-  const style = (el) => getComputedStyle(el).position;
+  const positionOf = (el) => getComputedStyle(el).position;
   /** Laid over the page rather than in it: what is drawn there is no part of the lines it covers. */
   const laidOver = (el) => {
-    for (let node = el; node; node = node.assignedSlot ?? elementOf(node.parentNode)) if (["fixed", "sticky"].includes(style(node))) return true;
+    for (let node = el; node; node = node.assignedSlot ?? elementOf(node.parentNode)) if (["fixed", "sticky"].includes(positionOf(node))) return true;
     return false;
   };
   /** A \`script\` or a \`hidden\` element has no box and is never read; a \`display: contents\` one is its children. */
@@ -207,10 +207,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const between = (rect, arrived) => {
     const owners = owned();
     // What just came in is one of the lines only where it takes its place in the page's flow: a line replaced or still loading.
-    const over = new Set(arrived.filter((a) => ["absolute", "fixed", "sticky"].includes(style(a))));
+    const overlaid = new Set(arrived.filter((a) => ["absolute", "fixed", "sticky"].includes(positionOf(a))));
     const held = [...roots].flatMap((root) => [...root.querySelectorAll("*")])
       .filter((el) => holdsContent(el) && overlaps(el, rect) && el.checkVisibility({ visibilityProperty: true })
-        && ![...over].some((a) => a.contains(el)));
+        && ![...overlaid].some((a) => a.contains(el)));
     // A sticky header over the lines is not one of them, unless nothing else is there.
     const inPage = held.filter((el) => !laidOver(el));
     const lines = inPage.length ? inPage : held;
