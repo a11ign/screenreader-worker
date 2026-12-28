@@ -60,10 +60,21 @@ describe("at real pace", () => {
     expect(realMs() - real).toBeLessThan(5_000);
   });
 
-  test("the clock moves with real time", async () => {
+  test("the clock moves by itself at real speed", async () => {
     standInTimers.useStandInClock("real-pace");
-    await sleep(60);
-    expect(Date.now()).toBeGreaterThanOrEqual(0);
+    const [clock, real] = [Date.now(), realMs()];
+    await standInTimers.realPause(300);
+    expect(Date.now() - clock).toBeGreaterThanOrEqual(100);
+    expect(Date.now() - clock).toBeLessThanOrEqual(realMs() - real + 100);
+  });
+
+  test("advancing until the work settles covers a long bound and gives the work's own answer", async () => {
+    standInTimers.useStandInClock("real-pace");
+    const [clock, real] = [Date.now(), realMs()];
+    await expect(standInTimers.advanceUntil(sleep(10_000, "slept"))).resolves.toBe("slept");
+    await expect(standInTimers.advanceUntil(sleep(1_000).then(() => { throw new Error("no"); }))).rejects.toThrow("no");
+    expect(Date.now() - clock).toBeGreaterThanOrEqual(11_000);
+    expect(realMs() - real).toBeLessThan(5_000);
   });
 });
 

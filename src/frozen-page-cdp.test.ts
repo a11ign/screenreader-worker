@@ -11,6 +11,10 @@ import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { rs } from "@rstest/core";
+// A11-1086: the 10 s idle bound is waited out on the stand-in clock, at its real value.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "./frozen-page.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "frozen-page");
@@ -267,10 +271,13 @@ test("a reload interrupted by a navigation leaves nothing in flight: the next pr
 
 /** A page whose script starts a dedicated worker, and with `?events` also opens a stream the server never ends. */
 async function workerPage() {
+  let polled!: () => void;
+  /** The request that is never answered has arrived. */
+  const polling = new Promise<void>((resolve) => { polled = resolve; });
   const server: Server = createServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0];
     if (path === "/worker.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end("postMessage(1);"); return; }
-    if (path === "/never") return;
+    if (path === "/never") { polled(); return; }
     if (path === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: 1\n\n"); return; }
     res.writeHead(200, { "content-type": "text/html" });
     res.end(`<!doctype html><title>w</title><p>w</p><script>new Worker("/worker.js");${(req.url ?? "").includes("events") ? 'new EventSource("/events");' : ""}${(req.url ?? "").includes("poll") ? 'fetch("/never");' : ""}</script>`);
@@ -278,6 +285,7 @@ async function workerPage() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    polling,
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
 }
@@ -310,6 +318,8 @@ test("a request that outlasted a whole idle wait is not waited for again in the 
   const browser = await launch("127.0.0.1");
   const marks: { event: string; detail?: Record<string, unknown> }[] = [];
   try {
+    // Before the guard is opened: it takes `Date.now` then, and times how long each request has been in flight by it.
+    standInTimers.useStandInClock("real-pace");
     const guard = await openFrozenGuard({ port: browser.port, host: "127.0.0.1", clock: DEFAULT_FROZEN_CLOCK, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
     const targets = await (await fetch(`http://127.0.0.1:${browser.port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
     const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
@@ -317,14 +327,24 @@ test("a request that outlasted a whole idle wait is not waited for again in the 
     let id = 0;
     const send = (method: string, params: object = {}) => { id += 1; socket.send(JSON.stringify({ id, method, params })); };
     send("Page.navigate", { url: `${web.url}?poll` });
-    await guard.prepare();
+    let idled = false;
+    const preparing = guard.prepare().finally(() => { idled = true; });
+    await web.polling;
+    await standInTimers.realPause(500); // the load, so that the idle wait is what is under way
+    await rs.advanceTimersByTimeAsync(9_000);
+    await standInTimers.realPause(100);
+    assert.equal(idled, false, "the request in flight is still waited for at 9 s");
+    await standInTimers.advanceUntil(preparing);
+    // The clock stays stood in: the guard has read it, and the real one is now behind what it read.
     send("Page.reload");
     await guard.prepare();
     socket.close();
     await guard.close();
-    const timedOut = marks.filter((m) => m.event === "frozenPage").map((m) => (m.detail!.idle as { timedOut: boolean }).timedOut);
-    assert.deepEqual(timedOut, [true, false]);
+    const idle = marks.filter((m) => m.event === "frozenPage").map((m) => m.detail!.idle as { waitedMs: number; timedOut: boolean });
+    assert.deepEqual(idle.map((i) => i.timedOut), [true, false]);
+    assert.ok(idle[0]!.waitedMs >= 10_000, `the first wait lasted the whole 10 s, not ${idle[0]!.waitedMs} ms`);
   } finally {
+    standInTimers.useRealClock();
     await browser.stop();
     await web.close();
   }

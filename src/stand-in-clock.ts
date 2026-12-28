@@ -23,6 +23,13 @@ export type Pace = "run-on" | "real-pace";
 /** This many reads of one instant mean a loop is spinning on the clock, which then moves 1 ms. */
 const SPIN_READS = 20;
 const PACE_STEP_MS = 20;
+/** Taken before any clock stands in, so that a real pause stays one. */
+const realSetTimeout = globalThis.setTimeout;
+
+/** Real time, under either clock: what a real browser or socket needs to answer. */
+export function realPause(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => { realSetTimeout(resolve, ms); });
+}
 
 type TimerOptions = { signal?: AbortSignal; ref?: boolean };
 
@@ -67,6 +74,21 @@ export function useStandInClock(pace: Pace = "run-on"): void {
   rs.setTickMode(pace === "run-on" ? { mode: "nextAsync" } : { mode: "interval", delta: PACE_STEP_MS });
   moveOnWhenSpinning(Date);
   moveOnWhenSpinning(performance);
+}
+
+/**
+ * At real pace: move the clock over a bound in steps, with a real pause between them so that real answers arrive, until
+ * `work` settles. The answer is `work`'s own. A `work` that never settles is left to the test's timeout.
+ */
+export async function advanceUntil<T>(work: Promise<T>, stepMs = 500): Promise<T> {
+  let settled = false;
+  const done = () => { settled = true; };
+  work.then(done, done);
+  while (!settled) {
+    await rs.advanceTimersByTimeAsync(stepMs);
+    await realPause(PACE_STEP_MS);
+  }
+  return work;
 }
 
 export function useRealClock(): void {

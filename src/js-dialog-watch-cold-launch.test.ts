@@ -15,6 +15,9 @@ import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rs } from "@rstest/core";
+// A11-1086: the load bound is waited out on the stand-in clock, at its real value.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it.
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 20_000)); });
@@ -90,7 +93,10 @@ test("a page that confirms on load fails a cold launch within 30 s, naming the d
 
 test("a page showing content whose load event has not come after 30 s is marked and handed on", opts, async () => {
   // The image is never answered, so the document is shown and its load event never fires.
+  let imageAsked!: () => void;
+  const loading = new Promise<void>((resolve) => { imageAsked = resolve; });
   const server = createServer((req, res) => {
+    if (req.url === "/never") imageAsked();
     if (req.url !== "/") return;
     res.writeHead(200, { "content-type": "text/html" });
     res.end("<h1>shown</h1><img src=\"/never\" alt=\"\">");
@@ -102,12 +108,22 @@ test("a page showing content whose load event has not come after 30 s is marked 
   await withChromium(async (app) => {
     let browser: ChildProcess | null = null;
     try {
-      browser = await openPage(url, diag as never, { app });
+      standInTimers.useStandInClock("real-pace");
+      let handedOn = false;
+      const opening = openPage(url, diag as never, { app }).finally(() => { handedOn = true; });
+      await loading; // the page's own request: the navigation is under way, so the load bound is running
+      await rs.advanceTimersByTimeAsync(29_000);
+      await standInTimers.realPause(200);
+      assert.equal(handedOn, false, "not handed on before the 30 s are up");
+      assert.equal(marks.some((m) => m.event === "pageLoadTimedOut"), false);
+      await rs.advanceTimersByTimeAsync(1_500);
+      browser = await standInTimers.advanceUntil(opening, 100);
       assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
       const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
       assert.equal(await cdp.evaluate("history.length"), 1, "Back does not lead to the blank page the launch opened on");
       cdp.close();
     } finally {
+      standInTimers.useRealClock();
       await killAndWait(browser);
       server.close();
       server.closeAllConnections();
