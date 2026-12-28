@@ -10,7 +10,8 @@
  * `rendererMemory` mark of a capture, which names the largest programs, and Edge, NVDA and node while they run: `-`
  * is one it did not name, not zero, and a growth says from how many captures it was fitted.
  * Working sets count shared pages twice, so what is in no program (drivers, the system) is approximate. Reads only
- * `manifest.json` and the record files, and asks no box.
+ * `manifest.json` and the record files, and asks no box. A capture that has not ended has no record and is left out;
+ * the record of one that has must be readable, or the report fails and names it.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,19 +23,22 @@ type Tick = { freeMb: number, programs: Program[], programsMb: number };
 export type BoxCapture = {
   box: string, startedAt: string, answered: boolean, followsAnswer: boolean, startFreeMb: number | null, ticks: Tick[],
 };
-type Entry = { box?: string, startedAt?: string | null, file?: string };
+type Entry = { box?: string, startedAt?: string | null, file?: string, status?: string };
 type StoredRecord = { capture?: { diagnostics?: Mark[], earlierAttempts?: { diagnostics?: Mark[] }[] } };
 
 /** The captures "after" which the programs are shown, and the two the verdict compares. */
 const SHOWN_AFTER = [1, 20, 60];
 const BASE_AFTER = 5, END_AFTER = 60, WITHIN = 0.1;
+/** The job's statuses of a capture with no record yet, or none ever. Any other has one, so it must be read. */
+const NO_RECORD = ["pending", "dispatched", "skipped"];
 
 function recordMarks(path: string): Mark[] {
-  let record: StoredRecord;
-  try { record = JSON.parse(readFileSync(path, "utf8")); } catch { return []; }
-  const capture = record?.capture;
+  let capture: StoredRecord["capture"];
+  try { capture = (JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null)?.capture; }
+  catch (cause) { throw new Error(`unreadable record ${path}: ${(cause as Error).message}`, { cause }); }
+  if (typeof capture !== "object" || capture === null) throw new Error(`unreadable record ${path}: it holds no capture`);
   // A retried attempt's marks leave `diagnostics`; its ticks are still this capture's, and came before the retry's.
-  return [...(capture?.earlierAttempts ?? []), capture].flatMap((c) => c?.diagnostics ?? []);
+  return [...(capture.earlierAttempts ?? []), capture].flatMap((c) => c?.diagnostics ?? []);
 }
 
 /** The largest programs, then any tracked one that was not among them. */
@@ -49,11 +53,12 @@ function boxCapture(box: string, startedAt: string, marks: Mark[]): BoxCapture {
     startFreeMb: marks.find((m) => m.event === "boxMemory")?.freeMb ?? null, ticks };
 }
 
-/** Every capture of a job that was sent to a box. */
+/** Every capture of a job that was sent to a box and has ended. */
 export function loadJob(dir: string): BoxCapture[] {
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { captures?: Entry[] };
-  return (manifest.captures ?? []).flatMap(({ box, startedAt, file }) =>
-    box && startedAt && file ? [boxCapture(box, startedAt, recordMarks(join(dir, file)))] : []);
+  return (manifest.captures ?? []).flatMap(({ box, startedAt, file, status }) =>
+    box && startedAt && file && !NO_RECORD.includes(status ?? "")
+      ? [boxCapture(box, startedAt, recordMarks(join(dir, file)))] : []);
 }
 
 /** MB a capture, by least squares over `[capture number, MB]`; null with fewer than two captures to compare. */

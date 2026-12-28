@@ -146,6 +146,32 @@ test("an entry with no box or no record file is no capture, and a manifest with 
   });
 });
 
+test("an ended capture whose record is missing, unparsable or holds no capture fails the report, naming the file", () => {
+  withJob([{ free: 6000 }, { free: 6000 }], (dir) => {
+    const file = join(dir, "p1.json");
+    for (const text of ["{not json", "null", "{}", JSON.stringify({ capture: "cut" })]) {
+      writeFileSync(file, text);
+      assert.throws(() => loadJob(dir), /unreadable record .*p1\.json: /, text);
+    }
+    rmSync(file);
+    assert.throws(() => loadJob(dir), /unreadable record .*p1\.json: ENOENT/);
+    assert.throws(() => execFileSync("node", [join(import.meta.dirname, "box-memory-report.ts"), dir], { stdio: "pipe" }),
+      (e: { status: number, stderr: Buffer }) => e.status === 1 && /unreadable record .*p1\.json/.test(String(e.stderr)));
+  });
+});
+
+test("a capture that has not ended, or was skipped, has no record and is no capture", () => {
+  withJob([], (dir) => {
+    const entry = { box: "b", startedAt: "2026-12-28T10:00:00Z", file: "not-written.json" };
+    for (const status of ["pending", "dispatched", "skipped"]) {
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ captures: [{ ...entry, status }] }));
+      assert.deepEqual(loadJob(dir), [], status);
+    }
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ captures: [{ ...entry, status: "failed" }] }));
+    assert.throws(() => loadJob(dir), /not-written\.json/);
+  });
+});
+
 test("two boxes are reported apart", () => {
   const capture = (box: string) => ({ box, startedAt: "2026-12-28T10:00:00Z", answered: true, followsAnswer: false,
     startFreeMb: 6000, ticks: [] });
