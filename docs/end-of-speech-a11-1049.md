@@ -124,13 +124,59 @@ better count.
 
 ### Figures
 
-Not yet measured. Step 2 fills this in, and says what switching production would take. The user sees these first.
+Run on 2026-12-28, 10:30 to about 12:20 UTC: 48 captures, no error and no retry. The user sees these first.
 
 | | signals | today's wait |
 |---|---|---|
-| 18114: "Loading page" caught, of 8 | | |
-| silent page: silent, of 8 | | |
-| good page: live region heard, of 8 | | |
-| words that came after the wait ended | | |
-| ms for each press, median and range, by page | | |
-| guard reached, and the missing signal | | |
+| 18114: "Loading page" caught, of 8 | 8 | 8 |
+| silent page: silent, of 8 | 8 | 8 |
+| good page: live region heard, of 8 | 8 | 8 |
+| words that came after the wait ended, all presses | 0 | 0 |
+| ms, 18114 link: median (range) | 1,091 (953 to 1,174) | 1,092 (992 to 1,239) |
+| ms, silent page's button | 1,169 (1,140 to 1,197) | 6,319 (6,284 to 6,370) |
+| ms, good page's button | 921 (738 to 1,040) | 862 (801 to 935) |
+| ms, silent page's same-page link | 1,037 (1,010 to 1,346) | 1,021 (1,008 to 1,039) |
+| ms, good page's same-page link | 1,044 (1,006 to 1,077) | 1,021 (1,002 to 1,042) |
+| guard reached, and the missing signal | 0 | does not apply |
+
+**The pass line is met:** with the field, 8 of 8 on 18114 and 8 of 8 silent, with no word in the 3 s after a wait ended.
+
+**What it does not show:**
+
+- Today's wait caught "Loading page" in 8 of 8 too. The miss this ticket started from (3 of 8 in A11-1041) did not come
+  back, so the trial shows no gain in what is caught. Why it did not come back was not checked. The gain measured here is
+  time: a silent press took about 5 s less.
+- With the field, `announced` on 18114 holds every utterance since the key, not only the first. It came in two forms:
+  with the Edge window title in 4 captures, without it in 4. With today's wait it was "Loading page" in all 8.
+- A 3 s listen cannot show words that come later than 3 s.
+
+### How it was run
+
+- **One box, not eight.** The ticket's Decision of 2026-12-28 10:12 UTC moved the trial to a11y-worker-7 alone rather than
+  wait for more boxes. Every pair stayed on it. The figures say nothing about differences between boxes.
+- **What ran:** `screenreader-worker` 0.36.0 (code `56f014444a7f12a1`), our NVDA from run `52179708849`, NVDA 2026.3.2,
+  Edge 156.0.4314.42, Windows 26300.9711, `pressEndCheckMs: 3000`, clean start on.
+- **Order:** the smoke first (18100 and 18114 with the field: correctness ok, job `fj-20261228T102115Z-11f19c`), then
+  8 rounds. A round is 18114 and then the two small pages with the field, then the same without it. So 18114 was not the
+  first capture after a deploy, as the order above had it.
+- **Jobs:** 32 page jobs, label `A11-1049`, `fj-20261228T103008Z-2c9c9a` to `fj-20261228T103617Z-283dad`. A trial cannot
+  be a `--cases` job.
+- **Bodies:** 18114 with held timers, `probeNavigation` and `steps: 50`. The small pages with `probeForms` and the task,
+  and no `frozenPage` or `steps` of their own.
+- **Small pages:** lab's `filter-status-silent` at `325266a`, served from the agent host. SHA-256: bad `16609246423b…`,
+  good `09466b85bf5e…`.
+- On 18114, in both modes alike, `dialogWatch` could not watch 2 of 16 frames to the end.
+- The box is back on production (`e0750baae1d7c498`), with our NVDA removed.
+
+## What switching production would take
+
+Nothing was switched. The wait works only with our NVDA, and guidepup is the worker's default (`src/capture-core.ts`), so
+switching is more than one field:
+
+1. Decide that production captures use our NVDA (`screenReaderBackend: "own"`). This trial did not compare the two readers.
+2. Put our NVDA's add-on on every box (`own-nvda.yml`, `control`).
+3. Send `pressEnd: "signals"` with each capture, or make it the worker's default for that reader.
+4. Expect recorded values to change: `after` and `announced` carry all that was said, so stored results and labels made
+   with the first words alone will not match.
+
+A slow page's press may take longer than today, up to the 15 s guard; a silent one takes about 5 s less.
