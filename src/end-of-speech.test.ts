@@ -62,6 +62,12 @@ describe("the two signals", () => {
     expect(end.browserAt!).toBeGreaterThanOrEqual(QUIET + 5 + QUIET);
   });
 
+  test("a change under the markers that says nothing is not the signal either", async () => {
+    const { io, markers } = world({ changes: [QUIET + 5] });
+    await untilSpeechEnds(io);
+    expect(markers.length).toBe(4);
+  });
+
   test.each<[string, Script]>([
     ["a DOM change", { changes: [300] }],
     ["our add-on's buffer change, for a frame or a shadow root", { bufferChanges: [300] }],
