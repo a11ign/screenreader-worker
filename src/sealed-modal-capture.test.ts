@@ -352,7 +352,7 @@ for (const headings of [0, 2]) {
 }
 
 test("the capture's gate is given the requested address, the landed one and the browser's answer (A11-1076)", async () => {
-  const content = { readyState: "loading", drawn: false, readable: false, onlyTitle: false };
+  const content = { readyState: "loading", drawn: false, readable: false };
   for (const [line, landed] of [["http: slash slash 127.0.0.1 slash", null], ["http: slash slash 127.0.0.1 slash there", "http://127.0.0.1/there"]]) {
     await assert.rejects(() => capture({ dialog: false, transcript: [line!], landed, content }),
       (error: Error) => faultCode(error) === "page-never-drew", String(line));
@@ -361,7 +361,7 @@ test("the capture's gate is given the requested address, the landed one and the 
 
 test("the capture's gate is given the page's own title (A11-1076)", async () => {
   // This world's window title is empty, so a title line is told by the document's title alone.
-  const content = { readyState: "complete", drawn: true, readable: true, onlyTitle: false };
+  const content = { readyState: "complete", drawn: true, readable: true };
   await assert.rejects(() => capture({ dialog: false, transcript: ["Shop", "blank"], pageTitle: "Shop", content }),
     (error: Error) => faultCode(error) === "page-not-read");
 });

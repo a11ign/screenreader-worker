@@ -124,7 +124,7 @@ for (const [when, enableAfterMs] of [["the reply to Page.enable", null], ["the l
   });
 }
 
-const drawn = { readyState: "interactive", drawn: true, readable: true, onlyTitle: false };
+const drawn = { readyState: "interactive", drawn: true, readable: true };
 
 test("a page still arriving, or showing nothing, never drew, and the message keeps the timeout's words (A11-1073)", async () => {
   for (const content of [{ ...drawn, readyState: "loading" }, { ...drawn, drawn: false }]) {

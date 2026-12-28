@@ -8,6 +8,8 @@ import type { AddressInfo } from "node:net";
 import { freePort, launch, SKIP } from "./js-dialog-chromium-harness.ts";
 import { faultCode } from "./capture-faults.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
+import { createDiagnostics } from "./capture-pure.ts";
+import { failIfPageNotRead } from "./page-not-read.ts";
 
 // `browser-session.ts` reads the DevTools port as it loads, so the port is chosen first.
 const PORT = await freePort();
@@ -61,7 +63,7 @@ test("a whole page with a picture that never arrives is the timeout it was (1811
   });
 });
 
-const answer = (drawn: boolean, readable: boolean, onlyTitle = false) => ({ readyState: "complete", drawn, readable, onlyTitle });
+const answer = (drawn: boolean, readable: boolean) => ({ readyState: "complete", drawn, readable });
 const text = "<p>Some words.</p>";
 
 for (const [name, body, expected] of [
@@ -74,18 +76,14 @@ for (const [name, body, expected] of [
   ["has text in its sealing modal", `<p>behind</p><dialog id=d><p>In front.</p></dialog><script>document.getElementById("d").showModal()</script>`, answer(true, true)],
   ["is a canvas alone", "<canvas width=50 height=50></canvas>", answer(true, false)],
   ["is a picture with a name", `<img src="data:," alt="A red kite">`, answer(true, true)],
-  ["says only its title", "<p>A page</p>", answer(true, true, true)],
-  ["says its title and one more paragraph", `<p>A page</p>${text}`, answer(true, true)],
   ["is hidden", `<div style="display:none">${text}<a href="/x">x</a></div>`, answer(false, false)],
   ["is built in a shadow root", `<div id=h></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, true)],
   ["is built in a shadow root that is aria-hidden", `<div id=h aria-hidden=true></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, false)],
   ["is built in a same-origin frame", `<iframe srcdoc="<p>Framed words.</p>"></iframe>`, answer(true, true)],
-  ["says its title in another case", "<p>A Page.</p>", answer(true, true, true)],
-  ["says its title in two elements", "<p>A <b>page</b></p>", answer(true, true, true)],
-  ["has text in a hidden frame", `<p>A page</p><iframe style="visibility:hidden" srcdoc="<p>Framed words.</p>"></iframe>`, answer(true, true, true)],
-  ["has a video's fallback text", "<p>A page</p><video>Your browser plays no video.</video>", answer(true, true, true)],
-  ["has text in a closed details", "<p>A page</p><details><summary>A page</summary>Folded words.</details>", answer(true, true, true)],
-  ["has text a shadow host does not slot", `<div id=h>Unslotted words.</div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<p>A page</p>"</script>`, answer(true, true, true)],
+  ["has text only in a hidden frame", `<iframe style="visibility:hidden" srcdoc="<p>Framed words.</p>"></iframe>`, answer(false, false)],
+  ["has only a video's fallback text", "<video>Your browser plays no video.</video>", answer(true, false)],
+  ["has text in a closed details", "<details><summary></summary>Folded words.</details>", answer(true, false)],
+  ["has text a shadow host does not slot", `<div id=h>Unslotted words.</div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<div style='width:50px;height:50px'></div>"</script>`, answer(true, false)],
   ["is built in a closed shadow root", `<div id=h></div><script>document.getElementById("h").attachShadow({mode:"closed"}).innerHTML="<p>Shadow words.</p>"</script>`, answer(true, false)],
   ["draws only generated content", `<style>#g::before { content: "Generated." }</style><div id=g></div>`, answer(true, false)],
   ["draws only a background", `<div style="width:50px;height:50px;background:red"></div>`, answer(true, false)],
@@ -104,4 +102,12 @@ test("an SVG document that draws is drawn, though it has no body", OPTIONS, asyn
   await load(svg, false, async () => {
     assert.equal((await readPageContent())?.drawn, true);
   }, "image/svg+xml");
+});
+
+// The ticket's rule: the page has content and only its title was heard. That the content IS the title does not excuse it.
+test("a title-only read of a page whose only text is its title is page-not-read (A11-1076)", OPTIONS, async () => {
+  await load(whole("<p>A page</p>"), false, async () => {
+    const read = () => failIfPageNotRead(["A page"], createDiagnostics(), { pageTitle: "A page", addresses: [], read: readPageContent });
+    await assert.rejects(read, (error) => faultCode(error) === "page-not-read");
+  });
 });

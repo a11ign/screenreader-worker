@@ -47,7 +47,7 @@ function decide(noLine: boolean, content: PageContent | null): Decision {
   // An empty read holds no reading, whatever the cause, so it fails even where the browser says nothing.
   if (noLine) return "page-not-read";
   if (!content) return "unchecked";
-  return content.readable && !content.onlyTitle ? "page-not-read" : "stands";
+  return content.readable ? "page-not-read" : "stands";
 }
 
 /**

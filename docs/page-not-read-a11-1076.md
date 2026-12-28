@@ -25,9 +25,8 @@ page, and the browser is not asked. Otherwise (`src/page-not-read.ts`):
 | the browser says | no line at all | only title, address or `blank` lines |
 |---|---|---|
 | nothing is drawn | `page-never-drew` | `page-never-drew` |
-| content NVDA could reach, beyond what was heard | `page-not-read` | `page-not-read` |
+| content NVDA could reach, text equal to the title included | `page-not-read` | `page-not-read` |
 | drawn, but nothing NVDA could reach (all `aria-hidden`, a bare picture) | `page-not-read` | stands |
-| the page's only text is its title | `page-not-read` | stands |
 | no answer | `page-not-read` | stands, marked `unchecked` |
 
 When the load event does not come in time (`navigateExisting`), `readyState` `loading` or a page that shows nothing is

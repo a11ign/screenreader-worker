@@ -12,7 +12,7 @@ const PORT_URL = (port: number) => `http://192.168.1.108:${port}/`;
 const SPOKEN = (port: number) => `http: slash slash 192.168.1.108:${port} slash`;
 const WINDOW = (title: string) => `${title} - Profile 1 - Microsoft\u200b Edge`;
 
-const content = (over: Partial<PageContent> = {}): PageContent => ({ readyState: "complete", drawn: true, readable: true, onlyTitle: false, ...over });
+const content = (over: Partial<PageContent> = {}): PageContent => ({ readyState: "complete", drawn: true, readable: true, ...over });
 
 type Read = { lines: string[]; browser?: PageContent | null | "throws"; title?: string; windowTitle?: string; url?: string };
 
@@ -34,7 +34,6 @@ const TABLE: [string, PageContent | null | "throws", string | null, string | nul
   ["nothing is drawn", content({ drawn: false, readable: false }), "page-never-drew", "page-never-drew"],
   ["content NVDA could reach", content(), "page-not-read", "page-not-read"],
   ["drawn, nothing NVDA could reach", content({ readable: false }), "page-not-read", null],
-  ["the only text is the title", content({ onlyTitle: true }), "page-not-read", null],
   ["no answer", null, "page-not-read", null],
   ["the read throws", "throws", "page-not-read", null],
 ];
@@ -140,9 +139,9 @@ test("each fault says how many lines there were and what the browser said", asyn
 });
 
 test("a browser's answer is taken whole or not at all", () => {
-  const whole = { readyState: "complete", drawn: true, readable: false, onlyTitle: false };
+  const whole = { readyState: "complete", drawn: true, readable: false };
   assert.deepEqual(readPageContentAnswer(whole), whole);
-  assert.deepEqual(readPageContentAnswer({ ...whole, readable: true, onlyTitle: true }), { ...whole, readable: true, onlyTitle: true });
+  assert.deepEqual(readPageContentAnswer({ ...whole, readable: true }), { ...whole, readable: true });
   for (const key of Object.keys(whole)) assert.equal(readPageContentAnswer({ ...whole, [key]: undefined }), null, key);
 });
 
