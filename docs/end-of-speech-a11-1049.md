@@ -124,7 +124,7 @@ better count.
 
 ### Figures
 
-Run on 2026-12-28, 10:30 to about 12:20 UTC: 48 captures, no error and no retry. The user sees these first.
+Run on 2026-12-28, 10:30 to 12:24 UTC: 48 captures, no error and no retry. The user sees these first.
 
 | | signals | today's wait |
 |---|---|---|
@@ -174,9 +174,11 @@ Nothing was switched. The wait works only with our NVDA, and guidepup is the wor
 switching is more than one field:
 
 1. Decide that production captures use our NVDA (`screenReaderBackend: "own"`). This trial did not compare the two readers.
-2. Put our NVDA's add-on on every box (`own-nvda.yml`, `control`).
+2. Put our NVDA on every box. `own-nvda.yml` (`control`) installs it, add-on included, but refuses the whole fleet
+   while our NVDA is on trial. That rule would have to change.
 3. Send `pressEnd: "signals"` with each capture, or make it the worker's default for that reader.
-4. Expect recorded values to change: `after` and `announced` carry all that was said, so stored results and labels made
-   with the first words alone will not match.
+4. Expect recorded values to change. `after` and `announced` are made from everything said after the key (the control's
+   own words still left out), not the first words alone, so stored results and labels will not match. A press that
+   reaches the guard records no value: `announced` is `null`, or no `formChanges` entry, where today's wait records one.
 
 A slow page's press may take longer than today, up to the 15 s guard; a silent one takes about 5 s less.
