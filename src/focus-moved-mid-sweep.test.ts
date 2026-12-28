@@ -540,3 +540,36 @@ test("a key given up is a place lost only when it was the page's moves that gave
   assert.equal(await gaveUp(true, "moved"), true);
   assert.equal(await gaveUp(false, "ready"), false, "the listener could not be armed");
 });
+
+test("the press walk: a move that lands after the press was accounted for presses no control twice", async () => {
+  for (let pressed = 1; pressed <= FIELDS.length; pressed += 1) {
+    const offered: string[] = [];
+    const page = forwardPresses();
+    const readFocus = page.io.readFocus;
+    let readsLeft = 0;
+    // The first read after a press accounts for it; the page moves the focus before the one after that.
+    page.io.readFocus = async () => {
+      if (readsLeft > 0 && (readsLeft -= 1) === 0) page.state.focus = { ...body, tag: "button", element: "late", focusEvents: page.state.taken += 1, focusedAt: Date.now() };
+      return readFocus();
+    };
+    await sweep(page, { onItem: (phrase) => { if (offered.push(phrase) === pressed) readsLeft = 2; } });
+    assert.equal(page.state.taken, 1, `after press ${pressed}: the page did take the focus`);
+    assert.deepEqual(offered, [...new Set(offered)], `after press ${pressed}: ${offered.join("; ")}`);
+  }
+});
+
+test("the press walk: a cap reached as the page moves the focus sends no key more", async () => {
+  const options = { maxSteps: 3 };
+  const untouched = await sweep(forwardPresses(), { ...options, onItem: () => undefined });
+  const page = forwardPresses();
+  const readFocus = page.io.readFocus;
+  let readsLeft = 0;
+  let pressed = 0;
+  page.io.readFocus = async () => {
+    if (readsLeft > 0 && (readsLeft -= 1) === 0) page.state.focus = { ...body, tag: "button", element: "late", focusEvents: page.state.taken += 1, focusedAt: Date.now() };
+    return readFocus();
+  };
+  const swept = await sweep(page, { ...options, onItem: () => { if ((pressed += 1) === options.maxSteps) readsLeft = 2; } });
+  // Nothing is read at the walk's end to ask about a row it will not take back, and no key follows.
+  assert.deepEqual(swept.keys, untouched.keys);
+});
