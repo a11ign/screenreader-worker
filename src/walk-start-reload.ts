@@ -53,7 +53,7 @@ export type WalkStartReloadSeams = {
   calm: () => Promise<{ error?: string | null }>;
   installFocusListener: () => Promise<{ installed: boolean; error?: string }>;
   installDialogWatch: () => Promise<{ installed: boolean; error?: string }>;
-  /** A11-1046: starts the watch that says later whether the page is still as this load left it. */
+  /** A11-1046: starts the watch that says later whether the page is still as this load left it. Not after a failed load. */
   installPageWatch: () => Promise<void>;
   /**
    * Asks NVDA to rebuild its browse buffer for the new document (a no-op the capture marks when the window was launched, not
@@ -101,7 +101,6 @@ async function makeReady(seams: WalkStartReloadSeams) {
   // Both listeners go back before anything can throw: the walks that follow read this page whatever the reload says (A11-1013).
   const listener = await seams.installFocusListener();
   await seams.installDialogWatch();
-  await seams.installPageWatch();
   if (calmed.error) throw new Error(`the reloaded page could not be calmed: ${calmed.error}`);
   if (!listener.installed) throw new Error(`the focus-event listener was not reinstalled${listener.error ? `: ${listener.error}` : ""}`);
   return prepareError;
@@ -164,7 +163,10 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
     return reloadRecord({ ...counts, afterReload, reloaded: true, error: `the page landed on ${landed ?? "no readable URL"}, not on ${atLoad.url}` });
   }
   const { why, ...content } = await reloadedContent(counts.atLoad, seams);
-  return reloadRecord({ ...counts, ...content, reloaded: true, error: why ?? prepareError });
+  const error = why ?? prepareError;
+  // A11-1046: only a load that succeeded is one a later step may be spared for. A new document has no watch until here.
+  if (!error) await seams.installPageWatch();
+  return reloadRecord({ ...counts, ...content, reloaded: true, error });
 }
 
 /** The marks that carry a reload's record; `keyboardReturn` carries it as `reload`. */

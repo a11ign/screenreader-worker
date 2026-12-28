@@ -237,12 +237,13 @@ import { liveRefreshSeams, navigateByStructureThenAudit, runProbeSequence, type 
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
-async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined, moreAtLoad = 0) {
+async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined, { moreAtLoad = 0, dialogAtStart = false } = {}) {
   world.reset(page);
   const diag = createDiagnostics();
   const mark = diag.mark.bind(diag);
   diag.mark = (event, detail) => { mark(event, detail); onMark(event); };
   diag.mark("tabbableAtLoad", { count: world.tabbable().length + moreAtLoad, url: world.URL });
+  if (dialogAtStart) diag.mark("dialogAtStart", { open: true, name: "Join" });
   const result = await navigateByStructureThenAudit({
     deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, ...options,
   });
@@ -453,8 +454,13 @@ test("loadBeforeEveryProbe loads before each without touching the page", async (
 });
 
 test("a page as loaded that no longer holds its count of tab stops is still loaded", async () => {
-  const result = await capture({ asLoaded: true }, BOTH_PROBES, () => undefined, 1);
+  const result = await capture({ asLoaded: true }, BOTH_PROBES, () => undefined, { moreAtLoad: 1 });
   assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+});
+
+test("a capture that began in a dialog is loaded as before, whatever the page watch would say", async () => {
+  const result = await capture({ asLoaded: true }, { probeFocusContext: true }, () => undefined, { dialogAtStart: true });
+  assert.deepEqual(result.marks("contextStartReload")[0]!.changed, ["dialog-at-start"]);
 });
 
 test("a keyboard that did not come back: the load before the presses is made whatever the page watch would say", async () => {
@@ -554,7 +560,7 @@ async function captureWithAReloadBeforeTheWalk(page: Partial<typeof world.state>
     return await capture(page, options, (event) => {
       // The clock moved by the empty page's polls is put back before anything else reads it.
       if (["walkStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"].includes(event)) Date.now = clock;
-    }, moreAtLoad);
+    }, { moreAtLoad });
   } finally {
     Date.now = clock;
   }

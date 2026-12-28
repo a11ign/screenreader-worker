@@ -33,7 +33,7 @@
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
 import { setMaxListeners } from "node:events";
-import { PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION, readPageSinceLoad, type PageSinceLoad } from "./page-state-watch.ts";
+import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION, readPageSinceLoad, type PageSinceLoad } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageContent } from "./page-content.ts";
@@ -2218,6 +2218,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
     if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope, heldBefore, heldAfter: describe(document.activeElement) };
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
+    anchor.setAttribute("${ANCHOR_MARK}", "");
     document.body.insertBefore(anchor, document.body.firstChild);
     try {
       anchor.focus({ preventScroll: true });

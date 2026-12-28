@@ -6,17 +6,22 @@
  * changed. Nothing: go on without a load. Anything, or a signal that cannot be read: load.
  *
  * WHAT IT READS: DOM mutations (open shadow roots too), the address, the window's scroll, scrolls of anything inside the page,
- * the focused element, the selection, form values, and `input`, `change`, `submit` and popover `toggle` events.
+ * the focused element, the selection, form and media state, the style sheets' rule counts, and `input`, `change`, `submit`
+ * and popover `toggle` events.
  * WHAT IT CANNOT READ, so a page holding one is loaded: a frame, and a custom element with no open shadow root (it may hold a
- * closed one). WHAT NO READING SHOWS: a script's own variables, its storage and its timers. A comparison of captures with and
+ * closed one). WHAT NO READING SHOWS: a script's own variables, its storage and its timers, a rule rewritten in place, a
+ * running animation and a canvas. A comparison of captures with and
  * without the loads answers for those, not this file (`docs/clean-start-a11-1046.md`).
  */
 
 /** Why the page is not known to be as loaded. Names of signals, never words of the page (ADR 0047). */
 export type PageSinceLoad = { asLoaded: boolean; changed: string[] };
 
-/** The temporary element that moves Chromium's sequential-focus start back to the top; its own insertion is not a change. */
-const ANCHOR_MARK = "data-a11y-watch-anchor";
+/**
+ * On the worker's own temporary elements, which move Chromium's sequential-focus start back to the top: here, and in
+ * `FOCUS_RESET_EXPRESSION`, which the Tab walk and both probes run. Their insertion is not the page changing.
+ */
+export const ANCHOR_MARK = "data-a11y-watch-anchor";
 
 /** What a watch compares, read the same way when it is installed and when it is asked. */
 const READINGS = `
@@ -35,8 +40,13 @@ const READINGS = `
     const s = document.getSelection();
     return s && s.rangeCount && !s.isCollapsed ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : [];
   };
-  const values = () => all("input, select, textarea").flatMap((el) =>
-    [el, el.value, el.checked, el.selectedIndex, el.selectionStart, el.selectionEnd]);
+  const values = () => all("input, select, textarea, video, audio").flatMap((el) =>
+    [el, el.value, el.checked, el.indeterminate, el.selectedIndex, el.selectionStart, el.selectionEnd, el.validationMessage,
+      el.selectedOptions ? Array.from(el.selectedOptions, (option) => option.index).join() : "", el.paused, el.currentTime, el.muted, el.volume]);
+  // A rule added from script shows or hides content with no mutation. A sheet of another origin refuses to be read.
+  const rules = (sheet) => { try { return sheet.cssRules.length; } catch (e) { return -1; } };
+  const styles = () => roots().flatMap((root) => [...root.styleSheets, ...(root.adoptedStyleSheets || [])])
+    .flatMap((sheet) => [sheet, rules(sheet), sheet.disabled]);
   // Read, not only heard: a scroll or a popover's event is dispatched after the change, and the question may come first.
   const scrolled = () => all("*").filter((el) => el !== document.documentElement && (el.scrollTop || el.scrollLeft))
     .flatMap((el) => [el, el.scrollTop, el.scrollLeft]);
@@ -69,7 +79,7 @@ export const PAGE_WATCH_INSTALL_EXPRESSION = `(() => {
   }
   window.__a11yPageWatch = {
     seen, note, observer, rootCount: watched.length, address: location.href, x: window.scrollX, y: window.scrollY,
-    focus: focused(), selection: selection(), values: values(), scrolled: scrolled(), open: open(),
+    focus: focused(), selection: selection(), values: values(), scrolled: scrolled(), open: open(), styles: styles(),
     stop: () => {
       observer.disconnect();
       for (const root of watched) {
@@ -121,6 +131,7 @@ export const PAGE_WATCH_RESTORE_EXPRESSION = `(() => {
   if (!same(values(), watch.values)) changed.add("form-value");
   if (!same(scrolled(), watch.scrolled)) changed.add("inner-scroll");
   if (!same(open(), watch.open)) changed.add("popover-or-modal");
+  if (!same(styles(), watch.styles)) changed.add("style-sheet");
   if (roots().length !== watch.rootCount) changed.add("shadow-root");
   for (const why of unreadable()) changed.add(why);
   return { asLoaded: changed.size === 0, changed: Array.from(changed).sort() };

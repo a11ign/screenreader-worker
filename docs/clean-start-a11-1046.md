@@ -459,13 +459,14 @@ The ticket's Decision of 2026-12-28 on the three loads. Every load is followed b
 Before `focusContext`, `focusReveal` and the presses, focus and scroll are put back and the watch is asked what changed.
 
 - **Read:** DOM mutations (open shadow roots too), the address, window and inner scroll, the focused element, the selection,
-  form values, open popovers and modals, and `input`, `change`, `submit` and `toggle` events.
+  form and media state, style-sheet rule counts, open popovers and modals, and `input`, `change`, `submit` and `toggle` events.
 - **Never skipped:** a page with a frame, or with a custom element that has no open shadow root (it may hold a closed one);
-  a page whose tab-stop count changed; a keyboard that left the page; a signal that could not be read.
+  a page whose tab-stop count changed; a capture that began in a dialog; a keyboard that left the page; a signal that could
+  not be read. A load that failed is not watched.
 - **In the record:** `contextStartReload`, `revealStartReload` and `pressStartReload` carry `changed`, the signals that
   differed, and `skipped: "pageAsLoaded"` where no load was made.
-- **Not shown by any reading:** what a page's script keeps in variables, storage or timers, and a closed shadow root on a
-  plain element. A change a handler makes later than the question is not seen either.
+- **Not shown by any reading:** what a page's script keeps in variables, storage or timers, a closed shadow root on a
+  plain element, a style rule rewritten in place, a running animation and a canvas. A change a handler makes later than the question is not seen either.
 
 **The proof is not taken yet.** On one box, our reader first: 18101, 18160, 18506, 18514 and generated pages, 5 captures
 with `loadBeforeEveryProbe: true` and 5 without. `focusContext`, `focusReveal`, `formChanges`, `stateChanges` and

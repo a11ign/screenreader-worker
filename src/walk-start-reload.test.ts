@@ -40,7 +40,7 @@ test("the decision: equal counts, different counts and an unreadable count", () 
 test("a changed page is loaded again, calmed, and given its listeners back before the walk", async () => {
   const { s, calls } = seams([217, 278]);
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "page-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "refresh-buffer", "page-watch"]);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: null });
 });
 
@@ -91,7 +91,7 @@ test("a prepare that throws is recorded and the reloaded page still gets calmed 
   const { s, calls } = seams([217, 278], { prepare: async () => { throw new Error("network never idled"); } });
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: "the reloaded page could not be prepared: network never idled" });
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "page-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
 });
 
 test("equal counts never prepare", async () => {
@@ -143,8 +143,8 @@ test("a key that replaced the document: it is made ready again once, with no sec
   let pressed = 0;
   const { s, calls } = seams([217, 278], { refreshBuffer: async () => { pressed += 1; calls.push("refresh-buffer"); return { documentReplaced: true }; } });
   await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch", "page-watch"];
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready]);
+  const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch"];
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready, "page-watch"]);
   assert.equal(pressed, 1);
 });
 
@@ -181,4 +181,17 @@ test("a reload that never drew is an empty page until a later reload fills it; a
   assert.equal(emptyPageLeftBy({ entries: [...marks, { event: "pressStartReload", ...good }] }), null);
   const other = await reloadBeforeWalk(atLoad, seams([217], { navigate: async () => { throw new Error("navigation timed out"); } }).s);
   assert.deepEqual([other.reloaded, other.stayedEmpty], [false, undefined]);
+});
+
+test("a load that failed, or landed elsewhere, is not watched: a later step may not be spared its load (A11-1046)", async () => {
+  const cases: Partial<WalkStartReloadSeams>[] = [
+    { calm: async () => ({ error: "no style" }) },
+    { prepare: async () => { throw new Error("no idle"); } },
+    { currentPageUrl: async () => "http://elsewhere/" },
+  ];
+  for (const over of cases) {
+    const { s, calls } = seams([217, 278], over);
+    assert.notEqual((await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s)).error, null);
+    assert.equal(calls.includes("page-watch"), false, calls.join());
+  }
 });

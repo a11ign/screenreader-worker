@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { FOCUS_RESET_EXPRESSION, LIVE_TEXT_LOG_INSTALL } from "./browser-session.ts";
 import { PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION, readPageSinceLoad } from "./page-state-watch.ts";
 import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
 
@@ -58,6 +59,16 @@ test("focus and window scroll are put back, and the next Tab reaches the first c
   });
 });
 
+// The Tab walk runs this before its first Tab, and both probes do: a watch that counted it would never spare a load.
+test("the worker's own focus reset and live-text log are not the page changing", OPTIONS, async () => {
+  await onWatchedPage(async (page) => {
+    await page.tab();
+    await page.evaluate(FOCUS_RESET_EXPRESSION);
+    await page.evaluate(LIVE_TEXT_LOG_INSTALL);
+    assert.deepEqual(await restore(page), AS_LOADED);
+  });
+});
+
 const CHANGES: [why: string, change: string][] = [
   ["dom", "document.getElementById('b').setAttribute('aria-expanded', 'true')"],
   ["dom", "document.getElementById('text').textContent = '5 suggestions available'"],
@@ -72,6 +83,9 @@ const CHANGES: [why: string, change: string][] = [
   ["change-event", "document.getElementById('name').dispatchEvent(new Event('change', { bubbles: true }))"],
   ["shadow-root", "document.getElementById('pop').attachShadow({ mode: 'open' }) && 1"],
   ["dom", "document.body.appendChild(document.createElement('span')) && 1"],
+  ["style-sheet", "const s = new CSSStyleSheet(); document.adoptedStyleSheets = [s]; 1"],
+  ["form-value", "document.getElementById('name').indeterminate = true"],
+  ["form-value", "document.getElementById('name').setCustomValidity('no') || 1"],
   // What the page does on losing focus happens while focus is being put back.
   ["dom", "const b = document.getElementById('b'); b.focus(); b.onblur = () => b.setAttribute('data-left', ''); 1"],
 ];
