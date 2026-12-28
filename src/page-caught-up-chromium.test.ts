@@ -175,6 +175,7 @@ test("what comes into the page is placed as the browser's tree reads it: aria-ow
     const lines = "document.querySelectorAll('p.line')";
     await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<div id=late style=position:absolute;left:600px;top:0></div>")`);
     assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=first>new</b>")`), false, "after both lines in the document");
+    assert.equal(await near(`main.insertAdjacentHTML("afterbegin", "<b style=position:absolute;left:10px;top:90px>new</b>")`), false, "drawn over the lines, but before them in the document");
     await cdp.evaluate(`${lines}[2].setAttribute("aria-owns", "none owned")`);
     assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=owned>new</b>")`), true, "the same place, owned by a line");
     await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-box></x-box>"); document.querySelector("x-box").attachShadow({ mode: "open" }).innerHTML = "<slot name=s></slot>"`);
