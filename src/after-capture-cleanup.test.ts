@@ -90,7 +90,7 @@ test("wiring: runCapture starts the cleanup without holding busy, and the next r
 });
 
 test("wiring: the next start is made inside the cleanup a request waits for, and not after an abandoned capture", () => {
-  assert.match(server, /cleaning = browserGuard\.afterCapture\(\{ abandoned \}\)[\s\S]{0,600}?abandoned \? endPreparedStart\("abandoned capture"\) : prepareNextStart\(nextStartMode\)[\s\S]{0,200}?cleaning = null/);
+  assert.match(server, /cleaning = browserGuard\.afterCapture\(\{ abandoned \}\)[\s\S]{0,600}?abandoned \? endPreparedStart\("abandoned capture"\) : prepareNextStart\(\)[\s\S]{0,200}?cleaning = null/);
 });
 
 test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA running", () => {

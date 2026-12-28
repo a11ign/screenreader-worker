@@ -58,6 +58,11 @@ export const FAULT = {
    */
   READ_ONLY_BLANK: "read-only-blank",
   /**
+   * NVDA read the page through UIA, so it read other lines and lists than a person's NVDA does (A11-1046, either backend).
+   * In `RECOVERABLE`: it is a race at the start of NVDA and Edge, and the retry starts both again.
+   */
+  READ_THROUGH_UIA: "read-through-uia",
+  /**
    * The browser served its own error page instead of the site.
    *
    * NOT a screen-reader fault, and the distinction matters to what the host does next: retrying on a

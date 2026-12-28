@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
-import { cleanStartRecord, requestedCleanStartMode } from "./clean-start.ts";
+import { cleanStartRecord } from "./clean-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import {
@@ -106,7 +106,7 @@ const open = () => children().filter((child) => child.exitCode === null);
 
 test.each(["guidepup", "own"] as const)("two captures in a row get two screen readers and two profiles (%s)", async (backend) => {
   const first = await capture(backend);
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   const second = await capture(backend);
   expect([first.reader, second.reader]).toEqual(["new", "new"]);
   expect(world.readers).toEqual([backend, backend]);
@@ -118,27 +118,20 @@ test.each(["guidepup", "own"] as const)("NVDA starts before Edge, made inside th
   await capture(backend);
   expect(world.order).toEqual(["reader", "browser"]);
   world.order.length = 0;
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   expect(world.order).toEqual(["reader", "browser"]);
 });
 
 test("a frozen capture's pair made ahead keeps its one-host launch line, or its Edge could reach any host", async () => {
   const frozen = { frozenPage: { clock: "2026-01-01T00:00:00.000Z" } };
   await expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), frozen)).rejects.toThrow("no guard here");
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   expect(open().map((child) => child.args.join(" "))).toEqual([expect.stringContaining(frozenPage.resolverRuleSwitch("127.0.0.1"))]);
-});
-
-test("in-capture: nothing is made between the captures", async () => {
-  await capture("guidepup");
-  await prepareNextStart("in-capture");
-  expect([children().length, world.readers.length]).toEqual([1, 1]);
-  expect(open()).toHaveLength(0);
 });
 
 test("another backend's request ends what was prepared and starts new", async () => {
   await capture("guidepup");
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   const own = await capture("own");
   expect(own.taken.notPreparedBecause).toBe("it was made for another backend or browser launch line");
   expect(world.readers).toEqual(["guidepup", "guidepup", "own"]);
@@ -149,7 +142,7 @@ test.each([
   ["NVDA", () => { world.nvdaRunning = false; }],
 ])("a prepared start whose %s has gone is not used", async (_name, lose) => {
   await capture("guidepup");
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   lose();
   const next = await capture("guidepup");
   expect(next.taken.notPreparedBecause).toBe("a process of it had gone");
@@ -165,13 +158,6 @@ test("the record says what happened: not prepared and why, or prepared and how o
   const prepared = cleanStartRecord({ ...facts, notPreparedBecause: null, preparedAgeMs: 4_000, marks: [{ event: "browseBufferRefreshed" }] });
   expect(prepared).toMatchObject({ prepared: true, preparedAgeMs: 4_000, bufferRefreshed: true });
   expect(prepared).not.toHaveProperty("notPreparedBecause");
-});
-
-test("the trial field takes two values, and none means both ahead: Edge is never made ahead of NVDA", () => {
-  expect(() => requestedCleanStartMode("browser-ahead")).toThrow("cleanStartMode is one of");
-  expect(requestedCleanStartMode(undefined)).toBe("both-ahead");
-  expect(requestedCleanStartMode("in-capture")).toBe("in-capture");
-  expect(() => requestedCleanStartMode("both")).toThrow("cleanStartMode is one of");
 });
 
 test("a browser of an earlier capture that will not end fails the capture: it cannot start clean", { timeout: 30_000 }, async () => {
@@ -191,7 +177,7 @@ test("a capture whose NVDA will not start as new keeps no NVDA", async () => {
 test("an NVDA that would not stop is not made ready as a new one", async () => {
   await capture("guidepup");
   world.alreadyRunning = true;
-  await prepareNextStart("both-ahead");
+  await prepareNextStart();
   world.alreadyRunning = false;
   const next = await capture("guidepup");
   expect(next.taken.notPreparedBecause).toContain("would not stop");

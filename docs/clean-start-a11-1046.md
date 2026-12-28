@@ -197,8 +197,88 @@ Our NVDA on 13 and 15 is build run `51856297007`. The deploy does not carry the 
 `ansible/own-nvda.yml` from the control plane put its older pin on box 15, which failed the first pair of our NVDA jobs.
 The newer build was installed again and left there. Both boxes were put back on the manifest at 19:24Z and read back.
 
+## Step 3, second part: the start order, the per-page figures and the mode (2026-12-27, 0.33.1)
+
+0.33.1 starts NVDA before Edge and carries the frozen-page idle change. It was smoked on one box first (A11-707):
+`fj-20261227T213320Z-1a983e`, 18100 and 18114, both done, transcripts 90 and 361 lines, structure found, no
+`reportFocus timed out`, no empty read.
+
+### A capture read through UIA now fails and is made again
+
+A capture fails with `read-through-uia`, and the worker's one retry makes it again, when NVDA answered the frame key with
+"Not supported in this document" (either backend: browse mode through UIA has no frame key), or when our add-on says the
+document is read through `uia` (`documentApi`, which needs an add-on build that has it; none is installed yet). Both
+leave a `documentReadThrough` mark. A guidepup capture whose frames were not swept cannot be told either way.
+
+### The start order: 62 or more short captures in each order, on each backend
+
+Frozen pages, `maxMs: 15000`, probes off, 18158 and 18160 alternately. "UIA" is a capture with that frame answer or an
+object replacement character in its transcript.
+
+| Order | Backend | Captures | Read through UIA | Jobs (`fj-20261227T…`) |
+|---|---|---|---|---|
+| Edge first (0.32.0) | guidepup | 63 | 0 | `214103Z-1fc89b` (6, then cancelled), `215837Z-011661` |
+| Edge first (0.32.0) | our NVDA | 62 | 0 | `214107Z-3d6724` |
+| NVDA first (0.33.1) | guidepup | 62 | 0 | `215135Z-27a4a6` |
+| NVDA first (0.33.1) | our NVDA | 62 | 0 | `215140Z-2ed944` |
+
+**None read through UIA in the new order. None did in the old order either,** so these runs do not show that the order is
+what stops it. The 4 above came from captures with every probe on, and what makes them was not reproduced. The order
+follows NVDA's own rule (`_isUIAWindowHelper`), and the check above is what holds if the rule is not the whole cause.
+(One Edge-first guidepup capture of 18160 had 266 lines, not 267, with no sign of UIA; it was not looked into.)
+
+### Each page beside today
+
+Box `a11y-worker-15` (guidepup) and `a11y-worker-13` (our NVDA), as in the first part; request to answer in seconds; the
+first capture of each job is not timed, so a cell is one or two captures. Today is 0.30.28.
+
+| Backend, mode | 18100 | 18101 | 18114 | 18122 | 18158 | 18160 |
+|---|---|---|---|---|---|---|
+| guidepup, today | 291 | 317 | 464 | 324 | 274 | 436 |
+| guidepup, `in-capture` | 303 | 327 | 460 | 309 | 273 | 446 |
+| guidepup, `both-ahead` | 298 | 327 | 461 | 305 | 275 | 447 |
+| our NVDA, today | 145 | 158 | 231 | 188 | 141 | 211 |
+| our NVDA, `in-capture` | 156 | 168 | 236 | 162 | 140 | 221 |
+| our NVDA, `both-ahead` | 153 | 170 | 234 | 162 | 140 | 222 |
+
+Jobs: `in-capture` `215145Z-1f80ff`, `215149Z-36f61d`, `215202Z-2595c1`, `215207Z-11bf9f`; `both-ahead`
+`215219Z-09634a`, `215230Z-2f989e`, `215242Z-2ca8d0`, `215254Z-1f20be`.
+
+**The goal, no page slower than today, is missed** on 18100 (+7 and +8 s, `both-ahead`), 18101 (+10 and +12) and 18160
+(+11 on each). 18114 and 18158 are within 3 s either way; 18122 is 19 and 26 s faster.
+
+**What costs what:**
+
+- **Three page loads more.** `focusContext`, `focusReveal` and the press step after them each load the page again, which
+  today's captures do not. A load costs about 4 to 5 s (medians of the `both-ahead` captures: 4.1, 5.3 and 4.5 s with
+  guidepup, 4.1, 4.4 and 3.9 s with our NVDA).
+- **The next start does not fit between back-to-back captures.** A `both-ahead` request waited about 6 s for it (median
+  6.4 s guidepup, 5.6 s our NVDA). A request after a pause does not wait.
+- **Gained:** no NVDA+F5 on the first document and a shorter settle after the start, about 6 s on 18160.
+
+**The two changes from the last figures, measured on a box:** `windowsActivate` now takes 1.2 s prepared or not (was
+6.0 s). The idle wait: the first document of 18122 is ready in 12 to 13 s with NVDA started inside the capture, against
+30 s today, so today's captures pay at least 17 s a load there.
+
+**One reload for both probes is not done.** The first probe moves focus and may run the page's own focus handlers, and
+nothing the worker reads can show that it left nothing the second would see. **A load that can go is another one:** after
+a walk that left the page, `keyboardReturn` loads the page and `focusContext` then loads it again, with nothing between
+them in these captures that focuses anything in the page. Removing that second load is about 4 s a page and is the next change to try; it
+needs its own release to be measured.
+
+### The mode: `both-ahead`, on both backends
+
+Back to back the two are within 5 s on every page, both ways (medians 327 and 327 s guidepup, 170 and 168 s ours).
+`both-ahead` also has the first document ready in about 6 s against 11 to 12 s once its wait is over, so it is the faster
+one whenever a box has had a pause. The `cleanStartMode` field is removed.
+
+**Clean:** all 285 captures of the 0.32.0 and 0.33.1 runs in this part say both parts were new; no page reads differently
+between the two modes or between job orders, 18160 after 18101 included, in the transcript, the structure lists or
+`focusOrder`; no `desktopDialogsDismissed` mark and no failed start.
+
+All nine trial boxes were put back on the manifest at 00:39Z on 2026-12-28 and read back, and our NVDA taken off 13, 14, 15 and 16.
+
 ### Still to do in step 3
 
-The add-on saying whether a document is read through UIA, with such a capture failed and made again; one reload for both
-probes; at least 60 short captures in each start order on each backend; the figures again per page; the mode for each
-backend; and `cleanStartMode` removed.
+Try dropping the reload after `keyboardReturn` and time each page again; have the worker require the add-on build that
+says `documentApi` once one is built and installed.

@@ -40,6 +40,8 @@ export interface StreamEvent {
   document?: number | null;
   /** `scriptDone`, `buffer` and `pong` (A11-903): the mode NVDA is in; an add-on from before sends none. */
   mode?: "browse" | "focus" | null;
+  /** `buffer` and `pong` (A11-1046): what NVDA reads the focused document through; an add-on from before sends none. */
+  api?: "virtualBuffer" | "uia" | null;
   file?: string;
   count?: number;
   where?: string;
