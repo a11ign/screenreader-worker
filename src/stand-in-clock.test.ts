@@ -7,6 +7,7 @@ import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActua
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 
 const realSetTimeout = globalThis.setTimeout;
+const realSetImmediate = globalThis.setImmediate;
 const realDateNow = Date.now;
 const realPerformanceNow = performance.now;
 /** Real time, whatever stands in: `process.hrtime` is never faked. */
@@ -75,6 +76,52 @@ describe("at real pace", () => {
     await expect(standInTimers.advanceUntil(sleep(1_000).then(() => { throw new Error("no"); }))).rejects.toThrow("no");
     expect(Date.now() - clock).toBeGreaterThanOrEqual(11_000);
     expect(realMs() - real).toBeLessThan(5_000);
+  });
+});
+
+test("run on, every timer is the fake one, and `setImmediate` too", () => {
+  const names = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate"] as const;
+  const real = names.map((name) => globalThis[name]);
+  standInTimers.useStandInClock();
+  expect(names.filter((name, at) => globalThis[name] === real[at])).toEqual([]);
+});
+
+test.each([["Date", () => Date.now()], ["performance", () => performance.now()]])(
+  "%s.now moves 1 ms at the twentieth further read of one instant, not before", (_name, now) => {
+    standInTimers.useStandInClock();
+    const first = now();
+    const further = Array.from({ length: 20 }, now);
+    expect(further.slice(0, 19).filter((at) => at !== first)).toEqual([]);
+    expect(further[19]! - first).toBe(1);
+  });
+
+test("a sleep that is over lets go of its signal, and `ref: false` lets go of the process", async () => {
+  standInTimers.useStandInClock();
+  const { signal } = new AbortController();
+  const removed = rs.spyOn(signal, "removeEventListener");
+  await sleep(5, undefined, { signal });
+  expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
+  standInTimers.useRealClock();
+  const timers = rs.spyOn(globalThis, "setTimeout");
+  const held = [sleep(1), sleep(1, undefined, { ref: false })];
+  expect(timers.mock.results.map((result) => (result.value as NodeJS.Timeout).hasRef())).toEqual([true, false]);
+  timers.mockRestore();
+  await held[0];
+});
+
+test("advancing moves the clock by the step it is given", async () => {
+  standInTimers.useStandInClock("real-pace");
+  const clock = Date.now();
+  await standInTimers.advanceUntil(sleep(10), 5);
+  expect(Date.now() - clock).toBeLessThan(400);
+});
+
+describe("put on the clock for each test", () => {
+  standInTimers.useStandInClockForEachTest("real-pace");
+
+  test("at the pace asked for: `setImmediate` stays real", () => {
+    expect(globalThis.setTimeout).not.toBe(realSetTimeout);
+    expect(globalThis.setImmediate).toBe(realSetImmediate);
   });
 });
 
