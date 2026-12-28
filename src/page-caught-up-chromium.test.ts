@@ -129,7 +129,8 @@ test("a figure that counts up on being scrolled to is read after its last value"
 });
 
 for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-graphic.html?slow", "still loading"],
-  ["late-graphic.html?beside", "put into a column beside them"], ["late-graphic.html?restyled", "put beside them and restyled"]] as const) {
+  ["late-graphic.html?beside", "put into a column beside them"], ["late-graphic.html?restyled", "put beside them and restyled"],
+  ["late-graphic.html?slow-beside", "still loading beside them"]] as const) {
   test(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { skip: SKIP, timeout: 90_000 }, async () => {
     await reading(async (r) => {
       await r.open(name);
@@ -137,7 +138,7 @@ for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-
       const done = await r.done();
       assert.ok(done, "the graphic came");
       // Loaded: the key after it. Put there but just now: NVDA is given the 300 ms it takes to hear of it.
-      const after = name.endsWith("?slow") ? 0 : 300;
+      const after = name.includes("slow") ? 0 : 300;
       assert.ok(step.sentAtEpochMs - done >= after, `the key was sent ${step.sentAtEpochMs - done} ms after the graphic was there`);
       assert.ok(waitsNearALine(r.session).length > 0, "a step waited near the line");
     });
