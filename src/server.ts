@@ -1672,9 +1672,6 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     const environment = backendEnvironment(currentEnvironment(), opts.screenReaderBackend);
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
-    if (result.transcript.length === 0) {
-      log("  WARNING: 0 phrases. If afterStart.lastSpoken is empty, NVDA is running but not speaking — restart/reboot the worker.");
-    }
     worked.captures += 1;
     answer(200, {
       ...result,
