@@ -24,7 +24,7 @@ rs.mock("@guidepup/guidepup", () => ({
 rs.mock("./own-nvda/session.ts", () => ({
   ...actualSession,
   ownNvdaSession: () => ({
-    start: async () => undefined, stop: async () => undefined, beginCapture: () => undefined, record: () => ({ documentApis: read.apis }), fault: () => null,
+    start: async () => undefined, stop: async () => undefined, beginCapture: () => undefined, endCapture: () => undefined, record: () => ({ documentApis: read.apis }), fault: () => null,
     getSettings: () => null, spokenPhraseLog: async () => [], lastSpokenPhrase: async () => "", clearSpokenPhraseLog: async () => undefined,
     press: async () => undefined,
     documentFocus: { mode: async () => "browse" },
