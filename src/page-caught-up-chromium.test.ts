@@ -11,7 +11,7 @@ import { rs } from "@rstest/core";
 
 import { FakeAddon, gesture, nearAnswer, scriptDone, settled } from "./own-nvda/fake-addon.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
-import { watchPageChanges } from "./page-changes.ts";
+import { PAGE_CHANGES_INSTALL, watchPageChanges } from "./page-changes.ts";
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 
 const world = rs.hoisted(() => {
@@ -238,5 +238,23 @@ test("a hidden lazy image is not one that is loading, and a shadow root attached
     await cdp.evaluate(`document.querySelector("x-card").shadowRoot.querySelector("p").textContent = "new"`);
     assert.equal((await ask()).changed, true, "and watched from then on");
     watch.close();
+  });
+});
+
+test("a question right after a scroll is answered once what the page does on seeing it has been done", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    // In the page's own world here, so that the scroll and the question are one task and no frame can come between them.
+    await cdp.evaluate(PAGE_CHANGES_INSTALL);
+    await cdp.evaluate(`new Promise((resolve) => {
+      new IntersectionObserver((seen) => { if (seen[0].isIntersecting) main.children[100].textContent = "seen"; else resolve(); })
+        .observe(main.children[100]);
+    })`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { result } = await cdp.send("Runtime.evaluate", {
+      expression: `main.children[100].scrollIntoView(), globalThis.a11ign.ask({ rect: null, recentMs: 300 })`,
+      awaitPromise: true, returnByValue: true,
+    });
+    assert.equal(result.value.changed, true);
   });
 });
