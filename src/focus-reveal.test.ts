@@ -92,7 +92,7 @@ focusRevealTest("the two focus probes run last in the focus pass, and each revea
     "a call this test reads is gone from capture-probes.ts -- find where the probes are sequenced now and assert the order there");
   focusRevealAssert.deepEqual([...order].sort((a, b) => a - b), order, "the walk and the probes that need its focus come first (A11-1046)");
   // Its baseline census must be of a page nothing has focused, or anything revealed on focus is already in it.
-  focusRevealAssert.match(source, /reloadBeforeProbe\(\{ diag, prepare, event: "revealStartReload" \}\);[\s\S]{0,200}?await anchorToTop/);
+  focusRevealAssert.match(source, /loadBeforeProbe\(\{ diag, prepare, loadBeforeEveryProbe, event: "revealStartReload" \}\);[\s\S]{0,200}?await anchorToTop/);
 });
 
 focusRevealTest("censusGrowth keeps 'we could not look' apart from 'there was nothing'", () => {

@@ -33,6 +33,7 @@
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
 import { setMaxListeners } from "node:events";
+import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageContent } from "./page-content.ts";
@@ -2217,6 +2218,7 @@ export const FOCUS_RESET_EXPRESSION = `(() => {
     if (!document.body) return { blurred: hadFocus, logSuppressed: !!(onIn || onOut), startMoved, scope, heldBefore, heldAfter: describe(document.activeElement) };
     const anchor = document.createElement("span");
     anchor.setAttribute("tabindex", "-1");
+    anchor.setAttribute("${ANCHOR_MARK}", "");
     document.body.insertBefore(anchor, document.body.firstChild);
     try {
       anchor.focus({ preventScroll: true });
@@ -2309,6 +2311,23 @@ export async function resetFocusToDocumentStart(): Promise<{
       candidates: undefined, error: (error as Error).message,
     };
   }
+}
+
+/** Watch the loaded page from here (A11-1046). Never throws: a page with no watch answers "not as loaded". */
+export async function installPageStateWatch(): Promise<void> {
+  try {
+    await evaluateOnPageTarget(PAGE_WATCH_INSTALL_EXPRESSION);
+  } catch (error) {
+    void error;
+  }
+}
+
+/**
+ * Put focus and scroll back where the last load left them, and ask whether the page is as that load left it (A11-1046). The
+ * page's answer is returned unread and a failure is thrown: `reloadUnlessAsLoaded` (walk-start-reload.ts) decides.
+ */
+export async function restorePageAsLoaded(): Promise<unknown> {
+  return (await evaluateOnPageTarget(PAGE_WATCH_RESTORE_EXPRESSION)).value;
 }
 
 /** Is a modal dialog open right now (A11-698)? `null` when the page cannot be read: never "no dialog". */

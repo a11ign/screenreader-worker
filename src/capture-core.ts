@@ -55,7 +55,7 @@ import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } f
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
-import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
@@ -229,7 +229,7 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
 }
 
 type OpenOpts = {
-  frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean;
+  frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean; loadBeforeEveryProbe?: boolean;
 };
 
 /** This capture's browser on the requested page, and the guard a frozen copy opens before the page starts. */
@@ -299,6 +299,7 @@ export async function captureWithNvda(url: string, opts: {
     screenReaderBackend?: ScreenReaderBackend;
     /** A11-1046, for measuring only: a fresh NVDA with its log at debug level, and the stage times from that log. */
     timeStart?: boolean;
+    loadBeforeEveryProbe?: boolean;
     /** A11-903: how long our NVDA's session waits after each key, in ms. */
     ownStepPauseMs?: number;
     /** A11-969: our NVDA's capture presses without resting after a scroll. */
@@ -340,6 +341,8 @@ export async function captureWithNvda(url: string, opts: {
     diag.mark("pageCalmed", { phase: "settled", ...calmed });
     // A11-762: the page's tab-stop count as it loaded, which the walk compares with its own at the walk's start.
     diag.mark("tabbableAtLoad", { count: await tabbableCount(), url: await currentPageUrl() });
+    // A11-1046: and the page as it loaded, which the probes after the walk compare with before they load it again.
+    await installPageStateWatch();
     const notCalmed = calmingIncomplete(calmed);
     if (notCalmed) throw captureFault(FAULT.PAGE_NOT_CALMED, `${notCalmed}, so this capture would read a moving page`);
     // #1513: the CSS viewport this capture is read at, once the page has settled and before any probe can move or
@@ -632,6 +635,8 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     probeArrows: !!opts.probeArrows,
     probeTyping: !!opts.probeTyping,
     probeFocusContext: !!opts.probeFocusContext,
+    // A11-1046: for the comparison of captures with and without the loads between the probes only.
+    loadBeforeEveryProbe: opts.loadBeforeEveryProbe === true,
     // NOT a boolean, and the only capture option that is not: it carries the author's values. Passed
     // through rather than normalised here because the CLI validated it against the schema before it was
     // sent — a second, looser validation at this boundary is how two spellings of one contract begin.

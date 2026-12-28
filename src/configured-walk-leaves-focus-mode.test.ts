@@ -109,6 +109,7 @@ rs.mock("./browser-session.ts", () => {
   const elements = { body: described("body", null), opener: described("button", null), q: described("input", "text"), exact: described("input", "checkbox"), submit: described("button", null) };
   const nodeIds = { body: 1, opener: 2, q: 3, exact: 4, submit: 5 };
   return {
+    installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
     currentPageUrl: async () => {
       if (page.state.focusLate && page.state.open) { page.state.focusLate = false; page.moveFocus("q"); }
       return SITE;

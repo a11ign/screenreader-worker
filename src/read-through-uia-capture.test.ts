@@ -60,6 +60,7 @@ rs.mock("./capture-probes.ts", () => ({
   navigateByStructureThenAudit: async () => ({ structure: { frames: read.frames }, interaction: {}, media: null, formInputs: null, observed: {} }),
 }));
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
   endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null, installFocusEventLog: async () => undefined, tabbableCount: async () => 1,

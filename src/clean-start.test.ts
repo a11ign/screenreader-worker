@@ -61,6 +61,7 @@ rs.mock("./frozen-page.ts", () => ({ ...frozenPage, openFrozenGuard: async () =>
 rs.mock("./powershell.ts", () => ({ powershell: async () => ({ ok: true, stdout: world.processes }) }));
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   waitForPageTarget: async () => true,
   forgetLaunchPage: async () => true,
   navigateExisting: async () => ({ loadedBy: "load" }),

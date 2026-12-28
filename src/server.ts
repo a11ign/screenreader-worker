@@ -6,6 +6,8 @@
 //                                          -> { url, screenReader, transcript, task }
 //                                             `timeStart: true`, for measuring only, starts a new NVDA logging
 //                                             at DEBUG and marks its start-up stages (A11-1046).
+//                                             `loadBeforeEveryProbe: true`, for measuring only, loads the page before
+//                                             each focus probe and the presses even where it is unchanged (A11-1046).
 //   GET  /capture/<captureId>              -> the response that POST returned, replayed verbatim,
 //                                             or 202 while it is still running, or 404 if unknown.
 //                                             Name a capture in the POST and it survives a lost socket.
@@ -753,6 +755,8 @@ function captureOptions(parsed: Untyped) {
     // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
     // A11-1046: for measuring a start only. Off unless the request says `true`.
     timeStart: parsed.timeStart === true,
+    // A11-1046: loads the page before each focus probe and the presses even where it is unchanged, to compare the two.
+    loadBeforeEveryProbe: parsed.loadBeforeEveryProbe === true,
   };
 }
 

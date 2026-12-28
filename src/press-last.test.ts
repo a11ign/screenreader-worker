@@ -42,6 +42,8 @@ const world = rs.hoisted(() => {
     onRefocus: undefined as (() => Promise<void>) | undefined,
     onBringToFront: undefined as (() => Promise<void>) | undefined,
     refocuses: 0,
+    /** A11-1046: what the page watch answers, and how often it was asked. */
+    asLoaded: false, watchFails: false, asked: 0,
     tabbableAhead: 0,
   };
   const elements = (): Element[] => state.empty ? [] : [
@@ -133,7 +135,7 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, ...over,
     });
   };
   const load = async () => {
@@ -166,6 +168,12 @@ rs.mock("./browser-session.ts", () => {
   const button = { hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false };
   const matched = { targetMatch: "matched" };
   return {
+    installPageStateWatch: async () => {},
+    restorePageAsLoaded: async () => {
+      world.state.asked += 1;
+      if (world.state.watchFails) throw new Error("the page did not answer");
+      return world.state.asLoaded ? { asLoaded: true, changed: [] } : { asLoaded: false, changed: ["dom"] };
+    },
     currentPageUrl: async () => world.state.url, lastResolvedPageUrl: () => null,
     mediaCensus: async () => ({ elements: [] }),
     formInputCensus: async () => ({ elements: [] }),
@@ -230,12 +238,13 @@ import { liveRefreshSeams, navigateByStructureThenAudit, runProbeSequence, type 
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
-async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined, moreAtLoad = 0) {
+async function capture(page: Partial<typeof world.state>, options: Record<string, unknown> = {}, onMark: (event: string) => void = () => undefined, { moreAtLoad = 0, dialogAtStart = false } = {}) {
   world.reset(page);
   const diag = createDiagnostics();
   const mark = diag.mark.bind(diag);
   diag.mark = (event, detail) => { mark(event, detail); onMark(event); };
   diag.mark("tabbableAtLoad", { count: world.tabbable().length + moreAtLoad, url: world.URL });
+  if (dialogAtStart) diag.mark("dialogAtStart", { open: true, name: "Join" });
   const result = await navigateByStructureThenAudit({
     deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, ...options,
   });
@@ -412,12 +421,68 @@ test("a walk that leaves the page: the keyboard is put back before the presses, 
   assert.equal(result.interaction.stateChanges.length, 1, "the menu was pressed");
 });
 
-test("focusContext starts on the load that gave the keyboard back, and the presses still load the page after it", async () => {
-  const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true });
-  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
-  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
-  assert.equal(result.marks("pressStartReload")[0]!.forced, true);
-  assert.notEqual(result.marks("focusContext")[0]!.skipped, "reloadFailed");
+test("after a walk that left the page, focusContext asks the watch of the keyboard's load like any other (A11-1046)", async () => {
+  const result = await capture({ toolbarAtEnd: true, asLoaded: true }, { probeFocusContext: true });
+  const { reloaded, skipped, changed } = result.marks("contextStartReload")[0]!;
+  assert.deepEqual({ reloaded, skipped, changed }, { reloaded: false, skipped: "pageAsLoaded", changed: [] });
+  assert.equal(world.state.navigations, 1, "the keyboard's load alone");
+  assert.equal(result.marks("pressStartReload")[0]!.forced, false);
+});
+
+const PROBE_LOADS = ["contextStartReload", "revealStartReload", "pressStartReload"] as const;
+const BOTH_PROBES = { probeFocusContext: true, probeFocusReveal: true };
+const loadsOf = (result: Awaited<ReturnType<typeof capture>>) => PROBE_LOADS.map((event) => {
+  const { reloaded, skipped, changed } = result.marks(event)[0]!;
+  return { reloaded, skipped, changed };
+});
+
+test("a page the walk and the probes left as loaded is not loaded again before either probe or the presses (A11-1046)", async () => {
+  const result = await capture({ asLoaded: true }, BOTH_PROBES);
+  assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: false, skipped: "pageAsLoaded", changed: [] }));
+  assert.equal(result.marks("pressStartReload")[0]!.forced, false);
+  assert.ok(result.acts > 0, "positive control: the presses ran");
+});
+
+test("a changed page is loaded before each, and the mark says what changed", async () => {
+  const result = await capture({}, BOTH_PROBES);
+  assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["dom"] }));
+});
+
+test("loadBeforeEveryProbe loads before each without touching the page", async () => {
+  const result = await capture({ asLoaded: true }, { ...BOTH_PROBES, loadBeforeEveryProbe: true });
+  assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["asked"] }));
+  assert.equal(world.state.asked, 0);
+});
+
+test("a page as loaded that no longer holds its count of tab stops is still loaded", async () => {
+  const result = await capture({ asLoaded: true }, BOTH_PROBES, () => undefined, { moreAtLoad: 1 });
+  assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+});
+
+test("a load that was made and failed is not marked as one left out", async () => {
+  const result = await capture({ navigationFails: true }, BOTH_PROBES);
+  const mark = result.marks("contextStartReload")[0]!;
+  assert.match(String(mark.error), /navigation timed out/);
+  assert.equal(mark.skipped, undefined);
+});
+
+test("focus-first: the sweeps load the page after the probes, also where neither probe needed a load", async () => {
+  const result = await capture({ asLoaded: true }, { ...BOTH_PROBES, probeOrder: "focus-first" });
+  assert.equal(result.marks("contextStartReload")[0]!.reloaded, false);
+  assert.equal(result.marks("sweepStartReload")[0]!.reloaded, true);
+});
+
+test("a capture that began in a dialog is loaded as before, whatever the page watch would say", async () => {
+  const result = await capture({ asLoaded: true }, { probeFocusContext: true }, () => undefined, { dialogAtStart: true });
+  const { changed, reloaded } = result.marks("contextStartReload")[0]!;
+  assert.deepEqual({ changed, reloaded }, { changed: ["dialog-at-start"], reloaded: true });
+});
+
+test("a keyboard that did not come back: the load before the presses is made whatever the page watch would say", async () => {
+  const result = await capture({ asLoaded: true, toolbarAtEnd: true, loadLeavesKeyboard: true });
+  const { forced, changed, skipped } = result.marks("pressStartReload")[0]!;
+  assert.deepEqual({ forced, changed, skipped }, { forced: true, changed: ["keys-blocked"], skipped: undefined });
+  assert.equal(world.state.asked, 0);
 });
 
 test("focusReveal loads its own page after focusContext, which moved the focus", async () => {
@@ -425,24 +490,10 @@ test("focusReveal loads its own page after focusContext, which moved the focus",
   assert.equal(result.marks("revealStartReload")[0]!.reloaded, true);
 });
 
-for (const probe of ["probeDialog", "probeArrows", "probeTyping"]) {
-  test(`${probe} ran on the keyboard's load, so focusContext loads its own`, async () => {
-    const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true, [probe]: true });
-    assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
-  });
-}
-
-test("a new profile's load leaves the keyboard in the toolbar: the window is brought to the front BEFORE the load, which focusContext starts on", async () => {
-  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true }, { probeFocusContext: true });
+test("a new profile's load leaves the keyboard in the toolbar: the window is brought to the front BEFORE the load", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: true, asLoaded: true }, { probeFocusContext: true });
   assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
-  assert.equal(result.marks("contextStartReload")[0]!.loadedBy, "keyboardReturn");
-  assert.equal(world.state.navigations, 2, "the keyboard's load and the press step's, and none for the probe");
-});
-
-test("a window that takes the keyboard only after the load: the load is not one focusContext starts on", async () => {
-  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: "after-load" }, { probeFocusContext: true });
-  assert.equal(result.marks("keyboardReturn")[0]!.by, "bringToFront");
-  assert.equal(result.marks("contextStartReload")[0]!.reloaded, true);
+  assert.equal(result.marks("contextStartReload")[0]!.skipped, "pageAsLoaded");
 });
 
 test("a load that does not give the keyboard back: the window is brought to the front", async () => {
@@ -511,7 +562,7 @@ async function captureWithAReloadBeforeTheWalk(page: Partial<typeof world.state>
     return await capture(page, options, (event) => {
       // The clock moved by the empty page's polls is put back before anything else reads it.
       if (["walkStartReload", "pressStartReload", "sweepStartReload", "afterPressReload", "keyboardReturn"].includes(event)) Date.now = clock;
-    }, moreAtLoad);
+    }, { moreAtLoad });
   } finally {
     Date.now = clock;
   }
@@ -632,7 +683,7 @@ test("a forced reload loads a page whose tab-stop count did not change", async (
   const seams = {
     tabbableCount: async () => 3, currentPageUrl: async () => world.URL, navigate: async () => { calls.push("navigate"); },
     settle: async () => undefined, prepare: async () => undefined, calm: async () => ({ error: null }),
-    installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), refreshBuffer: async () => undefined, sleep: async () => undefined, now: () => 0,
+    installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), installPageWatch: async () => {}, refreshBuffer: async () => undefined, sleep: async () => undefined, now: () => 0,
   };
   await reloadBeforeWalk({ count: 3, url: world.URL }, seams);
   assert.deepEqual(calls, []);
@@ -721,4 +772,9 @@ test("a retry the walk gave up on moves no focus when the window comes forward l
 test("a walk whose attempt is about to be abandoned fails with its own fault before it presses Tab (A11-1071)", async () => {
   await assert.rejects(capture({}, { abandonsAtMs: Date.now() + 5_000 }), (error: Error & { code?: string }) => error.code === "focus-walk-deadline");
   assert.equal(world.state.keys.includes("Tab"), false);
+});
+
+test("every probe's load goes through the one decision: a watch that fails loads all three and says so (A11-1046)", async () => {
+  const result = await capture({ asLoaded: true, watchFails: true, toolbarAtEnd: false }, BOTH_PROBES);
+  assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["watch-failed"] }));
 });

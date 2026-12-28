@@ -463,4 +463,11 @@
  *
  * A bump: a v63 capture of such a page read `focusContext` after one load more.
  */
-export const CAPTURE_PROTOCOL_VERSION = 64;
+/**
+ * 65, A11-1046: `focusContext`, `focusReveal` and the press step no longer load the page every time. Before each, focus and
+ * scroll are put back and the page is compared with its last load (`page-state-watch.ts`); it is loaded again only where
+ * something differs or cannot be read. The mark of each load says which: `changed`, and `skipped: "pageAsLoaded"`.
+ *
+ * A bump: a v64 capture read the three from a new load, so what a page's script had kept was not there.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 65;

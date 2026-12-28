@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
+import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 
 const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
 
@@ -21,6 +21,7 @@ function seams(counts: (number | null)[], over: Partial<WalkStartReloadSeams> = 
     calm: async () => { calls.push("calm"); return { error: null }; },
     installFocusListener: async () => { calls.push("focus-listener"); return { installed: true }; },
     installDialogWatch: async () => { calls.push("dialog-watch"); return { installed: true }; },
+    installPageWatch: async () => { calls.push("page-watch"); },
     refreshBuffer: async () => { calls.push("refresh-buffer"); },
     sleep: async (ms) => { clock += ms; },
     now: () => clock,
@@ -39,7 +40,7 @@ test("the decision: equal counts, different counts and an unreadable count", () 
 test("a changed page is loaded again, calmed, and given its listeners back before the walk", async () => {
   const { s, calls } = seams([217, 278]);
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "refresh-buffer", "page-watch"]);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: null });
 });
 
@@ -143,7 +144,7 @@ test("a key that replaced the document: it is made ready again once, with no sec
   const { s, calls } = seams([217, 278], { refreshBuffer: async () => { pressed += 1; calls.push("refresh-buffer"); return { documentReplaced: true }; } });
   await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
   const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch"];
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready, "page-watch"]);
   assert.equal(pressed, 1);
 });
 
@@ -180,4 +181,49 @@ test("a reload that never drew is an empty page until a later reload fills it; a
   assert.equal(emptyPageLeftBy({ entries: [...marks, { event: "pressStartReload", ...good }] }), null);
   const other = await reloadBeforeWalk(atLoad, seams([217], { navigate: async () => { throw new Error("navigation timed out"); } }).s);
   assert.deepEqual([other.reloaded, other.stayedEmpty], [false, undefined]);
+});
+
+test("a load that failed, or landed elsewhere, is not watched: a later step may not be spared its load (A11-1046)", async () => {
+  const cases: Partial<WalkStartReloadSeams>[] = [
+    { calm: async () => ({ error: "no style" }) },
+    { prepare: async () => { throw new Error("no idle"); } },
+    { currentPageUrl: async () => "http://elsewhere/" },
+  ];
+  for (const over of cases) {
+    const { s, calls } = seams([217, 278], over);
+    assert.notEqual((await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s)).error, null);
+    assert.equal(calls.includes("page-watch"), false, calls.join());
+  }
+});
+
+// --- A11-1046: the one decision whether a probe's load is made -----------------------------------------------------------
+
+const AT_LOAD = { count: 278, url: URL_AT_LOAD };
+const decide = async (ask: () => Promise<unknown>, over: { heldBecause?: string; owed?: boolean; counts?: number[] } = {}) => {
+  const { s, calls } = seams(over.counts ?? [278]);
+  const { reload, said } = await reloadUnlessAsLoaded(AT_LOAD, s, { ask, ...over });
+  assert.equal(calls.includes(`navigate ${URL_AT_LOAD}`), reload.reloaded);
+  return { reloaded: reload.reloaded, ...said };
+};
+
+test("only a watch that answers 'nothing changed' leaves the load out", async () => {
+  assert.deepEqual(await decide(async () => ({ asLoaded: true, changed: [] })), { reloaded: false, changed: [], skipped: "pageAsLoaded" });
+});
+
+for (const [answer, ask, changed] of [
+  ["the page changed", async () => ({ asLoaded: false, changed: ["dom"] }), ["dom"]],
+  ["no watch was installed", async () => ({ asLoaded: false, changed: ["no-watch"] }), ["no-watch"]],
+  ["the question failed", async () => { throw new Error("Inspected target navigated or closed"); }, ["watch-failed"]],
+  ["there is no answer", async () => undefined, ["unreadable"]],
+] as const) {
+  test(`${answer}: the page is loaded, and the mark says why`, async () => {
+    assert.deepEqual(await decide(ask), { reloaded: true, changed: [...changed] });
+  });
+}
+
+test("a reason to load without asking is obeyed, and a load nobody owes follows the count alone", async () => {
+  const never = async () => assert.fail("the watch was asked");
+  assert.deepEqual(await decide(never, { heldBecause: "asked" }), { reloaded: true, changed: ["asked"] });
+  assert.deepEqual(await decide(never, { owed: false }), { reloaded: false });
+  assert.deepEqual(await decide(never, { owed: false, counts: [217, 278] }), { reloaded: true, changed: ["tab-count"] });
 });

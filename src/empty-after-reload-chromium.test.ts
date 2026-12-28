@@ -15,7 +15,7 @@ import { rs } from "@rstest/core";
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 10_000)); });
 
 import {
-  calmPage, CDP_PORT, currentPageUrl, endCaptureUrls, installDialogWatch, installFocusEventLog, navigateExisting, setExpectedPageUrl, tabbableCount,
+  calmPage, CDP_PORT, currentPageUrl, endCaptureUrls, installDialogWatch, installFocusEventLog, installPageStateWatch, navigateExisting, setExpectedPageUrl, tabbableCount,
 } from "./browser-session.ts";
 import { launch, SKIP } from "./js-dialog-chromium-harness.ts";
 import { reloadBeforeWalk, type WalkStartReloadSeams } from "./walk-start-reload.ts";
@@ -25,7 +25,7 @@ const PAGE = readFileSync(join(import.meta.dirname, "fixtures", "empty-after-rel
 const REAL_SEAMS: WalkStartReloadSeams = {
   tabbableCount, currentPageUrl, navigate: navigateExisting, calm: calmPage,
   settle: async () => undefined, prepare: async () => undefined, refreshBuffer: async () => undefined,
-  installFocusListener: installFocusEventLog, installDialogWatch, sleep, now: Date.now,
+  installFocusListener: installFocusEventLog, installDialogWatch, installPageWatch: installPageStateWatch, sleep, now: Date.now,
 };
 
 /**

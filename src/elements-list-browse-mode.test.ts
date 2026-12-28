@@ -51,6 +51,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   readOpenDialog: async () => ({ open: false, name: null }),
   resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
   structuralCensus: async () => ({ formControl: 0, link: 0, graphic: 0, heading: 0, landmark: 0 }),

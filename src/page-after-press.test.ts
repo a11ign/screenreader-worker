@@ -12,6 +12,7 @@ const world = rs.hoisted(() => ({
 
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   openPageSession: () => ({
     onEvent: (listener: typeof world.event) => { world.event = listener; },
     send: async (method: string) => (method === "Page.getFrameTree" ? { frameTree: { frame: { id: "main" } } } : {}),

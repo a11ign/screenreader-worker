@@ -19,12 +19,14 @@
  * and equal in two reads `IDLE_QUIET_MS` apart within `IDLE_MAX_MS`. Equal to the load's count is not asked: healthy reloads
  * of 18182 hold 289 or 290 against 311.
  *
- * `focusContext` and `focusReveal` run the same sequence, forced, every time (A11-1046; before it the reveal walk did where
- * its refresh found NVDA in no document, A11-1013): an earlier walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
+ * `focusContext` and `focusReveal` run the same sequence, forced unless the page is still as its last load left it
+ * (`reloadUnlessAsLoaded`, A11-1046; before A11-1046 the reveal walk did where its refresh found NVDA in no document,
+ * A11-1013): an earlier walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
  */
 import { FAULT, faultCode } from "./capture-faults.ts";
 import { lastMark, type CaptureDiagnostics } from "./capture-pure.ts";
 import { IDLE_MAX_MS, IDLE_QUIET_MS } from "./frozen-page.ts";
+import { readPageSinceLoad, type PageSinceLoad } from "./page-state-watch.ts";
 
 /** What the capture read of the page right after it settled and was calmed: how many tab stops, at which URL. */
 export type TabbableAtLoad = { count: number | null; url: string | null };
@@ -52,6 +54,8 @@ export type WalkStartReloadSeams = {
   calm: () => Promise<{ error?: string | null }>;
   installFocusListener: () => Promise<{ installed: boolean; error?: string }>;
   installDialogWatch: () => Promise<{ installed: boolean; error?: string }>;
+  /** A11-1046: starts the watch that says later whether the page is still as this load left it. Not after a failed load. */
+  installPageWatch: () => Promise<void>;
   /**
    * Asks NVDA to rebuild its browse buffer for the new document (a no-op the capture marks when the window was launched, not
    * reused). `documentReplaced` when the key reloaded the page instead (A11-943).
@@ -160,7 +164,35 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
     return reloadRecord({ ...counts, afterReload, reloaded: true, error: `the page landed on ${landed ?? "no readable URL"}, not on ${atLoad.url}` });
   }
   const { why, ...content } = await reloadedContent(counts.atLoad, seams);
-  return reloadRecord({ ...counts, ...content, reloaded: true, error: why ?? prepareError });
+  const error = why ?? prepareError;
+  // A11-1046: only a load that succeeded is one a later step may be spared for. A new document has no watch until here.
+  if (!error) await seams.installPageWatch();
+  return reloadRecord({ ...counts, ...content, reloaded: true, error });
+}
+
+/**
+ * A11-1046: THE ONE PLACE that says whether a probe's load is made or left out. It is left out only where the page's watch
+ * answers that nothing changed since the last load. No watch, a question that failed, no answer, anything else: load, and
+ * `said.changed` says why. `heldBecause` is a reason to load without asking. A load that is not `owed` (no probe moved the
+ * page) is made only where the count of tab stops differs, and the watch is not asked.
+ */
+export async function reloadUnlessAsLoaded(
+  atLoad: TabbableAtLoad | null,
+  seams: WalkStartReloadSeams,
+  { ask, heldBecause = null, owed = true }: { ask: () => Promise<unknown>; heldBecause?: string | null; owed?: boolean },
+): Promise<{ reload: WalkStartReload; forced: boolean; said: { changed?: string[]; skipped?: "pageAsLoaded" } }> {
+  const since = owed ? await sinceLoad(ask, heldBecause) : null;
+  const forced = since !== null && !since.asLoaded;
+  const reload = await reloadBeforeWalk(atLoad, seams, { force: forced });
+  // A load that failed is not one that was left out: the record says why in `error`.
+  if (!reload.reloaded && !reload.error) return { reload, forced, said: since ? { changed: since.changed, skipped: "pageAsLoaded" } : {} };
+  // Loaded though nothing was forced: only a changed count does that.
+  return { reload, forced, said: { changed: forced ? since!.changed : ["tab-count"] } };
+}
+
+async function sinceLoad(ask: () => Promise<unknown>, heldBecause: string | null): Promise<PageSinceLoad> {
+  if (heldBecause) return { asLoaded: false, changed: [heldBecause] };
+  return ask().then(readPageSinceLoad, () => ({ asLoaded: false, changed: ["watch-failed"] }));
 }
 
 /** The marks that carry a reload's record; `keyboardReturn` carries it as `reload`. */

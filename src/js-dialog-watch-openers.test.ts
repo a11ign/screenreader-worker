@@ -21,6 +21,7 @@ const world = rs.hoisted(() => ({
 
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   waitForPageTarget: async () => world.offersPage,
   forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },

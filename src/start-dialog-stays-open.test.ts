@@ -114,6 +114,7 @@ rs.mock("./browser-session.ts", () => {
   };
   const census = async () => ({ formControl: 1, link: 0, graphic: 0, heading: 0, landmark: 0, tabbable: 1, openDialog: world.state.dialog ? "consent" : null });
   return {
+    installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
     FOCUS_RESTORE_EXPRESSION: "restore-focus",
     installFocusEventLog: async () => ({ installed: true }), // a reload that cannot reinstall it failed
     collectFocusEventLog: async () => ({ entries: null, targetMatch: null }),

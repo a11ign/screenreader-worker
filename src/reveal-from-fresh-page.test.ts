@@ -39,6 +39,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   structuralCensus: async () => ({
     formControl: page.focused ? 1 : 0,
     names: [...(page.focused ? ["Search suggestions"] : []), ...(page.filled ? [COUNT] : [])],
@@ -121,5 +122,5 @@ test("the reveal walk's reload is handed the capture's preparation, and the focu
   await reveal([], { prepare: async () => { loadsWhenPrepared.push(page.loads); } });
   assert.deepEqual(loadsWhenPrepared, [1]);
   const probes = readFileSync(new URL("./capture-probes.ts", import.meta.url), "utf8");
-  assert.ok(probes.includes("probeFocusReveal({ interaction, deadline, diag, prepare })") && probes.includes("const { interaction, deadline, diag, prepare } = ctx;"));
+  assert.ok(probes.includes("probeFocusReveal({ interaction, deadline, diag, prepare, loadBeforeEveryProbe })") && probes.includes("const { interaction, deadline, diag, prepare, loadBeforeEveryProbe } = ctx;"));
 });
