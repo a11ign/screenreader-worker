@@ -92,6 +92,14 @@ came. Each step of `ownNvdaRecord` has `sentAtEpochMs`, on the same clock. `dial
 With either backend, a read-through that heard only `blank` is anchored and read once more, and then fails with
 `read-only-blank`.
 
+With either backend, a capture that read nothing of its page fails, and the worker tries once more on a new browser and
+NVDA ([A11-1076](docs/page-not-read-a11-1076.md)):
+
+- `page-never-drew`: the load event did not come and the HTML was still arriving (`readyState` `loading`), or the browser
+  shows nothing at all.
+- `page-not-read`: the read-through held no line, or only the title, the address and `blank`, and the browser has content
+  that was not heard. The `pageNotRead` mark says what was asked and decided.
+
 ## Holding a page still (`frozenPage.holdTimers`), for experiments
 
 A request may carry `"frozenPage": { "holdTimers": true }` (A11-974, A11-985). It is for experiments that must not

@@ -67,7 +67,7 @@ rs.mock("./capture-probes.ts", () => ({
 rs.mock("./browser-session.ts", () => ({
   calmPage: async () => ({ styleApplied: true, animationsPaused: 0, animationsFailed: 0 }),
   viewportMeasure: async () => ({ innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1 }),
-  endCaptureUrls: () => undefined, installFocusEventLog: async () => undefined, tabbableCount: async () => 1,
+  endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null, installFocusEventLog: async () => undefined, tabbableCount: async () => 1,
   currentPageUrl: async () => "http://127.0.0.1/", readOpenDialog: async () => ({ open: page.modalOpen, name: page.modalOpen ? "Join our list" : null }),
   installDialogWatch: async () => ({ installed: false, targetMatch: null }),
   collectDialogWatch: async () => ({ entries: [], targetMatch: "matched" }),

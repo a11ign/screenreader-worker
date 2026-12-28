@@ -58,6 +58,16 @@ export const FAULT = {
    */
   READ_ONLY_BLANK: "read-only-blank",
   /**
+   * The read-through held nothing of the page (no line, or only its title, address or `blank`) and the browser did not say
+   * there was nothing else to hear (A11-1076). In `RECOVERABLE`: a fresh NVDA is the known cure for one that stopped speaking.
+   */
+  PAGE_NOT_READ: "page-not-read",
+  /**
+   * The page was not there to read (A11-1073): the load event did not come and the HTML was still arriving, or the browser
+   * shows nothing. In `RECOVERABLE`: a second load of the same page has drawn it.
+   */
+  PAGE_NEVER_DREW: "page-never-drew",
+  /**
    * NVDA read the page through UIA, so it read other lines and lists than a person's NVDA does (A11-1046, either backend).
    * In `RECOVERABLE`: it is a race at the start of NVDA and Edge, and the retry starts both again.
    */

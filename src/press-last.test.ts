@@ -162,7 +162,7 @@ rs.mock("./browser-session.ts", () => {
   const button = { hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false };
   const matched = { targetMatch: "matched" };
   return {
-    currentPageUrl: async () => world.state.url,
+    currentPageUrl: async () => world.state.url, lastResolvedPageUrl: () => null,
     mediaCensus: async () => ({ elements: [] }),
     formInputCensus: async () => ({ elements: [] }),
     structuralCensus: async () => ({ ...counts(), names: [] }),

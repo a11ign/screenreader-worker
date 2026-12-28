@@ -55,7 +55,7 @@ import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } f
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
-import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
@@ -74,6 +74,7 @@ import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
+import { failIfPageNotRead } from "./page-not-read.ts";
 import { failIfReadThroughUia } from "./read-through-uia.ts";
 import { failIfEndedOnErrorPage } from "./ended-on-error-page.ts";
 import { beginAuthentication } from "./capture-auth.ts";
@@ -611,8 +612,11 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     silentAtStart: screenReaderWasSilentAtStart(diag),
   });
   failIfScreenReaderIsMute(transcript, diag);
-  failIfCaptureIsOnWrongWindow(transcript, diag, await requestedPageTitle());
+  const pageTitle = await requestedPageTitle();
+  failIfCaptureIsOnWrongWindow(transcript, diag, pageTitle);
   failIfReadOnlyBlank(transcript, diag);
+  // A11-1076: before the sweeps, which would be spent on a page that was not read.
+  await failIfPageNotRead(transcript, diag, { pageTitle, addresses: [url, lastResolvedPageUrl()], read: readPageContent });
   const { structure, interaction, media, formInputs, observed } = await navigateByStructureThenAudit({
     deadline, diag,
     // A11-1071: when the worker will abandon this attempt, so the Tab walk can stop with its own fault before then.

@@ -1,6 +1,7 @@
 /** The walk starts from the page as it loaded (A11-762). Scripted seams: no browser, no NVDA. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 
 const URL_AT_LOAD = "http://192.168.1.108:18139/home.html";
@@ -166,4 +167,17 @@ test("a reloaded page that cannot be calmed still gets its dialog watch back (A1
 test("a reveal reload that left the page empty is why the page is not read as the page (A11-1013)", () => {
   const entries = [{ event: "revealStartReload", reloaded: true, stayedEmpty: true, error: "0 tab stops" }];
   assert.equal(emptyPageLeftBy({ entries } as never), "0 tab stops");
+});
+
+test("a reload that never drew is an empty page until a later reload fills it; another failure is not (A11-1073)", async () => {
+  const atLoad = { count: 278, url: URL_AT_LOAD };
+  const neverDrew = seams([217], { navigate: async () => { throw captureFault(FAULT.PAGE_NEVER_DREW, "the page never drew"); } });
+  const record = await reloadBeforeWalk(atLoad, neverDrew.s);
+  assert.deepEqual([record.reloaded, record.stayedEmpty, record.error], [true, true, "the page never drew"]);
+  const marks = [{ event: "walkStartReload", ...record }];
+  assert.equal(emptyPageLeftBy({ entries: marks }), "the page never drew");
+  const good = await reloadBeforeWalk(atLoad, seams([217, 278]).s);
+  assert.equal(emptyPageLeftBy({ entries: [...marks, { event: "pressStartReload", ...good }] }), null);
+  const other = await reloadBeforeWalk(atLoad, seams([217], { navigate: async () => { throw new Error("navigation timed out"); } }).s);
+  assert.deepEqual([other.reloaded, other.stayedEmpty], [false, undefined]);
 });

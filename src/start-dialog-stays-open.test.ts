@@ -143,7 +143,7 @@ rs.mock("./browser-session.ts", () => {
     installDialogWatch: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
-    endCaptureUrls: () => undefined,
+    endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null,
     navigateExisting: async () => { if (world.state.navigationFails) throw new Error("navigation timed out"); },
     navigationOutcome: async () => ({ url: "http://127.0.0.1/", status: 200, responseEnd: 1 }),
   };
