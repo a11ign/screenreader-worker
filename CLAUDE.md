@@ -65,7 +65,10 @@ every capture the tabs are closed, and the browser is ended when a capture-profi
 `A11Y_RENDERER_LIMIT_MB` (default 2048) or the capture was abandoned. Mid-capture a watchdog samples every
 `A11Y_RENDERER_WATCH_MS` (10 s) and fails the capture `renderer-over-limit`. Each tick also adds a `rendererMemory` mark
 (`largestMb`, `processType`, `processCount`, and the server's capture-relative `atMs`) to the capture's diagnostics, so a `renderer-over-limit` record
-shows the curve and the phase it grew in (A11-700). A diagnostic, not evidence of speech. The frozen prelude caps the live
+shows the curve and the phase it grew in (A11-700). The same mark carries `freeMb`, `programs` (the 6 largest by image name,
+each `name`, summed `mb` and `count`), `tracked` (Edge, NVDA and node while they run, however small) and `programsMb` (all of them; working sets count shared pages twice), a `boxMemory`
+mark says what was free (`freeMb`) when the capture started, and `/health.browserMemory.largestProgram` names the largest
+(A11-1095; `node scripts/box-memory-report.ts <fetched job dir>...` reads them). Diagnostics, not evidence of speech. The frozen prelude caps the live
 `setInterval`s of one callback (`page-memory-rule.ts`): a page that re-arms its own interval on every tick doubled its
 timers each second and grew the renderer about 90 MB/s (`docs/renderer-memory-a11-700.md`). The limit's default is unchanged. The process list is a timer sample
 (`/health.browserMemory`, with its age), never read on `/health`'s path; only `freemem()` is live.

@@ -8,13 +8,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   captureProfileProcesses, createBrowserMemoryWatch, describeOver, limitFromEnv, overLimit, parseProcessList,
-  readBrowserProcesses,
+  programsByName, readBrowserProcesses,
 } from "./browser-memory.ts";
 
 const PROFILE = "C:\\Users\\a11y\\AppData\\Local\\a11y-witness\\edge-profile";
 const MB = 1024 * 1024;
 const raw = (ProcessId: number, mb: number, CommandLine: string) => ({ ProcessId, WorkingSetSize: mb * MB, CommandLine });
 const ours = (type: string) => `"msedge.exe" --type=${type} --user-data-dir="${PROFILE}" --lang=en-US`;
+/** An entry as the listing gives it: with its image name, and a command line for the browser's image only. */
+const named = (Name: string, ProcessId: number, mb: number, CommandLine: string | null = null) =>
+  ({ ProcessId, Name, WorkingSetSize: mb * MB, CommandLine });
 
 test("one process, several, and none are all read: ConvertTo-Json writes three shapes", () => {
   assert.deepEqual(parseProcessList(""), []);
@@ -54,10 +57,12 @@ test("the reader asks for the preset's image and reports instead of throwing", a
   const commands: string[] = [];
   const ok = await readBrowserProcesses({
     image: "msedge.exe", profileDir: PROFILE,
-    run: async (command) => { commands.push(command); return { ok: true, stdout: JSON.stringify([raw(10, 5300, ours("renderer"))]) }; },
+    run: async (command) => { commands.push(command); return { ok: true, stdout: JSON.stringify([named("msedge.exe", 10, 5300, ours("renderer"))]) }; },
   });
-  assert.deepEqual(ok, { ok: true, processes: [{ pid: 10, type: "renderer", mb: 5300 }] });
-  assert.match(commands[0], /Name='msedge\.exe'/);
+  assert.deepEqual(ok, { ok: true, processes: [{ pid: 10, type: "renderer", mb: 5300 }], programs: [{ name: "msedge.exe", mb: 5300, count: 1 }] });
+  assert.equal(commands.length, 1, "one PowerShell call");
+  assert.match(commands[0], /^Get-CimInstance Win32_Process \| /, "every process is listed: no name filter");
+  assert.match(commands[0], /if\(\$_\.Name -eq 'msedge\.exe'\)\{\$_\.CommandLine\}/, "only the browser's command lines are carried");
 
   const failed = await readBrowserProcesses({ image: "msedge.exe", profileDir: PROFILE, run: async () => ({ ok: false, reason: "timed out", stdout: "" }) });
   assert.deepEqual(failed, { ok: false, reason: "timed out" });
@@ -67,10 +72,32 @@ test("the reader asks for the preset's image and reports instead of throwing", a
   assert.equal(refused.ok, false, "an image name is interpolated into a command, so an odd one is refused");
 });
 
+test("programs are summed by image name, largest first, and an entry with no name or size is left out", () => {
+  const list = [
+    named("node.exe", 1, 120), named("msedge.exe", 2, 300), named("nvda.exe", 3, 200), named("msedge.exe", 4, 500),
+    { ProcessId: 5, WorkingSetSize: MB }, { ProcessId: 6, Name: "x.exe" }, named("", 7, 50), { Name: 8, WorkingSetSize: MB },
+  ];
+  assert.deepEqual(programsByName(list), [
+    { name: "msedge.exe", mb: 800, count: 2 }, { name: "nvda.exe", mb: 200, count: 1 }, { name: "node.exe", mb: 120, count: 1 },
+  ]);
+});
+
+test("another person's Edge is in programs and never in processes, nor is another program naming the profile", async () => {
+  const reading = await readBrowserProcesses({ image: "msedge.exe", profileDir: PROFILE, run: async () => ({ ok: true, stdout: JSON.stringify([
+    named("MSEdge.exe", 10, 300, ours("renderer")),
+    named("msedge.exe", 11, 900, `"msedge.exe" --type=renderer --user-data-dir="C:\\Users\\someone\\Edge Default"`),
+    named("tool.exe", 12, 4000, `tool.exe ${PROFILE}`),
+  ]) }) });
+  assert.ok(reading.ok);
+  assert.deepEqual(reading.processes.map((p) => p.pid), [10]);
+  assert.deepEqual(reading.programs.map((p) => [p.name, p.mb]), [["tool.exe", 4000], ["msedge.exe", 900], ["MSEdge.exe", 300]]);
+});
+
 test("the watch holds the last sample with its age, never two reads at once, and an unreadable list is unknown", async () => {
   let at = 1_000;
   let reads = 0;
-  let next: Awaited<ReturnType<typeof readBrowserProcesses>> = { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }] };
+  let next: Awaited<ReturnType<typeof readBrowserProcesses>> = { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }],
+    programs: [{ name: "msedge.exe", mb: 6000, count: 8 }, { name: "nvda.exe", mb: 200, count: 1 }] };
   const watch = createBrowserMemoryWatch({ limitMb: 2048, now: () => at, read: async () => { reads += 1; return next; } });
   assert.equal(watch.current(), null, "no sample yet is null, not zero");
 
@@ -80,12 +107,15 @@ test("the watch holds the last sample with its age, never two reads at once, and
   assert.deepEqual(a.over, [{ pid: 3, type: "renderer", mb: 5300 }]);
 
   at += 4_000;
-  assert.deepEqual(watch.current(), { checkedMsAgo: 4_000, largestProcessMb: 5300, processCount: 1, error: null });
+  assert.deepEqual(watch.current(), {
+    checkedMsAgo: 4_000, largestProcessMb: 5300, processCount: 1, largestProgram: { name: "msedge.exe", mb: 6000 }, error: null,
+  });
 
   next = { ok: false, reason: "timed out" };
   const unreadable = await watch.sample();
   assert.deepEqual(unreadable.over, [], "an unreadable list names nothing over the limit");
   assert.equal(watch.current()?.error, "timed out");
+  assert.equal(watch.current()?.largestProgram, null, "a failed reading names no program, not the last one");
 });
 
 test("a limit from the environment must be a positive number, else the default holds", () => {

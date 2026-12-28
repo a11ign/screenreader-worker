@@ -9,6 +9,9 @@
  *   `watchTick`         mid-capture: a process over the limit ends the browser and fails the capture.
  *   `recoverLowMemory`  below the free-memory floor: end the browser, kill strays, wait, and say whether it helped.
  *
+ * It also writes what the box's memory was into the capture's marks (A11-1095): `boxMemory` when a capture
+ * starts, and `rendererMemory` on each tick.
+ *
  * `server.ts` wires the real seams and the timers. No guidepup here.
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -53,18 +56,33 @@ async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
   return freeMb;
 }
 
+/** A diagnostic must never stop the guard from doing its work, so a throwing sink is swallowed. */
+function recordMark(deps: BrowserGuardDeps, event: string, info: Record<string, unknown>) {
+  try { deps.mark(event, info); }
+  catch (e) { deps.log(`  could not record the ${event} mark: ${e instanceof Error ? e.message : e}`); }
+}
+
+/** How many programs a tick's mark names; `programsMb` still sums all of them. */
+const MARKED_PROGRAMS = 6;
+/** Named on every mark while they run, however small: the ticket asks how NVDA, Edge and node grow (A11-1095). */
+const TRACKED_PROGRAMS = ["msedge.exe", "nvda.exe", "node.exe"];
+
 /**
  * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
- * so a `renderer-over-limit` record shows the curve and the phase it grew in. A diagnostic, never evidence of speech.
+ * so a `renderer-over-limit` record shows the curve and the phase it grew in, with the box's free memory and its
+ * largest programs (A11-1095). A diagnostic, never evidence of speech.
  */
 function markRendererMemory(sample: MemorySample, deps: BrowserGuardDeps) {
   if (sample.error !== null) return;
   const [largest] = [...sample.processes].sort((a, b) => b.mb - a.mb);
   // `atMs` is the server's to stamp, relative to the capture's start, like every other mark's.
-  // A diagnostic must never stop the guard from acting on the sample, so a throwing sink is swallowed.
-  try {
-    deps.mark("rendererMemory", { largestMb: largest?.mb ?? 0, processType: largest?.type ?? null, processCount: sample.processes.length });
-  } catch (e) { deps.log(`  could not record the renderer memory mark: ${e instanceof Error ? e.message : e}`); }
+  recordMark(deps, "rendererMemory", {
+    largestMb: largest?.mb ?? 0, processType: largest?.type ?? null, processCount: sample.processes.length,
+    freeMb: deps.freeMemoryMb(),
+    programs: sample.programs.slice(0, MARKED_PROGRAMS),
+    tracked: sample.programs.filter((program) => TRACKED_PROGRAMS.includes(program.name.toLowerCase())),
+    programsMb: sample.programs.reduce((total, program) => total + program.mb, 0),
+  });
 }
 
 export function createBrowserGuard(deps: BrowserGuardDeps) {
@@ -102,6 +120,8 @@ export function createBrowserGuard(deps: BrowserGuardDeps) {
       unreadableTicks = 0;
       const failure = new Promise<never>((_resolve, reject) => { capture = { reject }; });
       failure.catch(() => undefined); // an unraced rejection must not become an unhandled one
+      // What the box has after the last capture's cleanup and before this one loads anything.
+      recordMark(deps, "boxMemory", { freeMb: deps.freeMemoryMb() });
       return { failure, end: () => { capture = null; } };
     },
 
