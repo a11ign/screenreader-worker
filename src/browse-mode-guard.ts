@@ -26,7 +26,44 @@ export type FocusDescriptor = {
   tag: string | null; type: string | null; role: string | null; editable: boolean;
   /** WHICH element it is, and where (A11-981): the same while one element of one document stays put; `null` for none. */
   identity?: string | null;
+  /** WHICH element it is, wherever it now stands (A11-1080): `null` for none. */
+  element?: string | null;
+  /** How many `focusin` events the document has had since its first read. */
+  focusEvents?: number | null;
+  /** Wall-clock time of the last of them, on the page's clock; `null` when there was none. */
+  focusedAt?: number | null;
 } | null;
+
+/** The page put the focus somewhere else; `focusedAt` is when, or `null` when the page's events did not say. */
+export type FocusMove = { focusedAt: number | null };
+
+/**
+ * DID THE PAGE MOVE THE FOCUS BETWEEN TWO READS (A11-1080)? In browse mode NVDA moves its cursor to any element that takes
+ * the focus (`browseMode.py`, `event_gainFocus`), so a move to a button loses a sweep's place as one to a field does. The
+ * count catches an element focused and left again between two reads; the element catches focus inside a same-origin frame,
+ * whose events the top window does not get. A read that failed says nothing and leaves the one before as it was.
+ */
+export function focusMoveWatch() {
+  let last: { element: string | null, events: number } | null = null;
+  let moved: FocusMove | null = null;
+  return {
+    see(read: FocusDescriptor): void {
+      if (!read) return;
+      const next = { element: read.element ?? null, events: read.focusEvents ?? 0 };
+      if (last && (next.events > last.events || (next.element !== null && next.element !== last.element))) {
+        moved = { focusedAt: read.focusedAt ?? null };
+      }
+      last = next;
+    },
+    /** The move seen since the last `take`, which forgets it. */
+    take(): FocusMove | null {
+      const was = moved;
+      moved = null;
+      return was;
+    },
+    peek: (): FocusMove | null => moved,
+  };
+}
 
 export type FocusVerdict = "types" | "clear" | "unknown";
 
@@ -34,7 +71,9 @@ export type FocusVerdict = "types" | "clear" | "unknown";
  * The deep active element, through open shadow roots and same-origin frames, as plain data. Its `identity` comes from a
  * `WeakMap` on the top window, so nothing is written on the page's elements, and carries the document's `timeOrigin`,
  * so a count that starts again after a load matches no earlier one. It carries the element's place too (its index among
- * its siblings, and each ancestor's): a page that moves its field elsewhere has moved where NVDA's cursor goes.
+ * its siblings, and each ancestor's): a page that moves its field elsewhere has moved where NVDA's cursor goes. `element`
+ * is the same number without the place, and `focusEvents`/`focusedAt` come from one listener added on the first read of a
+ * document (A11-1080).
  */
 export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
   let el = document.activeElement;
@@ -51,6 +90,18 @@ export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
   }
   const tag = el && el.tagName ? el.tagName.toLowerCase() : null;
   let identity = null;
+  let element = null;
+  let focusEvents = null;
+  let focusedAt = null;
+  try {
+    let seen = window.__a11ignFocusSeen;
+    if (!seen) {
+      seen = window.__a11ignFocusSeen = { count: 0, at: null };
+      window.addEventListener("focusin", (e) => { seen.count += 1; seen.at = performance.timeOrigin + e.timeStamp; }, true);
+    }
+    focusEvents = seen.count;
+    focusedAt = seen.at;
+  } catch (e) { focusEvents = null; }
   try {
     if (el && !crossOrigin && tag !== "body") {
       const known = window.__a11ignFocusIds || (window.__a11ignFocusIds = { of: new WeakMap(), count: 0 });
@@ -61,7 +112,8 @@ export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
         for (let before = node.previousElementSibling; before; before = before.previousElementSibling) index += 1;
         place = "/" + index + place;
       }
-      identity = performance.timeOrigin + ":" + known.of.get(el) + place;
+      element = performance.timeOrigin + ":" + known.of.get(el);
+      identity = element + place;
     }
   } catch (e) { identity = null; }
   return {
@@ -70,6 +122,9 @@ export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
     role: el && el.getAttribute ? (el.getAttribute("role") || "").toLowerCase() : null,
     editable: Boolean(el && el.isContentEditable),
     identity,
+    element,
+    focusEvents,
+    focusedAt,
   };
 })()`;
 

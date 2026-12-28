@@ -96,9 +96,17 @@ function fakeNvda(cdp: Cdp, { followsFocus = false } = {}) {
   const log: string[] = [];
   let at = Number.POSITIVE_INFINITY;
   let fieldHeard = false;
+  let stolenHeard = 0;
   const headingsOf = () => cdp.evaluate("[...document.querySelectorAll('h1,h2')].map((h) => h.textContent)") as Promise<string[]>;
   const quickNavHeading = async (by: -1 | 1) => {
     await until("the page to have taken focus", 10_000, async () => !(await cdp.evaluate("window.focusPending")));
+    // A11-1080: a button that took the focus takes the cursor too, and is spoken.
+    const stolen = followsFocus ? await cdp.evaluate("window.stolen || 0") as number : 0;
+    if (stolen > stolenHeard) {
+      stolenHeard = stolen;
+      at = await cdp.evaluate("[...document.querySelectorAll('h1,h2')].filter((h) => h.compareDocumentPosition(document.getElementById('b')) & Node.DOCUMENT_POSITION_FOLLOWING).length - 0.5") as number;
+      log.push("Stolen, button");
+    }
     if (await fieldFocused(cdp)) {
       // Between the last heading before the field and the first after it.
       if (followsFocus) at = await cdp.evaluate("[...document.querySelectorAll('h1,h2')].filter((h) => h.compareDocumentPosition(document.getElementById('q')) & Node.DOCUMENT_POSITION_FOLLOWING).length - 0.5") as number;
@@ -237,6 +245,35 @@ test("a field that takes focus each time the scroll arrives at the top loses no 
     assert.equal(mark.place.lost, false);
     assert.equal(await fieldValue(page.cdp), "");
   }, "focus-at-each-top");
+});
+
+/** Puts a button before the first section and focuses it, once, when the scroll brings "Food" into the upper half. */
+const FOCUS_A_BUTTON = `(() => {
+  document.documentElement.style.scrollBehavior = "auto";
+  const button = Object.assign(document.createElement("button"), { id: "b", textContent: "Stolen" });
+  button.style.cssText = "position: fixed; top: 0; right: 0";
+  document.querySelector("main").prepend(button);
+  const food = [...document.querySelectorAll("h2")].find((h) => h.textContent === "Food");
+  addEventListener("scroll", () => {
+    const { top } = food.getBoundingClientRect();
+    if (window.stolen || top < 0 || top > innerHeight / 2 + 50) return;
+    window.stolen = 1;
+    button.focus({ preventScroll: true });
+  });
+})()`;
+
+test("a button the page focuses after a scroll loses no heading (A11-1080)", { skip: SKIP, timeout: 90_000 }, async () => {
+  // One page load: the untouched page's list is the four headings the first test of this file reads.
+  await onFixture("?nofocus", async (page) => {
+    await page.cdp.evaluate(FOCUS_A_BUTTON);
+    const { list, observed, mark } = await collectHeadings(page);
+    assert.equal(await page.cdp.evaluate("window.stolen"), 1, "the page did take the focus");
+    assert.deepEqual(list, HEADINGS_BACKWARD);
+    assert.equal(observed.complete, true);
+    assert.equal(mark.keysCancelled.count, 0, "a button cancels no key");
+    assert.ok(mark.place.regained >= 1);
+    assert.equal(mark.place.lost, false);
+  });
 });
 
 /** What the page's `input` and `keydown` listeners saw, installed after the worker's, as a page's own would be. */

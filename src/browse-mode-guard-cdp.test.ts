@@ -312,3 +312,35 @@ test("the focus read names the element: the same one again, another, a reload, a
     } finally { await page.stop(); }
   });
 });
+
+test("the focus read counts focus events and names the element wherever it moves (A11-1080)", { skip, timeout: 60_000 }, async () => {
+  await served(async (url) => {
+    const page = await open(url);
+    const read = async (act: string) => {
+      await page.evaluate(act);
+      return page.evaluate(FOCUS_DESCRIPTOR_EXPRESSION);
+    };
+    try {
+      await page.evaluate("document.body.append(Object.assign(document.createElement('button'), { id: 'b' }))");
+      const start = await read("document.activeElement?.blur()");
+      assert.deepEqual([start.element, start.focusEvents, start.focusedAt], [null, 0, null]);
+      const before = Date.now();
+      const focused = await read("document.getElementById('b').focus()");
+      assert.equal(focused.focusEvents, 1);
+      assert.equal(typeof focused.element, "string");
+      // The page's clock and ours are one machine's; a millisecond of rounding either way.
+      assert.ok(focused.focusedAt >= before - 2 && focused.focusedAt <= Date.now() + 2, `${focused.focusedAt} against ${before}`);
+      const inserted = await read("document.body.prepend(document.createElement('p'))");
+      assert.equal(inserted.element, focused.element);
+      assert.notEqual(inserted.identity, focused.identity, "the place changed, the element did not");
+      assert.equal(inserted.focusEvents, 1);
+      const left = await read("document.getElementById('b').blur(); document.getElementById('b').focus(); document.getElementById('b').blur()");
+      assert.deepEqual([left.element, left.focusEvents], [null, 2], "focused and left again between two reads");
+      await page.evaluate(`const frame = document.createElement('iframe'); document.body.append(frame);
+        frame.contentDocument.body.innerHTML = '<button></button>';`);
+      const framed = await read("document.querySelector('iframe').contentDocument.querySelector('button').focus()");
+      assert.equal(typeof framed.element, "string");
+      assert.notEqual(framed.element, focused.element);
+    } finally { await page.stop(); }
+  });
+});
