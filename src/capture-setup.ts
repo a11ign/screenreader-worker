@@ -24,6 +24,7 @@ import { writeCleanExit } from "./browser-profile.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
+import { boxErrors, watchBrowserExit, type BrowserErrors } from "./box-errors.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
@@ -277,6 +278,7 @@ export async function endCaptureBrowser(mark: (event: string, info?: Record<stri
   const ending = current;
   if (ending?.browser) endedBrowsers.add(ending.browser);
   mark("browserDiscarded", { why: "memory guard" });
+  boxErrors.browser().end();
   // With none tracked, the image is still closed: an abandoned capture may have one this module no longer holds.
   if (ending) await closeAndRemove(diag, ending);
   else await closeBrowser(diag, null);
@@ -344,7 +346,10 @@ async function makeSeed(diag: Diag, app: BrowserPreset, exe: string, dir: string
     diag.mark("profileProcessesEnded", { why: "the seed's browser would not close", ...await releaseProfile(profileSeams(app)) });
   }
   diag.mark("seedProfileMade", { answered, closedByRequest: outcome !== timedOut });
-  if (!answered) throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, "the seed profile's browser never offered a page");
+  if (!answered) {
+    boxErrors.browserLaunched().didNotStart();
+    throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, "the seed profile's browser never offered a page");
+  }
 }
 
 /**
@@ -380,6 +385,12 @@ async function closeAndRemove(diag: Diag, ending: { browser: Untyped; profileDir
   if (error) diag.mark("browserProfileKept", { error });
 }
 
+/** A browser that never offered a page did not start, whichever start was waiting for it. */
+export function browserOfferedNoPage(): Error {
+  boxErrors.browser().didNotStart();
+  return new Error("the launched browser offered no page to navigate");
+}
+
 /** What a prepared start holds. */
 type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number> };
 
@@ -400,7 +411,7 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
   let started: Awaited<ReturnType<typeof startBrowser>> | null = null;
   try {
     started = await startBrowser(diag, app, request.launchArgs);
-    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    if (!await waitForPageTarget()) throw browserOfferedNoPage();
     partsMs.browser = Date.now() - startedAt;
     return { ...started, partsMs };
   } catch (error) {
@@ -420,7 +431,16 @@ async function endReadyStart(value: ReadyStart) {
 /** Do the browser and the screen reader of a prepared start still run, unused? */
 async function readyStartAlive({ browser }: ReadyStart) {
   if (!browser || typeof browser.exitCode === "number" || typeof browser.signalCode === "string") return false;
-  return screenReader.running && screenReader.unused && await nvdaProcessSeams.running().catch(() => false);
+  return screenReader.running && screenReader.unused && await readerProcessRuns();
+}
+
+/**
+ * Is there an NVDA process, asked of one we believe is up? None means it died: we never stopped it. An enquiry that failed says nothing.
+ */
+async function readerProcessRuns(): Promise<boolean> {
+  const running = await nvdaProcessSeams.running().catch(() => null);
+  if (running === false) boxErrors.record("reader-crashed", backend);
+  return running === true;
 }
 
 const prepared = createPreparedStart<ReadyStart>({
@@ -526,7 +546,7 @@ export async function openPage(url: string, diag: Diag, { app = browserFor(), ba
  */
 async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDialogWatch?: JsDialogWatch) {
   try {
-    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    if (!await waitForPageTarget()) throw browserOfferedNoPage();
     diag.mark("browserAnswering");
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
@@ -567,7 +587,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted, beforeBrowser });
   let guard: FrozenGuard | null = null;
   try {
-    if (!await waitForPageTarget()) throw new Error("the launched browser offered no page to navigate");
+    if (!await waitForPageTarget()) throw browserOfferedNoPage();
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
@@ -609,6 +629,7 @@ export function launchBrowser(url: string, diag: Diag, app: BrowserPreset,
   const exe = resolveExe(app);
   const args = reusableArgs(url, browserArgs(app, url, extraArgs, profileDir));
   activeApp = app;
+  const launched = boxErrors.browserLaunched();
   if (!exe) {
     // Fall back to the old indirect launch rather than failing the capture: an unusual browser
     // install should cost us the exit event, not the whole run.
@@ -618,13 +639,19 @@ export function launchBrowser(url: string, diag: Diag, app: BrowserPreset,
     // what makes interpolating it into a `cmd` line safe.
     // A spawn that fails says so as an event: unheard, it is an uncaught exception and the worker exits.
     spawn("cmd", ["/c", "start", "", app.image, ...args], { detached: true, stdio: "ignore" })
-      .on("error", (e) => diag.mark("browserError", { error: errMsg(e) }));
+      .on("error", (e) => browserSpawnFailed(diag, launched, e));
     return null;
   }
   const child = spawn(exe, args, { stdio: "ignore" });
-  child.on("error", (e) => diag.mark("browserError", { error: errMsg(e) }));
+  child.on("error", (e) => browserSpawnFailed(diag, launched, e));
+  watchBrowserExit(child, launched);
   diag.mark("browserLaunched", { url, owned: true, pid: child.pid });
   return child;
+}
+
+function browserSpawnFailed(diag: Diag, launched: BrowserErrors, error: Error) {
+  diag.mark("browserError", { error: errMsg(error) });
+  launched.didNotStart();
 }
 
 // Bring Edge to the foreground. Relying on the launch to take focus was a source
@@ -1377,6 +1404,7 @@ export async function startScreenReader(diag: Diag, { backend: wanted, timeStart
       return "adopted";
     }
     forgetScreenReader();
+    boxErrors.record("reader-start-failed", backend);
     diag.mark("nvdaStart", { ok: false, error: errMsg(e) });
     await markStartStages(diag);
     throw captureFault(FAULT.SCREEN_READER_START_FAILED, "nvda.start failed: " + errMsg(e), { cause: e });
@@ -1405,7 +1433,7 @@ const NVDA_START_ATTEMPTS = 2;
 /** The longest wait for a failed NVDA's process to go before the second start (A11-1046: once a set 8 s pause). */
 const NVDA_GONE_LIMIT_MS = 8_000;
 
-const nvdaProcessSeams = {
+export const nvdaProcessSeams = {
   running: () => new Promise<boolean>((resolve, reject) => {
     execFile("tasklist", [...NVDA_LIST_ARGS], { timeout: QUERY_TIMEOUT_MS, windowsHide: true },
       (error, stdout) => (error ? reject(error) : resolve(listsNvda(String(stdout)))));
@@ -1557,6 +1585,8 @@ export async function ensureSpeechChannel(diag: Diag) {
 async function speakOrRestart(diag: Diag) {
   if (await screenReaderIsSpeaking(diag)) return;
 
+  // A11-1061: mute because it has gone, or mute though it runs? Only the first is a crashed reader.
+  if (screenReader.running) await readerProcessRuns();
   diag.mark("speechChannelRestart", { reason: "no speech" });
   // Through `startScreenReader`, NOT `stopScreenReader` + `startFreshWithRetry` directly.
   //
@@ -1603,9 +1633,11 @@ export async function resetSpeechLogs(diag: Diag) {
 async function stopScreenReader(diag: Diag) {
   if (!screenReader.running) return;
   await ensureGuidepup();
+  stopping += 1;
   try {
     await timed(diag.mark, ["nvdaQuitAsked", "nvdaGone"], () => withTimeout(nvda.stop(), NVDA_STOP_TIMEOUT_MS, "nvda.stop"));
   } catch (e) { diag.mark("nvdaStop", { error: errMsg(e) }); }
+  stopping -= 1;
   forgetScreenReader();
 }
 
@@ -1699,6 +1731,14 @@ export function screenReaderSettings() {
 export function forgetScreenReader() {
   screenReader = { running: false, unused: false };
   screenReaderAnswered = false;
+}
+
+/** Stops of ours under way: the speech channel drops during one, and that is no crash. */
+let stopping = 0;
+
+/** The speech channel dropped. It is a reader that died only when we believe one is up and we are not the ones stopping it. */
+export function noteReaderChannelLost() {
+  if (screenReader.running && stopping === 0) boxErrors.record("reader-crashed", backend);
 }
 
 export async function shutdownScreenReader() {

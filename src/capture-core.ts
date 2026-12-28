@@ -67,7 +67,7 @@ import {
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
-  shutdownScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
+  shutdownScreenReader, noteReaderChannelLost, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-setup.ts";
 import { documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
@@ -134,6 +134,7 @@ export {
   screenReaderReady,
   browserAvailable,
   warmUpScreenReader,
+  noteReaderChannelLost,
   screenReaderSettings,
   forgetScreenReader,
   shutdownScreenReader,
