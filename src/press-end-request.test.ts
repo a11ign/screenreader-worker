@@ -155,7 +155,7 @@ const interaction = () => ({ sweepLog: [] as string[], stateChanges: [] as unkno
 /** A capture that asked for `pressEnd`, or did not. */
 function asked(signals: boolean) {
   const marks: Record<string, unknown>[] = [];
-  forBackend(undefined, 0, false, { signals, checkMs: 0, mark: (fields) => marks.push(fields) });
+  forBackend(undefined, 0, false, { press: { signals, checkMs: 0, mark: (fields) => marks.push(fields) } });
   return marks;
 }
 

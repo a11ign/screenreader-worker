@@ -10,7 +10,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
+const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], catchUp: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -20,10 +20,11 @@ rs.mock("./capture-core.ts", () => ({
   runningBrowserApp: () => captureSetup.runningBrowserApp(),
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean }) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean }) => {
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);
     world.atOnce.push(opts.ownPressAtOnce);
+    world.catchUp.push(opts.ownCatchUp);
     await world.held;
     return { transcript: ["a heading"], diagnostics: [] };
   },
@@ -42,7 +43,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], asked: [], warmUps: 0, held: null }); });
+beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], catchUp: [], asked: [], warmUps: 0, held: null }); });
 
 async function capture(fields: Record<string, unknown>) {
   const response = await fetch(`${base}/capture`, {
@@ -104,6 +105,23 @@ test.each([
   const { status, body } = await capture(fields);
   expect(status).toBe(400);
   expect(body.error).toContain("ownPressAtOnce");
+  expect(world.asked).toEqual([]);
+});
+
+test.each([[undefined, true], [true, true], [false, false]])("ownCatchUp %s reaches our NVDA's capture as %s", async (sent, waits) => {
+  const { status } = await capture({ screenReaderBackend: "own", ownCatchUp: sent });
+  expect(status).toBe(200);
+  expect(world.catchUp).toEqual([waits]);
+});
+
+test.each([
+  ["without our NVDA", { ownCatchUp: false }],
+  ["with guidepup", { screenReaderBackend: "guidepup", ownCatchUp: false }],
+  ["a string", { screenReaderBackend: "own", ownCatchUp: "false" }],
+])("ownCatchUp %s is a 400, and no capture starts", async (_name, fields) => {
+  const { status, body } = await capture(fields);
+  expect(status).toBe(400);
+  expect(body.error).toContain("ownCatchUp");
   expect(world.asked).toEqual([]);
 });
 

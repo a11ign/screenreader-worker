@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}p.line{margin:0;height:40px;width:300px}</style>
+<div id=main></div>
+<div style="position:fixed;left:600px;top:20px" id=advert>0</div>
+<script>
+// A page that never stops, beside the lines and not at them.
+for (let i = 0; i < 10; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
+setInterval(() => { advert.textContent = String(Date.now()); }, 50);
+</script>

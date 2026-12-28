@@ -92,6 +92,8 @@ export const WORKER_FILES = [
   // A11-1049: the two-signal wait after a press, and its page watch; `capture-probes.ts` imports them.
   "end-of-speech.ts",
   "page-after-press.ts",
+  "page-changes.ts",
+  "page-caught-up.ts",
   // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
   "dialog-frame-watch.ts",
   "pre-walk-dialog-state.ts",

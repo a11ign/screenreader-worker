@@ -7,8 +7,8 @@
  * is named by the fingerprint of its add-on's files (`fingerprintOf`), taken from its run's `*.files.sha256`.
  */
 
-/** What an add-on must say: `strings` on speech, `mode` on events, and the other four in its `hello`. */
-export const NEEDS = ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech"] as const;
+/** What an add-on must say: `strings` on speech, `mode` on events, and the other five in its `hello`. */
+export const NEEDS = ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"] as const;
 
 export type Need = (typeof NEEDS)[number];
 
@@ -31,6 +31,7 @@ export const BUILDS: readonly AddonBuild[] = [
   { run: 51856297007, commit: "51651825", fingerprint: "a45fd00435f8e468db2f24e192586fc9f893a6c74d38e606192dddd2577fa58d", says: ["strings", "mode", "bufferChanges", "focusCommand"] },
   { run: 52179708849, commit: "7aa12806", fingerprint: "932666c8c8695913e1f42b77d6a64c8e0cad3d0eaf00b1533337e0248d20a24b", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi"] },
   { run: 52270420110, commit: "b7a64c71", fingerprint: "591e8fe082ed6bfb65cecca298522b6399bf3b9fda6d8006c0d5bc27c077bfc1", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech"] },
+  { run: 52333225670, commit: "ff2fd97a", fingerprint: "713eb3b355fdbde94576092d5509e683d0505c143eef6b670d5dafbd84cc1589", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"] },
 ];
 
 export const lackedBy = (build: AddonBuild): Need[] => NEEDS.filter((need) => !build.says.includes(need));

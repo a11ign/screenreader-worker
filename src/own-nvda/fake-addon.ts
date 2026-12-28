@@ -21,6 +21,10 @@ export const focusRetaken = (inDocument: boolean, name: string | null = "", role
   ({ type: "focusRetaken", reason: "a client asked", inDocument, source: name === null ? null : { how: "focus", role, states: [], name } });
 export const bufferChange = (document = 1): Reply => ({ type: "bufferChange", document, count: 1, ms: null });
 
+/** The answer to a `near` question, with its id. */
+export const nearAnswer = (rect: unknown = { left: 0, top: 0, width: 10, height: 10 }, text: string | null = "next",
+  focus: unknown = { states: [], rect: null }): Reply => ({ type: "near", document: 1, rect, text, focus, ms: 0 });
+
 const MODE_EVENTS = ["scriptDone", "buffer", "pong"];
 
 /** A key NVDA says `said` for in its script. */
@@ -46,6 +50,11 @@ export class FakeAddon {
   focus: (question: number) => Reply[] = () => [focusRetaken(true)];
   focusAsked = 0;
   reply: (key: string) => Reply[] = () => says();
+  /** An add-on from before `nearLine` in its `hello`. */
+  sendsNearLine = true;
+  /** What each `near` question is answered with; `null` for no answer. `nearAsked` counts the questions. */
+  near: (question: number) => Reply | null | Promise<Reply | null> = () => nearAnswer();
+  nearAsked = 0;
   private seq = 0;
   private lastCommandId = 0;
   private socket = this.newSocket();
@@ -66,7 +75,7 @@ export class FakeAddon {
   channel(unread = ""): AddonChannel {
     this.socket = this.newSocket();
     this.socket.pause();
-    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}), ...(this.sendsDocumentApi ? { documentApi: true } : {}), ...(this.sendsScriptSpeech ? { scriptSpeech: true } : {}) }, unread };
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}), ...(this.sendsDocumentApi ? { documentApi: true } : {}), ...(this.sendsScriptSpeech ? { scriptSpeech: true } : {}), ...(this.sendsNearLine ? { nearLine: true } : {}) }, unread };
   }
 
   /** As `startOwnNvda` would hand it over. */
@@ -107,6 +116,11 @@ export class FakeAddon {
   private receive(message: Sent): void {
     if (message.type === "ping") {
       if (this.answersPings) setImmediate(() => this.send({ type: "pong", id: message.id }));
+      return;
+    }
+    if (message.type === "near") {
+      this.nearAsked += 1;
+      void Promise.resolve(this.near(this.nearAsked)).then((answer) => answer && this.later({ ...answer, id: message.id }));
       return;
     }
     if (message.type === "focus") {

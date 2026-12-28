@@ -48,6 +48,9 @@ export interface StreamEvent {
   count?: number;
   where?: string;
   message?: string;
+  /** `near` (A11-1091): the place and text of where the next key reads, and how the focus object stands. */
+  rect?: { left: number; top: number; width: number; height: number } | null;
+  focus?: { states: string[]; rect: { left: number; top: number; width: number; height: number } | null } | null;
   /** `focusRetaken` (A11-973): whether `source` is a web document or inside one. */
   inDocument?: boolean;
 }
@@ -103,6 +106,11 @@ export class AddonClient {
   /** Ask NVDA to take its focus again (A11-973), answered with a `focusRetaken` that carries the id. No key is pressed. */
   sendFocus(id: number): void {
     this.send({ type: "focus", id });
+  }
+
+  /** Ask where the next key reads (A11-1091), answered with a `near` that carries the id. Nothing moves and nothing is said. */
+  sendNear(id: number): void {
+    this.send({ type: "near", id });
   }
 
   /** Answered with `pong` from NVDA's main thread. */

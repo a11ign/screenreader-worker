@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}p.line{margin:0;height:40px;width:300px}</style>
+<div id=main></div>
+<script>
+// A page that never stops at the third line: its placeholder is typed over and over (18109), once `window.go` is called.
+for (let i = 0; i < 10; i++) main.insertAdjacentHTML("beforeend", `<p class=line>Line ${i}</p>`);
+const field = document.createElement("input");
+main.children[2].append(field);
+window.go = () => { let n = 0; setInterval(() => { field.placeholder = "Search".slice(0, n++ % 7); }, 50); };
+</script>

@@ -54,7 +54,7 @@ describe("the capture's environment", () => {
 describe("what the screen reader says of a capture", () => {
   const fault = captureFault(FAULT.OWN_NVDA_FROZEN, "frozen");
   const sessionWith = (ended: Error | null) => ({
-    beginCapture: rs.fn(), record: () => ({ steps: [], late: [] }), fault: () => ended,
+    beginCapture: rs.fn(), record: () => ({ steps: [], late: [] }), endCapture: rs.fn(), fault: () => ended,
   }) as unknown as OwnSession;
   const diag = () => ({ mark: rs.fn() });
 
@@ -62,10 +62,34 @@ describe("what the screen reader says of a capture", () => {
     const session = sessionWith(null);
     forBackend("guidepup", 500);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false, page: null });
     forBackend(undefined);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null });
+  });
+
+  test("our session is given a page watch to wait with, unless the request said ownCatchUp: false (A11-1091)", () => {
+    const session = sessionWith(null);
+    const page = { ask: rs.fn(), ignore: rs.fn(), close: rs.fn() };
+    const watchPage = rs.fn(() => page);
+    forBackend(undefined);
+    readingWith(session, watchPage);
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page });
+    forBackend(undefined, 0, false, { catchUp: false });
+    readingWith(session, watchPage);
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null });
+    expect(watchPage).toHaveBeenCalledTimes(1);
+    forBackend(undefined); // the next capture's waits are on again
+    readingWith(session, watchPage);
+    expect(watchPage).toHaveBeenCalledTimes(2);
+  });
+
+  test("the page watch is closed when the capture ends, also when it fails (A11-1091)", async () => {
+    const session = sessionWith(null);
+    readingWith(session);
+    await runOnScreenReader(async () => "a transcript", diag());
+    await expect(runOnScreenReader(async () => { throw new Error("its own"); }, diag())).rejects.toThrow("its own");
+    expect(session.endCapture).toHaveBeenCalledTimes(2);
   });
 
   test("a fault the phases swallowed fails the capture", async () => {
