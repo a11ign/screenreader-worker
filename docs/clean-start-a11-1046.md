@@ -414,3 +414,42 @@ on the release with the fix, which does not exist yet. The pin does not move.
 Boxes 7, 13 and 15 went back to 0.30.7 (read back) as each one's work ended. Boxes 6, 11, 12 and 14 were given to A11-1050
 on 0.35.2 with the add-on, which puts them back. Box 16 was last: our add-on removed, the seed restored, and
 back on 0.30.7 (read back, ready).
+
+## Step 4: where the slower pages' seconds go
+
+From the same captures as the times above (no new job). A "load" is one reload of the page inside a capture: settle,
+prepare, calm. "Start and wait" is the time to the first read plus the time outside the capture's own marks.
+
+| Page, backend | Slower by | Page loads | Start and wait | Everything else | The change below removes |
+|---|---|---|---|---|---|
+| 18101, ours | +12.3 s | +10.4 | +3.6 | -1.7 | nothing |
+| 18160, ours | +10.0 s | +11.7 | +2.5 | -4.2 | about 4.0 |
+| 18506, ours | +7.4 s | +7.6 | +3.5 | -3.7 | about 4.3 |
+| 18514, ours | +16.6 s | +15.4 | +2.7 | -1.5 | nothing |
+| 18514, guidepup | +16.7 s | +17.2 | +0.3 | -0.8 | nothing |
+
+The last column is the `focusContext` load of the 0.35.2 captures, which the change does not make. **It is not timed on a
+box yet:** the change needs a release.
+
+### Why a new profile's reload did not give the keyboard back
+
+No reload did. In 0.30.x the reload ended with NVDA+F5 on a reused window, and the guard before that key brings the page
+to the front when it does not hold the keyboard (`pressRefreshKey`). `keyboardReturn` then said `reload`. A capture's own
+window never presses the key, so the same page stayed without the keyboard until the `bringToFront` after the load.
+That load was then not used by `focusContext`, which loaded the page again: 3.1 to 4.5 s.
+
+**The change:** the window is brought to the front first and the page loaded after it, so the load is one nothing has
+focused and `focusContext` starts on it (`takeKeyboardBack`). Where the page does not hold the keyboard at the load's end,
+it is brought forward again and `focusContext` loads its own, as before. `CAPTURE_PROTOCOL_VERSION` is 64.
+**Unchecked on a box:** that `Page.bringToFront` before the load keeps the keyboard through it. If it does not, the
+captures read as on 0.35.2 and `keyboardReturn` followed by a reloading `contextStartReload` shows it.
+
+### What stays, with its cause and its seconds
+
+- **Three loads more on a page whose walk stays in it** (18101, 18514): before `focusContext`, before `focusReveal` and
+  before the presses, 3.2 to 6.3 s each. Each probe is owed a page nothing has focused, the first probe moves focus and may
+  run the page's own handlers, and nothing the worker reads shows that it left nothing the second would see. The presses
+  load the page because both probes moved its focus.
+- **The wait for the next start** (2.5 to 3.6 s more than before on our NVDA, with the shorter start taken off): a capture
+  that follows another at once waits 5 to 8 s for the last NVDA and Edge to end and the next to start (NVDA 3.4 to 4.4 s,
+  Edge 1.4 to 1.5 s, one after the other, as NVDA starts before Edge). A capture after a pause does not wait.

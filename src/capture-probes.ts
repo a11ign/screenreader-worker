@@ -876,22 +876,33 @@ const pageTakesKeys = (walk: WalkRecord) => !(walk.keysBlocked ?? walk.notWalked
 
 /**
  * A walk that left the page leaves the keyboard in the browser's own controls, where every later key goes (A11-882): the press
- * walk found 0 controls on a page with 12. Load the page again, and when that does not return it, bring the window forward.
- * Marked `keyboardReturn`. `keysBlocked` says why no key may be pressed: the page does not say it holds the keyboard after both, or
- * the load did not leave the page that was asked for. `untouchedLoad` is that load, where it alone gave the keyboard back.
+ * walk found 0 controls on a page with 12. Bring the window forward and load the page again, and where the page still does not
+ * hold the keyboard, bring it forward once more.
+ *
+ * The window comes first because a load does not move the keyboard out of the toolbar. It looked as if it did while the NVDA+F5
+ * guard of a reused window brought the page forward inside the load (`pressRefreshKey`); a capture's own window has no such key
+ * (A11-1046). Brought forward first, the load is one nothing has focused, and `focusContext` starts on it.
+ *
+ * Marked `keyboardReturn`: `by` is `bringToFront` where bringing the window forward gave the keyboard back, `reload` where the
+ * load did without it. `keysBlocked` says why no key may be pressed: the page does not say it holds the keyboard after all of it,
+ * or the load did not leave the page that was asked for. `untouchedLoad` is that load, where the page held the keyboard at its end.
  */
 async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<Pick<WalkRecord, "keysBlocked" | "untouchedLoad">> {
   const holdsKeyboard = async () => (await readFocusDescriptor().catch(() => null))?.hasFocus === true;
+  await bringPageToFront();
+  const broughtFirst = await holdsKeyboard();
   const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
-  let by: "reload" | "bringToFront" | null = (await holdsKeyboard()) ? "reload" : null;
-  if (!by) {
+  const heldAtLoad = await holdsKeyboard();
+  let by: "reload" | "bringToFront" | null = null;
+  if (heldAtLoad) by = broughtFirst ? "bringToFront" : "reload";
+  else {
     await bringPageToFront();
     if (await holdsKeyboard()) by = "bringToFront";
   }
   diag.mark("keyboardReturn", { by, reload });
   if (!by) return { keysBlocked: NO_KEYBOARD };
   if (reload.reloaded && reload.error) return { keysBlocked: `the page could not be loaded again after the walk left it: ${reload.error}` };
-  return { untouchedLoad: by === "reload" && reload.reloaded ? reload : undefined };
+  return { untouchedLoad: heldAtLoad && reload.reloaded ? reload : undefined };
 }
 
 /** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */

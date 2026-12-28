@@ -457,4 +457,10 @@
  *
  * A bump: a v62 capture may lack items, or hold a row that is not of its kind, and say the list is complete.
  */
-export const CAPTURE_PROTOCOL_VERSION = 63;
+/**
+ * 63 -> 64, A11-1046: after a Tab walk that left the page, the window is brought forward BEFORE the page is loaded again, so that
+ * `focusContext` can start on that load in a capture's own window too, where the load alone never gave the keyboard back.
+ *
+ * A bump: a v63 capture of such a page read `focusContext` after one load more.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 64;
