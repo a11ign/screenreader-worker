@@ -2,7 +2,12 @@
  * THE HEADING PROBE SAYS WHERE IT STARTED (A11-933): `probeRouteChange` marks what Control+Home read, what `h` said and
  * the page's own first link. The screen reader and the page are fakes; the last tests run the page's read in Chromium.
  */
-import { afterAll, beforeAll, describe, expect, rs, test } from "@rstest/core";
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
+import { afterAll, beforeAll, describe, expect, rs, test, afterEach, beforeEach } from "@rstest/core";
 import { chromium, type Browser } from "playwright";
 
 import { createDiagnostics } from "./capture-pure.ts";
@@ -150,6 +155,7 @@ describe("the read of the page's first link", () => {
 
   describe.skipIf(Boolean(SKIP))("in Chromium", () => {
     let browser: Browser;
+    beforeEach(() => standInTimers.useRealClock()); // a real browser answers in real time
     beforeAll(async () => { browser = await chromium.launch({ executablePath: (await chromiumPath())! }); });
     afterAll(async () => { await browser?.close(); });
 

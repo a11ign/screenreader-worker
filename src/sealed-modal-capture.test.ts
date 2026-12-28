@@ -3,9 +3,14 @@
  * page, as `start-dialog-stays-open.test.ts` does it: only what needs Windows or CDP is stubbed. `enterSealedModal` is
  * faked here and driven in a real Chromium in `sealed-modal-chromium.test.ts`. It asserts nothing about what NVDA speaks.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
+import { rs, afterEach, beforeEach } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";

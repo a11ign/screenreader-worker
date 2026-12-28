@@ -2,9 +2,14 @@
  * One hard-timeout budget across a capture and its local retry (A11-849). Two full budgets outlast the fleet's 620 s wait, so the answer,
  * with its fault and marks, reached nobody. The REAL `runCapture`; `captureWithNvda` is the only stub and makes marks the way the real one does.
  */
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
+import { rs, afterEach, beforeEach } from "@rstest/core";
 import * as browserGuard from "./browser-guard.ts" with { rstest: "importActual" };
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };

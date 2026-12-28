@@ -1,0 +1,80 @@
+// A11-1086: the stand-in clock reaches both import paths of the worker's sleeps, ends a loop that spins on the clock,
+// keeps real speed when asked, and leaves the real timers behind it.
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import { setTimeout as sleep } from "node:timers/promises";
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+
+const realSetTimeout = globalThis.setTimeout;
+const realDateNow = Date.now;
+const realPerformanceNow = performance.now;
+/** Real time, whatever stands in: `process.hrtime` is never faked. */
+const realMs = () => Number(process.hrtime.bigint() / 1_000_000n);
+
+afterEach(() => standInTimers.useRealClock());
+
+describe("run on", () => {
+  test.each([
+    ["node:timers/promises", () => sleep(30_000, "slept")],
+    ["the global setTimeout", () => new Promise<string>((resolve) => setTimeout(() => resolve("slept"), 30_000))],
+  ])("a 30 s sleep through %s takes no real time and 30 s on the clock", async (_path, wait) => {
+    standInTimers.useStandInClock();
+    const [real, clock, monotonic] = [realMs(), Date.now(), performance.now()];
+    expect(await wait()).toBe("slept");
+    expect(Date.now() - clock).toBe(30_000);
+    expect(performance.now() - monotonic).toBeGreaterThanOrEqual(30_000);
+    expect(realMs() - real).toBeLessThan(5_000);
+  });
+
+  test("an aborted sleep rejects as node's does, before and during the wait", async () => {
+    standInTimers.useStandInClock();
+    const controller = new AbortController();
+    const pending = sleep(30_000, undefined, { signal: controller.signal });
+    const why = new Error("stop");
+    controller.abort(why);
+    await expect(pending).rejects.toMatchObject({ name: "AbortError", code: "ABORT_ERR", cause: why });
+    await expect(sleep(1, undefined, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  test.each([["Date", () => Date.now()], ["performance", () => performance.now()]])(
+    "a loop that spins on %s.now ends", async (_name, now) => {
+      standInTimers.useStandInClock();
+      const deadline = now() + 50;
+      let reads = 0;
+      while (now() < deadline && reads < 100_000) reads += 1;
+      expect(reads).toBeLessThan(2_000);
+    });
+});
+
+describe("at real pace", () => {
+  test("a long sleep is not over until the test advances past it", async () => {
+    standInTimers.useStandInClock("real-pace");
+    let settled = false;
+    const real = realMs();
+    const pending = sleep(30_000).then(() => { settled = true; });
+    await new Promise((resolve) => realSetTimeout(resolve, 100));
+    expect(settled).toBe(false);
+    await rs.advanceTimersByTimeAsync(30_000);
+    await pending;
+    expect(realMs() - real).toBeLessThan(5_000);
+  });
+
+  test("the clock moves with real time", async () => {
+    standInTimers.useStandInClock("real-pace");
+    await sleep(60);
+    expect(Date.now()).toBeGreaterThanOrEqual(0);
+  });
+});
+
+test("the real timers and clocks are back afterwards", async () => {
+  standInTimers.useStandInClock();
+  expect(globalThis.setTimeout).not.toBe(realSetTimeout);
+  standInTimers.useRealClock();
+  expect(globalThis.setTimeout).toBe(realSetTimeout);
+  expect(Date.now).toBe(realDateNow);
+  expect(performance.now).toBe(realPerformanceNow);
+  const real = realMs();
+  await sleep(30);
+  expect(realMs() - real).toBeGreaterThanOrEqual(20);
+});

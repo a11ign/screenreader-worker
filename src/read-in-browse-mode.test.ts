@@ -3,7 +3,12 @@
  * over a fake add-on. The fake answers in the order the key record of 18181 shows: the Escape reaches NVDA before the
  * document has taken focus, then the editor takes it and NVDA is in focus mode, with no mode sound. No NVDA runs here.
  */
-import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
+import { afterAll, beforeAll, beforeEach, expect, rs, test, afterEach } from "@rstest/core";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +61,14 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 let addon: FakeAddon;
-beforeEach(() => { world.addon = addon = new FakeAddon(); });
+// The add-on sends a heartbeat while NVDA is quiet. Without it the session is let go after 3 s of silence, which a clock
+// that runs on can reach before the fake's answer has crossed its stream.
+let heartbeat: ReturnType<typeof setInterval>;
+beforeEach(() => {
+  world.addon = addon = new FakeAddon();
+  heartbeat = setInterval(() => addon.send({ type: "heartbeat" }), 500);
+});
+afterEach(() => clearInterval(heartbeat));
 
 async function anchorAndRead() {
   const diag = createDiagnostics();
@@ -99,8 +111,7 @@ test("no document to have a mode is marked, and the read goes on", { timeout: 30
   addon.mode = null;
   addon.reply = (key) => says([key === "downarrow" ? "Some text" : "Dialog"]);
   const { read, marks } = await anchorAndRead();
-  const heartbeat = setInterval(() => addon.send({ type: "heartbeat" }), 500); // as the add-on does while NVDA is quiet
-  expect(await read().finally(() => clearInterval(heartbeat))).toEqual(["Dialog", "Some text"]);
+  expect(await read()).toEqual(["Dialog", "Some text"]);
   expect(marks("readMode")[0]).toMatchObject({ found: null, tries: 0, mode: null });
 });
 

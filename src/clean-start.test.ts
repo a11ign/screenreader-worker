@@ -1,6 +1,11 @@
 // A11-1046: every capture gets its own screen reader and its own profile, and says how. The screen readers, the browser
 // processes and the DevTools side are stubs; the profiles are real folders.
-import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
+import { afterAll, beforeAll, beforeEach, expect, rs, test, afterEach } from "@rstest/core";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -5,7 +5,12 @@
  * guidepup needs a screen reader, so a fake stands in for it. Every test here has been written to be red on the
  * worker as it was with guidepup 0.31.0, except the two that keep a shutdown behaviour.
  */
-import { rs, test, beforeEach } from "@rstest/core";
+// A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+beforeEach(() => standInTimers.useStandInClock());
+afterEach(() => standInTimers.useRealClock());
+import { rs, test, beforeEach, afterEach } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -52,6 +57,8 @@ const { exitOnSignals } = await import("./capture.ts");
 const { guidepupNvdaFolder, redactRelaySecrets } = await import("./diagnostics.ts");
 
 beforeEach(async () => {
+  // The seams took the real `Date.now` when the module was loaded, so their deadline would wait out real seconds.
+  setup.nvdaProcessSeams.now = () => Date.now();
   fake.stop = async () => undefined;
   await setup.shutdownScreenReader();
   setup.forgetScreenReader();
