@@ -276,6 +276,8 @@ one whenever a box has had a pause. The `cleanStartMode` field is removed.
 between the two modes or between job orders, 18160 after 18101 included, in the transcript, the structure lists or
 `focusOrder`; no `desktopDialogsDismissed` mark and no failed start.
 
+All nine trial boxes were put back on the manifest at 00:39Z on 2026-12-28 and read back, and our NVDA taken off 13, 14, 15 and 16.
+
 ### Still to do in step 3
 
 Try dropping the reload after `keyboardReturn` and time each page again; have the worker require the add-on build that
