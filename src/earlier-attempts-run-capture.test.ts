@@ -14,7 +14,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { FAULT } from "./capture-faults.ts";
 
-const script = rs.hoisted(() => ({ attempt: 0, retryFails: false, cleanUpMarks: [] as { event: string; error?: unknown }[] }));
+const script = rs.hoisted(() => ({ attempt: 0, retryFails: false, first: null as string | null, cleanUpMarks: [] as { event: string; error?: unknown }[] }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -23,9 +23,13 @@ rs.mock("./capture-core.ts", () => ({
     if (script.attempt === 1) {
       opts.diagnosticsSink.push({ event: "documentReady", title: "Taskbar" });
       const { captureFault: fault, FAULT: codes } = await import("./capture-faults.ts");
-      throw fault(codes.SCREEN_READER_MUTE, "NVDA read Taskbar");
+      throw fault(script.first ?? codes.SCREEN_READER_MUTE, "NVDA read Taskbar");
     }
     opts.diagnosticsSink.push({ event: "documentReady", title: "The page" });
+    if (script.retryFails && script.first) {
+      const { captureFault: fault } = await import("./capture-faults.ts");
+      throw fault(script.first, "again");
+    }
     if (script.retryFails) throw new Error("the retry failed too");
     return { transcript: ["a"], diagnostics: opts.diagnosticsSink };
   },
@@ -78,3 +82,17 @@ test("a capture whose retry fails answers 500 with the retry's marks and the fir
   assert.deepEqual(titles(out.body), ["The page"]);
   assert.equal((out.body?.earlierAttempts as unknown[]).length, 1);
 });
+
+for (const code of [FAULT.PAGE_NOT_READ, FAULT.PAGE_NEVER_DREW]) {
+  test(`a first try that ends ${code} is tried again: 200 when the second is good, the fault when it is not`, async () => {
+    Object.assign(script, { attempt: 0, retryFails: false, first: code });
+    const good = await answer();
+    assert.equal(good.code, 200);
+    assert.equal((good.body?.earlierAttempts as { fault: string }[])[0]?.fault, code);
+    Object.assign(script, { attempt: 0, retryFails: true, first: code });
+    const bad = await answer();
+    assert.equal(bad.code, 500);
+    assert.equal(bad.body?.fault, code);
+    script.first = null;
+  });
+}

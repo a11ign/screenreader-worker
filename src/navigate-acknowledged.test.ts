@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 import { endCaptureUrls, lastResolvedPageUrl, navigateExisting } from "./browser-session.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
+import { FAULT, faultCode } from "./capture-faults.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 
 interface Browser {
@@ -13,13 +14,15 @@ interface Browser {
   enableAfterMs?: number | null;
   /** Events the browser has for this socket before it answers `Page.enable`. */
   beforeEnabled?: object[];
+  /** What the page answers when asked what it holds; absent is a read that never answers. */
+  content?: object;
   /** Events that follow the reply to `Page.navigate`. */
   afterNavigate?: object[];
   whileWaiting?: (socket: EventTarget) => void;
 }
 
 /** What was sent, and when on the faked clock; `settledAfterMs` is when the navigation ended. */
-async function navigateAgainst({ reply, enableAfterMs = 0, beforeEnabled = [], afterNavigate = [], whileWaiting = () => undefined }: Browser) {
+async function navigateAgainst({ reply, content, enableAfterMs = 0, beforeEnabled = [], afterNavigate = [], whileWaiting = () => undefined }: Browser) {
   const sent: { method: string; atMs: number }[] = [];
   const sockets: EventTarget[] = [];
   let startedAt = 0;
@@ -32,6 +35,7 @@ async function navigateAgainst({ reply, enableAfterMs = 0, beforeEnabled = [], a
       if (method === "Page.enable" && enableAfterMs !== null) {
         setTimeout(() => { for (const event of beforeEnabled) this.hear(event); this.hear({ id, result: {} }); }, enableAfterMs);
       }
+      if (method === "Runtime.evaluate" && content) queueMicrotask(() => this.hear({ id, result: { result: { value: content } } }));
       if (method === "Page.navigate" && reply) queueMicrotask(() => { this.hear(reply(id)); for (const event of afterNavigate) this.hear(event); });
     }
     close() { /* nothing to close */ }
@@ -85,12 +89,12 @@ const methodsAndTimes = (sent: { method: string; atMs: number }[]) => sent.map((
 
 test("Page.navigate is not sent until Page.enable is answered", async () => {
   const { sent } = await navigateAgainst({ reply: accepted, enableAfterMs: 800 });
-  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@800"]);
+  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@800", "Runtime.evaluate@30800"]);
 });
 
 test("a Page.enable that is never answered holds Page.navigate for 5 s and no longer", async () => {
   const { sent } = await navigateAgainst({ reply: accepted, enableAfterMs: null });
-  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@5000"]);
+  assert.deepEqual(methodsAndTimes(sent), ["Page.enable@0", "Page.navigate@5000", "Runtime.evaluate@35000"]);
 });
 
 test("a load event of the page being left, heard before Page.navigate is sent, is not this navigation's", async () => {
@@ -117,3 +121,26 @@ for (const [when, enableAfterMs] of [["the reply to Page.enable", null], ["the l
     assert.equal(settledAfterMs, 1_000);
   });
 }
+
+const drawn = { readyState: "interactive", drawn: true, readable: true, onlyTitle: false };
+
+test("a page still arriving, or showing nothing, never drew, and the message keeps the timeout's words (A11-1073)", async () => {
+  for (const content of [{ ...drawn, readyState: "loading" }, { ...drawn, drawn: false }]) {
+    const { error } = await navigateAgainst({ reply: accepted, content });
+    assert.equal(faultCode(error), FAULT.PAGE_NEVER_DREW, String(error));
+    assert.ok(!(error instanceof NavigationLoadTimeout));
+    assert.match(String(error), /no Page\.loadEventFired within 30000ms/);
+    assert.ok(isLocallyRecoverable(error));
+  }
+});
+
+test("a drawn page whose load event is late, and a read that never answers, give the timeout as before", async () => {
+  assert.ok((await navigateAgainst({ reply: accepted, content: drawn })).error instanceof NavigationLoadTimeout);
+  assert.ok((await navigateAgainst({ reply: accepted })).error instanceof NavigationLoadTimeout);
+});
+
+test("a refused navigation is still refused, whatever the page would answer", async () => {
+  const { error, sent } = await navigateAgainst({ reply: (id) => ({ id, error: { message: "Not attached" } }), content: { ...drawn, drawn: false } });
+  assert.match(String(error), /refused Page\.navigate/);
+  assert.ok(!sent.some((s) => s.method === "Runtime.evaluate"));
+});

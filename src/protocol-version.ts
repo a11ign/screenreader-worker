@@ -436,4 +436,10 @@
  *
  * A bump: a v58 capture could be read through UIA, with other lines and lists, and read such a page after a longer wait.
  */
-export const CAPTURE_PROTOCOL_VERSION = 59;
+/**
+ * 59 -> 60, A11-1076 / A11-1073: a read-through with nothing of the page, and a page that never drew, fail instead of
+ * answering 200.
+ *
+ * A bump: a v59 capture may be of a page that never drew or was not read.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 60;

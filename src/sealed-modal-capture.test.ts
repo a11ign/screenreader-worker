@@ -10,6 +10,7 @@ import { rs } from "@rstest/core";
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";
 import { createDiagnostics } from "./capture-pure.ts";
+import { faultCode } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
 
@@ -162,7 +163,7 @@ rs.mock("./browser-session.ts", () => {
     installDialogWatch: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
-    endCaptureUrls: () => undefined,
+    endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null, readPageContent: async () => null,
     navigationOutcome: async () => ({ url: "http://127.0.0.1/", status: 200, responseEnd: 1 }),
   };
 });
@@ -337,3 +338,11 @@ test("a refresh key that replaced the document at the first anchor gets the focu
   };
   assert.deepEqual([await installs(false), await installs(true)], [1, 2]);
 });
+
+// A11-1076. The default world's page content is unreadable (this file's `browser-session.ts` stub), as a browser that
+// cannot say is: an empty read fails all the same, and before the structure check names the headings.
+for (const headings of [0, 2]) {
+  test(`an empty read with no dialog and ${headings} headings fails as page-not-read (A11-1076)`, async () => {
+    await assert.rejects(() => capture({ dialog: false, headings, transcript: [] }), (error: Error) => faultCode(error) === "page-not-read");
+  });
+}
