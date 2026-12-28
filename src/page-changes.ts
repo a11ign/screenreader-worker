@@ -3,8 +3,9 @@
  *
  * The watch lives in an isolated world, so the page cannot see it and a held page's replaced timers do not touch it. It
  * notes which elements changed (DOM mutations, open shadow roots too), images not yet loaded, scrolls, and a new document.
- * It is put into a document by the first question there. When anything has scrolled since the last question, the page
- * answers only after two animation frames (100 ms at most): an `IntersectionObserver` reports in the frame after a scroll.
+ * It is put into a document by the first question there. A scroll holds the answers for two animation frames (100 ms at
+ * most): an `IntersectionObserver` reports in the frame after a scroll. A window scroll whose event the watch had
+ * `SCROLL_HEARD_MS` or longer ago holds nothing more: the frame it was for has passed.
  *
  * WHAT IT CANNOT SEE: a frame's own document and a closed shadow root. It says whether an element that may hold one
  * (`opaque`) touches the place asked about, and the rule then reads NVDA's buffer for it.
@@ -29,12 +30,16 @@ export interface PageAnswer {
   ready: boolean;
   /** Since the last change or scroll anywhere, or since the watch went in; 0 while an image is loading. */
   stillForMs: number;
+  /** Since the last change of an element alone, a scroll not counted; `null` when the watch has seen none. */
+  sinceChangeMs: number | null;
   /** Something changed within `recentMs`, or an image is loading. */
   changed: boolean;
   /** Since the last change within `recentMs` that touches `rect`, 0 while an image there is loading; `null` when nothing does. */
   nearStillForMs: number | null;
   /** An element that may hold what the watch cannot see touches `rect`; `false` with no `rect`, which is not looked for. */
   opaque: boolean;
+  /** For how long the page held this answer for the frames after a scroll. */
+  frameMs: number;
 }
 
 export interface PageChanges {
@@ -46,6 +51,8 @@ export interface PageChanges {
 }
 
 export const PAGE_ANSWER_MS = 1_000;
+/** Three frames at 60 Hz: past the frame after a scroll, in which an `IntersectionObserver` reports. */
+export const SCROLL_HEARD_MS = 50;
 
 const WORLD = "a11ignCaughtUp";
 
@@ -59,7 +66,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const ignoredHolders = new WeakSet();
   const roots = new Set();
   let activityAt = now();
+  let changedAt = null;
   let scrollSeen = [scrollX, scrollY];
+  /** Where the window stood at its last scroll event, and when. */
+  let windowScroll = null;
   let frames = null;
   let last = { near: [], images: [] };
 
@@ -68,8 +78,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   /** \`beside\`: the element did not change itself, a neighbour of it was removed. */
   const note = (element, holder, beside = false) => {
     if (!element || ignored.has(element) || (holder && ignoredHolders.has(holder))) return;
-    changed.set(element, { at: now(), holder, beside });
-    activityAt = now();
+    changedAt = activityAt = now();
+    changed.set(element, { at: changedAt, holder, beside });
   };
 
   const childList = (record) => {
@@ -94,17 +104,25 @@ export const PAGE_CHANGES_INSTALL = `(() => {
 
   const scrolled = () => {
     activityAt = now();
-    frames ??= new Promise((resolve) => {
-      const done = () => { frames = null; resolve(); };
+    if (frames) return;
+    const wait = new Promise((resolve) => {
+      // Called by both: the one that comes second must not end a later scroll's wait.
+      const done = () => { if (frames === wait) frames = null; resolve(); };
       requestAnimationFrame(() => requestAnimationFrame(done));
       setTimeout(done, 100);
     });
+    frames = wait;
   };
+  const onScroll = (event) => {
+    if (event.target === document) windowScroll = { x: scrollX, y: scrollY, at: now() };
+    scrolled();
+  };
+  const heardLongAgo = () => windowScroll !== null && windowScroll.x === scrollX && windowScroll.y === scrollY && now() - windowScroll.at >= ${SCROLL_HEARD_MS};
   const watch = (root) => {
     if (roots.has(root)) return;
     roots.add(root);
     observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
-    root.addEventListener("scroll", scrolled, true);
+    root.addEventListener("scroll", onScroll, true);
   };
   const watchWithin = (element) => {
     for (const el of [element, ...element.querySelectorAll("*")]) {
@@ -154,6 +172,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return {
       origin: performance.timeOrigin, ready: document.readyState === "complete",
       stillForMs: images.length ? 0 : at - activityAt,
+      sinceChangeMs: changedAt === null ? null : at - changedAt,
       changed: changed.size > 0 || images.length > 0,
       nearStillForMs: nearImages.length ? 0 : near.length ? Math.min(...near.map(([, entry]) => at - entry.at)) : null,
       // Read only when it can matter: it walks the whole page.
@@ -163,8 +182,16 @@ export const PAGE_CHANGES_INSTALL = `(() => {
 
   globalThis.a11ign = {
     ask: (question) => {
-      if (scrollX !== scrollSeen[0] || scrollY !== scrollSeen[1]) { scrollSeen = [scrollX, scrollY]; scrolled(); }
-      return frames ? frames.then(() => answer(question)) : answer(question);
+      const askedAt = now();
+      if (scrollX !== scrollSeen[0] || scrollY !== scrollSeen[1]) {
+        scrollSeen = [scrollX, scrollY];
+        if (!heardLongAgo()) scrolled(); // its event may still be to come: the frames are counted from here
+      }
+      const reply = () => {
+        const frameMs = now() - askedAt;
+        return { ...answer(question), frameMs };
+      };
+      return frames ? frames.then(reply) : reply();
     },
     ignore: () => {
       for (const [element, entry] of last.near) {

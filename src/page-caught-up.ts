@@ -50,6 +50,26 @@ export interface NearAnswer {
   rect: PageRect | null;
   text: string | null;
   focus: { states: string[]; rect: PageRect | null } | null;
+  /** `rect` is the whole document's: text of these lines stands directly in `<body>`. */
+  wholeDocument?: boolean;
+}
+
+/**
+ * What the questions before one key answered, waited for or not: a key that passed a change can be told from the record.
+ * The page's first answer, and NVDA's first `near` with the page's answer about its place. No page text (ADR 0047).
+ */
+export interface Question {
+  /** How long the page's first question took. */
+  ms: number;
+  /** Absent when the page did not answer, as are the three after it. */
+  frameMs?: number;
+  changed?: boolean;
+  stillForMs?: number;
+  sinceChangeMs?: number | null;
+  /** NVDA's buffer was updated since the last key. */
+  bufferChanged: boolean;
+  /** Absent when NVDA was not asked. */
+  near?: { answered: boolean; placed?: boolean; wholeDocument?: boolean; nearStillForMs?: number | null; opaque?: boolean };
 }
 
 /** Which signal had not come when a bound was reached. */
@@ -102,6 +122,10 @@ const atCeiling = (missing: Missing): Ended => ({ endedBy: "ceiling", missing })
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const sinceBuffer = (io: CatchUpIo) => io.now() - (io.bufferChangedAt() ?? -Infinity);
 
+const rounded = (ms: number | null) => (ms === null ? null : Math.round(ms));
+const firstAnswer = ({ frameMs, changed, stillForMs, sinceChangeMs }: PageAnswer) =>
+  ({ frameMs: Math.round(frameMs), changed, stillForMs: Math.round(stillForMs), sinceChangeMs: rounded(sinceChangeMs) });
+
 /** One capture's. */
 export class CatchUp {
   private readonly bounds: CatchUpBounds;
@@ -110,6 +134,7 @@ export class CatchUp {
   private nearWaitedMs = 0;
   /** A question before this key went unanswered. */
   private missedOne = false;
+  private question: Question | null = null;
   private readonly totals: CatchUpRecord = { asked: 0, askedMs: 0, waits: 0, waitedMs: 0, ceilings: 0, unanswered: 0 };
 
   constructor(bounds: Partial<CatchUpBounds> = {}) {
@@ -118,6 +143,11 @@ export class CatchUp {
 
   record(): CatchUpRecord {
     return { ...this.totals };
+  }
+
+  /** What was asked before the last key. */
+  lastQuestion(): Question | null {
+    return this.question;
   }
 
   /** Before a key: `null` when it was not held, else what the wait was. */
@@ -132,7 +162,9 @@ export class CatchUp {
   }
 
   private async held(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp | null> {
+    const startedAt = io.now();
     const page = await this.askPage(io, null);
+    this.question = { ms: Math.round(io.now() - startedAt), bufferChanged: io.changedSinceKey(), ...(page ? firstAnswer(page) : {}) };
     if (!page) return null;
     const loaded = page.origin !== this.origin;
     this.origin = page.origin;
@@ -166,9 +198,19 @@ export class CatchUp {
   /** Where the next key reads, and what changed there; `null` when either cannot say. */
   private async look(io: CatchUpIo): Promise<{ near: NearAnswer; page: PageAnswer } | null> {
     const near = await this.askNvda(io);
-    if (!near?.rect) return null; // no place to compare with: a dialog, or no document
-    const page = await this.askPage(io, near.rect);
-    return page && { near, page };
+    const place = near?.rect ? await this.askPage(io, near.rect) : null; // no place: a dialog, or no document
+    this.noteNear(near, place);
+    return near?.rect && place ? { near, page: place } : null;
+  }
+
+  /** The first `near` before a key is the one kept. */
+  private noteNear(near: NearAnswer | null, page: PageAnswer | null): void {
+    if (!this.question || this.question.near) return;
+    this.question.near = {
+      answered: near !== null,
+      ...(near ? { placed: near.rect !== null, ...(near.wholeDocument ? { wholeDocument: true } : {}) } : {}),
+      ...(page ? { nearStillForMs: rounded(page.nearStillForMs), opaque: page.opaque } : {}),
+    };
   }
 
   private async nearTheLine(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp | null> {
@@ -234,7 +276,9 @@ export class CatchUp {
   private async afterLoad(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp> {
     const startedAt = io.now();
     const deadline = startedAt + ceilingMs;
-    let focus = (await this.askNvda(io))?.focus ?? null;
+    const first = await this.askNvda(io);
+    this.noteNear(first, null); // a load asks of the focus, and of no place
+    let focus = first?.focus ?? null;
     let quietFrom = startedAt;
     let missing: Missing = "load";
     let answeredAt = startedAt;

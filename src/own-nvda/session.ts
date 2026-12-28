@@ -41,7 +41,7 @@ import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietBounds, type BufferQu
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
-import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type NearAnswer } from "../page-caught-up.ts";
+import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type Question, type NearAnswer } from "../page-caught-up.ts";
 import type { PageChanges } from "../page-changes.ts";
 import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
@@ -139,6 +139,8 @@ interface Step {
   caughtUp?: CaughtUp;
   /** What asking and waiting before the key took, whether or not it was held. */
   heldMs: number;
+  /** What the questions before the key answered (A11-1091). */
+  question?: Question;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
@@ -198,10 +200,10 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp }: Step,
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp, question }: Step,
   mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
-    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}) };
+    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}) };
 }
 
 /**
@@ -225,9 +227,10 @@ function endingEventOf({ events }: Step): Step["endingEvent"] {
 /** What asking the page came to before a key. */
 interface Asked {
   caughtUp: CaughtUp | null;
+  question: Question | null;
   heldMs: number;
 }
-const NOT_ASKED: Asked = { caughtUp: null, heldMs: 0 };
+const NOT_ASKED: Asked = { caughtUp: null, question: null, heldMs: 0 };
 
 class Session {
   private running: Running | null = null;
@@ -744,12 +747,12 @@ class Session {
     { recordAs = key, preparation, asked }: { recordAs?: string; preparation?: Preparation; asked?: Asked } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
     // `act()` and `type()` have asked already.
-    const { caughtUp, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
+    const { caughtUp, question, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();
     const { client } = this.connected();
     const kind = kindNow();
     const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), heldMs,
-      ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}) };
+      ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}) };
     this.current = step;
     this.pressing = step;
     let record: OwnNvdaRecord["steps"][number];
@@ -788,7 +791,7 @@ class Session {
       bufferLoading: () => this.buffer.state === "loading",
       now: Date.now,
     }, { short });
-    return { caughtUp, heldMs: Date.now() - startedAt };
+    return { caughtUp, question: this.catchUp.lastQuestion(), heldMs: Date.now() - startedAt };
   }
 
   /** Where the next key reads. `null` when the add-on could not be asked, with NVDA's main thread still answering. */
@@ -799,7 +802,7 @@ class Session {
     const answer = await this.until((event) => (event.type === "near" && event.id === id) || (event.type === "error" && event.commandId === id), this.bounds.pingMs);
     if (!answer) await this.ping(); // a frozen NVDA is a fault, not an unanswered question
     if (answer?.type !== "near") return null;
-    return { rect: answer.rect ?? null, text: answer.text ?? null, focus: answer.focus ?? null };
+    return { rect: answer.rect ?? null, text: answer.text ?? null, focus: answer.focus ?? null, ...(answer.wholeDocument ? { wholeDocument: true } : {}) };
   }
 
   private send(write: () => void): void {

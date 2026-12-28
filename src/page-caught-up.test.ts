@@ -4,7 +4,7 @@ import { CATCH_UP_BOUNDS, CatchUp, type CatchUpBounds, type CatchUpIo, type Near
 import type { PageAnswer, PageQuestion } from "./page-changes.ts";
 
 const RECT = { left: 0, top: 0, width: 100, height: 20 };
-const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false };
+const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null };
 const NEAR: NearAnswer = { rect: RECT, text: "next", focus: { states: [], rect: null } };
 
 /** A page and an NVDA described by what they say at a moment of the fake clock. */
@@ -173,6 +173,43 @@ describe("near the line: what the page cannot see, and what is not answered", ()
     const rule = await seen();
     const { io } = world({ page: (at) => (at > 1_000 ? null : { ...still, changed: true, nearStillForMs: 0 }) });
     expect(await rule.beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "page" });
+  });
+});
+
+describe("what the record keeps of the questions before a key", () => {
+  test("a key that was not held: the page's answer, with no near", async () => {
+    const rule = await seen();
+    await rule.beforeKey(world({ page: () => ({ ...still, stillForMs: 1_234.4, sinceChangeMs: 2_000.6, frameMs: 33.6 }) }).io);
+    expect(rule.lastQuestion()).toEqual({ ms: 0, frameMs: 34, changed: false, stillForMs: 1_234, sinceChangeMs: 2_001, bufferChanged: false });
+  });
+
+  test("NVDA asked: the first near and the page's answer about its place, though a later one differs", async () => {
+    const rule = await seen();
+    const { io } = world({ page: changingUntil(1_000), near: () => ({ ...NEAR, wholeDocument: true }), changedSinceKey: true });
+    await rule.beforeKey(io);
+    expect(rule.lastQuestion()).toEqual({ ms: 0, frameMs: 0, changed: true, stillForMs: 0, sinceChangeMs: null, bufferChanged: true,
+      near: { answered: true, placed: true, wholeDocument: true, nearStillForMs: 0, opaque: false } });
+  });
+
+  test.each([
+    ["never answered", null, { answered: false }],
+    ["with no place", { ...NEAR, rect: null }, { answered: true, placed: false }],
+  ])("a near %s is kept as that", async (_name, near, kept) => {
+    const rule = await seen();
+    await rule.beforeKey(world({ page: () => ({ ...still, changed: true }), near: () => near }).io);
+    expect(rule.lastQuestion()!.near).toEqual(kept);
+  });
+
+  test("a load asks NVDA too, and that is kept: of the focus, with no place asked of the page", async () => {
+    const rule = new CatchUp();
+    await rule.beforeKey(world({ near: () => ({ ...NEAR, wholeDocument: true }) }).io);
+    expect(rule.lastQuestion()!.near).toEqual({ answered: true, placed: true, wholeDocument: true });
+  });
+
+  test("a page that did not answer leaves only what was known without it", async () => {
+    const rule = await seen();
+    await rule.beforeKey(world({ page: () => null }).io);
+    expect(rule.lastQuestion()).toEqual({ ms: 0, bufferChanged: false });
   });
 });
 

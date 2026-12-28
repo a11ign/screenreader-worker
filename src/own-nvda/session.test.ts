@@ -2,7 +2,7 @@
 // The add-on is a fake: these prove the worker's half of protocol 2, not what NVDA says.
 import { describe, expect, test } from "@rstest/core";
 import { faultCode, FAULT } from "../capture-faults.ts";
-import { bufferChange, buffer, FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
+import { bufferChange, buffer, FakeAddon, gesture, nearAnswer, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
 import type { PageAnswer, PageChanges, PageQuestion } from "../page-changes.ts";
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
@@ -610,7 +610,7 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
 });
 
 // Before a key, the page near it and NVDA's buffer are waited for (A11-1091).
-const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false };
+const still: PageAnswer = { origin: 1, ready: true, stillForMs: 9_999, changed: false, nearStillForMs: null, opaque: false, frameMs: 0, sinceChangeMs: null };
 const changing: PageAnswer = { ...still, changed: true, stillForMs: 0, nearStillForMs: 0 };
 const CATCH_UP = { nearQuietMs: 30, loadQuietMs: 30, ceilingMs: 150, shortCeilingMs: 60, captureCeilingMs: 1_000, askEveryMs: 5, unansweredMs: 50 };
 
@@ -641,6 +641,8 @@ describe("before a key, the page near it is waited for (A11-1091)", () => {
     await session.next();
     expect(waits(session)).toEqual([["load", "quiet"], undefined]);
     expect(addon.nearAsked).toBe(nearAfterLoad);
+    expect(session.record().steps.at(-1)!.question).toMatchObject({ changed: false, stillForMs: 9_999, frameMs: 0 });
+    expect(session.record().steps.at(-1)!.question).not.toHaveProperty("near");
     expect(asked.length).toBe(before + 1);
     expect(session.record().catchUp).toMatchObject({ asked: 2, waits: 1, ceilings: 0, unanswered: 0 });
   });
@@ -661,6 +663,14 @@ describe("before a key, the page near it is waited for (A11-1091)", () => {
 });
 
 describe("a question nobody answers, and what the page cannot see (A11-1091)", () => {
+  test("a near that says its place is the whole document's is recorded as that", async () => {
+    const { addon, session } = await reading(() => ({ ...still, changed: true }));
+    addon.near = () => ({ ...nearAnswer(), wholeDocument: true });
+    await session.next();
+    await session.next();
+    expect(session.record().steps.at(-1)!.question!.near).toEqual({ answered: true, placed: true, wholeDocument: true, nearStillForMs: null, opaque: false });
+  });
+
   test.each([
     ["never answered", () => null],
     ["answered with an error", (question: number): Reply => ({ type: "error", where: "near", message: "no", commandId: question })],
