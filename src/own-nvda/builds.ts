@@ -7,8 +7,8 @@
  * is named by the fingerprint of its add-on's files (`fingerprintOf`), taken from its run's `*.files.sha256`.
  */
 
-/** What an add-on must say: `strings` on speech, `mode` on events, and the other two in its `hello`. */
-export const NEEDS = ["strings", "mode", "bufferChanges", "focusCommand"] as const;
+/** What an add-on must say: `strings` on speech, `mode` on events, and the other three in its `hello`. */
+export const NEEDS = ["strings", "mode", "bufferChanges", "focusCommand", "documentApi"] as const;
 
 export type Need = (typeof NEEDS)[number];
 
@@ -29,6 +29,7 @@ export const BUILDS: readonly AddonBuild[] = [
   { run: 51822856618, commit: "83d28a60", fingerprint: "204b782e22358a17aec32c2277f54d4370e38722cb86577a1c0671d8cceb0ebc", says: ["strings", "mode", "bufferChanges"] },
   { run: 51824972782, commit: "4649a092", fingerprint: "895b3202d3c46fd71af6adff4620bf6c8de9373a28b37a8c43c564e96529e6b0", says: ["strings", "mode", "bufferChanges"] },
   { run: 51856297007, commit: "51651825", fingerprint: "a45fd00435f8e468db2f24e192586fc9f893a6c74d38e606192dddd2577fa58d", says: ["strings", "mode", "bufferChanges", "focusCommand"] },
+  { run: 52179708849, commit: "7aa12806", fingerprint: "932666c8c8695913e1f42b77d6a64c8e0cad3d0eaf00b1533337e0248d20a24b", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi"] },
 ];
 
 export const lackedBy = (build: AddonBuild): Need[] => NEEDS.filter((need) => !build.says.includes(need));

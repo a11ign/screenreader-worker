@@ -405,11 +405,13 @@ class Session {
   /**
    * An add-on whose `hello` lacks `bufferChanges` never reports an update, and its silence would be read as a still page.
    * One that lacks `focusCommand` cannot be asked for its focus, which would only show on the capture that needs it.
+   * One that lacks `documentApi` never says a document is read through UIA, and its silence would pass the capture (A11-1046).
    */
   private requireBuild(): void {
     const { hello } = this.connected().nvda.channel;
     const lacks = hello.bufferChanges !== true ? "report buffer changes"
-      : hello.focusCommand !== true ? "take its focus again when asked" : null;
+      : hello.focusCommand !== true ? "take its focus again when asked"
+      : hello.documentApi !== true ? "say which API a document is read through" : null;
     if (lacks) this.fail(FAULT.OWN_NVDA_BUILD_OUTDATED, `our NVDA does not ${lacks}: install the build this worker was made for`);
   }
 
