@@ -451,4 +451,10 @@
  * 61 -> 62, A11-1049: a request may end the wait after a press on the browser's and NVDA's signals (`pressEnd`), which
  * reads every utterance of the press, not the first.
  */
-export const CAPTURE_PROTOCOL_VERSION = 62;
+/**
+ * 62 -> 63, A11-1080: a sweep goes back to its place when the page moves the focus to any element, not only a field or a
+ * frame, and reads again the row that move left in doubt.
+ *
+ * A bump: a v62 capture may lack items, or hold a row that is not of its kind, and say the list is complete.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 63;
