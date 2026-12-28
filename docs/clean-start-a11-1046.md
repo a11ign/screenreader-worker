@@ -289,7 +289,8 @@ page it should save is the load times above, not a timing of this change.
 **Our NVDA needs `documentApi`.** A worker from this change refuses an add-on whose `hello` lacks it
 (`own-nvda-build-outdated`). The build that says it is run `52179708849` (commit `7aa12806`), and it is not installed on
 any box: a trial puts it on with `own-nvda.yml -e` (control, `docs/fleet-jobs.md`), and the pin in control's
-`ansible/files/own-nvda.json` has to move with the worker's pin.
+`ansible/files/own-nvda.json` has to move with the worker's pin. A deploy also asks the release which builds it takes
+(A11-1060), so it fails on a box that still holds an older one.
 
 ### Still to do in step 3
 
