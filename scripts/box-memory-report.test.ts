@@ -42,6 +42,8 @@ test("a steady run is within 10%, and says what was free, what each program held
   withJob(run61((i) => ({ free: 6000, lowest: i === 2 ? 1400 : undefined })), (dir) => {
     const text = report(loadJob(dir)).join("\n");
     assert.match(text, /^a11y-worker-7: 61 captures/);
+    assert.match(text, /\n {2}programs \(MB\) at the first sample after 1, 20 and 60 captures, and growth:\n/);
+    assert.match(text, /\n {2}lowest free MB inside each capture:\n {4}1: 5000 /);
     assert.match(text, /free MB at the start of each capture: 1: 6000, 2: 6000, /);
     assert.match(text, /msedge\.exe: after 1: 900, after 20: 900, after 60: 900; \+0\.0 MB a capture/);
     assert.match(text, /in no program \(approximate\): \+0\.0 MB a capture/);
@@ -112,8 +114,35 @@ test("a retried capture is read from its first attempt's sample, and a tracked p
 });
 
 test("a restart after the 61st capture does not void the verdict", () => {
-  withJob(Array.from({ length: 63 }, (_, i) => ({ free: 6000, restarted: i === 62 })), (dir) => {
+  withJob(Array.from({ length: 63 }, (_, i) => ({ free: 6000, restarted: i === 61 })), (dir) => {
     assert.match(report(loadJob(dir)).join("\n"), /: within 10%$/);
+  });
+});
+
+test("a restart before the second capture is one", () => {
+  withJob([{ free: 6000 }, { free: 6000, restarted: true }], (dir) => {
+    assert.match(report(loadJob(dir)).join("\n"), /the worker restarted before capture 2$/);
+  });
+});
+
+test("an older worker's ticks have no free memory and are not read; a capture with one mark did answer", () => {
+  withJob([{ free: 6000 }, { free: 6000 }], (dir) => {
+    writeFileSync(join(dir, "p0.json"), JSON.stringify({ capture: { diagnostics: [
+      { event: "rendererMemory", largestMb: 900 }] } }));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify({ capture: { diagnostics: [{ event: "sinceLastAnswer" }] } }));
+    const text = report(loadJob(dir)).join("\n");
+    assert.doesNotMatch(text, /no marks|undefined/);
+    assert.match(text, /\n {4}1: -\n {4}2: -\n/);
+  });
+});
+
+test("an entry with no box or no record file is no capture, and a manifest with no captures has none", () => {
+  withJob([], (dir) => {
+    const startedAt = "2026-12-28T10:00:00Z";
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ captures: [{ startedAt, file: "p.json" }, { startedAt, box: "b" }] }));
+    assert.deepEqual(loadJob(dir), []);
+    writeFileSync(join(dir, "manifest.json"), "{}");
+    assert.deepEqual(loadJob(dir), []);
   });
 });
 
@@ -134,8 +163,10 @@ test("run as a command it prints the report, and with no directory it says how t
   withJob([{ free: 6000 }], (dir) => {
     assert.match(execFileSync("node", [script, dir], { encoding: "utf8" }), /^a11y-worker-7: 1 captures/);
   });
-  assert.throws(() => execFileSync("node", [script], { encoding: "utf8", stdio: "pipe" }), /usage: box-memory-report/);
+  assert.throws(() => execFileSync("node", [script], { encoding: "utf8", stdio: "pipe" }),
+    (e: { status: number, stderr: string }) => e.status === 2 && /usage: box-memory-report/.test(e.stderr));
   withJob([], (dir) => {
-    assert.throws(() => execFileSync("node", [script, dir], { encoding: "utf8", stdio: "pipe" }), /no capture in these jobs/);
+    assert.throws(() => execFileSync("node", [script, dir], { encoding: "utf8", stdio: "pipe" }),
+      (e: { status: number, stderr: string }) => e.status === 1 && /no capture in these jobs/.test(e.stderr));
   });
 });

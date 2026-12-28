@@ -75,7 +75,7 @@ test("the reader asks for the preset's image and reports instead of throwing", a
 test("programs are summed by image name, largest first, and an entry with no name or size is left out", () => {
   const list = [
     named("node.exe", 1, 120), named("msedge.exe", 2, 300), named("nvda.exe", 3, 200), named("msedge.exe", 4, 500),
-    { ProcessId: 5, WorkingSetSize: MB }, { ProcessId: 6, Name: "x.exe" },
+    { ProcessId: 5, WorkingSetSize: MB }, { ProcessId: 6, Name: "x.exe" }, named("", 7, 50), { Name: 8, WorkingSetSize: MB },
   ];
   assert.deepEqual(programsByName(list), [
     { name: "msedge.exe", mb: 800, count: 2 }, { name: "nvda.exe", mb: 200, count: 1 }, { name: "node.exe", mb: 120, count: 1 },

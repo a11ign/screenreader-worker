@@ -194,13 +194,16 @@ test("the capture's marks say what the box had free at its start and at each tic
 
 test("a throwing mark sink does not stop the watchdog ending an over-limit browser (A11-700)", async () => {
   const calls: string[] = [];
+  const logged: string[] = [];
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }], programs: [] }) }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); }, killStrays: async () => undefined,
-    freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined,
+    freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: (line) => logged.push(line),
     mark: (event) => { if (event !== "browserEnded") throw new Error("sink gone"); },
   });
   guard.beginCapture().failure.catch(() => undefined);
   await guard.watchTick();
   assert.deepEqual(calls, ["endBrowser"]);
+  assert.deepEqual(logged.filter((line) => line.includes("could not record")),
+    ["  could not record the boxMemory mark: sink gone", "  could not record the rendererMemory mark: sink gone"]);
 });
