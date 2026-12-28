@@ -99,6 +99,24 @@ test("a record with no marks is named and is no restart, a retried attempt's tic
   });
 });
 
+test("a retried capture is read from its first attempt's sample, and a tracked program outside the largest is read", () => {
+  withJob([{ free: 6000 }, { free: 6000 }], (dir) => {
+    const tick = (mb: number) => ({ event: "rendererMemory", freeMb: 5000, programsMb: mb,
+      programs: [{ name: "msedge.exe", mb }], tracked: [{ name: "msedge.exe", mb }, { name: "node.exe", mb: mb / 10 }] });
+    writeFileSync(join(dir, "p1.json"), JSON.stringify({ capture: { diagnostics: [...diagnostics({ free: 6000 }, 1).slice(0, 2), tick(500)],
+      earlierAttempts: [{ diagnostics: [tick(700)] }] } }));
+    const text = report(loadJob(dir)).join("\n");
+    assert.match(text, /msedge\.exe: after 1: 700, after 20: -, after 60: -; -200\.0 MB a capture \(named in 2 of 2\)/);
+    assert.match(text, /node\.exe: after 1: 70, /);
+  });
+});
+
+test("a restart after the 61st capture does not void the verdict", () => {
+  withJob(Array.from({ length: 63 }, (_, i) => ({ free: 6000, restarted: i === 62 })), (dir) => {
+    assert.match(report(loadJob(dir)).join("\n"), /: within 10%$/);
+  });
+});
+
 test("two boxes are reported apart", () => {
   const capture = (box: string) => ({ box, startedAt: "2026-12-28T10:00:00Z", answered: true, followsAnswer: false,
     startFreeMb: 6000, ticks: [] });
@@ -117,4 +135,7 @@ test("run as a command it prints the report, and with no directory it says how t
     assert.match(execFileSync("node", [script, dir], { encoding: "utf8" }), /^a11y-worker-7: 1 captures/);
   });
   assert.throws(() => execFileSync("node", [script], { encoding: "utf8", stdio: "pipe" }), /usage: box-memory-report/);
+  withJob([], (dir) => {
+    assert.throws(() => execFileSync("node", [script, dir], { encoding: "utf8", stdio: "pipe" }), /no capture in these jobs/);
+  });
 });

@@ -64,6 +64,8 @@ function recordMark(deps: BrowserGuardDeps, event: string, info: Record<string, 
 
 /** How many programs a tick's mark names; `programsMb` still sums all of them. */
 const MARKED_PROGRAMS = 6;
+/** Named on every mark while they run, however small: the ticket asks how NVDA, Edge and node grow (A11-1095). */
+const TRACKED_PROGRAMS = ["msedge.exe", "nvda.exe", "node.exe"];
 
 /**
  * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
@@ -78,6 +80,7 @@ function markRendererMemory(sample: MemorySample, deps: BrowserGuardDeps) {
     largestMb: largest?.mb ?? 0, processType: largest?.type ?? null, processCount: sample.processes.length,
     freeMb: deps.freeMemoryMb(),
     programs: sample.programs.slice(0, MARKED_PROGRAMS),
+    tracked: sample.programs.filter((program) => TRACKED_PROGRAMS.includes(program.name.toLowerCase())),
     programsMb: sample.programs.reduce((total, program) => total + program.mb, 0),
   });
 }

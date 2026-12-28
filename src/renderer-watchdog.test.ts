@@ -173,7 +173,8 @@ test("each tick of a capture adds one rendererMemory mark, in order; a tick afte
 
 test("the capture's marks say what the box had free at its start and at each tick, and what held it (A11-1095)", async () => {
   let free = 6100;
-  const programs = [800, 700, 600, 500, 400, 300, 200].map((mb, i) => ({ name: `p${i}.exe`, mb, count: 1 }));
+  const named = ["msedge.exe", "p1.exe", "p2.exe", "p3.exe", "p4.exe", "p5.exe", "NVDA.exe", "node.exe"];
+  const programs = [800, 700, 600, 500, 400, 300, 200, 100].map((mb, i) => ({ name: named[i], mb, count: 1 }));
   const marked: { event: string; info?: Record<string, unknown> }[] = [];
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [], programs }) }),
@@ -187,7 +188,8 @@ test("the capture's marks say what the box had free at its start and at each tic
   await guard.watchTick();
   assert.equal(marked[1].info?.freeMb, 2500);
   assert.deepEqual(marked[1].info?.programs, programs.slice(0, 6), "the 6 largest are named");
-  assert.equal(marked[1].info?.programsMb, 3500, "all of them are summed");
+  assert.deepEqual(marked[1].info?.tracked, [programs[0], programs[6], programs[7]], "Edge, NVDA and node, however small");
+  assert.equal(marked[1].info?.programsMb, 3600, "all of them are summed");
 });
 
 test("a throwing mark sink does not stop the watchdog ending an over-limit browser (A11-700)", async () => {

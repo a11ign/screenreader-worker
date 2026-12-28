@@ -66,7 +66,7 @@ every capture the tabs are closed, and the browser is ended when a capture-profi
 `A11Y_RENDERER_WATCH_MS` (10 s) and fails the capture `renderer-over-limit`. Each tick also adds a `rendererMemory` mark
 (`largestMb`, `processType`, `processCount`, and the server's capture-relative `atMs`) to the capture's diagnostics, so a `renderer-over-limit` record
 shows the curve and the phase it grew in (A11-700). The same mark carries `freeMb`, `programs` (the 6 largest by image name,
-each `name`, summed `mb` and `count`) and `programsMb` (all of them; working sets count shared pages twice), a `boxMemory`
+each `name`, summed `mb` and `count`), `tracked` (Edge, NVDA and node while they run, however small) and `programsMb` (all of them; working sets count shared pages twice), a `boxMemory`
 mark says what was free (`freeMb`) when the capture started, and `/health.browserMemory.largestProgram` names the largest
 (A11-1095; `node scripts/box-memory-report.ts <fetched job dir>...` reads them). Diagnostics, not evidence of speech. The frozen prelude caps the live
 `setInterval`s of one callback (`page-memory-rule.ts`): a page that re-arms its own interval on every tick doubled its

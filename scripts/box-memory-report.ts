@@ -7,7 +7,8 @@
  * (the `boxMemory` mark), each program's size after 1, 20 and 60 captures and its growth a capture, the lowest
  * free memory inside each capture with the program largest then, and whether free memory after the 60th is within
  * 10% of after the 5th. "After the Nth" is the start of capture N+1. A program's size is read from the first
- * `rendererMemory` mark of a capture, which names only the largest programs: `-` is one it did not name, not zero.
+ * `rendererMemory` mark of a capture, which names the largest programs, and Edge, NVDA and node while they run: `-`
+ * is one it did not name, not zero, and a growth says from how many captures it was fitted.
  * Working sets count shared pages twice, so what is in no program (drivers, the system) is approximate. Reads only
  * `manifest.json` and the record files, and asks no box.
  */
@@ -15,30 +16,35 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 type Program = { name: string, mb: number };
-type Mark = { event?: string, freeMb?: number, programs?: Program[], programsMb?: number };
+type Mark = { event?: string, freeMb?: number, programs?: Program[], tracked?: Program[], programsMb?: number };
 type Tick = { freeMb: number, programs: Program[], programsMb: number };
 /** `answered` is false when the record holds no marks at all, so nothing is known about that capture. */
 export type BoxCapture = {
   box: string, startedAt: string, answered: boolean, followsAnswer: boolean, startFreeMb: number | null, ticks: Tick[],
 };
 type Entry = { box?: string, startedAt?: string | null, file?: string };
-type Record_ = { capture?: { diagnostics?: Mark[], earlierAttempts?: { diagnostics?: Mark[] }[] } };
+type StoredRecord = { capture?: { diagnostics?: Mark[], earlierAttempts?: { diagnostics?: Mark[] }[] } };
 
 /** The captures "after" which the programs are shown, and the two the verdict compares. */
 const SHOWN_AFTER = [1, 20, 60];
 const BASE_AFTER = 5, END_AFTER = 60, WITHIN = 0.1;
 
 function recordMarks(path: string): Mark[] {
-  let record: Record_;
+  let record: StoredRecord;
   try { record = JSON.parse(readFileSync(path, "utf8")); } catch { return []; }
   const capture = record?.capture;
-  // A retried attempt's marks leave `diagnostics`; its ticks are still this capture's.
-  return [capture, ...(capture?.earlierAttempts ?? [])].flatMap((c) => c?.diagnostics ?? []);
+  // A retried attempt's marks leave `diagnostics`; its ticks are still this capture's, and came before the retry's.
+  return [...(capture?.earlierAttempts ?? []), capture].flatMap((c) => c?.diagnostics ?? []);
+}
+
+/** The largest programs, then any tracked one that was not among them. */
+function namedPrograms({ programs = [], tracked = [] }: Mark): Program[] {
+  return [...programs, ...tracked.filter((t) => !programs.some((p) => p.name === t.name))];
 }
 
 function boxCapture(box: string, startedAt: string, marks: Mark[]): BoxCapture {
   const ticks = marks.flatMap((m) => m.event === "rendererMemory" && typeof m.freeMb === "number"
-    ? [{ freeMb: m.freeMb, programs: m.programs ?? [], programsMb: m.programsMb ?? 0 }] : []);
+    ? [{ freeMb: m.freeMb, programs: namedPrograms(m), programsMb: m.programsMb ?? 0 }] : []);
   return { box, startedAt, answered: marks.length > 0, followsAnswer: marks.some((m) => m.event === "sinceLastAnswer"),
     startFreeMb: marks.find((m) => m.event === "boxMemory")?.freeMb ?? null, ticks };
 }
@@ -64,21 +70,26 @@ const perCapture = (mb: number | null) => (mb === null ? "-" : `${mb >= 0 ? "+" 
 
 const programMb = (tick: Tick | undefined, name: string) => tick?.programs.find((p) => p.name === name)?.mb ?? null;
 
-function growth(captures: BoxCapture[], read: (tick: Tick) => number | null): number | null {
-  return slope(captures.flatMap((c, i): [number, number][] => {
+/** `[capture number, MB]` at the first sample of each capture that has the figure. */
+function points(captures: BoxCapture[], read: (tick: Tick) => number | null): [number, number][] {
+  return captures.flatMap((c, i): [number, number][] => {
     const mb = c.ticks[0] ? read(c.ticks[0]) : null;
     return mb === null ? [] : [[i + 1, mb]];
-  }));
+  });
 }
 
 function programLines(captures: BoxCapture[]): string[] {
   const names = [...new Set(captures.flatMap((c) => c.ticks[0]?.programs.map((p) => p.name) ?? []))];
   const at = (name: string) => SHOWN_AFTER.map((n) => `after ${n}: ${shown(programMb(captures[n]?.ticks[0], name))}`).join(", ");
+  const grown = (name: string) => {
+    const seen = points(captures, (t) => programMb(t, name));
+    return `${perCapture(slope(seen))} (named in ${seen.length} of ${captures.length})`;
+  };
   return [
     "  programs (MB) at the first sample after 1, 20 and 60 captures, and growth:",
-    ...names.map((name) => `    ${name}: ${at(name)}; ${perCapture(growth(captures, (t) => programMb(t, name)))}`),
+    ...names.map((name) => `    ${name}: ${at(name)}; ${grown(name)}`),
     // What one gains that neither free memory nor any program accounts for is what the others lose.
-    `    in no program (approximate): ${perCapture(negated(growth(captures, (t) => t.freeMb + t.programsMb)))}`,
+    `    in no program (approximate): ${perCapture(negated(slope(points(captures, (t) => t.freeMb + t.programsMb))))}`,
   ];
 }
 
@@ -98,7 +109,8 @@ function restartedAt(captures: BoxCapture[]): number | null {
 }
 
 export function verdict(captures: BoxCapture[]): string {
-  const restarted = restartedAt(captures);
+  // A restart after the last capture the verdict reads changes nothing it says.
+  const restarted = restartedAt(captures.slice(0, END_AFTER + 1));
   if (restarted !== null) return `the run does not count: the worker restarted before capture ${restarted}`;
   const base = captures[BASE_AFTER]?.startFreeMb, end = captures[END_AFTER]?.startFreeMb;
   if (base === null || base === undefined || end === null || end === undefined) {
@@ -131,5 +143,7 @@ export function report(captures: BoxCapture[]): string[] {
 if (process.argv[1]?.endsWith("box-memory-report.ts")) {
   const dirs = process.argv.slice(2);
   if (dirs.length === 0) { console.error("usage: box-memory-report.ts <fetched job dir>..."); process.exit(2); }
-  console.log(report(dirs.flatMap(loadJob)).join("\n"));
+  const captures = dirs.flatMap(loadJob);
+  if (captures.length === 0) { console.error("no capture in these jobs was sent to a box"); process.exit(1); }
+  console.log(report(captures).join("\n"));
 }
