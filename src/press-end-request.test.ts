@@ -81,6 +81,7 @@ rs.mock("./end-of-speech.ts", () => ({
 // The probes' own page reads. With no browser to answer, each one waits out its connection.
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   currentPageUrl: async () => "http://127.0.0.1/page",
   documentTitle: async () => "Shop",
   keepDialogWatchLog: async () => undefined,

@@ -55,6 +55,7 @@ rs.mock("./desktop-dialogs.ts", () => ({
 }));
 rs.mock("./page-targets.ts", () => ({ readPageTargets: async () => ({}) }));
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   documentTitle: async () => ({ title: "A page", targetMatch: "matched", targetUrl: "", expectedUrl: "", candidates: 1 }),
   enterSealedModal: async () => ({ sealed: false, entered: false, moved: false, name: null, focused: null, why: "no modal seals the page" }),
   readOpenDialog: async () => {

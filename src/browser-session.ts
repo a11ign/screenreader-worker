@@ -33,6 +33,7 @@
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
 import { setMaxListeners } from "node:events";
+import { PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION, readPageSinceLoad, type PageSinceLoad } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageContent } from "./page-content.ts";
@@ -2308,6 +2309,25 @@ export async function resetFocusToDocumentStart(): Promise<{
       blurred: null, logSuppressed: false, targetMatch: null, targetUrl: undefined, expectedUrl: null,
       candidates: undefined, error: (error as Error).message,
     };
+  }
+}
+
+/** Watch the loaded page from here (A11-1046). Never throws: a page with no watch answers "not as loaded". */
+export async function installPageStateWatch(): Promise<void> {
+  try {
+    await evaluateOnPageTarget(PAGE_WATCH_INSTALL_EXPRESSION);
+  } catch (error) {
+    void error;
+  }
+}
+
+/** Put focus and scroll back where the last load left them, and say whether the page is as that load left it (A11-1046). */
+export async function restorePageAsLoaded(): Promise<PageSinceLoad> {
+  try {
+    return readPageSinceLoad((await evaluateOnPageTarget(PAGE_WATCH_RESTORE_EXPRESSION)).value);
+  } catch (error) {
+    void error;
+    return readPageSinceLoad(null);
   }
 }
 

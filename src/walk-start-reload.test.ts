@@ -21,6 +21,7 @@ function seams(counts: (number | null)[], over: Partial<WalkStartReloadSeams> = 
     calm: async () => { calls.push("calm"); return { error: null }; },
     installFocusListener: async () => { calls.push("focus-listener"); return { installed: true }; },
     installDialogWatch: async () => { calls.push("dialog-watch"); return { installed: true }; },
+    installPageWatch: async () => { calls.push("page-watch"); },
     refreshBuffer: async () => { calls.push("refresh-buffer"); },
     sleep: async (ms) => { clock += ms; },
     now: () => clock,
@@ -39,7 +40,7 @@ test("the decision: equal counts, different counts and an unreadable count", () 
 test("a changed page is loaded again, calmed, and given its listeners back before the walk", async () => {
   const { s, calls } = seams([217, 278]);
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "prepare", "calm", "focus-listener", "dialog-watch", "page-watch", "refresh-buffer"]);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: null });
 });
 
@@ -90,7 +91,7 @@ test("a prepare that throws is recorded and the reloaded page still gets calmed 
   const { s, calls } = seams([217, 278], { prepare: async () => { throw new Error("network never idled"); } });
   const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
   assert.deepEqual(record, { atLoad: 278, atWalk: 217, afterReload: 278, reloaded: true, error: "the reloaded page could not be prepared: network never idled" });
-  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "refresh-buffer"]);
+  assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, "settle", "calm", "focus-listener", "dialog-watch", "page-watch", "refresh-buffer"]);
 });
 
 test("equal counts never prepare", async () => {
@@ -142,7 +143,7 @@ test("a key that replaced the document: it is made ready again once, with no sec
   let pressed = 0;
   const { s, calls } = seams([217, 278], { refreshBuffer: async () => { pressed += 1; calls.push("refresh-buffer"); return { documentReplaced: true }; } });
   await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, s);
-  const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch"];
+  const ready = ["settle", "prepare", "calm", "focus-listener", "dialog-watch", "page-watch"];
   assert.deepEqual(calls, [`navigate ${URL_AT_LOAD}`, ...ready, "refresh-buffer", ...ready]);
   assert.equal(pressed, 1);
 });

@@ -447,9 +447,29 @@ captures read as on 0.35.2 and `keyboardReturn` followed by a reloading `context
 ### What stays, with its cause and its seconds
 
 - **Three loads more on a page whose walk stays in it** (18101, 18514): before `focusContext`, before `focusReveal` and
-  before the presses, 3.2 to 6.3 s each. Each probe is owed a page nothing has focused, the first probe moves focus and may
-  run the page's own handlers, and nothing the worker reads shows that it left nothing the second would see. The presses
-  load the page because both probes moved its focus.
+  before the presses, 3.2 to 6.3 s each. Each probe is owed a page nothing has focused. Since protocol 65 a load is left
+  out where the page is as loaded (below); what that leaves of these is not measured.
 - **The wait for the next start** (2.5 to 3.6 s more than before on our NVDA, with the shorter start taken off): a capture
   that follows another at once waits 5 to 8 s for the last NVDA and Edge to end and the next to start (NVDA 3.4 to 4.4 s,
   Edge 1.4 to 1.5 s, one after the other, as NVDA starts before Edge). A capture after a pause does not wait.
+
+## Step 4: a load is made only where the page is not as loaded (protocol 65)
+
+The ticket's Decision of 2026-12-28 on the three loads. Every load is followed by a watch (`src/page-state-watch.ts`).
+Before `focusContext`, `focusReveal` and the presses, focus and scroll are put back and the watch is asked what changed.
+
+- **Read:** DOM mutations (open shadow roots too), the address, window and inner scroll, the focused element, the selection,
+  form values, open popovers and modals, and `input`, `change`, `submit` and `toggle` events.
+- **Never skipped:** a page with a frame, or with a custom element that has no open shadow root (it may hold a closed one);
+  a page whose tab-stop count changed; a keyboard that left the page; a signal that could not be read.
+- **In the record:** `contextStartReload`, `revealStartReload` and `pressStartReload` carry `changed`, the signals that
+  differed, and `skipped: "pageAsLoaded"` where no load was made.
+- **Not shown by any reading:** what a page's script keeps in variables, storage or timers, and a closed shadow root on a
+  plain element. A change a handler makes later than the question is not seen either.
+
+**The proof is not taken yet.** On one box, our reader first: 18101, 18160, 18506, 18514 and generated pages, 5 captures
+with `loadBeforeEveryProbe: true` and 5 without. `focusContext`, `focusReveal`, `formChanges`, `stateChanges` and
+`postSubmitFields` must be the same, unit for unit. A difference the shorter way causes keeps that load, written here with
+its page and cause. Then those pages are timed against today's release on the same box. The ticket gives this half a day;
+without the proof by then, the loads stay.
+

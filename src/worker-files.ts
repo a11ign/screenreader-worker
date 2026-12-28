@@ -96,6 +96,8 @@ export const WORKER_FILES = [
   "dialog-frame-watch.ts",
   "pre-walk-dialog-state.ts",
   "walk-start-reload.ts",
+  // A11-1046: says whether the page is still as its last load left it; `browser-session.ts` imports it.
+  "page-state-watch.ts",
   // A11-1076: what the browser says is on the page, and the gate that asks it after the read; `browser-session.ts` and
   // `capture-core.ts` import them.
   "page-content.ts",

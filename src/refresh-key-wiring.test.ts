@@ -21,6 +21,7 @@ rs.mock("./own-nvda/session.ts", () => ({
   }),
 }));
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   pageHoldsKeyboard: async () => true,
   bringPageToFront: async () => ({ ok: true }),
   documentOrigin: async () => (world.origins.length > 1 ? world.origins.shift()! : world.origins[0]!),

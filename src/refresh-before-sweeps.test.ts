@@ -76,6 +76,7 @@ rs.mock("@guidepup/guidepup", () => {
   };
 });
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   FOCUS_RESTORE_EXPRESSION: "restore-focus",
   openPageSession: () => ({
     evaluate: async (expression: string) => {

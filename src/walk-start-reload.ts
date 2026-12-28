@@ -19,8 +19,9 @@
  * and equal in two reads `IDLE_QUIET_MS` apart within `IDLE_MAX_MS`. Equal to the load's count is not asked: healthy reloads
  * of 18182 hold 289 or 290 against 311.
  *
- * `focusContext` and `focusReveal` run the same sequence, forced, every time (A11-1046; before it the reveal walk did where
- * its refresh found NVDA in no document, A11-1013): an earlier walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
+ * `focusContext` and `focusReveal` run the same sequence, forced unless the page is still as its last load left it
+ * (A11-1046, `page-state-watch.ts`; before A11-1046 the reveal walk did where its refresh found NVDA in no document,
+ * A11-1013): an earlier walk had filled 18128's live region ("5 suggestions available"), which a Tab onto the same box does not add again.
  */
 import { FAULT, faultCode } from "./capture-faults.ts";
 import { lastMark, type CaptureDiagnostics } from "./capture-pure.ts";
@@ -52,6 +53,8 @@ export type WalkStartReloadSeams = {
   calm: () => Promise<{ error?: string | null }>;
   installFocusListener: () => Promise<{ installed: boolean; error?: string }>;
   installDialogWatch: () => Promise<{ installed: boolean; error?: string }>;
+  /** A11-1046: starts the watch that says later whether the page is still as this load left it. */
+  installPageWatch: () => Promise<void>;
   /**
    * Asks NVDA to rebuild its browse buffer for the new document (a no-op the capture marks when the window was launched, not
    * reused). `documentReplaced` when the key reloaded the page instead (A11-943).
@@ -98,6 +101,7 @@ async function makeReady(seams: WalkStartReloadSeams) {
   // Both listeners go back before anything can throw: the walks that follow read this page whatever the reload says (A11-1013).
   const listener = await seams.installFocusListener();
   await seams.installDialogWatch();
+  await seams.installPageWatch();
   if (calmed.error) throw new Error(`the reloaded page could not be calmed: ${calmed.error}`);
   if (!listener.installed) throw new Error(`the focus-event listener was not reinstalled${listener.error ? `: ${listener.error}` : ""}`);
   return prepareError;

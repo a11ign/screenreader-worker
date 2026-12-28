@@ -49,6 +49,7 @@ rs.mock("./capture-setup.ts", () => {
 });
 
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   readOpenDialog: async () => world.state.dialog,
   // The hold reads focus too (A11-820): a link here, which does not type.
   openPageSession: () => ({ evaluate: async () => ({ hasFocus: true, crossOrigin: false, tag: "a", type: "", role: "", editable: false }), close: () => undefined }),

@@ -49,6 +49,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 
 rs.mock("./browser-session.ts", () => ({
+  installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   currentPageUrl: async () => SITE,
   installSubmitEventLog: async () => ({ installed: false }),
   collectSubmitEventLog: async () => ({ submits: null }),
