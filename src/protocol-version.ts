@@ -447,5 +447,8 @@
  * answering 200.
  *
  * A bump: a v60 capture may be of a page that never drew or was not read.
+ *
+ * 61 -> 62, A11-1049: a request may end the wait after a press on the browser's and NVDA's signals (`pressEnd`), which
+ * reads every utterance of the press, not the first.
  */
-export const CAPTURE_PROTOCOL_VERSION = 61;
+export const CAPTURE_PROTOCOL_VERSION = 62;

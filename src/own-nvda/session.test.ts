@@ -536,3 +536,45 @@ test("a caller's bounds on the wait for a quiet buffer are used in place of the 
   expect(wait.waitedMs).toBeLessThan(1_000);
   await session.stop();
 });
+
+describe("what NVDA has queued since a key (A11-1049)", () => {
+  test("is the step's utterances and what was late after it, never what came before the key or from another one", async () => {
+    const { addon, session } = await started(() => says(['before']));
+    const speaking = session.pressSpeech!;
+    await session.press("h");
+    addon.send(speech(['late, before the key'], "event"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const mark = await speaking.mark();
+    expect(await speaking.since(mark)).toEqual({ phrases: [], keySentAtMs: null });
+    addon.reply = () => [gesture, scriptDone, { ...speech(['About, link'], "event"), afterMs: 10 }, { ...nvdaEvent("gainFocus"), afterMs: 10 }, { ...settled, afterMs: 10 }];
+    const sentAfter = Date.now();
+    await session.act();
+    addon.send(speech(['Loading page'], "event"));
+    addon.send({ ...speech(['of the key, late']), trigger: { kind: "key" } });
+    addon.send({ ...speech(['of another key']), trigger: { kind: "key", commandId: 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { phrases, keySentAtMs } = await speaking.since(mark);
+    expect(phrases).toEqual(["About, link", "Loading page", "of the key, late"]);
+    expect(keySentAtMs).toBeGreaterThanOrEqual(sentAfter);
+  });
+
+  test("revision counts speech and buffer changes; listening reads what arrives", async () => {
+    const { addon, session } = await started();
+    const speaking = session.pressSpeech!;
+    const before = await speaking.revision();
+    addon.send(speech(['alert'], "event"));
+    addon.send({ type: "bufferChange", document: 1, count: 1, ms: null });
+    setTimeout(() => addon.send(speech(['while listening'], "event")), 10);
+    await speaking.listen(50);
+    expect(await speaking.revision()).toEqual({ speech: before.speech + 2, bufferChanges: before.bufferChanges + 1 });
+  });
+
+  test("a marker is answered by NVDA's main thread, and one that is not says so without ending the session", async () => {
+    const { addon, session } = await started();
+    const speaking = session.pressSpeech!;
+    expect(await speaking.marker()).toBe(true);
+    addon.answersPings = false;
+    expect(await speaking.marker()).toBe(false);
+    expect(session.fault()).toBeNull();
+  });
+});

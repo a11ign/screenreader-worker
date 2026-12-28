@@ -38,7 +38,7 @@ import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
 import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
-import type { Command, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
+import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
 import { characterKey, nvdaKey, OWN_KEYBOARD_COMMANDS, type OwnCommand } from "./keys.ts";
 import { startOwnNvda, type OwnNvda, type OwnNvdaOptions } from "./lifecycle.ts";
@@ -203,12 +203,15 @@ class Session {
   private log: string[] = [];
   private steps: OwnNvdaRecord["steps"] = [];
   private late: OwnNvdaRecord["late"] = [];
+  /** The command id of each step in `steps`. */
+  private stepIds: number[] = [];
   private current: Step | null = null;
   /** The key sent and not yet run, a step's or a preparation's: an add-on error for it is the key not pressed. */
   private pressing: { key: string; id: number } | null = null;
   /** Every speech and `cancel` since the session was made: a preparation asks whether either grew. */
   private speechHeard = 0;
   private cancelsHeard = 0;
+  private bufferChanges = 0;
   private failure: (Error & { code: string }) | null = null;
   private nextId = 0;
   private lastGestureAt = 0;
@@ -279,6 +282,7 @@ class Session {
     this.pressAtOnce = pressAtOnce;
     this.steps = [];
     this.late = [];
+    this.stepIds = [];
     this.modeErrors = [];
     this.documentApis = new Set();
     this.pausedUntil = 0;
@@ -453,6 +457,39 @@ class Session {
     });
   }
 
+  pressSpeech(): PressSpeech {
+    const read = <T>(value: () => T) => this.serially(async () => {
+      this.takeArrived();
+      return value();
+    });
+    return {
+      mark: () => read(() => this.steps.length),
+      since: (mark) => read(() => this.saidSince(mark)),
+      revision: () => read(() => ({ speech: this.speechHeard, bufferChanges: this.bufferChanges })),
+      marker: () => this.serially(async () => {
+        this.takeArrived();
+        return this.pong();
+      }),
+      listen: (ms) => this.serially(async () => {
+        this.takeArrived();
+        await this.until(() => false, ms);
+      }),
+    };
+  }
+
+  /**
+   * The step at `mark` and what arrived late after it. Speech from before the key is late to an earlier step, and late
+   * speech another key caused is that key's.
+   */
+  private saidSince(mark: number): { phrases: string[]; keySentAtMs: number | null } {
+    const step = this.steps[mark];
+    if (!step) return { phrases: [], keySentAtMs: null };
+    const itsOwn = ({ afterStep, cause }: OwnNvdaRecord["late"][number]) =>
+      afterStep >= mark && (cause?.kind !== "key" || cause.commandId === this.stepIds[mark]);
+    const phrases = [...step.utterances, ...this.late.filter(itsOwn)];
+    return { phrases: phrases.map(({ phrase }) => phrase), keySentAtMs: step.sentAtEpochMs };
+  }
+
   /** Where NVDA's documents stand, to be read before the key that may replace the page. */
   documentMark(): Promise<RouteDocumentMark> {
     return this.serially(async () => {
@@ -546,8 +583,7 @@ class Session {
   private observe(event: StreamEvent): void {
     const step = this.current;
     if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
-    if (event.api) this.documentApis.add(event.api);
-    if (isNews(event)) this.queueEmpty = false;
+    this.noteAny(event);
     switch (event.type) {
       case "gesture":
         this.pressed(event);
@@ -578,6 +614,13 @@ class Session {
         this.errored(event);
         break;
     }
+  }
+
+  /** What an event of any type can say. */
+  private noteAny(event: StreamEvent): void {
+    if (event.api) this.documentApis.add(event.api);
+    if (isNews(event)) this.queueEmpty = false;
+    if (event.type === "bufferChange") this.bufferChanges += 1;
   }
 
   /** A step's own gesture is what its speech is timed from; a preparation's Control is no step's. */
@@ -652,6 +695,7 @@ class Session {
       this.pressing = null;
       record = recorded(step, this.mode);
       this.steps.push(record);
+      this.stepIds.push(step.id);
     }
     this.log.push(this.logged(step));
     if (kind !== "script") {
@@ -765,6 +809,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
   return {
     keyboardCommands: OWN_KEYBOARD_COMMANDS,
     quietBuffer: (bounds) => session.quietBuffer(bounds),
+    pressSpeech: session.pressSpeech(),
     documentFocus: { mode: () => session.documentMode(), takeAgain: () => session.takeFocusAgain() },
     routeDocument: { mark: () => session.documentMark(), waitForNew: (before) => session.newDocument(before) },
     readingMode: {

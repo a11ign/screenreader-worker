@@ -32,6 +32,20 @@ import type { BufferQuietBounds, BufferQuietWait } from "./buffer-quiet.ts";
 import type { DocumentFocusControl } from "./document-focus.ts";
 import type { RouteDocumentControl } from "./route-document.ts";
 
+/** What NVDA has queued since a key, for the two-signal wait after a press (A11-1049). Only our NVDA can say. */
+export interface PressSpeech {
+  /** Where the record stands, to be read before `act()`. */
+  mark(): Promise<number>;
+  /** Every utterance since that `act()`'s key, late ones too, and when the key was sent (epoch ms). */
+  since(mark: number): Promise<{ phrases: string[]; keySentAtMs: number | null }>;
+  /** Speech and buffer changes received, ever. */
+  revision(): Promise<{ speech: number; bufferChanges: number }>;
+  /** A marker at the end of NVDA's event queue, answered when NVDA reaches it; `false` when it was not in time. */
+  marker(): Promise<boolean>;
+  /** Read what arrives for this long. */
+  listen(ms: number): Promise<void>;
+}
+
 export interface ScreenReaderSession {
   readonly keyboardCommands: Record<string, Command>;
   /** Absent where the backend cannot say, as guidepup cannot: nothing is asked of it. */
@@ -43,6 +57,8 @@ export interface ScreenReaderSession {
   readonly quietBuffer?: (bounds?: BufferQuietBounds) => Promise<BufferQuietWait>;
   /** Say whether it is in a document, and get back into one (A11-973). Absent where the backend cannot say, as guidepup cannot. */
   readonly documentFocus?: DocumentFocusControl;
+  /** What NVDA has queued since a key (A11-1049). Absent where the backend cannot say, as guidepup cannot. */
+  readonly pressSpeech?: PressSpeech;
   /** Wait for the document a key replaced the page with (A11-973). Absent where the backend cannot say, as guidepup cannot. */
   readonly routeDocument?: RouteDocumentControl;
   start(options?: Options): Promise<void>;
