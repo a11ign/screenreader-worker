@@ -24,7 +24,6 @@ import { writeCleanExit } from "./browser-profile.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
-import type { CleanStartMode } from "./clean-start.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
@@ -492,9 +491,9 @@ export async function finishCapture(diag: Diag = createDiagnostics()) {
 }
 
 /** After the answer: end the capture's NVDA and browser, then make the next start ready. */
-export async function prepareNextStart(mode: CleanStartMode, diag: Diag = createDiagnostics()) {
+export async function prepareNextStart(diag: Diag = createDiagnostics()) {
   await finishCapture(diag);
-  if (lastRequest && mode === "both-ahead") await prepared.prepare(lastRequest);
+  if (lastRequest) await prepared.prepare(lastRequest);
 }
 
 /** At shutdown, and for an abandoned capture: end whatever is held ahead. */

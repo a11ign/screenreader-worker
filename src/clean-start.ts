@@ -3,16 +3,6 @@
  * Written from what happened, never from what was asked. Pure.
  */
 
-/** For the trial only (step 3 keeps one): how much of the next start is made between captures. */
-export const CLEAN_START_MODES = ["in-capture", "both-ahead"] as const;
-export type CleanStartMode = (typeof CLEAN_START_MODES)[number];
-
-export function requestedCleanStartMode(value: unknown): CleanStartMode {
-  if (value === undefined) return "both-ahead";
-  if (CLEAN_START_MODES.includes(value as CleanStartMode)) return value as CleanStartMode;
-  throw new Error(`cleanStartMode is one of ${CLEAN_START_MODES.join(", ")}`);
-}
-
 export type CleanStart = {
   screenReader: "new";
   browserProfile: "new";
