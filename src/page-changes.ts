@@ -62,8 +62,8 @@ const WORLD = "a11ignCaughtUp";
 export const PAGE_CHANGES_INSTALL = `(() => {
   if (globalThis.a11ign) return;
   const now = () => performance.now();
-  /** element -> { at, holder, beside, put }: \`holder\` is the parent an element was put into, so a slot that replaces its
-   *  children is known; \`put\` says it came into the page, and stays said while its later changes are still remembered. */
+  /** element -> { at, holder, beside, putAt }: \`holder\` is the parent an element was put into, so a slot that replaces its
+   *  children is known; \`putAt\` is when it came into the page, kept through its later changes. */
   const changed = new Map();
   const ignored = new WeakSet();
   const ignoredHolders = new WeakSet();
@@ -82,15 +82,19 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const note = (element, holder, beside = false) => {
     if (!element || ignored.has(element) || (holder && ignoredHolders.has(holder))) return;
     changedAt = activityAt = now();
-    const put = (holder !== null && !beside) || changed.get(element)?.put === true;
-    changed.set(element, { at: changedAt, holder, beside, put });
+    const putAt = holder !== null && !beside ? changedAt : changed.get(element)?.putAt;
+    changed.set(element, { at: changedAt, holder, beside, putAt });
   };
 
   const childList = (record) => {
     const added = [...record.addedNodes].filter((n) => !ours(n));
     const removed = [...record.removedNodes].filter((n) => !ours(n));
+    // Text given to an element that held nothing has come into the page, as an element would have.
+    const filled = !removed.length && added.some((n) => n.nodeType === 3 && n.data.trim())
+      && [...record.target.childNodes].every((n) => added.includes(n));
     for (const node of added) {
-      if (node.nodeType === 1) { note(node, record.target); watchWithin(node); } else note(elementOf(record.target), null);
+      if (node.nodeType === 1) { note(node, record.target); watchWithin(node); }
+      else note(elementOf(record.target), filled ? record.target.parentNode : null);
     }
     if (!removed.length) return;
     // What a removal leaves is where its neighbours are: the parent may be the whole body.
@@ -188,14 +192,28 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return r.width > 0 && r.height > 0 && r.left < (rect.left + rect.width) / d && r.right > rect.left / d
       && r.top < (rect.top + rect.height) / d && r.bottom > rect.top / d;
   };
+  const style = (el) => getComputedStyle(el).position;
+  /** Laid over the page rather than in it: what is drawn there is no part of the lines it covers. */
+  const laidOver = (el) => {
+    for (let node = el; node; node = node.assignedSlot ?? elementOf(node.parentNode)) if (["fixed", "sticky"].includes(style(node))) return true;
+    return false;
+  };
+  /** A \`script\` or a \`hidden\` element has no box and is never read; a \`display: contents\` one is its children. */
+  const drawn = (el) => shown(el.getBoundingClientRect()) || [...el.children].some(drawn);
   /**
    * Whether an element that came into the page, or an image still loading, is read between the two lines: not wholly before
    * the first element \`rect\` holds nor wholly after the last, what came in itself not counted. \`null\` when \`rect\` holds none.
    */
   const between = (rect, arrived) => {
     const owners = owned();
-    const lines = [...roots].flatMap((root) => [...root.querySelectorAll("*")])
-      .filter((el) => holdsContent(el) && overlaps(el, rect) && !arrived.some((a) => a.contains(el)));
+    // What just came in is one of the lines only where it takes its place in the page's flow: a line replaced or still loading.
+    const over = new Set(arrived.filter((a) => ["absolute", "fixed", "sticky"].includes(style(a))));
+    const held = [...roots].flatMap((root) => [...root.querySelectorAll("*")])
+      .filter((el) => holdsContent(el) && overlaps(el, rect) && el.checkVisibility({ visibilityProperty: true })
+        && ![...over].some((a) => a.contains(el)));
+    // A sticky header over the lines is not one of them, unless nothing else is there.
+    const inPage = held.filter((el) => !laidOver(el));
+    const lines = inPage.length ? inPage : held;
     if (!lines.length) return null;
     const first = lines.reduce((a, b) => (order(b, a, owners) < 0 ? b : a));
     const last = lines.reduce((a, b) => (order(b, a, owners) > 0 ? b : a));
@@ -226,13 +244,15 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     const at = now();
     for (const [element, entry] of changed) if (entry.at < at - recentMs) changed.delete(element);
     const images = loading();
-    const arrived = [...changed].filter(([element, entry]) => entry.put && element.isConnected).map(([element]) => element).concat(images);
+    const justPut = (entry) => entry.putAt !== undefined && entry.putAt >= at - recentMs;
+    const arrived = [...changed].filter(([element, entry]) => justPut(entry) && element.isConnected).map(([element]) => element).concat(images);
     // Looked for only when something came in: it walks the whole page.
     const read = rect && arrived.length ? between(rect, arrived) : null;
     const byHeight = Boolean(rect) && arrived.length > 0 && !read;
-    const comesBetween = read ?? ((element) => touches(element, rect, true));
+    const placed = read ?? ((element) => touches(element, rect, true));
+    const comesBetween = (element) => drawn(element) && placed(element);
     const near = rect
-      ? [...changed].filter(([element, entry]) => element.isConnected && (entry.put ? comesBetween(element) : touches(element, rect)))
+      ? [...changed].filter(([element, entry]) => element.isConnected && (justPut(entry) ? comesBetween(element) : touches(element, rect)))
       : [...changed];
     const nearImages = rect ? images.filter(comesBetween) : images;
     last = { near, images: nearImages };

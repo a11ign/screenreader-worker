@@ -184,6 +184,41 @@ test("what comes into the page is placed as the browser's tree reads it: aria-ow
   });
 });
 
+test("what came into the page is placed by what is in the page: not by overlays, what has no box, or how long ago it came", { skip: SKIP, timeout: 90_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    const rectOfLines = () => cdp.evaluate(NEAR(2)).then((near: { rect: PageRect }) => near.rect);
+    /** Whether \`put\` is near lines 2 and 3, \`afterMs\` after it, on a page first made ready by \`before\`. */
+    const near = async (before: string, put: string, afterMs = 0) => {
+      await open("still.html");
+      await cdp.evaluate(before);
+      const rect = await rectOfLines();
+      const watch = watchPageChanges();
+      await watch.ask({ rect, recentMs: 0 });
+      await cdp.evaluate(put);
+      await new Promise((resolve) => setTimeout(resolve, afterMs));
+      const answer = (await watch.ask({ rect, recentMs: afterMs ? 300 : 5_000 }))!;
+      watch.close();
+      return answer.nearStillForMs !== null;
+    };
+    const lines = "document.querySelectorAll('p.line')";
+    const afterLineThree = `${lines}[3].insertAdjacentHTML("afterend", "<b style=position:absolute;left:600px;top:500px>new</b>")`;
+    const overlay = (css: string) => `document.body.insertAdjacentHTML("beforeend", "<div style='${css};left:0;top:90px'>Chat</div>")`;
+
+    assert.equal(await near(overlay("position:fixed"), afterLineThree), false, "a fixed box over the lines widens nothing");
+    assert.equal(await near(overlay("position:absolute;visibility:hidden"), afterLineThree), false, "nor does a hidden menu");
+    for (const none of ["<script></script>", "<div hidden>x</div>", "<img style=display:none src=/never.png>"]) {
+      assert.equal(await near("0", `${lines}[2].insertAdjacentHTML("afterend", ${JSON.stringify(none)})`), false, `${none} has no box`);
+    }
+    assert.equal(await near("0", `${lines}[2].insertAdjacentHTML("afterend", "<div style=display:contents><b>x</b></div>")`), true, "its child has one");
+    assert.equal(await near("0", `${lines}[3].replaceWith(Object.assign(new Image(), { src: "/slow.svg", width: 300, height: 40 }))`), true, "the next line, still loading");
+    assert.equal(await near(`${lines}[2].insertAdjacentHTML("afterend", "<span style=position:absolute;left:600px;top:500px></span>")`,
+      "document.querySelector('span').textContent = 'Sale'"), true, "text given to an empty element between the lines");
+    const ticker = `document.body.insertAdjacentHTML("beforeend", "<div id=ticker style=position:fixed;left:0;top:90px>0</div>");
+      setInterval(() => { ticker.firstChild.data = String(performance.now()) }, 30)`;
+    assert.equal(await near("0", ticker, 700), true, "what was there for a while is near where it is drawn");
+  });
+});
+
 test("a slotted element is read where its slot is, between two lines of a shadow root", { skip: SKIP, timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
