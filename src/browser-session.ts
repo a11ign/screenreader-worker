@@ -554,7 +554,8 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
       resolveUrl();
       // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not. No answer rethrows the timeout.
-      const why = whyNeverDrew(readPageContentAnswer(await evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)))));
+      const held = await evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      const why = whyNeverDrew(readPageContentAnswer(held));
       if (why) throw captureFault(FAULT.PAGE_NEVER_DREW, `${error.message}: the page never drew, ${why}`, { cause: error });
       throw error;
     }

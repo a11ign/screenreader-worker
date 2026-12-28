@@ -20,7 +20,7 @@ export const pageContentExpression = (renderedSource: string) => `(() => {${FIND
   const { modals } = findSealingModal();
   const STRUCTURE = "h1, h2, h3, h4, h5, h6, a[href], button, input:not([type='hidden']), select, textarea, "
     + "[role='heading'], [role='link'], [role='button'], [role='textbox'], [role='combobox'], [role='checkbox'], [role='radio']";
-  const PICTURE = "img, svg, canvas, video, iframe, frame, object, embed, input:not([type='hidden']), select, textarea, button";
+  const SHOWS_BY_ITSELF = "img, svg, canvas, video, iframe, frame, object, embed, input:not([type='hidden']), select, textarea, button";
   // Compared by words, as a spoken line is (page-not-read.ts): "Hello <b>World</b>." says no more than "hello world".
   const wordsOf = (text) => String(text || "").normalize("NFKC").toLowerCase().match(/[\\p{L}\\p{M}\\p{Nd}]+/gu) || [];
   const own = new Set([...wordsOf(document.title), ...wordsOf(location.href)]);
@@ -52,7 +52,7 @@ export const pageContentExpression = (renderedSource: string) => `(() => {${FIND
       const hidden = off || child.matches("[aria-hidden='true'], [inert]");
       const within = inModal || modals.includes(child);
       const reachable = !hidden && within && rendered(child);
-      if ((child.matches(PICTURE) && shown(child)) || takesRoom(child)) drawn = true;
+      if ((child.matches(SHOWS_BY_ITSELF) && shown(child)) || takesRoom(child)) drawn = true;
       if (reachable && child.matches(STRUCTURE)) { drawn = true; readable = true; beyondTitle = true; }
       const label = reachable && child.matches("img, svg, [role='img']")
         && (child.getAttribute("alt") || child.getAttribute("aria-label"));
