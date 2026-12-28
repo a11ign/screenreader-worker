@@ -83,3 +83,8 @@ test("a lost browser is retried locally; the timeout and the memory fault still 
 test("a Tab walk that reached its safety limit is retried locally (A11-710)", () => {
   assert.equal(isLocallyRecoverable(captureFault(FAULT.FOCUS_WALK_DEADLINE, "the Tab walk reached its safety limit after 90 stop(s)")), true);
 });
+
+test("a page that was not read, or never drew, is retried locally (A11-1076, A11-1073)", () => {
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NOT_READ, "NVDA read nothing of the page")), true);
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NEVER_DREW, "the page never drew")), true);
+});

@@ -134,6 +134,15 @@ test("a load event that does not come is marked, and the capture goes on", opts,
   });
 });
 
+test("a page that never drew fails the open, and its browser is closed (A11-1073)", opts, async () => {
+  await withStandInBrowser(async (app) => {
+    world.navigate = async () => { throw captureFault(FAULT.PAGE_NEVER_DREW, "the page never drew"); };
+    await assert.rejects(() => openPage(PAGE, diag, { app, jsDialogWatch: watch }), (error: Error) => faultCode(error) === "page-never-drew");
+    assert.ok(world.order.includes("mark:browserClosed") || world.order.includes("mark:browserQuit"), "the browser was closed");
+    assert.ok(!marks.some((m) => m.event === "pageLoadTimedOut"));
+  });
+});
+
 for (const [name, arrange] of [
   ["offers no page to navigate", () => { world.offersPage = false; }],
   ["refuses the navigation", () => { world.navigate = async () => { throw new Error("CDP listed no page target to navigate"); }; }],

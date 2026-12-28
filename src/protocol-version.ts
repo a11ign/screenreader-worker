@@ -442,4 +442,10 @@
  *
  * A bump: a v59 capture read such a page with one load more behind NVDA than a v60 one.
  */
-export const CAPTURE_PROTOCOL_VERSION = 60;
+/**
+ * 60 -> 61, A11-1076 / A11-1073: a read-through with nothing of the page, and a page that never drew, fail instead of
+ * answering 200.
+ *
+ * A bump: a v60 capture may be of a page that never drew or was not read.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 61;

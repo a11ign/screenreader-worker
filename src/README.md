@@ -152,7 +152,8 @@ reading), then `HEADING NVDA announced: "…"` (the first phrase of the transcri
   The worker still retries once on a fresh NVDA before
   answering, unless the fault came too late in the hard-timeout budget for a retry to fit. If you edit this file, the thing to know is that
   `failIfScreenReaderIsMute` needs **two** signals — nothing spoken at startup
-  *and* nothing heard in the read — because an empty read alone is not proof.
+  *and* nothing heard in the read — because an empty read alone is not proof of a mute NVDA. A read of no line fails
+  all the same, whatever NVDA said at the start, as `page-not-read` (`src/page-not-read.ts`, A11-1076).
 - **Suppress Edge's first-run experience on a fresh profile.** A brand-new Edge
   profile shows a welcome/sign-in surface despite `--no-first-run`. On a page
   with no headings (or no controls), NVDA quick-nav escapes the empty document
