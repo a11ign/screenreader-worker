@@ -25,7 +25,7 @@ was updated since the last key, so a page whose text stands directly in `<body>`
 document's rectangle) pays nothing while it is still.
 
 On the generated still page, 60 lines read over many screens, the keys waited at no step but the first and NVDA was asked nothing after it
-(`src/page-caught-up-chromium.test.ts`, which prints the total time of its questions). The times on the boxes are step 3's.
+(`src/page-caught-up-chromium.test.ts`, which prints the total time of its questions). On the boxes it costs more than the ticket allows: see below.
 
 ## What it does not see
 
@@ -33,3 +33,52 @@ On the generated still page, 60 lines read over many screens, the keys waited at
   NVDA's buffer was updated since the last key, the buffer's quiet is waited for.
 - A change that starts later than the question before the key that reads it: the rule waits for what has begun.
 - An element that was hidden or removed has no place left; a removal is placed at its neighbours.
+
+## The boxes (step 3, first pass, 2026-12-28)
+
+**Not passed.** 18141 missed once, the still pages are over 3% slower, and 18182 has one capture that differs and one that failed.
+
+Worker 0.37.0 (code `fde82dcee7ba23c0`, core `82a04a1c`), add-on build of run 52333225670, on boxes 8, 9, 11, 12, 13 and 15. The add-on was read back on each box before its captures were queued, and this worker refuses an older build at the start of a capture. Each capture was a job of its own with `--steps 600 --probe typing,dialog`, a cold browser and NVDA, all captures of one page on one box, the rule on and off alternating. "Off" is `ownCatchUp: false`. Records and job ids are on the agents host, `~/.local/share/a11ign/fleet-records/a11-1091/` (ADR 0047: no page text here).
+
+### Against guidepup
+
+`python3 -m two_readers compare` (`a11ign/announcement-emulator`, `origin/main`, as it is), three captures a reader, once with our captures of each side.
+
+| Page | Rule on | Rule off |
+|---|---|---|
+| 18111 | The ticket's two units (transcript 66 and 80 of A11-1050's report) read as guidepup reads them, 3 of 3 | 0 of 3: the figures are read mid-count |
+| 18133 | The ticket's unit equals guidepup's, 3 of 3. 366 units alike, 2 vary with the page | 1 of 3 differs |
+| 18141 | **2 of 3.** One capture passes the logo line: that key was not waited for | 0 of 3 |
+| 18182 | 585 units alike. **One capture of three differs in 3 `focusReveal` units** that are alike with the rule off | 588 units alike |
+
+* On 18111, 18133 and 18141 no unit that was alike with the rule off differs with it on.
+* 18111 has one unit left where the readers differ: with the rule on, one figure is its settled value in 3 of 3, and guidepup's three captures each read a smaller one, mid-count. It was not alike before.
+* On 18182 the tool drops one guidepup capture (another title), which leaves two, so the page was compared with its own `channels` and `classify` over all captures that succeeded. **The ticket's unit is alike with the rule off too**, so these captures do not show the rule fixing it.
+* One 18182 capture with the rule on failed with `browse-mode-not-proven` after the dialog probe, with the focus in a search frame: 1 of 4 with the rule on, 0 of 3 off, 0 of 6 of our captures in A11-1050 (worker 0.35.2). One failure does not say the rule causes it. It was replaced by a fourth capture.
+* The cause of 18141's miss is not known. The served page puts the logo in 6 to 33 ms after a scroll (headless Chromium, three loads). Either the page was asked before NVDA's scroll had reached it, or the change was older than `nearQuietMs` while NVDA's buffer did not hold it yet. The record does not keep what each question answered, so it cannot tell which.
+
+### Time a capture
+
+Median seconds, request to answer. Waits and question time are per capture with the rule on.
+
+| Page | Off | On | Change | guidepup | Waits | Time in questions | Time waited |
+|---|---|---|---|---|---|---|---|
+| 18100 (still) | 144.5 | 153.9 | **+6.5%** | | 2 | 5.3 to 5.5 s | 1.1 to 1.6 s |
+| 18110 (still) | 159.4 | 168.1 | **+5.5%** | | 4 | 5.3 to 5.5 s | 2.0 to 2.4 s |
+| 18142 (still) | 147.7 | 158.7 | **+7.4%** | | 23 | 5.0 to 5.5 s | 5.8 to 6.3 s |
+| 18111 | 159.7 | 181.1 | +13% | 322.3 | 14 to 16 | 5.2 to 6.1 s | 16.6 to 17.0 s |
+| 18133 | 164.9 | 173.5 | +5% | 345.7 | 5 | 5.6 to 6.3 s | 2.4 to 2.8 s |
+| 18141 | 246.8 | 263.4 | +7% | 466.2 | 29 to 33 | 7.1 to 7.5 s | 7.9 to 9.2 s |
+| 18182 | 223.4 | 243.8 | +9% | 477.5 | 20 | 6.7 to 7.3 s | 5.5 to 5.8 s |
+
+* The questions alone are about 3.5% of a still page, so no change to the waits brings these pages under 3%. A question takes about 10 ms. The plan's first remedy is to make it cheaper.
+* 18142 is not still to the rule: 17 of its 23 waits are near a line.
+* The captures of one side of 18100 differ by more than 3% (152 to 174 s with the rule on). The plan's extra pairs were not run: all three still pages are over, the closest by 2.5 points.
+* Bounds, one capture each with the rule on: 18109 reached the 4 s bound 4 times (2 near a line, 2 after a load), 15 waits, 27.8 s waited, 205.6 s in all. 18176 reached none: 9 waits, 5.5 s, 236.4 s.
+
+### What remains
+
+1. Record what each question answered (scrolled, changed, `near` asked, its time), find 18141's cause from it, and fix it.
+2. Make the question cheaper. The ticket's Decision also asks that, over 3%, the line's own rectangle be found where `near` answers with the whole document's: check whether it does on these three pages.
+3. Run 18182 often enough, both sides, to say whether the rule raises the failure rate, and find what its differing capture waited for.
+4. Run the boxes again.
