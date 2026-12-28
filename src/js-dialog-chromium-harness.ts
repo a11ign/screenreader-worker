@@ -65,7 +65,10 @@ export async function launch(startUrl = "about:blank", wantedPort?: number, flag
   for (;;) {
     if (died) throw new Error(`Chromium ${died} before opening its debugging port`);
     try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch (error) { void error; }
-    if (Date.now() > deadline) throw new Error("Chromium did not open its debugging port");
+    if (Date.now() > deadline) {
+      child.kill("SIGKILL"); // nobody is handed a `stop` for it
+      throw new Error("Chromium did not open its debugging port");
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return {
