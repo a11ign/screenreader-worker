@@ -280,7 +280,7 @@ test("the press walk: a move that is the page's own takes no row back either, so
     const page = forwardPresses((send) => {
       if (taken || send.key !== "next" || send.at !== at - 1) return null;
       taken = true;
-      return "row";
+      return "key"; // after the press before it has been accounted for
     });
     await sweep(page, { onItem: (phrase) => { offered.push(phrase); } });
     assert.equal(taken, true);
@@ -436,8 +436,8 @@ test("a row is taken back three times and no more: the fourth doubt ends the wal
 test("a row is kept only when it is the one taken back, heard again after a focus newer than its key", async () => {
   const kept = await scripted(["Item a", "Item b", "Item b"], { moves: { 2: NEWER, 3: NEWER } });
   assert.deepEqual([kept.out, kept.keys], [["Item a", "Item b"], 4]);
-  const other = await scripted(["Item a", "Stolen", "Item b", "Item b"], { moves: { 2: NEWER, 3: NEWER } });
-  assert.deepEqual([other.out, other.keys], [["Item a", "Item b"], 5], "another row there is read again");
+  const other = await scripted(["Item a", "Stolen", "Item b", "Item c"], { moves: { 2: NEWER, 3: NEWER } });
+  assert.deepEqual(other.out, ["Item a", "Item c"], "another row there is taken back too");
 });
 
 const SAME = "Item a";
@@ -466,7 +466,8 @@ test("a voided stop uses up none of the walk's cap", async () => {
 
 test("late speech is still a row, its repeats still count, and silence still says how often it was asked", async () => {
   const late = await scripted(["Item a", "late:Item b", "Item c"]);
-  assert.deepEqual([late.out, late.result.stop], [["Item a", "Item b", "Item c"], "exhausted"]);
+  assert.deepEqual(late.out, ["Item a", "Item b", "Item c"]);
+  assert.deepEqual(late.result, { stop: "exhausted", steps: 3, stopPhrase: "Item c" }, "no more than a stop says");
   const repeated = await scripted(Array.from({ length: 50 }, (_, at) => (at === 10 ? `late:${SAME}` : SAME)));
   assert.deepEqual([repeated.result.stop, repeated.keys], ["repeat", 26]);
   const silent = await scripted(["Item a", ""]);
@@ -489,16 +490,53 @@ test("the focus watch: what is a move and what is not", () => {
   assert.deepEqual(moved(at("a", 1), at("a", 2, 7)), { focusedAt: 7 }, "another event");
 });
 
-/** The walks still meet, and remove the same rows, when a row of either is taken back. */
+/** The walks still meet, and remove the same rows, when a row of either is taken back: a row heard twice would break the run. */
 test("a row taken back is unheard by the meeting too", async () => {
   const options = { label: "heading", maxSteps: 12, census: MANY.length };
   const meeting = (swept: Awaited<ReturnType<typeof sweep>>) => swept.mark.meeting as { met: boolean, run: number, rowsRemoved: number };
-  const untouched = await sweep(world(MANY, { button: 1.5 }), options);
-  for (const [name, takes] of [
-    ["backward", takesAt((send) => send.key === "prev" && send.at === 8, "row")],
-    ["forward", takesAt((send) => send.key === "next" && send.at === 4, "row")],
+  // `top: 0`: the caret is put ON the first item, so the step off and back reads it as the page's first (the head).
+  const untouched = await sweep(world(MANY, { button: 1.5, top: 0 }), options);
+  assert.equal(meeting(untouched).met, true);
+  for (const [name, button, takes] of [
+    // The button stands close below the backward walk's row: the way back is bounded by the walk's cap.
+    ["backward", 5.5, takesAt((send) => send.key === "prev" && send.at === 6, "row")],
+    ["forward", 1.5, takesAt((send) => send.key === "next" && send.at === 4, "row")],
+    ["head", 1.5, takesAt((send) => send.key === "prev" && send.at === 1, "row")],
+    ["head, twice", 1.5, takesAt((send) => send.key === "prev" && send.at <= 2 && send.at >= 1, "key", 2)],
   ] as const) {
-    const swept = await sweep(aged(world(MANY, { button: 1.5, takes })), options);
+    const page = aged(world(MANY, { button, top: 0, takes }));
+    const swept = await sweep(page, options);
+    assert.ok(page.state.taken > 0, `${name}: the page did take the focus`);
     assert.deepEqual(meeting(swept), meeting(untouched), name);
+    assert.equal(swept.mark.place!.sweptAgain, false, `${name}: on the first try`);
   }
+});
+
+test("a move seen only by the check of a failed read still sends the sweep back", async () => {
+  const page = world(FIELDS, { takes: takesAt(reading(5), "row") });
+  const readFocus = page.io.readFocus;
+  let failed = false;
+  page.io.readFocus = async () => {
+    if (failed || page.state.taken === 0) return readFocus();
+    failed = true;
+    return null as never;
+  };
+  const swept = await sweep(page);
+  assert.equal(failed, true);
+  assertWhole(swept, FIELDS, "");
+});
+
+test("a key given up is a place lost only when it was the page's moves that gave it up", async () => {
+  const gaveUp = async (arm: boolean, verdict: "ready" | "moved") => {
+    const page = world(FIELDS);
+    const keys = { ...page.keys, setKeyCancel: async () => { if (!arm) throw new Error("gone"); } };
+    const io = await guardedSweepIo("sweep:formField", { entries: [], mark: () => undefined } as never, { ...page.io, keys });
+    await io.beforeKey!("formField");
+    page.state.focus = { ...body, tag: "button", element: "1:1", focusEvents: 1 };
+    await io.beforeKey!("formField");
+    assert.equal(await io.press!(async () => undefined, async () => verdict, true), false);
+    return io.lostToMoves!();
+  };
+  assert.equal(await gaveUp(true, "moved"), true);
+  assert.equal(await gaveUp(false, "ready"), false, "the listener could not be armed");
 });
