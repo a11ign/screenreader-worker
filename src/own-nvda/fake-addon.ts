@@ -38,6 +38,8 @@ export class FakeAddon {
   sendsBufferChanges = true;
   /** An add-on from before `focusCommand` in its `hello`. */
   sendsFocusCommand = true;
+  /** An add-on from before `documentApi` in its `hello`. */
+  sendsDocumentApi = true;
   /** What each `focus` question is answered with, the `focusRetaken` first. `focusAsked` counts the questions. */
   focus: (question: number) => Reply[] = () => [focusRetaken(true)];
   focusAsked = 0;
@@ -62,7 +64,7 @@ export class FakeAddon {
   channel(unread = ""): AddonChannel {
     this.socket = this.newSocket();
     this.socket.pause();
-    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}) }, unread };
+    return { socket: this.socket as unknown as Socket, hello: { v: 2, type: "hello", ...(this.sendsBufferChanges ? { bufferChanges: true } : {}), ...(this.sendsFocusCommand ? { focusCommand: true } : {}), ...(this.sendsDocumentApi ? { documentApi: true } : {}) }, unread };
   }
 
   /** As `startOwnNvda` would hand it over. */

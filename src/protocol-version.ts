@@ -436,4 +436,10 @@
  *
  * A bump: a v58 capture could be read through UIA, with other lines and lists, and read such a page after a longer wait.
  */
-export const CAPTURE_PROTOCOL_VERSION = 59;
+/**
+ * 59 -> 60, A11-1046: after a Tab walk that left the page, `focusContext` starts on the load that gave the keyboard back
+ * instead of loading the page a second time.
+ *
+ * A bump: a v59 capture read such a page with one load more behind NVDA than a v60 one.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 60;
