@@ -45,6 +45,10 @@ const world = rs.hoisted(() => {
     emptyWalk: false,
     /** Elements Tab can reach, apart from the 1 the walk's selector matches (A11-892). */
     tabStops: 1,
+    /** The page's own title, where the navigation landed, and what the browser says the page holds (A11-1076). */
+    pageTitle: null as string | null,
+    landed: null as string | null,
+    content: null as object | null,
     /** What the read-through returns. */
     transcript: ["A page", "Accept, button"],
     /** NVDA+F5 reaches the browser, which replaces the document. */
@@ -102,7 +106,7 @@ rs.mock("./capture-setup.ts", () => ({
   ensureSpeechChannel: async () => undefined,
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); world.state.steps.push("document"); return "A page"; },
-  requestedPageTitle: async () => null,
+  requestedPageTitle: async () => world.state.pageTitle,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => world.state.transcript,
   stopAndCleanup: async () => undefined,
@@ -163,7 +167,7 @@ rs.mock("./browser-session.ts", () => {
     installDialogWatch: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
-    endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null, readPageContent: async () => null,
+    endCaptureUrls: () => undefined, lastResolvedPageUrl: () => world.state.landed, readPageContent: async () => world.state.content,
     navigationOutcome: async () => ({ url: "http://127.0.0.1/", status: 200, responseEnd: 1 }),
   };
 });
@@ -182,7 +186,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, transcript: ["A page", "Accept, button"], ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, pageTitle: null, landed: null, content: null, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];
@@ -346,3 +350,18 @@ for (const headings of [0, 2]) {
     await assert.rejects(() => capture({ dialog: false, headings, transcript: [] }), (error: Error) => faultCode(error) === "page-not-read");
   });
 }
+
+test("the capture's gate is given the requested address, the landed one and the browser's answer (A11-1076)", async () => {
+  const content = { readyState: "loading", drawn: false, readable: false, onlyTitle: false };
+  for (const [line, landed] of [["http: slash slash 127.0.0.1 slash", null], ["http: slash slash 127.0.0.1 slash there", "http://127.0.0.1/there"]]) {
+    await assert.rejects(() => capture({ dialog: false, transcript: [line!], landed, content }),
+      (error: Error) => faultCode(error) === "page-never-drew", String(line));
+  }
+});
+
+test("the capture's gate is given the page's own title (A11-1076)", async () => {
+  // This world's window title is empty, so a title line is told by the document's title alone.
+  const content = { readyState: "complete", drawn: true, readable: true, onlyTitle: false };
+  await assert.rejects(() => capture({ dialog: false, transcript: ["Shop", "blank"], pageTitle: "Shop", content }),
+    (error: Error) => faultCode(error) === "page-not-read");
+});

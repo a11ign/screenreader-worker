@@ -131,6 +131,7 @@ test("a page still arriving, or showing nothing, never drew, and the message kee
     const { error } = await navigateAgainst({ reply: accepted, content });
     assert.equal(faultCode(error), FAULT.PAGE_NEVER_DREW, String(error));
     assert.ok(!(error instanceof NavigationLoadTimeout));
+    assert.ok((error as Error).cause instanceof NavigationLoadTimeout, "the timeout it came from is kept");
     assert.match(String(error), /no Page\.loadEventFired within 30000ms/);
     assert.ok(isLocallyRecoverable(error));
   }
