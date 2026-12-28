@@ -31,6 +31,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 
 /**
@@ -554,9 +555,11 @@ export function writeCleanExit(profileDir: string): BrowserExitState {
  * A11-1046: mark Edge's one-time toolbar cleanup as already done. Otherwise a new profile drops its Send feedback
  * button seconds after the page opens and says so, and a screen reader can take that for the answer to its own key.
  * The key is the one a profile holds after Edge has done it (read from a trial box, 2026-12-28).
+ * A profile it cannot mark throws: a seed kept unmarked would be copied by every later capture.
  */
-export function markToolbarCleanupDone(profileDir: string): { written: boolean; reason?: string } {
-  return editPreferences(profileDir, (preferences) => {
+export function markToolbarCleanupDone(profileDir: string): void {
+  const { written, reason } = editPreferences(profileDir, (preferences) => {
     (preferences.toolbar_declutter ??= {}).new_user_cleanup_triggered = true;
   });
+  if (!written) throw captureFault(FAULT.BROWSER_STATE_NOT_CLEARED, `the seed profile could not be marked: ${reason}`);
 }

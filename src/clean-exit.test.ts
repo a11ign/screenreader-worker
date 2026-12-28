@@ -90,7 +90,7 @@ test("A11-1046: Edge's toolbar cleanup is marked done, so it does not run in a c
   const had = { ...crashed, toolbar_declutter: { undo: { last_time: "1" } } };
   const { root, path, remove } = profile(JSON.stringify(had));
   try {
-    assert.deepEqual(markToolbarCleanupDone(root), { written: true });
+    markToolbarCleanupDone(root);
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")),
       { ...had, toolbar_declutter: { undo: { last_time: "1" }, new_user_cleanup_triggered: true } });
   } finally { remove(); }
@@ -102,7 +102,7 @@ test("A11-1046: a seed with no toolbar settings yet gets them, and one with no P
   try {
     markToolbarCleanupDone(made.root);
     assert.deepEqual(JSON.parse(readFileSync(made.path, "utf8")).toolbar_declutter, { new_user_cleanup_triggered: true });
-    assert.deepEqual(markToolbarCleanupDone(bare.root), { written: false, reason: "no Preferences file" });
+    assert.throws(() => markToolbarCleanupDone(bare.root), /could not be marked: no Preferences file/);
     assert.equal(existsSync(bare.path), false);
   } finally { made.remove(); bare.remove(); }
 });
