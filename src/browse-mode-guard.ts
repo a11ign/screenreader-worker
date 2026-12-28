@@ -61,7 +61,7 @@ export function focusMoveWatch() {
       moved = null;
       return was;
     },
-    pending: (): FocusMove | null => moved,
+    peek: (): FocusMove | null => moved,
   };
 }
 

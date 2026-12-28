@@ -2315,13 +2315,13 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     countWait(waits, settled?.waitedMs ?? 0);
     return settled?.focus ?? null;
   };
-  type MayPress = { allowed: boolean; checked: boolean; cursorMoved: boolean; taken: FocusMove | null; field?: string | null };
+  type MayPress = { allowed: boolean; checked: boolean; cursorMoved: boolean; stray: FocusMove | null; field?: string | null };
   const mayPress = async (): Promise<MayPress> => {
     const focus = await read(false);
     const found = focusTypesIntoPage(focus);
     if (found === "clear") {
-      const taken = moves.take();
-      return { allowed: true, checked: false, cursorMoved: taken !== null, taken };
+      const stray = moves.take();
+      return { allowed: true, checked: false, cursorMoved: stray !== null, stray };
     }
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
@@ -2329,14 +2329,14 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
       { holdReadFocus: io.readFocus });
     // A field with the focus took NVDA's cursor with it (A11-918), and a frame we cannot see into is taken to have done the
     // same (A11-980). A read that failed says nothing about where the focus is, so it is no sign of that.
-    const field = found === "types" || focus?.crossOrigin === true;
-    // A field or a frame has its own way back, and its rows stay (A11-918, A11-980); only a move to neither is `taken`.
-    const moved = moves.take();
-    const taken = field ? null : moved;
-    return { allowed: again.established && !again.escapeHeld, checked: true, cursorMoved: field || taken !== null, taken, field: again.field };
+    const toField = found === "types" || focus?.crossOrigin === true;
+    // A field or a frame has its own way back, and its rows stay (A11-918, A11-980); only a move to neither is `stray`.
+    const move = moves.take();
+    const stray = toField ? null : move;
+    return { allowed: again.established && !again.escapeHeld, checked: true, cursorMoved: toField || stray !== null, stray, field: again.field };
   };
   /** A11-1080: has the page moved the focus since the last key's read? Kept for the next `mayPress`, which answers it. */
-  const movedSince = async (): Promise<FocusMove | null> => (focusTypesIntoPage(await read(false)) === "clear" ? moves.pending() : null);
+  const movedSince = async (): Promise<FocusMove | null> => (focusTypesIntoPage(await read(false)) === "clear" ? moves.peek() : null);
   /** The focus is where our own doing put it, or a way back follows anyway: whatever moved it is no news. */
   const accept = () => { moves.take(); };
   return Object.assign(mayPress, { waits: () => ({ ...waits }), read, seen, movedSince, accept });
@@ -2372,9 +2372,9 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   let established = await checkBrowseMode(where, diag, { ...io, readFocus: async () => mayPress.seen(await io.readFocus()) });
   let rebase = false;
   let moved = false;
-  let taken: FocusMove | null = null;
+  let strayMove: FocusMove | null = null;
   // A11-1080: a key given up because the page kept moving the focus to no field is a place lost, not browse mode.
-  let takenOnly = false;
+  let strayOnly = false;
   let gaveUpToMoves = false;
   let lostTo: string | null = null; // the field the latest check mid-sweep found, if it found one (A11-981)
   const recheck = async () => {
@@ -2398,7 +2398,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
           movedAgain = verdict === "moved";
           return verdict;
         }, cursorMoved);
-        gaveUpToMoves = !pressed && movedAgain && takenOnly;
+        gaveUpToMoves = !pressed && movedAgain && strayOnly;
         established &&= pressed || walkStopped || gaveUpToMoves;
         return pressed;
       },
@@ -2406,9 +2406,9 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
       pressOnce: presser.pressOnce,
     }),
     consumeMoved: () => { const was = moved; moved = false; return was; },
-    consumeTaken: () => { const was = taken; taken = null; return was; },
+    consumeStrayMove: () => { const was = strayMove; strayMove = null; return was; },
     movedSince: mayPress.movedSince,
-    lostToMoves: () => (presser ? gaveUpToMoves : takenOnly),
+    lostToMoves: () => (presser ? gaveUpToMoves : strayOnly),
     acceptFocus: async () => { await mayPress.read(false); mayPress.accept(); },
     remedyHeld,
     modal,
@@ -2417,9 +2417,9 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
     lostTo: () => lostTo,
     beforeKey: async () => {
       if (!established) return false;
-      const { allowed, checked, cursorMoved, field, taken: takenNow } = await mayPress();
-      taken = takenNow;
-      takenOnly = takenNow !== null;
+      const { allowed, checked, cursorMoved, field, stray } = await mayPress();
+      strayMove = stray;
+      strayOnly = stray !== null;
       if (checked) lostTo = field ?? null;
       established = allowed;
       rebase ||= checked;
@@ -2886,7 +2886,7 @@ type SweepIo = {
   /** A11-918: true once after `beforeKey` found the focus on a field or in a cross-origin frame: the cursor went with it. */
   consumeMoved?: () => boolean,
   /** A11-1080: what the latest `beforeKey` saw of the page moving the focus to what is no field or frame, once. */
-  consumeTaken?: () => FocusMove | null,
+  consumeStrayMove?: () => FocusMove | null,
   /** A11-1080: has it done so since the latest key's read? Asked where no further key would ask. */
   movedSince?: () => Promise<FocusMove | null>,
   /** A11-1080: a key was not pressed only because the page kept moving the focus to what is no field. */
@@ -2989,8 +2989,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     const mustStop = await stopBeforeStep({ deadline, ended }, io, label);
     if (mustStop) return { stop: mustStop, steps: i, stopPhrase: prev };
     seen = await rebaselineAfterGuard(io, label, seen);
-    if (!doubt.settle(io.consumeTaken?.() ?? null, sentAt)) return { stop: "placeLost" as const, steps: i, stopPhrase: prev };
-    const readAgain = doubt.takenStep();
+    if (!doubt.settle(io.consumeStrayMove?.() ?? null, sentAt)) return { stop: "placeLost" as const, steps: i, stopPhrase: prev };
+    const readAgain = doubt.resumeAt();
     if (readAgain !== null) { i = readAgain; prev = ""; repeats = 0; keeper.mayStartOver(); }
     // Declared: written in a `try` and again in a conditional, so inference gives up across both.
     let step: import("./capture-pure.ts").SweepStep;
@@ -3017,12 +3017,8 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     repeats = step.repeats ?? 0;
     // Late speech is not the end of the page — see `awaitLateSpeech`.
     if (step.stop === "silent") {
-      const settled = await awaitLateSpeech({ step, prev, repeats, label, trips });
-      if (settled.stop && await doubt.stopInDoubt(io)) { i -= 1; continue; }
-      if (settled.stop) return { ...settled, steps: i, stopPhrase: prev };
-      seen = settled.seen;
-      repeats = settled.repeats ?? 0;
-      step = settled;
+      step = await awaitLateSpeech({ step, prev, repeats, label, trips });
+      if (!step.stop) { seen = step.seen; repeats = step.repeats ?? 0; }
     }
     // `prev` is the phrase that ENDED the sweep, and naming it is what makes a leak legible. A sweep
     // reporting `found=0 stop=repeat` says only "nothing"; the same sweep reporting `stopPhrase: "k"` says
@@ -3030,9 +3026,12 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     // distinction went unmade for 2,122 captures.
     // A `const` alias so `SweepStep`'s discrimination survives the reassignments above.
     const settledStep = step;
-    // A11-1080: NVDA says "no next" from wherever the page put its cursor, so a move since the key's read voids the stop.
-    if (settledStep.stop && await doubt.stopInDoubt(io)) { i -= 1; continue; }
-    if (settledStep.stop) return { stop: settledStep.stop, steps: i, stopPhrase: prev };
+    if (settledStep.stop) {
+      // A11-1080: NVDA says "no next" from wherever the page put its cursor, so a move since the key's read voids the stop.
+      const stop = await doubt.endingAs(io, settledStep.stop);
+      if (stop === null) { i -= 1; continue; }
+      return { ...("silentRetries" in settledStep && settledStep), stop, steps: i, stopPhrase: prev };
+    }
     const phrase = settledStep.phrase;
     prev = phrase;
     // A one- or two-character phrase is NVDA echoing the key we just sent, which is proof that the key
@@ -3054,12 +3053,12 @@ export async function sweepInDirection(cmd: object, { label, out, seenKeys, onIt
     heard.push(phrase);
     const rowsBefore = out.length;
     await collectPhrase(phrase, { out, seenKeys, onItem, trips });
-    if (onItem) await io.acceptFocus?.(); // A11-1080: the press moved the focus by our own hand
+    if (onItem && out.length > rowsBefore) await io.acceptFocus?.(); // A11-1080: a press moved the focus by our own hand
     doubt.read(phrase, out.length > rowsBefore, i);
     // A11-804: the walks have met; the rest of this direction would only re-read the other one.
     const met = onHeard?.(phrase, out.length) ?? false;
     // A11-1080: after this row no key may follow to ask, so the focus is read for it now.
-    if ((met || i === limit - 1) && await doubt.rowInDoubt(io, sentAt)) { i -= 1; continue; }
+    if ((met || i === limit - 1) && await doubt.willTakeBack(io, sentAt)) { i -= 1; continue; }
     if (met) return { stop: "met", steps: i + 1 };
   }
   // A11-763: a plan's cap below the ceiling is the page's step budget, and it is incomplete: absence among the rows not read is never a finding.
@@ -3083,53 +3082,59 @@ type DoubtContext = {
  */
 function rowDoubt({ out, seenKeys, heard, onUnheard, pressed }: DoubtContext) {
   /** By how many rows had been read before it: what was taken back there, and how many times. */
-  const taken = new Map<number, { phrase: string, times: number }>();
+  const takenBack = new Map<number, { phrase: string, times: number }>();
   let last: { phrase: string, added: boolean, step: number } | null = null;
-  let takenStep: number | null = null;
-  let voided = 0;
+  let resume: number | null = null;
+  /** By how many rows had been read: how many stops were voided there. */
+  const voided = new Map<number, number>();
 
   function takeBack({ phrase, added, step }: NonNullable<typeof last>) {
     heard.pop();
     if (added) { out.pop(); seenKeys.delete(dedupeKey(phrase)); }
     onUnheard?.();
     last = null;
-    takenStep = step;
+    resume = step;
   }
 
   /** The move came after the key, and the same row was taken back here before: the row is right. */
   function confirmed(phrase: string, move: FocusMove, sentAt: number) {
-    const before = taken.get(heard.length - 1);
+    const before = takenBack.get(heard.length - 1);
     return before !== undefined && sameElement(before.phrase, phrase) && move.focusedAt !== null && move.focusedAt >= sentAt;
   }
 
   /** `false`: this row has been taken back as often as it may be, and is in doubt again. */
   function settle(move: FocusMove | null, sentAt: number): boolean {
-    takenStep = null;
+    resume = null;
     if (!move || !last || pressed || confirmed(last.phrase, move, sentAt)) return true;
-    const times = (taken.get(heard.length - 1)?.times ?? 0) + 1;
+    const times = (takenBack.get(heard.length - 1)?.times ?? 0) + 1;
     if (times > MAX_REPRESSES) return false;
-    taken.set(heard.length - 1, { phrase: last.phrase, times });
+    takenBack.set(heard.length - 1, { phrase: last.phrase, times });
     takeBack(last);
     return true;
   }
 
-  /** A stop heard after the page moved the focus is not the walk's end: the walk goes back and presses again. */
-  async function stopInDoubt(io: SweepIo): Promise<boolean> {
-    if (voided >= MAX_REPRESSES || !(await io.movedSince?.())) return false;
-    voided += 1;
+  /**
+   * A stop heard after the page moved the focus is not the walk's end: `null`, the walk goes back and presses once more.
+   * `placeLost` when that has happened here as often as it may: the walk can neither go on nor say it reached the end.
+   */
+  async function endingAs<T>(io: SweepIo, stop: T): Promise<T | "placeLost" | null> {
+    if (!(await io.movedSince?.())) return stop;
+    const times = (voided.get(heard.length) ?? 0) + 1;
+    if (times > MAX_REPRESSES) return "placeLost";
+    voided.set(heard.length, times);
     last = null; // the row before was read ahead of the move
-    return true;
+    return null;
   }
 
   /** A row no key may follow is asked about at once: true when the next turn of the loop will take it back. */
-  async function rowInDoubt(io: SweepIo, sentAt: number): Promise<boolean> {
+  async function willTakeBack(io: SweepIo, sentAt: number): Promise<boolean> {
     const move = pressed || !last ? null : await io.movedSince?.();
     return Boolean(move && !confirmed(last!.phrase, move, sentAt));
   }
 
   return {
-    settle, stopInDoubt, rowInDoubt,
-    takenStep: () => takenStep,
+    settle, endingAs, willTakeBack,
+    resumeAt: () => resume,
     read: (phrase: string, added: boolean, step: number) => { last = { phrase, added, step }; },
   };
 }

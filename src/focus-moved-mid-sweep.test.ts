@@ -63,7 +63,6 @@ function world(names: string[], { takes = () => null, button = BUTTON, start = n
     state.keys.push(key);
     if (state.keys.length > 500) throw new Error("the sweep did not end");
     const when = takes({ n: state.sends += 1, key, at: state.at });
-    // A field of time before the key is sent is older than it: the move is made a millisecond ago.
     if (when === "key") take();
     const found = by < 0 ? Math.ceil(state.at) - 1 : Math.floor(state.at) + 1;
     if (names[found] === undefined) state.log.push(`no ${by < 0 ? "previous" : "next"} form field`);
@@ -222,11 +221,16 @@ test("a page that moves the focus on every arrival at one item: bounded, placeLo
   }
 });
 
-test("a button that had the focus before the sweep changes no key and no row", async () => {
+test("a button focused before the sweep, under content the page keeps inserting above it, changes no key and no row", async () => {
   const untouched = await sweep(world(FIELDS));
   const page = world(FIELDS);
-  page.state.focus = { ...body, tag: "button", element: "1:1", focusEvents: 1, focusedAt: Date.now() };
+  page.state.focus = { ...body, tag: "button", element: "1:1", identity: "1:1/0", focusEvents: 1, focusedAt: Date.now() };
+  const readFocus = page.io.readFocus;
+  let inserted = 0;
+  // Each read finds it one place further down: its `identity` changes, the element does not.
+  page.io.readFocus = async () => ({ ...(await readFocus()), identity: `1:1/${inserted += 1}` });
   const swept = await sweep(page);
+  assert.ok(inserted > 5);
   assert.deepEqual(swept.keys, untouched.keys);
   assert.deepEqual(swept.list, untouched.list);
   assert.equal(swept.mark.place, undefined);
@@ -258,4 +262,31 @@ test("the press walk: a press that moves the focus takes no row back, and each c
   assert.deepEqual(swept.list, untouched.list);
   assert.deepEqual(offered, untouched.list);
   assert.equal(swept.mark.place, undefined);
+});
+
+test("a stop voided by a move more often than it may be is placeLost, never a short list that says complete", async () => {
+  for (const times of [3, 4, 5, 6, 9]) {
+    for (const listener of [true, false]) {
+      const page = aged(world(FIELDS, { button: -0.5, takes: takesAt(reading(3), "key", times) }));
+      const swept = await sweep(page, { listener });
+      if (swept.observed.complete) assertWhole(swept, FIELDS, `${times} times, listener ${listener}`);
+      else assert.ok(Object.values(swept.observed.stop!).includes("placeLost"), JSON.stringify(swept.observed.stop));
+    }
+  }
+});
+
+test("the press walk: a row heard again presses nothing, so a move there is the page's own and the sweep goes back", async () => {
+  const names = [...FIELDS];
+  names[4] = names[2];
+  const page = world(names, { start: -1 });
+  const perform = page.perform;
+  let taken = false;
+  page.perform = async (command) => {
+    await perform(command);
+    // The second "button" is a row already heard: `onItem` does not run for it.
+    // Forward: the walk that has a place to go back to when its walk presses.
+    if (!taken && (command as Command).by > 0 && page.state.at === 4) { taken = true; page.state.later = "row"; }
+  };
+  const swept = await sweep(page, { onItem: () => undefined });
+  assert.ok((swept.mark.place?.regained ?? 0) >= 1, "the sweep went back to its place");
 });
