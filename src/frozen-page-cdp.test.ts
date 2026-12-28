@@ -334,7 +334,7 @@ test("a request that outlasted a whole idle wait is not waited for again in the 
     await rs.advanceTimersByTimeAsync(9_000);
     await standInTimers.realPause(100);
     assert.equal(idled, false, "the request in flight is still waited for at 9 s");
-    await standInTimers.advanceUntil(preparing);
+    await standInTimers.advanceUntil(preparing, 50); // small steps: what is left of the preparation is real
     // The clock stays stood in: the guard has read it, and the real one is now behind what it read.
     send("Page.reload");
     await guard.prepare();

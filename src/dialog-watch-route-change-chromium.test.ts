@@ -69,7 +69,7 @@ test("dialogEvents keeps what the page showed before the link loaded a new docum
     assert.equal((await installDialogWatch()).installed, true);
     const diag = createDiagnostics();
     standInTimers.useStandInClock("real-pace");
-    await standInTimers.advanceUntil(probeRouteChange({ interaction: { sweepLog: [], stateChanges: [], formChanges: [] }, deadline: Date.now() + 60_000, diag }), 100);
+    await standInTimers.advanceUntil(probeRouteChange({ interaction: { sweepLog: [], stateChanges: [], formChanges: [] }, deadline: Date.now() + 60_000, diag }), 50);
     standInTimers.useRealClock();
     assert.equal(await cdp.evaluate("document.title"), "About", "the probe's link was followed");
     const { entries } = await collectDialogWatch();

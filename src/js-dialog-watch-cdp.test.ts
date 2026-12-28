@@ -85,10 +85,10 @@ test("a dialog already open when the watch attaches is NOT re-reported by Chromi
     await standInTimers.advanceUntil(attaching, 100);
     assert.ok(Date.now() - sentAt < 12_000, `given up at 10 s, not ${Date.now() - sentAt} ms in`);
     standInTimers.useRealClock();
-    // A real second, which only real time can give: nothing from Chromium may come in it.
+    // Three real seconds, which only real time can give: nothing from Chromium may come in them.
     const quiet = await Promise.race([
       watch.failure.then(() => "rejected", () => "rejected"),
-      new Promise<string>((resolve) => setTimeout(() => resolve("quiet"), 1_000)),
+      new Promise<string>((resolve) => setTimeout(() => resolve("quiet"), 3_000)),
     ]);
     assert.equal(quiet, "quiet", "Chromium reported a dialog that was open before Page.enable: widen the watch's guarantee");
     assert.equal(observer.events.includes("Page.javascriptDialogClosed"), false, "the dialog was open throughout");

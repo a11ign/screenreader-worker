@@ -281,6 +281,7 @@ test("a typing probe whose field the page will not let go of is recorded as not 
 });
 
 test("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { skip: SKIP, timeout: 60_000 }, async () => {
+  standInTimers.useRealClock(); // a real browser answers in real time
   const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=consent><button>Accept</button></dialog><script>consent.showModal()</script>")}`;
   const browser = await launch(page);
   const cdp = await connect(browser.port);
@@ -308,6 +309,7 @@ test("in a real Chromium a trusted Escape closes a showModal() dialog, and the g
 });
 
 test("in a real Chromium the guard's blur leaves a showModal() dialog's field for the dialog itself, not body", { skip: SKIP, timeout: 60_000 }, async () => {
+  standInTimers.useRealClock(); // a real browser answers in real time
   const page = `data:text/html,${encodeURIComponent("<h1>Shop</h1><dialog id=signup><h2>Sign up</h2><input autofocus></dialog><script>signup.showModal()</script>")}`;
   const browser = await launch(page);
   const cdp = await connect(browser.port);

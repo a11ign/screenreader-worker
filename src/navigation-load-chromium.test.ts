@@ -134,8 +134,8 @@ test("the same page times out when only `Page.loadEventFired` is waited for (the
       args.socket.onMessage((m) => { if (m.method === "Page.loadEventFired") { clearTimeout(timer); resolve({ loadedBy: "load-event" }); } });
     });
     waited.catch(() => undefined).finally(() => { settled = true; });
-    await standInTimers.realPause(500); // the page, so a load event it had would have come
-    await rs.advanceTimersByTimeAsync(7_000);
+    await standInTimers.realPause(2_000); // real time for the page, so a load event it had would have come
+    await rs.advanceTimersByTimeAsync(5_500);
     assert.equal(settled, false, "still waited for after 7.5 s");
     return standInTimers.advanceUntil(waited);
   };
