@@ -1,6 +1,6 @@
 // A11-1046: one seed per browser version, and a profile folder for each capture that no other has used.
 import { afterEach, beforeEach, expect, test } from "@rstest/core";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureSeed, newProfile, removeLeftovers, removeProfile } from "./seed-profile.ts";
@@ -17,6 +17,14 @@ test("a seed is made once for a version, and again for another", async () => {
   expect(await ensureSeed({ root, version: "152.0", make: make(made) })).toBe(first);
   expect(await ensureSeed({ root, version: "153.0", make: make(made) })).not.toBe(first);
   expect(made).toHaveLength(2);
+});
+
+test("a seed made before a seed held what it holds now is not copied", async () => {
+  mkdirSync(join(root, "seed", "152.0"), { recursive: true });
+  const made: string[] = [];
+  const seed = await ensureSeed({ root, version: "152.0", make: make(made) });
+  expect(made).toHaveLength(1);
+  expect(seed).not.toBe(join(root, "seed", "152.0"));
 });
 
 test("a seed whose making failed is not copied: the next ask makes a whole one", async () => {

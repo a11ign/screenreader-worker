@@ -508,6 +508,29 @@ export function readOrStampProfileIdentity(root: string, deps: {
 /** What the last browser on the profile left behind, and whether it was overwritten (the `browserExitState` mark). */
 export type BrowserExitState = { found: string | null; written: boolean; reason?: string };
 
+/** The settings the worker edits. Every other value in the file is carried through untouched. */
+type Preferences = {
+  profile?: { exit_type?: unknown; exited_cleanly?: boolean };
+  toolbar_declutter?: { new_user_cleanup_triggered?: boolean };
+};
+
+/** Change `Default/Preferences` with `edit`, keeping every other value. Call it only with Edge closed. Never throws. */
+function editPreferences(profileDir: string, edit: (preferences: Preferences) => void): { written: boolean; reason?: string } {
+  const path = join(profileDir, "Default", "Preferences");
+  if (!existsSync(path)) return { written: false, reason: "no Preferences file" };
+  try {
+    const preferences = JSON.parse(readFileSync(path, "utf8"));
+    edit(preferences);
+    // Beside the file and renamed over it, so a browser never reads half of one.
+    const beside = `${path}.a11y-edit`;
+    writeFileSync(beside, JSON.stringify(preferences));
+    renameSync(beside, path);
+    return { written: true };
+  } catch (error) {
+    return { written: false, reason: errorText(error) };
+  }
+}
+
 /**
  * A11-910: record a clean exit in the profile, so Edge does not offer to restore pages. A browser that once exited
  * badly stays `Crashed` through later clean closes until somebody dismisses the offer, and no capture does, so one
@@ -517,21 +540,23 @@ export type BrowserExitState = { found: string | null; written: boolean; reason?
  * profile it cannot read or write is left as it is, and the launch switch still covers the capture.
  */
 export function writeCleanExit(profileDir: string): BrowserExitState {
-  const path = join(profileDir, "Default", "Preferences");
-  if (!existsSync(path)) return { found: null, written: false, reason: "no Preferences file" };
   let found: string | null = null;
-  try {
-    const preferences = JSON.parse(readFileSync(path, "utf8"));
+  const edited = editPreferences(profileDir, (preferences) => {
     const profile = preferences.profile ??= {};
     found = typeof profile.exit_type === "string" ? profile.exit_type : null;
     profile.exit_type = "Normal";
     if ("exited_cleanly" in profile) profile.exited_cleanly = true;
-    // Beside the file and renamed over it, so a browser never reads half of one.
-    const beside = `${path}.a11y-clean-exit`;
-    writeFileSync(beside, JSON.stringify(preferences));
-    renameSync(beside, path);
-    return { found, written: true };
-  } catch (error) {
-    return { found, written: false, reason: errorText(error) };
-  }
+  });
+  return { found, ...edited };
+}
+
+/**
+ * A11-1046: mark Edge's one-time toolbar cleanup as already done. Otherwise a new profile drops its Send feedback
+ * button seconds after the page opens and says so, and a screen reader can take that for the answer to its own key.
+ * The key is the one a profile holds after Edge has done it (read from a trial box, 2026-12-28).
+ */
+export function markToolbarCleanupDone(profileDir: string): { written: boolean; reason?: string } {
+  return editPreferences(profileDir, (preferences) => {
+    (preferences.toolbar_declutter ??= {}).new_user_cleanup_triggered = true;
+  });
 }
