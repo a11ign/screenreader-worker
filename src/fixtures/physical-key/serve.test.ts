@@ -2,34 +2,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "@rstest/core";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
-const SERVE = join(import.meta.dirname, "serve.ts");
+import { SERVE, startServer } from "./serve-harness.ts";
+
 const lists = mkdtempSync(join(tmpdir(), "physical-key-"));
 let server: ChildProcess;
 let port: number;
-
-const freePort = () => new Promise<number>((resolve) => {
-  const probe = createServer().listen(0, () => {
-    const { port: free } = probe.address() as { port: number };
-    probe.close(() => resolve(free));
-  });
-});
 
 const at = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init);
 const post = (path: string, body: string) => at(path, { method: "POST", body });
 const written = (run: string) => readFileSync(join(lists, `${run}.jsonl`), "utf8");
 
 beforeAll(async () => {
-  port = await freePort();
-  server = spawn(process.execPath, [SERVE, String(port), lists]);
-  for (let tries = 0; tries < 200; tries += 1) {
-    if (await at("/physical-key/keys.html").then(() => true, () => false)) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("serve.ts did not start");
+  ({ server, port } = await startServer(lists));
 });
 
 afterAll(() => {
@@ -42,7 +29,7 @@ describe("serve.ts", () => {
     const page = await at("/physical-key/keys.html?run=own");
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(await page.text()).toContain("navigator.sendBeacon");
+    expect(await page.text()).toContain("<title>Every keydown this page gets, written down</title>");
     expect((await at("/focus-place/keyed-slider.html")).status).toBe(200);
   });
 
