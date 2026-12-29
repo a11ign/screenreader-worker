@@ -91,8 +91,8 @@ Where our reader's three captures of a page differ:
 - **18164, route change (the page's own content).** Pass 3 recorded `routeChange.announced` and `formChanges[0].after`
   as "Research saves lives. Research feeds the world. Research helps animals. …", the others "Loading page". The Enter
   replaced the document, so there was no log left to ask and nothing is taken away.
-- **18164, read-through (the page's own content).** Passes 2 and 3 have one line "blank" between the carousel's story
-  link and its "Previous slide" button; pass 1 has none.
+- **18164, read-through.** Passes 2 and 3 have one line "blank" between the carousel's story link and its "Previous
+  slide" button; pass 1 has none. It stands in the page's rotating slideshow; not traced further.
 - **18663:** only `baselineWaitedMs`, a time.
 - **18527:** only the probes that did not run. The renderer crashes, which is the page's and not ours.
 
