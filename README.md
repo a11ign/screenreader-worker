@@ -217,6 +217,14 @@ were still due; `silent`: the page did not answer), `realMs`, `hidden` and, only
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 
+## Recording what the page did (`pageTimeline`), for finding causes
+
+A request with `"pageTimeline": true` adds one `pageTimeline` mark to its `diagnostics`: the keys that reached the page,
+focus moves, the listeners that ran, media, timers and changes, scrolling and pointer events, on the clock the capture's
+keys use. It is for finding why two readers differ and is **never part of a production capture**: it is off unless the
+request says `true`, and the mark says `measuringOnly: true`. A value that is not a boolean, or `auth` beside it, is a 400.
+It records no page text. [The record and what it cannot see](docs/page-timeline-a11-1138.md).
+
 ## `CAPTURE_PROTOCOL_VERSION` is not the package version
 
 It versions the **wire contract and the meaning of the evidence**, independently of semver, and conflating the

@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>media</title>
+<audio id="auto" src="/tone.wav" autoplay muted></audio>
+<audio id="asked" src="/tone.wav" preload="auto"></audio>
+<script>
+  addEventListener("keydown", function playOnKey(event) {
+    const sound = document.getElementById("asked");
+    if (event.key === "p") sound.play();
+    if (event.key === "s") sound.currentTime = 2;
+    if (event.key === "h") sound.pause();
+  });
+</script>

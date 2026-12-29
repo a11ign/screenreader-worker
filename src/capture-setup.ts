@@ -539,15 +539,21 @@ export async function endPreparedStart(why: string) {
  * @param {string} url @param {Diag} diag
  * @param {{ app?: BrowserPreset, backend?: ScreenReaderBackend }} [options]
  */
-export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch, beforeBrowser }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; } = {}) {
+export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; } = {}) {
   navigatedExistingWindow = false;
   // The ONE chokepoint every capture navigates through. Set before any launch, so `pageTarget` knows the requested
   // page before `navigateExisting` asks it which window to drive.
   setExpectedPageUrl(url);
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser }), jsDialogWatch);
+  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser }), { jsDialogWatch, recorder });
 }
+
+/**
+ * A11-1138: what records the page from before its first script, and writes what it has before a browser that failed
+ * to reach the page is closed. Neither throws.
+ */
+export type NavigationRecorder = { beforeNavigation: () => Promise<void>; finish: () => Promise<void> };
 
 /**
  * A11-879: take a browser launched on a blank page to the requested one, watching for a dialog from before the
@@ -556,16 +562,18 @@ export async function openPage(url: string, diag: Diag, { app = browserFor(), ba
  * A page whose load event is late is captured as it stands. Anything else that stops the navigation fails the capture
  * and closes the browser: the blank window must never be read as the page.
  */
-async function navigateLaunched(url: string, diag: Diag, browser: Untyped, jsDialogWatch?: JsDialogWatch) {
+async function navigateLaunched(url: string, diag: Diag, browser: Untyped, { jsDialogWatch, recorder }: { jsDialogWatch?: JsDialogWatch; recorder?: NavigationRecorder | null }) {
   try {
     if (!await waitForPageTarget()) throw browserOfferedNoPage();
     diag.mark("browserAnswering");
+    await recorder?.beforeNavigation();
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
     const { loadedBy } = await (jsDialogWatch?.failure ? Promise.race([navigation, jsDialogWatch.failure]) : navigation);
     diag.mark("pageLoaded", { loadedBy });
   } catch (error) {
     if (!(error instanceof NavigationLoadTimeout)) {
+      await recorder?.finish();
       await closeUnnavigated(diag, browser);
       throw error;
     }
@@ -592,7 +600,7 @@ async function closeUnnavigated(diag: Diag, browser: Untyped) {
  * session attached BEFORE any navigation (the prelude, the request guard, the network watch), and only then the page.
  * `--app=<url>` would start the page before any client could attach, so the page's first scripts would run unguarded.
  */
-export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch, beforeBrowser }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; }) {
+export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; }) {
   navigatedExistingWindow = false;
   const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
@@ -601,12 +609,14 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   try {
     if (!await waitForPageTarget()) throw browserOfferedNoPage();
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
+    await recorder?.beforeNavigation();
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
     // A11-726: `loadedBy` says when the page was complete but its load event never came (a blocked navigation cancelled it).
     const { loadedBy } = await navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     diag.mark("pageLoaded", { loadedBy });
     await dropLaunchPage(url, diag);
   } catch (error) {
+    await recorder?.finish();
     await guard?.close();
     endCaptureUrls();
     await stopAndCleanup(diag, browser)

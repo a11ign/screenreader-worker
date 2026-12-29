@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>listeners</title>
+<button id="go">go</button>
+<div style="height: 3000px"></div>
+<script>
+  addEventListener("keydown", function onceOnWindow() {}, { once: true });
+  document.getElementById("go").addEventListener("keydown", function onceOnButton() {}, { once: true });
+  document.addEventListener("keydown", function everyKey() {});
+  document.addEventListener("pointerdown", function onPress() {});
+  addEventListener("scroll", function onScroll() {});
+  document.getElementById("go").addEventListener("focus", function onFocus() {});
+</script>

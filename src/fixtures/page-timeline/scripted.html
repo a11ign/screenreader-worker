@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>scripted</title>
+<button id="first">first</button>
+<button id="other">other</button>
+<script>
+  const other = document.getElementById("other");
+  other.addEventListener("focus", function heardFocus() {});
+  other.addEventListener("click", function heardClick() {});
+  document.getElementById("first").addEventListener("keydown", function moveAndClick() {
+    other.focus();
+    other.click();
+  });
+</script>

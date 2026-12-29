@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>changes</title>
+<button id="toggle" class="flex-play" aria-pressed="false">Play</button>
+<div id="hidden" style="display: none"><span id="unseen">inside</span></div>
+<ul id="list"></ul>
+<div style="height: 3000px"></div>
+<p id="below">below</p>
+<script>
+  const at = (id) => document.getElementById(id);
+  window.work = () => {
+    setTimeout(function press() { at("toggle").setAttribute("aria-pressed", "true"); }, 0);
+    setTimeout(function idle() {}, 0);
+    setTimeout(function add() {
+      const item = document.createElement("li");
+      item.id = "added";
+      item.textContent = "MARKER-TEXT";
+      at("list").appendChild(item);
+      at("unseen").setAttribute("aria-expanded", "true");
+    }, 0);
+    setTimeout(function later() { requestAnimationFrame(function scrollDown() { window.scrollTo(0, 3000); }); }, 0);
+  };
+</script>

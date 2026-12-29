@@ -54,6 +54,8 @@ import { createResultStore, isValidCaptureId, storedResultResponse } from "./cap
 import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, retentionFor } from "./auth-flow.ts";
 import { removeLeftovers } from "./seed-profile.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
+import { pageTimelineOptionFor } from "./page-timeline/request.ts";
+import { pageTimelineLogLine } from "./page-timeline/assemble.ts";
 import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
@@ -758,6 +760,8 @@ function captureOptions(parsed: Untyped) {
     pressEndCheckMs: requestedPressEndCheck(parsed.pressEndCheckMs, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it.
     ...frozenPageOptionsFor(parsed),
+    // A11-1138: what the page did, for finding causes only. Off unless `true`; refused beside `auth`.
+    ...pageTimelineOptionFor(parsed),
     // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
     // A11-1046: for measuring a start only. Off unless the request says `true`.
     timeStart: parsed.timeStart === true,
@@ -1678,6 +1682,8 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     const environment = backendEnvironment(currentEnvironment(), opts.screenReaderBackend);
     const after = (result.diagnostics || []).find((e: Untyped) => e.event === "afterStart");
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
+    const timeline = pageTimelineLogLine(result.diagnostics);
+    if (timeline) log(`  ${timeline}`);
     worked.captures += 1;
     answer(200, {
       ...result,

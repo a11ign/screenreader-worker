@@ -201,6 +201,18 @@ export const WORKER_FILES = [
   // The seam between `capture-core.ts` and `auth-flow.ts`: it reaches the browser session and the capture's marks,
   // which the interpreter deliberately does not. `capture-core.ts` imports it, so it is deployed like the rest.
   "capture-auth.ts",
+  // A11-1138: the page timeline, off unless a request asks: `capture-core.ts` and `server.ts` import it, so the guest runs it.
+  "page-timeline/record.ts",
+  "page-timeline/request.ts",
+  "page-timeline/page-script.ts",
+  "page-timeline/trace.ts",
+  "page-timeline/join.ts",
+  "page-timeline/bounds.ts",
+  "page-timeline/devtools.ts",
+  "page-timeline/listeners.ts",
+  "page-timeline/style-rule.ts",
+  "page-timeline/assemble.ts",
+  "page-timeline/recorder.ts",
   "worker-files.ts",
   "code-version.ts",
 ];
