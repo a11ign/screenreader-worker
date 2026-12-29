@@ -40,7 +40,9 @@ The ticket's Decision of 2026-12-29 (18180). NVDA's place in a page is an offset
 before it was spoken (`browseMode.py` `_quickNavScript`, whose comment #8831 says so). Text that grows above the line while a
 key runs therefore leaves the place short of the item: in the third pass 18180's sweep passed two links while the page typed
 into an editor above them. So a key also waits while the text before the current line, in reading order, is getting longer or
-shorter. A change of the same length, a style, an attribute or a picture (`img`, `svg`) does not count. That the offset is what
+shorter. A change of the same length, a style, an attribute or a picture (`img`, `svg`) does not count. A field's value set
+by a script makes no mutation, so the lengths of the fields' text are compared from one question to the next. An element taken
+out that only a class had hidden cannot be told from one that was read, and is waited for. That the offset is what
 displaced 18180's place is read from the source and the captures' steps, not proven on a box: **no box has run this rule.**
 
 ## What it costs a still page
