@@ -2,7 +2,8 @@
  * WHAT CHANGED ON THE PAGE, AND WHERE (A11-1091): the first asker of `page-caught-up.ts`, over one open DevTools session.
  *
  * The watch lives in an isolated world, so the page cannot see it and a held page's replaced timers do not touch it. It
- * notes which elements changed (DOM mutations, open shadow roots too), images not yet loaded, scrolls, and a new document.
+ * notes which elements changed (DOM mutations, open shadow roots too), where the text got longer or shorter, images not yet
+ * loaded, scrolls, and a new document.
  * It is put into a document by the first question there. A scroll holds the answers for two animation frames (100 ms at
  * most): an `IntersectionObserver` reports in the frame after a scroll. A window scroll whose event the watch had
  * `SCROLL_HEARD_MS` or longer ago holds nothing more: the frame it was for has passed.
@@ -40,7 +41,7 @@ export interface PageAnswer {
   nearStillForMs: number | null;
   /** An element that may hold what the watch cannot see touches `rect`, or with no `rect` is drawn and `anywhere` was asked. */
   opaque: boolean;
-  /** No element of the two lines was found, so what came into the page was judged by their height, in any column. */
+  /** No element of the two lines was found, so what came into the page, and what moves NVDA's place, was judged by height. */
   byHeight: boolean;
   /** For how long the page held this answer for the frames after a scroll. */
   frameMs: number;
@@ -67,6 +68,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   /** element -> { at, holder, beside, putAt }: \`holder\` is the parent an element was put into, so a slot that replaces its
    *  children is known; \`putAt\` is when it came into the page, kept through its later changes. */
   const changed = new Map();
+  /** Where text got longer or shorter, by the node it happened in: \`anchor\` says where in reading order. */
+  const moved = new Map();
   const ignored = new WeakSet();
   const ignoredHolders = new WeakSet();
   const roots = new Set();
@@ -88,6 +91,46 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     changed.set(element, { at: changedAt, holder, beside, putAt });
   };
 
+  // WHAT MOVES NVDA'S PLACE (the ticket's Decision; 18180 types into an editor above a list of links). NVDA's place is an offset
+  // into its buffer (\`VBufStorage_buffer_t::replaceSubtrees\`, \`nvdaHelper/vbufBase/storage.cpp\`), and a quick key moves to the
+  // offset its item had before it was spoken (\`browseMode.py\` \`_quickNavScript\`, #8831). So text that makes what stands before
+  // the line longer or shorter while a key runs moves the place. A same length, a style and a picture do not.
+  const SILENT = "script,style,noscript,template,svg";
+  const rendered = (el) => el.checkVisibility({ visibilityProperty: true }) || getComputedStyle(el).display === "contents";
+  const textLength = (node) => {
+    if (node.nodeType === 3) return node.data.trim() ? node.data.length : 0;
+    if (node.nodeType !== 1 || node.matches(SILENT) || ours(node)) return 0;
+    return [...node.childNodes].reduce((sum, child) => sum + textLength(child), 0);
+  };
+  /** What one record does to the length of the text where it happened, and where that is. */
+  const lengthChange = (record) => {
+    if (record.type === "characterData") {
+      const before = record.oldValue.trim() ? record.oldValue.length : 0;
+      return { node: record.target.parentNode, anchor: record.target, by: textLength(record.target) - before };
+    }
+    const added = [...record.addedNodes].filter((n) => n.nodeType !== 1 || (n.isConnected && rendered(n)));
+    const by = added.reduce((sum, n) => sum + textLength(n), 0) - [...record.removedNodes].reduce((sum, n) => sum + textLength(n), 0);
+    return { node: record.target, anchor: record.addedNodes[0] ?? record.previousSibling ?? record.nextSibling ?? record.target, by };
+  };
+  /** Netted over one batch: text taken out and put back at the same length moves nothing. */
+  const noteMoves = (records) => {
+    const added = records.flatMap((record) => [...record.addedNodes]);
+    const net = new Map();
+    for (const record of records) {
+      // What happens inside a node that came in with this batch is already in that node's length.
+      if (record.type === "attributes" || added.some((node) => node.contains(record.target))) continue;
+      const { node, anchor, by } = lengthChange(record);
+      const element = elementOf(node);
+      if (!element || element.closest(SILENT) || ignored.has(element) || !rendered(element)) continue;
+      net.set(element, { anchor, by: by + (net.get(element)?.by ?? 0) });
+    }
+    for (const [element, { anchor, by }] of net) {
+      // Never ignored as a whole: the body, as in \`ignore\`.
+      const whole = element === document.body || element === document.documentElement;
+      if (by !== 0) moved.set(element, { at: now(), anchor, holder: null, beside: whole });
+    }
+  };
+
   const childList = (record) => {
     const added = [...record.addedNodes].filter((n) => !ours(n));
     const removed = [...record.removedNodes].filter((n) => !ours(n));
@@ -104,6 +147,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     for (const element of beside.length ? beside : [elementOf(record.target)]) note(element, record.target, true);
   };
   const take = (records) => {
+    noteMoves(records);
     for (const record of records) {
       if (record.type === "childList") childList(record);
       else if (record.type === "characterData") note(elementOf(record.target), null);
@@ -132,7 +176,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const watch = (root) => {
     if (roots.has(root)) return;
     roots.add(root);
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
     root.addEventListener("scroll", onScroll, true);
   };
   const watchWithin = (element) => {
@@ -206,10 +250,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   /** A \`script\` or a \`hidden\` element has no box and is never read; a \`display: contents\` one is its children. */
   const drawn = (el) => shown(el.getBoundingClientRect()) || [...el.children].some(drawn);
   /**
-   * Whether an element that came into the page, or an image still loading, is read between the two lines: not wholly before
-   * the first element \`rect\` holds nor wholly after the last, what came in itself not counted. \`null\` when \`rect\` holds none.
+   * The first and the last element \`rect\` holds in reading order, what just came in itself not counted; \`null\` when it holds none.
+   * \`between\`: not wholly before the first nor wholly after the last. \`before\`: read before the first.
    */
-  const between = (rect, arrived) => {
+  const linesIn = (rect, arrived) => {
     const owners = owned();
     // What just came in is one of the lines only where it takes its place in the page's flow: a line replaced or still loading.
     const overlaid = new Set(arrived.filter((a) => ["absolute", "fixed", "sticky"].includes(positionOf(a))));
@@ -222,7 +266,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     if (!lines.length) return null;
     const first = lines.reduce((a, b) => (order(b, a, owners) < 0 ? b : a));
     const last = lines.reduce((a, b) => (order(b, a, owners) > 0 ? b : a));
-    return (element) => order(element, first, owners) >= 0 && order(element, last, owners) <= 0;
+    return {
+      between: (element) => order(element, first, owners) >= 0 && order(element, last, owners) <= 0,
+      before: (node) => order(node, first, owners) < 0,
+    };
   };
 
   /** A lazy image far out of view is not loading, and will not until something scrolls to it. */
@@ -249,17 +296,23 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   const answer = ({ rect, recentMs, anywhere }) => {
     take(observer.takeRecords());
     const at = now();
-    for (const [element, entry] of changed) if (entry.at < at - recentMs) changed.delete(element);
+    for (const map of [changed, moved]) for (const [element, entry] of map) if (entry.at < at - recentMs) map.delete(element);
     const images = loading();
     const justPut = (entry) => entry.putAt !== undefined && entry.putAt >= at - recentMs;
     const arrived = [...changed].filter(([element, entry]) => justPut(entry) && element.isConnected).map(([element]) => element).concat(images);
-    // Looked for only when something came in: it walks the whole page.
-    const read = rect && arrived.length ? between(rect, arrived) : null;
-    const byHeight = Boolean(rect) && arrived.length > 0 && !read;
-    const placed = read ?? ((element) => touches(element, rect, true));
+    // Looked for only when something came in or a length changed: it walks the whole page.
+    const lines = rect && (arrived.length || moved.size) ? linesIn(rect, arrived) : null;
+    const byHeight = Boolean(rect) && (arrived.length > 0 || moved.size > 0) && !lines;
+    const placed = lines?.between ?? ((element) => touches(element, rect, true));
     const comesBetween = (element) => drawn(element) && placed(element);
+    const above = (element) => element.getBoundingClientRect().bottom <= rect.top / devicePixelRatio;
+    const shifting = rect
+      ? [...moved].filter(([element, entry]) => element.isConnected
+        && (lines ? lines.before(entry.anchor.isConnected ? entry.anchor : element) : above(element)))
+      : [];
     const near = rect
       ? [...changed].filter(([element, entry]) => element.isConnected && (justPut(entry) ? comesBetween(element) : touches(element, rect)))
+        .concat(shifting)
       : [...changed];
     const nearImages = rect ? images.filter(comesBetween) : images;
     last = { near, images: nearImages };
@@ -294,6 +347,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
         // Never the whole page: a widget that keeps appending to the body must not hide a dialog put there later.
         if (entry.holder && entry.holder !== document.body && entry.holder !== document.documentElement) ignoredHolders.add(entry.holder);
         changed.delete(element);
+        moved.delete(element);
       }
       for (const img of last.images) ignored.add(img);
     },

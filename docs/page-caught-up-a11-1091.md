@@ -33,6 +33,16 @@ range starts at the lower one, and something put in between the two could be pas
 it is a change to what was there. Where none is found, what came in is judged
 by the lines' height in any column, and `catchUp.byHeight` counts those questions.
 
+## What moves NVDA's place, above the line
+
+The ticket's Decision of 2026-12-29 (18180). NVDA's place in a page is an offset into its buffer
+(`VBufStorage_buffer_t::replaceSubtrees`, `nvdaHelper/vbufBase/storage.cpp`), and a quick key moves to the offset its item had
+before it was spoken (`browseMode.py` `_quickNavScript`, whose comment #8831 says so). Text that grows above the line while a
+key runs therefore leaves the place short of the item: in the third pass 18180's sweep passed two links while the page typed
+into an editor above them. So a key also waits while the text before the current line, in reading order, is getting longer or
+shorter. A change of the same length, a style, an attribute or a picture (`img`, `svg`) does not count. That the offset is what
+displaced 18180's place is read from the source and the captures' steps, not proven on a box: **no box has run this rule.**
+
 ## What it costs a still page
 
 One question of the page a key (an evaluate in an isolated world), and no question of NVDA. The one exception is the first

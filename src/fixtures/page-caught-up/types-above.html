@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An editor above a list of links, typed into or with a clock</title>
+<style>p { margin: 0; height: 40px } #editor { height: 80px; margin: 0 }</style>
+<pre id="editor"></pre>
+<p id="clock">000000</p>
+<main></main>
+<script>
+  for (let n = 1; n <= 10; n += 1) document.querySelector("main").insertAdjacentHTML("beforeend", `<p class="line"><a href="#">link ${n}</a></p>`);
+  const links = [...document.querySelectorAll("p.line a")];
+  const offsetOf = (node) => {
+    const range = document.createRange();
+    range.setStart(document.body, 0);
+    range.setEndBefore(node);
+    return range.toString().length;
+  };
+  // Where NVDA is: the link its caret is on. Its quick key finds the item, speaks it, and only then moves there, to the offset
+  // it had when it was found (`browseMode.py` `_quickNavScript`): text put in above between the two leaves that offset short
+  // of the item. Between keys the caret stays in its field (`VBufStorage_buffer_t::replaceSubtrees`).
+  let at = links.length - 1;
+  window.seen = [];
+  window.near = () => {
+    const boxes = [links[at - 1], links[at]].filter(Boolean).map((a) => a.parentElement.getBoundingClientRect());
+    const d = devicePixelRatio;
+    const [first, last] = [boxes[0], boxes.at(-1)];
+    return { rect: { left: first.left * d, top: first.top * d, width: first.width * d, height: (last.bottom - first.top) * d }, text: links[at - 1]?.textContent ?? null };
+  };
+  window.previousLink = () => {
+    if (at <= 0) return;
+    const found = links[at - 1];
+    const offset = offsetOf(found);
+    window.seen.push(found.textContent);
+    setTimeout(() => { at = links.findLastIndex((a) => offsetOf(a) <= offset); }, 20);
+  };
+  window.go = () => {
+    let typed = 0;
+    const timer = setInterval(() => {
+      typed += 1;
+      if (location.search === "?clock") clock.textContent = String(typed).padStart(6, "0");
+      else editor.append(typed % 20 ? "xx" : "x\n");
+      if (typed === 150) clearInterval(timer);
+    }, 10);
+  };
+</script>
