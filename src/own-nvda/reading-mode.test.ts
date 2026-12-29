@@ -34,7 +34,7 @@ describe("browse mode before a read", () => {
   test("an answered ask marks no reason", async () => {
     const { run, marks } = reader("browse");
     await run();
-    expect(marks).toEqual([{ found: "browse", tries: 0, mode: "browse" }]);
+    expect(marks).toStrictEqual([{ found: "browse", tries: 0, mode: "browse" }]);
   });
 
   test("a fault is the capture's own", async () => {

@@ -483,6 +483,24 @@ describe("asked which mode where NVDA has none (A11-1116)", () => {
   });
 });
 
+describe("the answer to the focus question (A11-1116)", () => {
+  test("the add-on's own repair, which answers no question, is not taken for it", async () => {
+    const { ask } = await noMode(() => [{ ...focusRetaken(false, "", "PANE"), id: null }, ...inDocument.slice(0, 2), ready(0), settled]);
+    expect(await ask()).toBe("browse");
+  });
+
+  test("none at all is the capture's fault", async () => {
+    const { session, ask } = await noMode(() => [], BOUNDS);
+    expect(await reasonOf(ask())).toBe("no answer to the focus question in 200 ms");
+    expect(faultCode(session.fault())).toBe(FAULT.OWN_NVDA_NO_SCRIPT_DONE);
+  });
+
+  test("an object with no role is still named in the reason", async () => {
+    const { ask } = await noMode(() => [{ ...focusRetaken(false), source: { how: "focus", role: null, states: [], name: "" } }, ...ownFocus], BOUNDS);
+    expect(await reasonOf(ask(true))).toBe("no document in 150 ms: NVDA's focus is on a control outside any document");
+  });
+});
+
 describe("the focus taken again (A11-1116)", () => {
   const takeAgain = async (focus: Reply[]) => {
     const { session } = await noMode(() => focus);

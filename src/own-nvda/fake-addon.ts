@@ -126,7 +126,7 @@ export class FakeAddon {
     }
     if (message.type === "focus") {
       this.focusAsked += 1;
-      for (const event of this.focus(this.focusAsked)) this.later(event.type === "focusRetaken" ? { ...event, id: message.id } : event);
+      for (const event of this.focus(this.focusAsked)) this.later(event.type === "focusRetaken" ? { id: message.id, ...event } : event);
       return;
     }
     this.keys.push(message.key as string);

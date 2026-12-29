@@ -568,7 +568,7 @@ class Session {
     await this.ping(); // the question's own `gainFocus` is queued ahead of this pong, so it is not news
     const seen = { gainFocuses: Math.min(this.focusNews.gainFocuses, before.gainFocuses + (source ? 1 : 0)), buffers: before.buffers };
     if (!source) return { missing: "no document", why: ": NVDA found no focus object", seen };
-    const role = source.role ?? "object"; // never its name: that is the page's text (ADR 0047)
+    const role = source.role ?? "control"; // never its name: that is the page's text (ADR 0047)
     if (inDocument !== true) {
       return pageExpected ? { missing: "no document", why: `: NVDA's focus is on a ${role} outside any document`, seen } : { mode: null };
     }
