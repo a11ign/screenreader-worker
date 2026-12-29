@@ -11,7 +11,8 @@ after it. The browser process stays up.
 
 `ImageLoader::DispatchPendingLoadEvent` (`third_party/blink/renderer/core/loader/image_loader.cc`) does
 `if (!image_content_) return; CHECK(image_complete_);`. The load event is posted as a task. `UpdateFromElement()` sets
-`image_complete_ = false` without cancelling that task, and `HTMLImageElement::OnResize` reaches it for a
+`image_complete_ = false` without cancelling that task in the builds read here (the fix is
+[below](#known-to-chromium-and-fixed-a11-1131)), and `HTMLImageElement::OnResize` reaches it for a
 `loading="lazy"` picture with `sizes="auto, …"` whose box changes size. When the queued event then runs, the CHECK ends the
 renderer.
 
@@ -43,6 +44,51 @@ The crash still happened with each of `--disable-blink-features=ImageSrcsetResel
 `--disable-blink-features=ImageDecodeSettleInTask`, `--disable-features=SpeculativeImageDecodes`,
 `--enable-blink-features=SrcsetTwoDimensionalSizes` and `--blink-settings=lazyLoadEnabled=false`. So the worker adds none.
 What holds for every page is to say so at once and try a new browser.
+
+## Known to Chromium, and fixed (A11-1131)
+
+Read on 2026-12-29. The issue is [597138692](https://issues.chromium.org/issues/597138692). The fix is
+[change 8996087](https://chromium-review.googlesource.com/c/chromium/src/+/8996087), "Cancel pending load/error events
+when deferring ImageLoader updates", submitted to main on 2026-12-17 (position 1775602).
+
+It is the same CHECK by another way in. The issue's trigger is an image `<object>` or `<embed>` that is attached again;
+ours is a lazy `sizes="auto"` picture that changes size. In both, `UpdateFromElement()` sets `image_complete_ = false`
+while a load event is queued, and that event then fails the CHECK. The fix calls `pending_load_event_.Cancel()` in
+`UpdateFromElement()` for every caller, not only for plug-in elements.
+
+First versions that hold it, from `image_loader.cc` at each release tag:
+
+| milestone | last tag without | first tag with | merge |
+|---|---|---|---|
+| 162 (main) | 162.0.8222.0 | **162.0.8223.0** | change 8996087 |
+| 161 | 161.0.8219.14 | **161.0.8219.15** | change 9038490, 2026-12-22 |
+| 160 | 160.0.8195.81 | **160.0.8195.82** | change 9027380, 2026-12-21 |
+| 159 | the head of its branch, read 2026-12-29 | none | none found |
+
+**The fix stops our crash too.** Measured with the saved copy of 18527 on Linux: a new full Chrome for Testing
+(`--headless=new`, 1920x1080) for each load, 20 loads in each cell, watched for 1.5 s after the load event. "The switch"
+is the crash-amplifying one above.
+
+| Chrome for Testing | no switch | with the switch |
+|---|---|---|
+| 161.0.8219.4 (without the fix) | 7 of 20 crashed | 18 of 20 crashed |
+| 162.0.8246.0 (with the fix) | 0 of 20 | 0 of 20 |
+
+Every load that did not crash had its load event. A crash here is `Inspector.targetCrashed`. No stack was taken in these
+loads: that they are this CHECK is an inference from A11-1120's dumps of the same page and the same build.
+
+Not measured: 19266 and 19272, the 160 and 161 builds with the fix, and any Edge.
+
+What it means here:
+
+- Playwright's `chromium-1260` is 161.0.8219.4 and does not hold the fix. Neither does `chromium-1259` (160.0.8195.19),
+  which the Playwright 1.66.0 in this repository's lockfile installs.
+- The boxes' Edge `156.0.4314.42` is built from a milestone older than any that got the fix. That an Edge built on a
+  Chromium at or past the versions above gets it is an inference: Edge's source is not public.
+- `page-never-answered` and its one retry stay. They serve any renderer that dies or goes silent, and this bug does not
+  explain 19606 or 18125.
+
+No report was written or sent, because the issue is known and fixed.
 
 ## What the worker does
 
