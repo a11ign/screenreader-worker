@@ -10,6 +10,7 @@
  *   answered a ping.
  * - A Tab, an Enter or a Space that saw its event and an empty queue but heard nothing waits on for a first phrase,
  *   up to `firstSpeechMs` after `scriptDone`: NVDA has spoken as late as 366 ms after such a key.
+ * - A step that waited ends with a ping while it is still under way, so what NVDA said before the `pong` is its own.
  * - A page load waits for the buffer, within the page budget.
  * - An Escape in browse mode goes to the page, which may answer by moving the focus: it waits for `gainFocus` and the empty
  *   queue, at most `escapeMs`, so the next key does not overtake that answer (A11-973).
@@ -29,9 +30,10 @@
  *
  * WHAT IS LOGGED is one phrase per key, and "" for a silent one: the utterance that answers the key (`page-speech.ts`,
  * A11-1122), which on a still page is the step's first. A page that speaks by itself does not answer.
- * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
+ * A key with no answer keeps its "" until the next key: speech that comes later, before that key's `gesture`, is judged
+ * the same way and takes the entry's place (A11-1133, `late-answer.ts`). However late it came, it is what NVDA said.
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
- * is listed there as late and is in no step's phrase.
+ * is listed there as late.
  *
  * THE MODE is what the add-on says NVDA is in (`mode` on `scriptDone`, `buffer` and `pong`, A11-903), never the sound
  * NVDA plays for it: that is silent when the mode matches the last one NVDA reported. A waiting step asks again when it
@@ -53,11 +55,12 @@ import { errorText } from "../error-text.ts";
 import { FocusPlace, type FocusPlaceBounds, type FocusPlaceIo, type FocusPlaceMode, type FocusPlaceRecord, type FocusPlaceStep } from "../focus-place.ts";
 import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type Question, type NearAnswer } from "../page-caught-up.ts";
 import { PAGE_ANSWER_MS, type PageChanges } from "../page-changes.ts";
-import { answerKindOf, answerOf, causedByLiveRegion, isLiveText, liveKeys, neverLive, type AnswerKind, type LiveTextSnapshot, type PageRead, type Stretch } from "../page-speech.ts";
+import { answerKindOf, answerOf, causedByLiveRegion, isLiveText, liveKeys, neverLive, type AnswerKind, type LiveTextSnapshot, type PageRead, type SpokenUtterance, type Stretch } from "../page-speech.ts";
 import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
 import { characterKey, nvdaKey, OWN_KEYBOARD_COMMANDS, type OwnCommand } from "./keys.ts";
+import { LateAnswers } from "./late-answer.ts";
 import { startOwnNvda, type OwnNvda, type OwnNvdaOptions } from "./lifecycle.ts";
 import { spokenPhrase } from "./speech-text.ts";
 
@@ -160,6 +163,10 @@ interface Step {
   /** A11-1124: where the page and NVDA had the focus before an NVDA+Tab. */
   focusPlace?: FocusPlaceStep;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
+  /** When the step closed, in ms after its key was sent, on the worker's clock (A11-1133). */
+  closedMs?: number;
+  /** The utterance that answered the key after the step had closed, and its time after the key on the add-on's clock. */
+  lateAnswer?: { phrase: string; ms: number };
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
   /** The mode NVDA was in when the step had ended. */
@@ -179,8 +186,11 @@ interface Preparation {
 /** What the capture's diagnostics carry of this backend. */
 export interface OwnNvdaRecord {
   steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id">[];
-  /** Speech that arrived after its step had ended, with its cause. */
-  late: (Utterance & { afterStep: number })[];
+  /**
+   * Speech that was not its step's own, or arrived after it had ended, with its cause. `readMs` is when the worker read
+   * it, in ms after that step's key was sent (A11-1133).
+   */
+  late: (Utterance & { afterStep: number; readMs?: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
   stepPauseMs: number;
   /** The request left out the rest before a press (`ownPressAtOnce`, A11-969). */
@@ -276,6 +286,8 @@ class Session {
   private log: string[] = [];
   private steps: OwnNvdaRecord["steps"] = [];
   private late: OwnNvdaRecord["late"] = [];
+  /** The keys with no answer yet. */
+  private readonly unanswered = new LateAnswers();
   /** The command id of each step in `steps`. */
   private stepIds: number[] = [];
   private current: Step | null = null;
@@ -360,8 +372,13 @@ class Session {
       this.buffer = { state: "none", document: null };
       this.loads = 0;
       this.queueEmpty = false;
-      this.log = [];
+      this.forgetLog();
     });
+  }
+
+  private forgetLog(): void {
+    this.log = [];
+    this.unanswered.forget();
   }
 
   stop(): Promise<void> {
@@ -391,6 +408,7 @@ class Session {
     this.pressAtOnce = pressAtOnce;
     this.steps = [];
     this.late = [];
+    this.unanswered.forget();
     this.stepIds = [];
     this.modeErrors = [];
     this.documentApis = new Set();
@@ -526,6 +544,7 @@ class Session {
       await yieldToIo();
       this.connected();
       this.takeArrived();
+      await this.answerLate();
       return [...this.log];
     });
   }
@@ -534,8 +553,12 @@ class Session {
     return this.serially(async () => {
       this.connected();
       this.takeArrived();
-      this.log = [];
+      this.forgetLog();
     });
+  }
+
+  private answerLate(): Promise<void> {
+    return this.unanswered.answer(this.log, () => this.readLiveText());
   }
 
   /**
@@ -588,6 +611,8 @@ class Session {
   private async askFocus(): Promise<StreamEvent> {
     const { client } = this.connected();
     const id = ++this.nextId;
+    // What NVDA says for a focus it is asked to take again is the question's, not the last key's (A11-1133).
+    this.unanswered.close();
     this.send(() => client.sendFocus(id));
     return await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
       ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
@@ -681,7 +706,16 @@ class Session {
         this.takeArrived();
         await this.until(() => false, ms);
       }),
+      unsettled: () => this.serially(() => this.unsettled()),
     };
+  }
+
+  /** Why silence cannot be recorded yet (A11-1133): NVDA has not caught up. `null` once it has. */
+  private async unsettled(): Promise<string | null> {
+    this.takeArrived();
+    if (!(await this.pong())) return `NVDA did not answer a marker in ${this.bounds.pingMs} ms`;
+    if (!this.queueEmpty && !(await this.until(() => this.queueEmpty, this.bounds.pingMs))) return "NVDA's queue was not empty";
+    return this.buffer.state === "loading" ? "a document was still loading" : null;
   }
 
   /**
@@ -832,8 +866,9 @@ class Session {
     }
   }
 
-  /** A step's own gesture is what its speech is timed from; a preparation's Control is no step's. */
+  /** A step's own gesture is what its speech is timed from; a preparation's Control is no step's. Either closes the last key. */
   private pressed({ commandId, t }: StreamEvent): void {
+    this.unanswered.close();
     if (this.current && commandId === this.current.id) this.current.gestureAt = this.lastGestureAt = t;
   }
 
@@ -880,13 +915,23 @@ class Session {
     // during it; a script's step owns only its own.
     const trigger = event.trigger;
     const own = trigger?.kind === "key" ? trigger.commandId === step?.id : step?.kind !== "script";
-    if (step && step.gestureAt >= 0 && own) step.utterances.push(utterance);
-    else this.late.push({ ...utterance, afterStep: this.steps.length - 1 });
+    const pressedNow = !!step && step.gestureAt >= 0;
+    if (pressedNow && own) step.utterances.push(utterance);
+    else this.heardLate(utterance, pressedNow);
+  }
+
+  /** Speech after a step's `gesture` is after that step, whether or not the step has ended. */
+  private heardLate(utterance: Utterance, pressedNow: boolean): void {
+    const afterStep = pressedNow ? this.steps.length : this.steps.length - 1;
+    const sentAt = pressedNow ? this.current?.sentAtEpochMs : this.steps[afterStep]?.sentAtEpochMs;
+    this.late.push({ ...utterance, afterStep, ...(sentAt === undefined ? {} : { readMs: Date.now() - sentAt }) });
+    this.unanswered.heard(utterance);
   }
 
   private async step(key: string, kindNow: () => Kind,
     { recordAs = key, preparation, asked, stretch }: { recordAs?: string; preparation?: Preparation; asked?: Asked; stretch?: Stretch } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
+    await this.answerLate(); // judged now, against the page it was said on: this key may replace it (A11-1133)
     // `act()` and `type()` have asked already.
     const { caughtUp, question, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();
@@ -910,18 +955,30 @@ class Session {
       this.current = null;
       this.pressing = null;
       record = recorded(step, this.mode);
+      record.closedMs = Date.now() - step.sentAtEpochMs;
       this.steps.push(record);
       this.stepIds.push(step.id);
     }
     const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
-    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, stretch ?? { afterMs: this.changedPageAt, beforeMs: step.sentAtEpochMs })));
-    if (kind !== "script") {
-      await this.ping(); // the browser's events may have changed the mode since `scriptDone`
-      record.mode = this.mode;
-    }
+    await this.logAnswer(step, record, { key, kind: answers, stretch: this.stretchOf(key, stretch ?? { afterMs: this.changedPageAt, beforeMs: step.sentAtEpochMs }) });
     if (answers !== "script") this.changedPageAt = Date.now();
     // After the key's own record is made: what is asked later is no part of the step.
     if (record.focusPlace) await this.focusPlace?.afterKey(this.focusPlaceIo(), record.focusPlace, { tabAt: this.tabSentAt, sentAt: step.sentAtEpochMs });
+  }
+
+  /** The step's log entry: its answer, or "" that speech before the next key can still take the place of. */
+  private async logAnswer(step: Step, record: OwnNvdaRecord["steps"][number], judged: { key: string; kind: AnswerKind; stretch: Stretch }): Promise<void> {
+    const phrase = await this.logged(step, judged);
+    this.log.push(phrase);
+    if (!phrase) this.awaitAnswer(step.id, record, judged);
+    await this.answerLate();
+  }
+
+  private awaitAnswer(commandId: number, record: OwnNvdaRecord["steps"][number], judged: { key: string; kind: AnswerKind; stretch: Stretch }): void {
+    const afterStep = this.steps.length - 1;
+    const took = ({ phrase, ms }: SpokenUtterance) => { record.lateAnswer = { phrase, ms }; };
+    this.unanswered.wait({ ...judged, commandId, index: this.log.length - 1, took },
+      this.late.filter((utterance) => utterance.afterStep === afterStep));
   }
 
   /** NVDA+Tab alone says "off screen", so no other key is asked about. */
@@ -997,15 +1054,22 @@ class Session {
     return stretch;
   }
 
-  /** The step's phrase in the log: what answers its key, which after `act()` must have come within guidepup's reading. */
-  private async logged({ utterances, preparation }: Step, key: string, kind: AnswerKind, stretch: Stretch): Promise<string> {
+  /** The step's phrase in the log: what answers its key, however long after the key it came (A11-1133). */
+  private async logged({ utterances }: Step, { key, kind, stretch }: { key: string; kind: AnswerKind; stretch: Stretch }): Promise<string> {
     const first = await answerOf({ utterances, key, kind, stretch, read: () => this.readLiveText() });
-    if (!first || (preparation && first.ms > this.bounds.firstSpeechMs)) return "";
-    return first.phrase;
+    return first?.phrase ?? "";
   }
 
-  /** What a step waits for after its marker. */
+  /**
+   * What a step waits for after its marker. A step that waited ends with a ping while it is still under way (A11-1133):
+   * what NVDA said before the `pong` is its own. It also asks for the mode, which the browser's events may have changed.
+   */
   private async settle(step: Step): Promise<void> {
+    await this.waitOut(step);
+    if (step.kind !== "script") await this.ping();
+  }
+
+  private async waitOut(step: Step): Promise<void> {
     if (step.kind === "script") {
       step.endedBy = "scriptDone";
       return;

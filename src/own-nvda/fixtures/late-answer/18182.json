@@ -1,0 +1,20 @@
+{
+  "job": "fj-20261229T193906Z-1a76d4",
+  "step": 936,
+  "key": "enter",
+  "endedBy": "event",
+  "windowMs": 1000,
+  "endingEvent": {
+    "name": "gainFocus",
+    "ms": 215
+  },
+  "utterances": [],
+  "late": [
+    {
+      "phrase": "heading, level 1, Measuring America's People and Economy",
+      "ms": 262,
+      "trigger": "unknown",
+      "inScript": false
+    }
+  ]
+}

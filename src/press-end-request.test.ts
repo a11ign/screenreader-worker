@@ -1,5 +1,7 @@
 // A11-1049: `pressEnd` and `pressEndCheckMs`, from the request to the capture, and what a press records with and without
 // them. The real request handler over HTTP, the real press probes over a stubbed screen reader and page watch.
+// First, so that the stand-in is there before anything below loads `node:timers/promises`.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 import { afterAll, beforeAll, beforeEach, describe, expect, rs, test } from "@rstest/core";
 import type { AddressInfo } from "node:net";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
@@ -20,6 +22,14 @@ const world = rs.hoisted(() => {
     /** The first read of speech after the Enter throws. */
     readFails: false,
     pressed: false,
+    /** What the check before silence answers (A11-1133): why NVDA has not caught up, or `null`. */
+    unsettled: null as string | null,
+    /** Words that take the press's "" just after the check before silence has read the log again. */
+    answersAfterCheck: "",
+    checked: false,
+    /** The check's own promise, and the label its time bound was given. */
+    check: null as Promise<string | null> | null,
+    checkedAs: "",
   };
   const readAfterPress = () => {
     if (!(state.readFails && state.pressed)) return;
@@ -32,13 +42,19 @@ const world = rs.hoisted(() => {
     press: async () => undefined,
     perform: async (command: string) => { state.log.push(command === "link" ? "About, link" : "Shop, heading, level 1"); },
     lastSpokenPhrase: async () => state.log.at(-1) ?? "",
-    spokenPhraseLog: async () => { readAfterPress(); return [...state.log]; },
+    spokenPhraseLog: async () => {
+      readAfterPress();
+      const read = [...state.log];
+      if (state.checked && state.answersAfterCheck) state.log[state.log.length - 1] = state.answersAfterCheck;
+      return read;
+    },
     pressSpeech: {
       mark: async () => 0,
       since: async () => { readAfterPress(); return { phrases: [...state.said], keySentAtMs: null }; },
       revision: async () => ({ speech: state.said.length, bufferChanges: 0 }),
       marker: async () => state.answersMarker,
       listen: async () => undefined,
+      unsettled: () => { state.checked = true; return (state.check = Promise.resolve(state.unsettled)); },
     },
   };
   return { state, nvda };
@@ -59,14 +75,22 @@ rs.mock("./capture-setup.ts", () => ({
   ...captureSetup,
   nvda: world.nvda,
   ensureGuidepup: async () => undefined,
-  withTimeout: <T>(promise: Promise<T>) => promise,
+  withTimeout: <T>(promise: Promise<T>, _ms: number, label: string) => {
+    if (promise === world.state.check) world.state.checkedAs = label;
+    return promise;
+  },
   errMsg: (error: Error) => error.message,
   anchorToTop: async () => undefined,
   waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
   reportedTitle: async () => "Shop",
+  refuseForeignWindow: async () => undefined,
   STATE_POLL_MS: 1,
   warmUpScreenReader: async () => ({ ok: false, error: "not warmed in a test" }),
 }));
+// A silent press waits out the fixed wait's whole limit (`PRESS_WAIT`): on the stand-in clock, never the real one.
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+// What a focus-riding probe owes on its way out is not under test here, and it needs a page.
+rs.mock("./browse-mode-proof.ts", () => ({ proveBrowseMode: async () => undefined, modeSoundQuestion: () => undefined }));
 rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
 rs.mock("./page-after-press.ts", () => ({
   watchPageAfterPress: async () => {
@@ -103,11 +127,19 @@ rs.mock("./browser-session.ts", () => ({
   domCensus: async () => null,
   structuralCensus: async () => null,
   msSinceScroll: async () => null,
-  openPageSession: () => ({ evaluate: async () => null, send: async () => ({}), onEvent: () => undefined, dropped: () => false, close: () => undefined }),
+  openPageSession: () => ({
+    evaluate: async () => null,
+    // The settled focus read of the landing's key guard: no field has the focus.
+    send: async () => ({ result: { value: { focus: { tag: "body" }, waitedMs: 0, scroll: null } } }),
+    onEvent: () => undefined, dropped: () => false, close: () => undefined,
+  }),
 }));
 
 import { server } from "./server.ts";
-import { activateAndCaptureDelta, probeRouteChange, recordIfLeftTheSite, recordLandingsNotMade } from "./capture-probes.ts";
+import {
+  activateAndCaptureDelta, probeArrowNavigation, probeDialogEscape, probeRouteChange, probeTypedFeedback,
+  recordIfLeftTheSite, recordLandingsNotMade,
+} from "./capture-probes.ts";
 import { createDiagnostics, recordWhatWasAsked } from "./capture-pure.ts";
 import { mustLoadAfterPressing } from "./press-last.ts";
 import { forBackend } from "./screen-reader-backend.ts";
@@ -118,8 +150,12 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
+/** A test may stand in a key of its own; the next one gets these back. */
+const stockReader = { ...world.nvda };
 beforeEach(() => {
-  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0, readFails: false, pressed: false });
+  Object.assign(world.nvda, stockReader);
+  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0, readFails: false, pressed: false,
+    unsettled: null, answersAfterCheck: "", checked: false, check: null, checkedAs: "" });
   forBackend(undefined);
 });
 
@@ -202,6 +238,8 @@ describe("a form press", () => {
   });
 });
 
+standInTimers.useStandInClockForEachTest();
+
 // `signals` is our NVDA's `pressEnd`; without it is what guidepup, and our NVDA by default, do.
 describe("the followed link", () => {
   const follow = async () => {
@@ -234,6 +272,30 @@ describe("the followed link", () => {
     expect(failed).toBeUndefined();
   });
 
+  test("an answer that could not be settled is null with its reason, never \"\" (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.unsettled = "a document was still loading";
+    const why = "not measured: a document was still loading";
+    notMeasured(await follow(), why, why);
+  });
+
+  test("an unresolved title that comes before the Tab is marked as that (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.answersAfterCheck = "unknown";
+    const into = interaction();
+    await probeRouteChange({ interaction: into, deadline: Date.now() + 60_000, diag: createDiagnostics() });
+    expect(into.formChanges).toMatchObject([{ kind: "route", after: "unknown", afterUnresolved: true }]);
+  });
+
+  test("an answer that comes after the wait, before the Tab, is the link's (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.answersAfterCheck = "Loading page";
+    expect((await follow()).result).toMatchObject({ announced: "Loading page" });
+  });
+
   test("at the guard, `announced` is null with a reason, never \"\", and the probe failed", async () => {
     asked(true);
     world.state.answersMarker = false;
@@ -256,6 +318,64 @@ describe("the followed link", () => {
     asked(signals);
     world.state.readFails = true;
     notMeasured(await follow(), "the read timed out", "not measured: the read timed out");
+  });
+});
+
+describe("another probe's silence (A11-1133)", () => {
+  const escape = async () => {
+    const diag = createDiagnostics();
+    const result = await probeDialogEscape({ interaction: interaction(), deadline: Date.now() + 60_000, diag });
+    return { result, mark: diag.entries.find((entry) => entry.event === "dialogEscape") };
+  };
+
+  test("an Escape that cannot be settled is not measured, with the reason, never \"\"", async () => {
+    world.nvda.press = async () => { world.state.log.push(""); return undefined; };
+    world.state.unsettled = "NVDA's queue was not empty";
+    const { result, mark } = await escape();
+    expect(result).toBeNull();
+    expect(mark).toMatchObject({ error: "not measured: NVDA's queue was not empty" });
+  });
+
+  test("a settled silent one is \"\"", async () => {
+    world.nvda.press = async () => { world.state.log.push(""); return undefined; };
+    expect((await escape()).result).toMatchObject({ announced: "" });
+  });
+});
+
+// The two probes that land on a control first, then send keys of their own.
+describe.each([
+  { name: "arrow navigation", probe: probeArrowNavigation, event: "arrowNavigation", landed: "Small, radio button", label: "arrowNav" },
+  { name: "typed feedback", probe: probeTypedFeedback, event: "typedFeedback", landed: "Name, edit", label: "typing" },
+])("the silence after $name (A11-1133)", ({ probe, event, landed, label }) => {
+  let keysSay = "";
+  const run = async () => {
+    const diag = createDiagnostics();
+    const sends = async () => { world.state.log.push(keysSay); };
+    Object.assign(world.nvda, {
+      press: sends, type: sends,
+      perform: async () => { world.state.log.push(landed); },
+    });
+    const result = await probe({ interaction: interaction(), deadline: Date.now() + 60_000, diag });
+    return { result, mark: diag.entries.find((entry) => entry.event === event) };
+  };
+
+  test("what was said is recorded", async () => {
+    keysSay = "Too short";
+    expect((await run()).result).toMatchObject({ announced: expect.stringContaining("Too short") });
+  });
+
+  test("a silence that is settled is \"\"", async () => {
+    keysSay = "";
+    expect((await run()).result).toMatchObject({ announced: "" });
+    expect(world.state.checkedAs).toBe(label);
+  });
+
+  test("a silence that cannot be settled is not measured, with the reason, never \"\"", async () => {
+    keysSay = "";
+    world.state.unsettled = "NVDA's queue was not empty";
+    const { result, mark } = await run();
+    expect(result).toBeNull();
+    expect(mark).toMatchObject({ error: "not measured: NVDA's queue was not empty" });
   });
 });
 
