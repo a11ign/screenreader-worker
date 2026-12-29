@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>What reaches a page while a screen reader reads it</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  p { margin: 0; line-height: 40px; }
+  #slider { padding: 8px 0; }
+</style>
+<main>
+  <h1>Reader keys</h1>
+  <p>This page writes down what happens to it and sends each line to the server that served it.</p>
+
+  <h2>Media</h2>
+  <video id="muted" autoplay muted width="300" height="40"></video>
+  <video id="sounding" autoplay width="300" height="40"></video>
+  <p id="clock">Clock 0 seconds</p>
+
+  <h2>Slider</h2>
+  <div id="slider">
+    <a href="#slider" id="previous">Previous slide</a>
+    <a href="#slider" id="next">Next slide</a>
+    <a href="#slider" id="toggle">Pause</a>
+  </div>
+
+  <h2>One key</h2>
+  <p><a href="#arm" id="arm">Before the box</a></p>
+  <div id="box" role="group" aria-label="Consent box" tabindex="-1">
+    <button type="button" id="close">Close box</button>
+    <button type="button" id="accept">Accept all</button>
+  </div>
+
+  <h2>Focus that moves itself</h2>
+  <p><button type="button" data-after="50">Moves after 50</button> <a href="#after-50" id="after-50">Landing 50</a></p>
+  <p><button type="button" data-after="200">Moves after 200</button> <a href="#after-200" id="after-200">Landing 200</a></p>
+  <p><button type="button" data-after="600">Moves after 600</button> <a href="#after-600" id="after-600">Landing 600</a></p>
+
+  <h2>Counter</h2>
+  <div id="above"></div>
+  <h3><a href="#count" id="count"><span id="figure">0</span>th in the table</a></h3>
+  <div id="below"></div>
+</main>
+<script>
+  // One list a capture: the address names it (`?run=own`), and the server appends.
+  const run = new URLSearchParams(location.search).get("run") || "unnamed";
+  const load = Math.random().toString(36).slice(2, 8);
+  let n = 0;
+  // Nothing written here changes the page: a reader's waits must not see the log.
+  function log(type, facts = {}) {
+    navigator.sendBeacon(`/keys?run=${encodeURIComponent(run)}`, JSON.stringify(
+      { load, n: n++, t: Math.round(performance.now()), at: Date.now(), type, ...facts }));
+  }
+  const nameOf = (node) => (node && (node.id || node.nodeName?.toLowerCase())) || "none";
+  const activation = () => navigator.userActivation
+    ? { isActive: navigator.userActivation.isActive, hasBeenActive: navigator.userActivation.hasBeenActive } : null;
+  const state = () => ({ visibility: document.visibilityState, hasFocus: document.hasFocus(), activation: activation(),
+    active: nameOf(document.activeElement), scrollY: Math.round(scrollY) });
+
+  // Window state, at the start, on each change, and once a second with the frames and timers that ran in it.
+  log("start", { ...state(), width: innerWidth, height: innerHeight });
+  for (const name of ["focus", "blur"]) addEventListener(name, (event) => { if (event.target === window) log(`window-${name}`, state()); });
+  document.addEventListener("visibilitychange", () => log("visibility", state()));
+  let frames = 0, timers = 0;
+  const frame = () => { frames += 1; requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+  setInterval(() => { timers += 1; }, 100);
+
+  for (const type of ["keydown", "keyup"]) {
+    addEventListener(type, (event) => {
+      const { key, code, isTrusted, ctrlKey } = event;
+      log(type, { key, code, isTrusted, ctrlKey, target: nameOf(event.target), activation: activation() });
+    }, true);
+  }
+  addEventListener("focusin", (event) => log("focusin", { target: nameOf(event.target) }), true);
+  for (const type of ["mouseover", "mousedown", "click"]) {
+    addEventListener(type, (event) => log(type, { target: nameOf(event.target), x: event.clientX, y: event.clientY,
+      isTrusted: event.isTrusted }), true);
+  }
+  addEventListener("scroll", () => log("scroll", { scrollY: Math.round(scrollY) }), { passive: true });
+
+  // Media: two videos that play a silent WAV made here, so no binary is committed. A visible clock follows the muted one.
+  function silence(seconds, rate = 8000) {
+    const samples = seconds * rate;
+    const bytes = new Uint8Array(44 + samples).fill(128, 44);
+    const view = new DataView(bytes.buffer);
+    const text = (at, value) => [...value].forEach((char, i) => view.setUint8(at + i, char.charCodeAt(0)));
+    text(0, "RIFF"); view.setUint32(4, 36 + samples, true); text(8, "WAVEfmt ");
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true); text(36, "data"); view.setUint32(40, samples, true);
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  }
+  const media = [...document.querySelectorAll("video")];
+  const clocks = () => Object.fromEntries(media.map((one) => [one.id, { time: Math.round(one.currentTime * 10) / 10, paused: one.paused }]));
+  const sound = silence(60);
+  for (const one of media) {
+    for (const type of ["playing", "pause"]) one.addEventListener(type, () => log(`media-${type}`, { media: one.id, time: one.currentTime }));
+    one.src = sound;
+    one.play().then(() => log("media-play", { media: one.id }), (error) => log("media-refused", { media: one.id, error: error.name }));
+  }
+  const clock = document.getElementById("clock");
+  media[0].addEventListener("timeupdate", () => {
+    const shown = `Clock ${Math.floor(media[0].currentTime)} seconds`;
+    if (clock.textContent !== shown) clock.textContent = shown;
+  });
+  addEventListener("keyup", (event) => { if (event.key === "Escape") media.forEach((one) => one.pause()); });
+
+  // The slider, bound as FlexSlider 2.7.2 binds it: any `keyup` on a control is a press of it, and a pointer over the
+  // slider holds it unless a press of the toggle set the state.
+  const toggle = document.getElementById("toggle");
+  let pressed = false;
+  const slide = (playing, cause) => {
+    toggle.textContent = playing ? "Pause" : "Play";
+    log("slider", { playing, cause });
+  };
+  for (const id of ["previous", "next"]) {
+    for (const type of ["click", "keyup"]) {
+      document.getElementById(id).addEventListener(type, (event) => { event.preventDefault(); slide(false, `${id} ${type}`); });
+    }
+  }
+  for (const type of ["click", "keyup"]) {
+    toggle.addEventListener(type, (event) => {
+      event.preventDefault();
+      pressed = true;
+      slide(toggle.textContent === "Play", `toggle ${type}`);
+    });
+  }
+  const slider = document.getElementById("slider");
+  slider.addEventListener("mouseenter", () => { if (!pressed) slide(false, "mouseenter"); });
+  slider.addEventListener("mouseleave", () => { if (!pressed) slide(true, "mouseleave"); });
+
+  // The one-key trap: armed when the link before the box is focused. The first `keydown` uses it up, whatever key it is,
+  // and only a Tab moves the focus.
+  document.getElementById("arm").addEventListener("focus", () => {
+    log("trap-armed");
+    document.addEventListener("keydown", (event) => {
+      log("trap-used", { key: event.key, moved: event.key === "Tab" });
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      document.getElementById("box").focus();
+    }, { once: true });
+  });
+
+  for (const button of document.querySelectorAll("[data-after]")) {
+    button.addEventListener("focus", () => {
+      const after = Number(button.dataset.after);
+      setTimeout(() => {
+        log("self-move", { after });
+        document.getElementById(`after-${after}`).focus();
+      }, after);
+    }, { once: true });
+  }
+
+  // The counter: 600 ms from 0 each time it comes into view, and 0 again when it leaves.
+  const lines = (id, count) => document.getElementById(id).append(...Array.from({ length: count }, (_, i) => {
+    const line = document.createElement("p");
+    line.textContent = `Line ${i + 1} ${id} the counter`;
+    return line;
+  }));
+  lines("above", 15);
+  lines("below", 30);
+  const figure = document.getElementById("figure");
+  let counting = 0;
+  new IntersectionObserver((entries) => {
+    for (const { isIntersecting } of entries) {
+      cancelAnimationFrame(counting);
+      figure.textContent = "0";
+      log("counter", { inView: isIntersecting, scrollY: Math.round(scrollY) });
+      if (!isIntersecting) continue;
+      const from = performance.now();
+      const step = () => {
+        const part = Math.min((performance.now() - from) / 600, 1);
+        figure.textContent = String(Math.round(10 * (1 - (1 - part) ** 3)));
+        if (part < 1) counting = requestAnimationFrame(step);
+        else log("counter-done");
+      };
+      counting = requestAnimationFrame(step);
+    }
+  }).observe(document.getElementById("count"));
+
+  setInterval(() => {
+    log("second", { ...state(), frames, timers, clocks: clocks() });
+    frames = 0;
+    timers = 0;
+  }, 1000);
+</script>
+</html>
