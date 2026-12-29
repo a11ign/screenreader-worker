@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { BUFFER_READY_BUDGET_MS } from "./capture-pure.ts";
 import { heardRefreshed, pressRefreshKey, type RefreshKeySeams } from "./browse-buffer-refresh.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
@@ -85,4 +86,17 @@ test("an announced load is listened to until NVDA says Refreshed; silence is not
   assert.equal(listened, 2);
   assert.equal(await ask(""), false);
   assert.equal(listened, 2);
+});
+
+test("a load still announced when the page budget is spent is not listened to again", async () => {
+  const log: string[] = [];
+  let at = 0;
+  let listened = 0;
+  const heard = await heardRefreshed({
+    refresh: async () => { log.push("Loading document..."); },
+    spokenLog: async () => [...log],
+    listen: async () => { listened += 1; if (listened > 1) log.push("Refreshed"); },
+    now: () => (at++ === 0 ? 0 : BUFFER_READY_BUDGET_MS),
+  });
+  assert.deepEqual([heard, listened], [false, 0]);
 });

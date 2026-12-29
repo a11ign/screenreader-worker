@@ -304,6 +304,8 @@ test("each ask records whether the page saw a focus event", async () => {
   assert.equal((await askByModeSound(seams)).focusMoved, true);
   assert.equal((await askByModeSound(seams)).focusMoved, false);
   assert.equal((await askByModeSound({ ...seams, focusEvents: async () => null })).focusMoved, null);
+  const unreadFirst: (number | null)[] = [null, 5];
+  assert.equal((await askByModeSound({ ...seams, focusEvents: async () => unreadFirst.shift()! })).focusMoved, null);
 });
 
 test("each sound is recorded with how long after its press it came", async () => {
