@@ -136,3 +136,39 @@ test("one long task of the page's own, 3 s of it, is paid without a ceiling", { 
     assert.deepEqual([...verdictOf(mark), mark.clock.movedMs], [...COUNTS, 4_000]);
   });
 });
+
+test("a timer that is due again each time the clock creeps does not keep an input's move from starting", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("spinning-timer.html", async ({ page, input, end }) => {
+    await page.evaluate("void setTimeout(turn, 0)");
+    await input();
+    assert.deepEqual(verdictOf(await end()), COUNTS);
+  });
+});
+
+test("what the clock crept past runs before a zero delay asked for after it, in the order it fell due, and no more", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("spinning-timer.html", async ({ page }) => {
+    await page.evaluate("window.order = []; const after = (name, ms) => setTimeout(() => order.push(name), ms); after('second', 20); after('first', 10); after('not due', 10000); for (let i = 0; i < 50000; i++) performance.now(); void after('zero', 0)");
+    await until("the zero delay", 5_000, async () => (await page.evaluate("order.includes('zero')")) === true);
+    await pause(200); // real time, for a timer that runs after it
+    assert.equal(await page.evaluate("order.join()"), "first,second,zero");
+  });
+});
+
+// What the page reports, not the verdict: a move that reaches its ceiling takes 5 s, and held-timers.test.ts has which reason it gets.
+test("a page reports its frame callbacks piled up over the limit, and no longer once they are cancelled or run", { skip: SKIP, timeout: 60_000 }, async () => {
+  const ask = (count: number, then = "") => `window.ids = Array.from({ length: ${count} }, () => requestAnimationFrame(() => {})); ${then}`;
+  const cases = [
+    { script: ask(1_000), piled: false, piles: 0 },
+    { script: ask(1_001), piled: true, piles: 1 },
+    { script: ask(1_001, "cancelAnimationFrame(ids.pop()); clearTimeout(ids.pop());"), piled: false, piles: 1 },
+    { script: ask(1_001), move: true, piled: false, piles: 1 },
+  ];
+  for (const { script, move, piled, piles } of cases) {
+    await held("input.html", async ({ page, input, end }) => {
+      await page.evaluate(script);
+      if (move) await input();
+      const [document] = (await end()).documents;
+      assert.deepEqual([document.framesPiled, document.framePiles], [piled, piles]);
+    });
+  }
+});

@@ -24,6 +24,8 @@ const MIN_INTERVAL_MS = 4;
 const FRAME_MS = 16;
 /** A script that reads a standing clock this many times is spinning on it, and gets one more millisecond. */
 const SPIN_READS = 1_000;
+/** Over this many frame callbacks waiting at once, a document's have piled up: a move that does not end is theirs. */
+export const FRAMES_PILED_OVER = 1_000;
 
 /** The function each document reports through (`Runtime.addBinding`). */
 export const HELD_BINDING = "__a11yHeldReport";
@@ -86,8 +88,19 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     }
     return found;
   };
+  // How many of the waiting are frame callbacks; the worker is told each time they pass the limit, either way.
+  let frames = 0;
+  const countFrames = (by) => {
+    const piled = frames > ${FRAMES_PILED_OVER};
+    frames += by;
+    if (piled !== frames > ${FRAMES_PILED_OVER}) send({ kind: "frames", piled: !piled });
+  };
+  const drop = (id) => {
+    if (waiting.get(id)?.type === "frameLoops") countFrames(-1);
+    waiting.delete(id);
+  };
   const run = async (timer) => {
-    if (timer.every) timer.due += timer.every; else waiting.delete(timer.id);
+    if (timer.every) timer.due += timer.every; else drop(timer.id);
     running = executing = true;
     try {
       if (timer.type === "frameLoops") timer.handler.call(globalThis, now);
@@ -101,14 +114,18 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     await realTask();
     running = false;
   };
-  // What is due without the clock moving: a zero delay, also while the page loads.
+  // What is due without the clock moving: a zero delay, also while the page loads, and before it whatever else is due.
+  // Only what is due when it starts: on a page that spins on the clock more falls due as it runs, and a run that never
+  // ended would hold every move behind it.
   const pump = () => exclusively(async () => {
     pumping = false;
-    for (let timer; (timer = earliest(now));) await run(timer);
+    const due = [...waiting.values()].filter((timer) => timer.due <= now).sort((a, b) => a.due - b.due || a.id - b.id);
+    for (const timer of due) if (waiting.has(timer.id)) await run(timer);
   });
   const add = (type, delay, handler, args, every) => {
     const id = nextId++;
     waiting.set(id, { id, type, delay, due: now + delay, handler, args, every });
+    if (type === "frameLoops") countFrames(1);
     if (delay === 0 && !pumping) { pumping = true; real.setTimeout(pump, 0); }
     return id;
   };
@@ -122,12 +139,12 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     return add("intervals", every, handler, rest, every);
   };
   // One id space, and either call stops either kind.
-  globalThis.clearTimeout = globalThis.clearInterval = (id) => { waiting.delete(Number(id)); };
+  globalThis.clearTimeout = globalThis.clearInterval = (id) => { drop(Number(id)); };
   if (real.requestAnimationFrame) {
     globalThis.requestAnimationFrame = (handler) => typeof handler !== "function"
       ? real.requestAnimationFrame(handler)
       : add("frameLoops", (Math.floor(now / ${FRAME_MS}) + 1) * ${FRAME_MS} - now, handler, []);
-    globalThis.cancelAnimationFrame = (id) => { waiting.delete(Number(id)); };
+    globalThis.cancelAnimationFrame = (id) => { drop(Number(id)); };
   }
 `;
 

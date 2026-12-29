@@ -134,10 +134,11 @@ read one page clock. It starts at `frozenPage.clock` and stands still until the 
 | for a document nobody prepares (opened by a link or the route probe), after its `load` | 2,000 ms |
 
 A zero delay runs without the clock moving; one started by a timer's callback is at least 1 ms later, and an interval
-turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`). The browser itself is
-never paused. At every 100 ms of a move, a CSS animation or transition with an end is finished, and an endless one stands
-at the page's clock. A hidden page (a link that opens a new tab) has no frames, so its move waits for one real task
-instead; what the browser delivers only with a frame (`animationend`, frame-bound observers) waits there until the page
+turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`); what such a creep
+makes due runs in the next move, not at once. The browser itself is never paused. At every 100 ms of a move, a CSS
+animation or transition with an end is finished, and an endless one stands at the page's clock. A hidden page (a link
+that opens a new tab) has no frames, so its move waits for one real task instead; what the browser delivers only with a frame
+(`animationend`, frame-bound observers) waits there until the page
 is visible again, held or not.
 
 **Where a move cannot wait (A11-1104).** A frame Chromium does not render (`display: none`, far off screen in another
@@ -174,10 +175,14 @@ workers and out-of-process frames. Each document's `hidden` is its last report; 
 `first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
 worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
 marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
-ceiling (`ceiling`: 10 s for the opening, 5 s for an input), or one document made over 1,000 unprompted changes
+ceiling (`ceiling`: 10 s for the opening, 5 s for an input), a move reached it in a document that had over 1,000 frame
+callbacks waiting when it started or during it (`framesPiledUp` instead of `ceiling`: a page that asks for frames from
+tasks the hold does not control piles them up while the clock stands; an opening that runs out over several moves says
+so if any of them met such a document), or one document made over 1,000 unprompted changes
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
-were still due; `silent`: the page did not answer), `realMs` and `hidden`. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
+were still due; `silent`: the page did not answer), `realMs`, `hidden` and, only where the callbacks had piled up,
+`framesPiled`. Each document says `framesPiled` too, as it last reported. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 
