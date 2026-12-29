@@ -362,6 +362,13 @@ test("a question about the whole page says whether anything drawn could hide a c
     await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<iframe></iframe>")`);
     assert.equal(await opaque(true), true);
     assert.equal(await opaque(false), false);
+    await cdp.evaluate(`document.querySelectorAll("iframe").forEach((frame) => frame.remove())`);
+    await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-late style=display:block;height:20px></x-late>")`);
+    await opaque(false); // the element is seen before it has its root, which then makes no change the watch can see
+    await cdp.evaluate(`document.querySelector("x-late").attachShadow({ mode: "open" }).innerHTML = "<p>inside</p>"`);
+    assert.equal(await opaque(true), true, "a root the watch does not have yet");
+    const atLine = await watch.ask({ rect: { left: 0, top: 0, width: 800, height: 600 }, recentMs: 100 });
+    assert.equal(atLine!.opaque, true, "the question about the line still finds it");
     watch.close();
   });
 });

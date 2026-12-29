@@ -234,14 +234,16 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return shown(r) && r.bottom > -innerHeight && r.top < 2 * innerHeight;
   });
   // A custom element given its shadow root after the watch went in made no mutation: found here, and watched from now on.
-  const mayHide = (el) => {
+  // With \`adopt\`, the found root is watched and says so once: only a question about a place may use that up.
+  const mayHide = (el, adopt) => {
     if (el.shadowRoot && !roots.has(el.shadowRoot)) {
-      watchWithin(el);
+      if (adopt) watchWithin(el);
       return true;
     }
     return el.localName === "iframe" || el.localName === "frame" || el.localName === "object" || (el.localName.includes("-") && !el.shadowRoot);
   };
-  const opaque = (rect) => [...roots].flatMap((root) => [...root.querySelectorAll("*")]).filter(mayHide)
+  const opaque = (rect) => [...roots].flatMap((root) => [...root.querySelectorAll("*")])
+    .filter((el) => mayHide(el, rect !== null))
     .some((el) => rect ? touches(el, rect) : shown(el.getBoundingClientRect()));
 
   const answer = ({ rect, recentMs, anywhere }) => {
