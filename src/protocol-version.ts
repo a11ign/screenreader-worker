@@ -477,4 +477,10 @@
  * A bump: a v65 capture by our NVDA may hold a figure in the middle of its count, miss a graphic that arrived late, or say
  * "off screen" of an element the page was still scrolling to.
  */
-export const CAPTURE_PROTOCOL_VERSION = 66;
+/**
+ * 66 -> 67, A11-1105: a followed link whose press, or a read after it, timed out or threw records `announced: null` with
+ * why, for both readers, where it recorded `""`.
+ *
+ * A bump: a v66 capture may hold a press that was not measured as a page that said nothing.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 67;

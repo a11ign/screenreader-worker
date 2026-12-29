@@ -72,7 +72,8 @@ The quiet time is counted on the worker's clock, so a frozen page's held clock d
 - With the field on, `after` and `announced` are made from every utterance since the key: the step's `utterances`, and
   what is in `late` after it, apart from speech another key caused. The control's own words are still left out.
 - **At the guard, or when the press itself times out, nothing is recorded as silence.** `routeChange.announced` is `null`
-  with the reason in `error`, and `navigated` is left out. A form press adds no `formChanges` entry, and the sweep log says
+  with the reason in `error`, `navigated` is left out, and `observed.routeChange.failed` is set. A press that times out
+  or throws is recorded so without the field too (A11-1105). A form press adds no `formChanges` entry, and the sweep log says
   why; when no press was measured, `observed.formChanges` says it was not asked. It is still counted as a press: the page
   is loaded again after it, the fields are read again, and the capture still asks whether it left the site.
 - In both modes each press that reached the end of its wait leaves a `pressWait` mark: `mode`, `endedBy` (`signals`,
