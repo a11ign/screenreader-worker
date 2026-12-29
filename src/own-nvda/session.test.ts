@@ -838,6 +838,12 @@ describe("the page's own speech is not a key's answer (A11-1122)", () => {
     expect(await session.spokenPhraseLog()).toEqual(["Search, edit, focused", "Search, edit, focused"]);
   });
 
+  test("a script's key takes its own script's speech over other speech outside the script that is no live text", async () => {
+    const { session } = await readingPage(logOf(CHANGING), beside("said outside the script"), script("Heading, level 1"));
+    await session.perform(session.keyboardCommands.reportCurrentFocus!);
+    expect(await session.lastSpokenPhrase()).toBe("Heading, level 1");
+  });
+
   test("a script's key whose script said nothing takes the first speech that is not live text", async () => {
     const { session } = await readingPage(logOf(CHANGING), beside(REGION), beside("said outside the script"));
     await session.press("h");

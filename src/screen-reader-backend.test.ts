@@ -68,6 +68,13 @@ describe("what the screen reader says of a capture", () => {
     expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null, liveText: null });
   });
 
+  test("our session is given the way to read the page's live text (A11-1122)", () => {
+    const session = sessionWith(null);
+    const liveText = rs.fn(async () => null);
+    readingWith(session, undefined, liveText);
+    expect(session.beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ liveText }));
+  });
+
   test("our session is given a page watch to wait with, unless the request said ownCatchUp: false (A11-1091)", () => {
     const session = sessionWith(null);
     const page = { ask: rs.fn(), ignore: rs.fn(), close: rs.fn() };

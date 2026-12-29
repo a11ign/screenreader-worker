@@ -17,7 +17,7 @@ import { rs } from "@rstest/core";
 const made = rs.hoisted(() => {
   const atStart = {
     fails: [] as string[], failsOnce: [] as string[], reveals: false, escapeSays: false, failEscapeAfterFocus: false, mute: false,
-    previous: "", changes: 0, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "",
+    previous: "", failsLaterRows: false, rows: 0, tabs: 0, failsTabNumber: 0, retitles: false, tabFailed: false, changes: 0, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "",
   };
   const state = structuredClone(atStart);
   const elements = () => [
@@ -28,19 +28,20 @@ const made = rs.hoisted(() => {
     { type: "table", say: "table with 2 rows and 2 columns" },
     { type: "link", say: "Home, link" },
   ];
-  return { state, elements, reset: () => Object.assign(state, structuredClone(atStart)) };
+  const refuse = (key: string) => {
+    const once = state.failsOnce.indexOf(key);
+    if (key === "Tab" && once >= 0) state.tabFailed = true;
+    if (once >= 0) state.failsOnce.splice(once, 1);
+    if (once >= 0 || state.fails.includes(key)) throw new Error("the walk timed out");
+  };
+  return { state, elements, refuse, reset: () => Object.assign(state, structuredClone(atStart)) };
 });
 
 const world = rs.hoisted(() => {
   const URL = "http://page.example/";
-  const { state, elements, reset } = made;
+  const { state, elements, refuse, reset } = made;
   const tabbable = () => elements().filter((e) => e.type === "link" || e.type === "formField");
   const say = (phrase: string) => { state.log.push(phrase); };
-  const refuse = (key: string) => {
-    const once = state.failsOnce.indexOf(key);
-    if (once >= 0) state.failsOnce.splice(once, 1);
-    if (once >= 0 || state.fails.includes(key)) throw new Error("the walk timed out");
-  };
   const move = (command: string) => {
     const [direction, type] = command.split(":") as [string, string];
     const list = elements();
@@ -63,6 +64,12 @@ const world = rs.hoisted(() => {
     perform: async (command: string) => {
       refuse(command);
       state.previous = command;
+      // The first row down is the way into the table: a cell is read, and a later row can fail inside it.
+      if (command === "row" && state.failsLaterRows) {
+        state.rows += 1;
+        if (state.rows > 1) throw new Error("the walk timed out");
+        return say("row 2, column 1, Price");
+      }
       if (command === "focus") {
         const focused = state.focus >= 0 ? tabbable()[state.focus] : elements()[state.caret];
         return say(`${focused?.say ?? "document"}, focused`);
@@ -82,6 +89,8 @@ const world = rs.hoisted(() => {
       if (key === "Control+Home") state.caret = -1;
       if (key === "Escape" && state.escapeSays) say("dialog closed");
       if (key === "Tab") {
+        state.tabs += 1;
+        if (state.tabs === state.failsTabNumber) throw new Error("the walk timed out");
         state.focus = (state.focus + 1) % tabbable().length;
         say(`${tabbable()[state.focus]!.say}, focused`);
       }
@@ -127,14 +136,14 @@ rs.mock("./browser-session.ts", () => {
     installFocusEventLog: async () => ({ installed: true, ...matched }), collectFocusEventLog: async () => ({ events: [], ...matched }),
     resetFocusToDocumentStart: async () => { world.state.focus = -1; return { blurred: true, ...matched }; },
     readOpenDialog: async () => ({ open: false, name: null }), focusIsInsideOpenDialog: async () => false,
-    documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
+    documentTitle: async () => ({ title: world.state.tabFailed && world.state.retitles ? "Another page" : "A page", targetMatch: "matched", candidates: 1 }),
     installSubmitEventLog: async () => ({ installed: false }), collectSubmitEventLog: async () => ({ submits: null }),
     pageExtent: async () => null, navigateExisting: async () => { world.state.caret = -1; world.state.focus = -1; },
     installDialogWatch: async () => ({ installed: true }), installDocumentWatches: async () => ({ installed: true }),
     focusedElementIdentity: async () => ({ inPage: true, identity: `stop ${world.state.focus}`, pageAnswered: true }),
     tabbableCount: async () => world.tabbable().length, bringPageToFront: async () => undefined, calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }), msSinceScroll: async () => null,
-    installLiveTextLog: async () => undefined, readLiveTexts: async () => [], readLiveTextSnapshot: async () => (world.state.changes ? { texts: [], regions: [], changes: world.state.changes, dropped: 0 } : null),
+    installLiveTextLog: async () => undefined, readLiveTexts: async () => [], readLiveTextSnapshot: async () => ({ texts: [], regions: [], changes: world.state.changes, dropped: 0 }),
     openPageSession: () => ({
       evaluate: async () => button, close: () => undefined, onEvent: () => undefined,
       send: async (_method: string, params: { awaitPromise?: boolean; expression?: string }) => ({ result: { value: params.awaitPromise
@@ -147,7 +156,7 @@ rs.mock("./browser-session.ts", () => {
   };
 });
 
-import { createDiagnostics } from "./capture-pure.ts";
+import { createDiagnostics, walkError } from "./capture-pure.ts";
 import { navigateByStructureThenAudit, probeFocusReveal, probeRouteChange, recordProbeFailures } from "./capture-probes.ts";
 
 type Failed = { step: string; message: string };
@@ -196,6 +205,7 @@ test("a sweep whose forward walk alone failed says so, with that direction's err
   assert.deepEqual(["prevError" in mark, "nextError" in mark], [false, true]);
   keptTheError(result.failed("headings"), "headings");
   assert.match(result.failed("headings")!.step, /forward/);
+  assert.ok(!("swallowed" in mark), "no other key failed");
 });
 
 test("a page whose live regions changed is marked, and one with no change is not", async () => {
@@ -268,6 +278,38 @@ test("the table walk", async () => {
   Object.assign(world.state, { fails: ["next:table", "previous:table"], mute: true });
   const silent = await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag: createDiagnostics(), checkReadDocument: async () => undefined, probeTables: true });
   assert.equal((silent.observed.tableCells as { asked: boolean }).asked, false);
+});
+
+test("a walk's error keeps how many steps it had taken", () => {
+  assert.deepEqual(walkError({ stop: "error", steps: 3, error: "timed out" }), { step: 3, message: "timed out" });
+});
+
+test("a table's row walk that fails inside the table says so", async () => {
+  world.reset();
+  world.state.failsLaterRows = true;
+  const result = await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag: createDiagnostics(), checkReadDocument: async () => undefined, probeTables: true });
+  assert.match((result.observed.tableCells as { failed?: Failed }).failed?.step ?? "", /\(row\)/);
+});
+
+test("a Tab walk that got round the page although one Tab failed is the page's tab order", async () => {
+  world.reset();
+  world.state.failsTabNumber = 3;
+  const diag = createDiagnostics();
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeFocus: true });
+  const mark = diag.entries.find((e) => e.event === "focusOrder") as unknown as { stop: string; swallowed?: string[] };
+  assert.equal(mark.stop, "cycled", "positive control: the walk got round");
+  assert.equal((result.observed.focusOrder as { failed?: Failed }).failed, undefined);
+});
+
+test("a title that changed is focusContext's answer, although a Tab failed", async () => {
+  world.reset();
+  Object.assign(world.state, { failsOnce: ["Tab"], retitles: true });
+  const diag = createDiagnostics();
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeFocus: true, probeFocusContext: true });
+  const mark = diag.entries.find((e) => e.event === "focusContext") as unknown as { titleAfter: string; failed?: Failed };
+  assert.equal(result.observed.focusContext && mark.titleAfter, "Another page", JSON.stringify(mark));
 });
 
 test("the Tab walk", async () => {

@@ -367,6 +367,7 @@ test("time gone before the press step: nothing is pressed, every field is skippe
     assert.equal(result.acts, 0);
     assert.ok(result.structure.links.includes("Home, link"), "the readings were taken");
     assert.deepEqual(budgetCounts(result.marks("activationBudget")[0]), { skipped: 0, notReached: result.structure.formFields.length, exhausted: false });
+    assert.match((result.marks("activationBudget")[0] as unknown as { notReachedWhy?: string }).notReachedWhy ?? "", /time/);
     assert.match(result.observed.formChanges!.why!, /ran out of time/);
     assert.equal(result.observed.postSubmitFields!.asked, false);
   } finally {
