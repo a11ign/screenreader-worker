@@ -145,3 +145,16 @@ test("the pace of the running capture is the one a session is wrapped with, and 
   } finally { rs.useRealTimers(); }
   assert.equal(withPageClock(session, () => null), session);
 });
+
+test("our way out of focus mode, two keys behind the wrapper, is held and counted as two at a pace, and untouched without one (A11-1126)", async () => {
+  const log: string[] = [];
+  const control = { current: async () => "focus" as const, leaveFocusMode: async () => { log.push("left"); } };
+  const own = { ...BACKENDS.own([]), readingMode: control } as ScreenReaderSession;
+  let holds = 0;
+  const pace = () => ({ nextKeyHoldMs: () => (holds += 1) * 1_000, sleep: async (ms: number) => { log.push(`held ${ms}`); } }) as unknown as Pace;
+  const paced = withPageClock(own, () => null, pace).readingMode!;
+  assert.equal(await paced.current(), "focus");
+  await paced.leaveFocusMode();
+  assert.deepEqual(log, ["held 1000", "held 2000", "left"]);
+  assert.equal(withPageClock(own, movesInto([]), () => null).readingMode, control);
+});

@@ -9,7 +9,7 @@
 import { NAV_TIMEOUT_MS } from "./capture-pure.ts";
 import { heldMoves, LONGEST_INPUT_MOVE_MS, type PageMoves } from "./held-timers.ts";
 import { runningPace, type Pace } from "./own-nvda/pace.ts";
-import type { ScreenReaderSession } from "./screen-reader-session.ts";
+import type { ReadingModeControl, ScreenReaderSession } from "./screen-reader-session.ts";
 
 const MOVING_CALLS: readonly PropertyKey[] = ["press", "perform", "type", "act", "next"];
 
@@ -65,9 +65,22 @@ export function withPageClock(session: ScreenReaderSession, moves: () => PageMov
     const boundMs = holdMs + (moves() ? HELD_KEY_CALL_BOUND_MS : PACED_KEY_CALL_SPARE_MS);
     return Object.assign(paced(paid(call), running, holdMs)(...args), { heldBoundMs: boundMs });
   };
+  /** Our NVDA's way out of focus mode presses two keys behind this wrapper: the running pace counts and holds both. */
+  const pacedLeave = (control: ReadingModeControl): ReadingModeControl => ({
+    current: () => control.current(),
+    leaveFocusMode: async () => {
+      for (let key = 0; key < 2; key += 1) {
+        const running = pace();
+        const holdMs = running?.nextKeyHoldMs() ?? 0;
+        if (holdMs > 0) await running!.sleep(holdMs);
+      }
+      await control.leaveFocusMode();
+    },
+  });
   return new Proxy(session, {
     get(target, key) {
       const value = Reflect.get(target, key);
+      if (key === "readingMode" && value && pace()) return pacedLeave(value as ReadingModeControl);
       return MOVING_CALLS.includes(key) ? moving(value as Call) : value;
     },
   });
