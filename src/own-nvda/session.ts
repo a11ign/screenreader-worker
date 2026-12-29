@@ -38,8 +38,8 @@
  * has ended, since the browser's events can change the mode after the key's script.
  *
  * A WAIT ENDS ON WHAT NVDA SAYS, and its time limit only ends a wait that failed (A11-1116). Where the mode is asked
- * (`settledMode`) and NVDA has none, the add-on's `focus` question says where Windows has the focus. The bounds that are
- * instead a time listened for are marked so at `STEP_BOUNDS`; `docs/own-nvda-waits-a11-1116.md` lists them all.
+ * (`settledMode`) and NVDA has none, the add-on's `focus` question says where Windows has the focus. Some bounds are
+ * instead a time listened for, since nothing says that an answer is not coming: `docs/own-nvda-waits-a11-1116.md`.
  *
  * A FAULT (the socket gone, a key that was never pressed, no `scriptDone`, a frozen main thread, events lost) ends the
  * session: every later call fails with it, and the capture fails on it (`fault()`), however its own calls caught it.

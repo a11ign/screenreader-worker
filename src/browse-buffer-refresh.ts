@@ -92,12 +92,12 @@ const NO_DOCUMENT_MODE = "NVDA is in no browse-mode or focus-mode document, so t
 const NO_PAGE_KEYBOARD = "the page does not hold the keyboard, so the browser would take the key and reload the page";
 
 /** An ask that failed found no mode, and says why. A fault is the capture's own. */
-async function askMode(readingMode: () => Promise<ReadingMode | null>): Promise<{ mode: ReadingMode | null; failed?: string }> {
+export async function askMode(ask: () => Promise<ReadingMode | null>): Promise<{ mode: ReadingMode | null; reason?: string }> {
   try {
-    return { mode: await readingMode() };
+    return { mode: await ask() };
   } catch (error) {
     if (faultCode(error)) throw error;
-    return { mode: null, failed: errorText(error) };
+    return { mode: null, reason: errorText(error) };
   }
 }
 
@@ -106,8 +106,8 @@ async function whyNotPress({ holdsKeyboard, bringToFront, readingMode }: Refresh
   if (!(await holdsKeyboard())) await bringToFront();
   if (readingMode && (await askMode(readingMode)).mode === null) {
     await bringToFront();
-    const { mode, failed } = await askMode(readingMode);
-    if (failed) return failed;
+    const { mode, reason } = await askMode(readingMode);
+    if (reason) return reason;
     // Focus on the browser's own controls has no document either: that is the page not holding the keyboard (A11-1013).
     if (mode === null) return (await holdsKeyboard()) ? NO_DOCUMENT_MODE : NO_PAGE_KEYBOARD;
   }

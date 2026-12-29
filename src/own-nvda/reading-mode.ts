@@ -5,22 +5,12 @@
  *
  * A backend that cannot say its mode (guidepup) gets no call and no key.
  */
-import { captureFault, FAULT, faultCode } from "../capture-faults.ts";
+import { askMode } from "../browse-buffer-refresh.ts";
+import { captureFault, FAULT } from "../capture-faults.ts";
 import type { CaptureDiagnostics } from "../capture-pure.ts";
-import { errorText } from "../error-text.ts";
-import type { ReadingModeControl, ScreenReaderSession } from "../screen-reader-session.ts";
+import type { ScreenReaderSession } from "../screen-reader-session.ts";
 
 const TRIES = 3;
-
-/** The mode of the page, which is in front for a read. A wait that failed gives its `reason`; a fault is the capture's own. */
-async function askMode(readingMode: ReadingModeControl) {
-  try {
-    return { mode: await readingMode.current({ pageExpected: true }) };
-  } catch (error) {
-    if (faultCode(error)) throw error;
-    return { mode: null, reason: errorText(error) };
-  }
-}
 
 /**
  * Before each read-through. `null` (no document to have a mode, or none that turned up) reads on: the wrong-window and
@@ -28,13 +18,14 @@ async function askMode(readingMode: ReadingModeControl) {
  */
 export async function ensureBrowseMode({ readingMode }: ScreenReaderSession, diag: Pick<CaptureDiagnostics, "mark">): Promise<void> {
   if (!readingMode) return;
-  let asked = await askMode(readingMode);
+  const ask = () => askMode(() => readingMode.current({ pageExpected: true })); // the page is in front for a read
+  let asked = await ask();
   const found = asked.mode;
   let tries = 0;
   while (asked.mode === "focus" && tries < TRIES) {
     tries += 1;
     await readingMode.leaveFocusMode();
-    asked = await askMode(readingMode);
+    asked = await ask();
   }
   const { mode, reason } = asked;
   diag.mark("readMode", { found, tries, mode, ...(reason && { reason }) });
