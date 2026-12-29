@@ -49,4 +49,5 @@ Every restore was proven and no capture failed.
 
 The generated `frame.html`, with the frame focused before the page's `load` event, at it and 50 ms after it, was proven
 in browse mode at the first ask on 0.37.4 with guidepup (`fj-20261229T035046Z-00a672`, `fj-20261229T040743Z-3748f0`).
+The repository holds the `load` variant only; the other two were served for those runs.
 18182 is the only box test of the fault.
