@@ -97,6 +97,9 @@ export const WORKER_FILES = [
   "end-of-speech.ts",
   "page-after-press.ts",
   "page-changes.ts",
+  // A11-1124: whether the browser's tree has the focus where the page drew it; `page-changes.ts`, `clean-capture.ts`,
+  // `screen-reader-backend.ts` and `own-nvda/session.ts` import it.
+  "focus-place.ts",
   "page-caught-up.ts",
   // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
   "dialog-frame-watch.ts",

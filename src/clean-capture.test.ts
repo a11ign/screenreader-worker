@@ -83,14 +83,14 @@ test("an incomplete calming refuses the capture before anything is read", () => 
 });
 
 /** Run SCROLL_SETTLE_EXPRESSION against a fake clock and frame loop; `scrollAt(ms)` is the scroll position then. */
-function runSettle(scrollAt: (ms: number) => number, { frames = true } = {}) {
+function runSettle(scrollAt: (ms: number) => number, { frames = true, activeElement = null as object | null } = {}) {
   let now = 0;
   const timers: { at: number; fn: () => void }[] = [];
   const queue: (() => void)[] = [];
   const sandbox = {
     performance: { now: () => now },
     window: { get scrollX() { return 0; }, get scrollY() { return scrollAt(now); } },
-    document: { activeElement: null },
+    document: { activeElement },
     requestAnimationFrame: (fn: () => void) => { if (frames) queue.push(fn); },
     setTimeout: (fn: () => void, ms: number) => { timers.push({ at: now + ms, fn }); },
   };
@@ -143,7 +143,22 @@ test("the scroll tally counts waits, timeouts and the longest wait", () => {
   recordScrollSettle(tally, { settledMs: 110, timedOut: false });
   recordScrollSettle(tally, { settledMs: 1_000, timedOut: true });
   recordScrollSettle(tally, null);
-  assert.deepEqual(tally, { waits: 3, timedOut: 2, maxMs: 1_000 });
+  assert.deepEqual(tally, { waits: 3, timedOut: 2, maxMs: 1_000, places: [null, null, null] });
+});
+
+test("the scroll tally keeps where the focus stood at each wait, in order (A11-1124)", () => {
+  const tally = newScrollSettleTally();
+  const place = { box: { left: -200, top: 4, width: 90, height: 20 }, offscreen: true, ratio: 1, scrolled: [{ depth: 2, left: 1150, top: 0 }] };
+  recordScrollSettle(tally, { settledMs: 110, timedOut: false, place });
+  recordScrollSettle(tally, { settledMs: 110, timedOut: false });
+  assert.deepEqual(tally.places, [place, null]);
+});
+
+test("SCROLL_SETTLE_EXPRESSION still resolves when the focused element's place cannot be read (A11-1124)", async () => {
+  const run = runSettle(() => 0, { activeElement: {} });
+  const result = await run.advance(300);
+  assert.equal(result?.timedOut, false);
+  assert.equal((result as { place?: unknown }).place, null);
 });
 
 test("the Tab walk waits for scrolling to settle between the Tab press and reading the focused control", () => {
@@ -170,4 +185,5 @@ test("the page is calmed once it settles and again right before the Tab walk", (
 test("the new module ships with the worker", () => {
   assert.match(source("worker-files.ts"), /"clean-capture\.ts"/);
   assert.match(source("worker-files.ts"), /"profile-release\.ts"/);
+  assert.match(source("worker-files.ts"), /"focus-place\.ts"/);
 });

@@ -13,6 +13,7 @@
  */
 import { openPageSession } from "./browser-session.ts";
 import { ANCHOR_MARK } from "./page-state-watch.ts";
+import { FOCUS_PLACE_EXPRESSION, type PageFocus } from "./focus-place.ts";
 
 /** In the client pixels of the page's window, as NVDA gives it: device pixels, so the page divides by its own ratio. */
 export interface PageRect { left: number; top: number; width: number; height: number }
@@ -50,6 +51,8 @@ export interface PageAnswer {
 export interface PageChanges {
   /** `null` when the page could not be asked within `answerMs`: a dialog, a document being replaced, a lost socket. */
   ask(question: PageQuestion): Promise<PageAnswer | null>;
+  /** Where the focused element is and whether it is off screen (A11-1124); `null` as for `ask`. */
+  focused(): Promise<PageFocus | null>;
   /** Remember what the last question found changing as never stopping, for as long as this document is there. */
   ignore(): Promise<void>;
   close(): void;
@@ -488,6 +491,7 @@ export function watchPageChanges({ open = openPageSession, answerMs = PAGE_ANSWE
       }
       return (value ?? null) as PageAnswer | null;
     }),
+    focused: () => bounded(async () => ((await inPage(FOCUS_PLACE_EXPRESSION)) ?? null) as PageFocus | null),
     ignore: async () => {
       await bounded(() => inPage("globalThis.a11ign?.ignore()"));
     },

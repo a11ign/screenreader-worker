@@ -2,6 +2,7 @@
  * Which screen-reader backend a capture drives (A11-814): guidepup, or OUR NVDA. Chosen per capture by the request's
  * `screenReaderBackend`, and recorded in the capture's environment. Guidepup is the default.
  */
+import { FOCUS_PLACE_MODES, type FocusPlaceMode } from "./focus-place.ts";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -69,6 +70,17 @@ export function requestedCatchUp(value: unknown, backend: ScreenReaderBackend): 
   throw new Error(`ownCatchUp is true or false, got ${JSON.stringify(value)}`);
 }
 
+/**
+ * The request's `ownFocusPlace` (A11-1124): `"record"` notes where the page and NVDA have the focus before each NVDA+Tab,
+ * `"wait"` also holds the key until they agree (`focus-place.ts`). Refused for guidepup.
+ */
+export function requestedFocusPlace(value: unknown, backend: ScreenReaderBackend): FocusPlaceMode {
+  if (value === undefined || value === null) return "off";
+  if (backend !== "own") throw new Error('ownFocusPlace needs screenReaderBackend "own"');
+  if ((FOCUS_PLACE_MODES as readonly unknown[]).includes(value)) return value as FocusPlaceMode;
+  throw new Error(`ownFocusPlace is "off", "record" or "wait", got ${JSON.stringify(value)}`);
+}
+
 const MAX_PRESS_END_CHECK_MS = 5_000;
 
 /** The request's `pressEndCheckMs` (A11-1049), for measuring only: listen on after a press's wait, and count what came. */
@@ -114,7 +126,7 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 /** Our NVDA's session while it is the one this capture reads with; `null` for guidepup. A worker runs one capture at a time. */
 let reading: OwnSession | null = null;
 /** What this capture's request asked of our session, which is given it as the capture starts to read with it. */
-let requested = { stepPauseMs: 0, pressAtOnce: false, catchUp: true };
+let requested = { stepPauseMs: 0, pressAtOnce: false, catchUp: true, focusPlace: "off" as FocusPlaceMode };
 const NO_PRESS_REQUEST: PressWaitRequest = { signals: false, checkMs: 0, mark: () => undefined };
 let pressRequest = NO_PRESS_REQUEST;
 
@@ -129,13 +141,13 @@ export function restsBeforePress(): boolean {
 }
 
 /**
- * `watchPage` makes the page watch our session's waits ask; a capture that asked for no waits gets none. `liveText` reads
+ * `watchPage` makes the page watch our session asks; a capture that asked for no waits and no focus place gets none. `liveText` reads
  * the page's live-text log, which every capture's answers go by (A11-1122).
  */
 export function readingWith(own: OwnSession | null, watchPage?: () => PageChanges, liveText?: ReadLiveText): void {
   reading = own;
-  const { catchUp, ...capture } = requested;
-  own?.beginCapture({ ...capture, page: catchUp && watchPage ? watchPage() : null, liveText: liveText ?? null });
+  const asksPage = requested.catchUp || requested.focusPlace !== "off";
+  own?.beginCapture({ ...requested, page: asksPage && watchPage ? watchPage() : null, liveText: liveText ?? null });
 }
 
 /** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */
@@ -158,10 +170,10 @@ export function screenReaderFault(): Error | null {
  * NVDA is refused before a browser is opened for it.
  */
 export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false,
-  { press = NO_PRESS_REQUEST, catchUp = true }: { press?: PressWaitRequest; catchUp?: boolean } = {}): void {
+  { press = NO_PRESS_REQUEST, catchUp = true, focusPlace = "off" }: { press?: PressWaitRequest; catchUp?: boolean; focusPlace?: FocusPlaceMode } = {}): void {
   readingWith(null);
   pressRequest = press;
-  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce, catchUp };
+  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce, catchUp, focusPlace };
   if (backend === "own") ownNvdaInstall();
 }
 

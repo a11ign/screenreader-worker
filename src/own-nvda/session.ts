@@ -24,6 +24,9 @@
  * the rule and its sources are in `page-caught-up.ts`. `press`, `act` and `type` (once a call) all pass through `step()`'s
  * one question. The wait is no part of the step's own times.
  *
+ * BEFORE NVDA+Tab (A11-1124), where the request asked: the browser's tree is waited for to agree with where the page drew
+ * the focus, or that is only recorded (`focus-place.ts`). It is no part of the step's times either.
+ *
  * WHAT IS LOGGED is one phrase per key, and "" for a silent one: the utterance that answers the key (`page-speech.ts`,
  * A11-1122), which on a still page is the step's first. A page that speaks by itself does not answer.
  * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
@@ -43,6 +46,7 @@ import { BUFFER_QUIET, waitForQuietBuffer, type BufferQuietBounds, type BufferQu
 import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
+import { FocusPlace, type FocusPlaceBounds, type FocusPlaceIo, type FocusPlaceMode, type FocusPlaceRecord, type FocusPlaceStep } from "../focus-place.ts";
 import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type Question, type NearAnswer } from "../page-caught-up.ts";
 import { PAGE_ANSWER_MS, type PageChanges } from "../page-changes.ts";
 import { answerKindOf, answerOf, causedByLiveRegion, isLiveText, liveKeys, neverLive, type AnswerKind, type LiveTextSnapshot, type PageRead, type Stretch } from "../page-speech.ts";
@@ -144,6 +148,8 @@ interface Step {
   heldMs: number;
   /** What the questions before the key answered (A11-1091). */
   question?: Question;
+  /** A11-1124: where the page and NVDA had the focus before an NVDA+Tab. */
+  focusPlace?: FocusPlaceStep;
   endedBy?: "scriptDone" | "event" | "window" | "buffer" | "page-budget";
   /** The window that bounded the wait after `scriptDone`, for the kinds that have one. */
   windowMs?: number;
@@ -176,13 +182,19 @@ export interface OwnNvdaRecord {
   documentApis: string[];
   /** A11-1091: what the waits before the keys came to; absent from a capture that did not ask the page. */
   catchUp?: CatchUpRecord;
+  /** A11-1124: what the questions and waits before NVDA+Tab came to; absent unless the request asked. */
+  focusPlace?: FocusPlaceRecord;
 }
 
 /**
- * `page` is the watch the waits before the keys ask (A11-1091): without one, no key waits. `liveText` reads the page's
+ * `page` is the watch the waits before the keys ask (A11-1091): without one, no key waits, and with `catchUp` false none
+ * waits for a change. `focusPlace` is the request's `ownFocusPlace` (A11-1124), off when absent. `liveText` reads the page's
  * live-text log (A11-1122): without it, only an utterance's cause says it was the page's own.
  */
-export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null; liveText?: ReadLiveText | null };
+export type CaptureOptions = {
+  stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null; liveText?: ReadLiveText | null;
+  catchUp?: boolean; focusPlace?: FocusPlaceMode;
+};
 export type ReadLiveText = () => Promise<LiveTextSnapshot | null>;
 
 export interface OwnSession extends ScreenReaderSession {
@@ -199,6 +211,7 @@ export interface OwnSessionDeps {
   start?: (options: OwnNvdaOptions) => Promise<OwnNvda>;
   bounds?: Partial<StepBounds>;
   catchUpBounds?: Partial<CatchUpBounds>;
+  focusPlaceBounds?: Partial<FocusPlaceBounds>;
 }
 
 interface Running {
@@ -207,10 +220,11 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp, question }: Step,
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp, question, focusPlace }: Step,
   mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
-    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}) };
+    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}),
+    ...(focusPlace ? { focusPlace } : {}) };
 }
 
 const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
@@ -256,6 +270,10 @@ class Session {
   private changedPageAt = 0;
   private catchUp: CatchUp | null = null;
   private readonly catchUpBounds: Partial<CatchUpBounds>;
+  private focusPlace: FocusPlace | null = null;
+  private readonly focusPlaceBounds: Partial<FocusPlaceBounds>;
+  /** When the last Tab or Shift+Tab was sent, in epoch ms; `null` before the capture's first. */
+  private tabSentAt: number | null = null;
   private failure: (Error & { code: string }) | null = null;
   private nextId = 0;
   private lastGestureAt = 0;
@@ -280,8 +298,9 @@ class Session {
   private readonly startNvda: (options: OwnNvdaOptions) => Promise<OwnNvda>;
   private readonly bounds: StepBounds;
 
-  constructor(options: OwnNvdaOptions, { start = startOwnNvda, bounds = {}, catchUpBounds = {} }: OwnSessionDeps = {}) {
+  constructor(options: OwnNvdaOptions, { start = startOwnNvda, bounds = {}, catchUpBounds = {}, focusPlaceBounds = {} }: OwnSessionDeps = {}) {
     this.catchUpBounds = catchUpBounds;
+    this.focusPlaceBounds = focusPlaceBounds;
     this.options = options;
     this.startNvda = start;
     this.bounds = { ...STEP_BOUNDS, ...bounds };
@@ -330,12 +349,14 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null, liveText = null }: CaptureOptions = {}): void {
+  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null, liveText = null, catchUp = true, focusPlace = "off" }: CaptureOptions = {}): void {
     this.endCapture();
     this.page = page;
     this.liveText = liveText;
     this.changedPageAt = 0;
-    this.catchUp = page && new CatchUp(this.catchUpBounds);
+    this.catchUp = page && catchUp ? new CatchUp(this.catchUpBounds) : null;
+    this.focusPlace = page && focusPlace !== "off" ? new FocusPlace(focusPlace, this.focusPlaceBounds) : null;
+    this.tabSentAt = null;
     this.bufferChangedAt = null;
     this.bufferChangesAtKey = this.bufferChanges;
     this.stepPauseMs = stepPauseMs;
@@ -350,7 +371,8 @@ class Session {
 
   record(): OwnNvdaRecord {
     return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors,
-      documentApis: [...this.documentApis], ...(this.catchUp ? { catchUp: this.catchUp.record() } : {}) };
+      documentApis: [...this.documentApis], ...(this.catchUp ? { catchUp: this.catchUp.record() } : {}),
+      ...(this.focusPlace ? { focusPlace: this.focusPlace.record() } : {}) };
   }
 
   endCapture(): void {
@@ -780,15 +802,17 @@ class Session {
     // `act()` and `type()` have asked already.
     const { caughtUp, question, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();
+    const place = await this.askFocusPlace(key); // the last question before the key is this one
     const { client } = this.connected();
     const kind = kindNow();
     const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), heldMs,
-      ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}) };
+      ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}), ...(place ? { focusPlace: place } : {}) };
     this.current = step;
     this.pressing = step;
     let record: OwnNvdaRecord["steps"][number];
     try {
       step.sentAtEpochMs = Date.now();
+      this.noteTab(key, step.sentAtEpochMs);
       this.bufferChangesAtKey = this.bufferChanges;
       this.send(() => client.sendKey(key, step.id));
       await this.marker(step);
@@ -808,6 +832,26 @@ class Session {
       record.mode = this.mode;
     }
     if (answers !== "script") this.changedPageAt = Date.now();
+    // After the key's own record is made: what `"record"` asks later is no part of the step.
+    if (record.focusPlace) await this.focusPlace?.afterKey(this.focusPlaceIo(), record.focusPlace, { tabAt: this.tabSentAt, sentAt: step.sentAtEpochMs });
+  }
+
+  /** NVDA+Tab alone says "off screen", so no other key is asked about. */
+  private async askFocusPlace(key: string): Promise<FocusPlaceStep | undefined> {
+    return key.toLowerCase() === "nvda+tab" ? this.focusPlace?.beforeKey(this.focusPlaceIo(), this.tabSentAt) : undefined;
+  }
+
+  private noteTab(key: string, sentAt: number): void {
+    if (/^(shift\+)?tab$/i.test(key)) this.tabSentAt = sentAt;
+  }
+
+  private focusPlaceIo(): FocusPlaceIo {
+    return {
+      page: async () => (await this.page?.focused()) ?? null,
+      near: () => this.near(),
+      listen: async (ms) => { await this.until(() => false, ms); },
+      now: Date.now,
+    };
   }
 
   /** The one place a key waits for the page near it, and NVDA's buffer, to have caught up (`page-caught-up.ts`). */
