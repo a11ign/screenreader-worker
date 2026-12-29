@@ -41,12 +41,16 @@ Every entry has `atEpochMs`, `kind`, `node` and `cause`: the index of the entry 
 | `scroll` | `x`, `y` |
 | `inView` | an element that was watched out of view and came into it; one inserted already in view is a `change` |
 | `change` | `type` (`inserted`, `removed`, `text`, `style`, `attribute`, `state`, `scrolled`), `attribute` (its name, never its value), `place`, `by` |
-| `pointer` | `type`, `isTrusted`, `x`, `y` (screen), `afterScroll` when the browser made it after a scroll |
+| `pointer` | `type`, `isTrusted`, `x`, `y` (screen), `afterScroll` when the browser made it after a scroll; a `click` has `by` and `place` instead of a position |
 
 A **node** is `{ tag, id, classes, role }`, each cut at 80 characters: never its text, name, value or `href`. `role` is the
 `role` attribute, and is `null` on a `change`, whose node the trace names. A **place** is `{ url, line, column, function }`,
 counted from 1. **`by`** is `page`, `browser` or `worker`: the worker's own probes run scripts with no URL (so does a
 page's `eval`).
+
+**Not listed: the listeners of an event a script made (`focus()`, `click()`, `dispatchEvent`) and of any event other than
+key, focus, pointer, mouse, touch, wheel, scroll, click and input, so a missing `listener` entry is not proof that none
+ran.** A focus move and a `click()` a script made are still listed, with `by: "page"` and the script's `place`.
 
 ## Example
 

@@ -52,6 +52,11 @@ function eventEntry(report: Report, dispatch: Dispatch | null): Draft {
     return draft({ kind: "focus", ...base, ...(leftForNothing ? { node: null } : {}), by: byScript(place), place });
   }
   if (type === "scroll") return draft({ kind: "scroll", ...base, x, y });
+  // A script's `click()` runs listeners the trace does not name, so the click itself says where it was made.
+  if (type === "click") {
+    const place = dispatch?.stack ?? null;
+    return draft({ kind: "pointer", ...base, by: byScript(place), place });
+  }
   return draft({ kind: "pointer", ...base, x, y });
 }
 

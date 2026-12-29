@@ -11,7 +11,8 @@ const UNSEEN = [
   "a focus move inside a shadow root that appeared after the last mark before the walk",
   "the listeners of events other than key, focus, pointer, mouse, touch, wheel, scroll, click and input",
   "the listeners of an event a script made (focus(), click(), dispatchEvent): the trace names only the calls the browser made itself, "
-    + "so a script that asked from inside such a listener is said as the call around it",
+    + "so a script that asked from inside such a listener is said as the call around it; a focus move or a click a script made is "
+    + "listed with that script's place, so a missing listener there is not proof that none ran",
   "closed shadow roots",
   "what ran before the recorder started",
   "a place inside a library such as jQuery is the library's, not that of the code that called it",

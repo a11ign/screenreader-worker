@@ -302,3 +302,17 @@ test("a page with an inline handler hears nothing of the listing, and focus is f
   assert.equal(heard, "[]", "listing compiled the page's inline handler");
   assert.deepEqual(of(record_, "focus").filter((entry) => entry.type === "focusin").map((entry) => entry.node?.id), ["broken", "in1", "in2"]);
 });
+
+test("a focus move and a click a script made are listed with its place, the listeners they ran are not", { skip: SKIP }, async () => {
+  const found = await record("scripted.html", async (cdp) => {
+    await cdp.evaluate("document.getElementById('first').focus()");
+    await press(cdp, "x");
+  });
+  const moved = of(found, "focus").find((entry) => entry.type === "focusin" && entry.node?.id === "other");
+  const clicked = of(found, "pointer").find((entry) => entry.type === "click");
+  for (const [entry, line] of [[moved, "other.focus()"], [clicked, "other.click()"]] as const) {
+    assert.deepEqual([entry?.by, entry?.place?.function, entry?.place?.line], ["page", "moveAndClick", lineOf("scripted.html", line)], line);
+    assert.equal(entry?.node?.id, "other");
+  }
+  assert.deepEqual(of(found, "listener").map((entry) => entry.place?.function), ["moveAndClick"]);
+});
