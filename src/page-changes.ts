@@ -178,7 +178,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       const by = field.value.length - (before ?? field.value.length);
       if (!by || field.type === "hidden" || ignoredMoves.has(field) || !read(field)) continue;
       changedAt = activityAt = at;
-      moves.push({ key: field, element: field, at, parts: [{ anchor: field, inclusive: false, by }] });
+      moves.push({ key: field, element: field, at, field: true, parts: [{ anchor: field, inclusive: false, by }] });
     }
   };
 
@@ -383,7 +383,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       origin: performance.timeOrigin, ready: document.readyState === "complete",
       stillForMs: images.length ? 0 : at - activityAt,
       sinceChangeMs: changedAt === null ? null : at - changedAt,
-      changed: changed.size > 0 || images.length > 0 || moves.length > 0,
+      changed: changed.size > 0 || images.length > 0 || moves.some((move) => move.field),
       nearStillForMs: nearImages.length ? 0 : nearAt.length ? at - Math.max(...nearAt) : null,
       // Read only when it can matter: it walks the whole page.
       opaque: rect || anywhere ? opaque(rect) : false,
