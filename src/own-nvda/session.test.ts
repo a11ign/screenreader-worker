@@ -714,7 +714,9 @@ describe("an activation's and typed text's waits (A11-1091)", () => {
     const step = session.record().steps[1]!;
     expect(step.caughtUp).toMatchObject({ endedBy: "ceiling" });
     expect(step.caughtUp!.ms).toBeLessThan(CATCH_UP.ceilingMs);
-    expect(step.windowMs).toBe(200 - step.caughtUp!.ms);
+    // What the load loses is timed around the wait, a millisecond or so more than the wait's own count.
+    expect(step.windowMs).toBeLessThanOrEqual(200 - step.caughtUp!.ms);
+    expect(step.windowMs).toBeGreaterThanOrEqual(200 - step.caughtUp!.ms - 5);
   });
 
   test("act() asks before it silences NVDA, and its wait comes out of the load too", async () => {
