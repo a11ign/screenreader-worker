@@ -63,3 +63,34 @@ kept what a script key's step heard from the browser under the step before. 12 o
 For our NVDA only: an entry of the phrase log that was `""`, so `routeChange.announced` and `formChanges[].after` (or an
 entry in `unmeasuredPresses`), `dialogEscape.announced`, typed and arrow-key feedback, and a walk's or the
 read-through's phrase where NVDA spoke after the key's script. An entry with words stays. Protocol 68.
+
+## The proof on a box, 2026-12-29
+
+`a11y-worker-11`, `@a11ign/screenreader-worker` 0.39.12 (worker code `3cc7b290720478ee`, capture protocol 68), our add-on
+of `nvda-speech-stream` run 52333225670, our reader, the request body of A11-1116 (`ownFocusPlace: "off"`, not frozen).
+Three one-pass jobs of 18100 and 18182: `fj-20261229T222111Z-10b5aa`, `fj-20261229T222119Z-17d1ac`,
+`fj-20261229T222132Z-1ce03f`. The records are on the agents host, `~/.local/share/a11ign/fleet-records/a11-1133/`.
+
+- All six captures succeeded. `scripts/late-answers.ts` over them: nothing is logged `""`
+  that NVDA answered.
+- Both links have their words in `announced` in all three: 18100 "Loading page", 18182 "heading, level 1, Measuring
+  America's People and Economy". No press is unmeasured.
+- One capture of the six holds a `lateAnswer`: 18182 in the second job, step 800, NVDA+Space, "data dot census dot gov
+  Search, frame" at 266 ms. The step had closed at 96 ms, so that entry would have been `""` before.
+- The six do not show the rule on the two links: their Enter's answers came inside the step (254 to 347 ms), as most did
+  before. The replayed records of 18100 and 18182 in `late-answer.test.ts` show that.
+
+| Page, whole capture | 0.39.5 | 0.39.9 | 0.39.12 |
+|---|---|---|---|
+| 18100 | 155.0 and 150.9 s | 160.0 and 151.7 s | 157.1, 151.7 and 151.0 s |
+| 18182 | 235.9 and 244.8 s | 234.1 and 237.4 s | 235.3, 234.0 and 232.5 s |
+
+No capture is over its page's slower capture on 0.39.9, the release before this change on the same box.
+
+**The one-box smoke** (A11-707), after the six, frozen, 18100 and 18114: `fj-20261229T222145Z-19d06c`, both done, no
+`reportFocus timed out`, no `NVDA read ""`, `a11ign-gate-report` against `fj-20261229T182110Z-3a6528`: `CORRECTNESS: ok`.
+
+**Box time: 41 minutes**, from the deploy (22:15:36 UTC) to the box read back on the manifest (22:56:37), with the add-on
+off. The limit was 40. The smoke ran last and could not be stopped once its second capture was on the box, and the first
+put-back command refused because the control plane had moved to a newer commit of `control`. The drift record was re-taken
+at 22:56:46.
