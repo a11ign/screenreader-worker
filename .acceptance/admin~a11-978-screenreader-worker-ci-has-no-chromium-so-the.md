@@ -7,10 +7,6 @@
 Acceptance:
 
 ```bash
-pnpm exec rstest run scripts/browser-tests-ran.test.ts scripts/slow-tests.test.ts scripts/ci-windows-draft.test.ts || exit 1
-out=$(mktemp -d)
-files=$(node scripts/browser-tests-ran.ts --list) || exit 1
-A11Y_TEST_CHROMIUM=/nonexistent A11Y_RSTEST_SUMMARY_FILE="$out/summary.json" pnpm exec rstest run $(echo "$files") || exit 1
-node scripts/browser-tests-ran.ts "$out/summary.json" > "$out/judge.log" 2>&1
-test $? -eq 1 && grep -q "::error::skipped: src/js-dialog-watch-cdp.test.ts :: " "$out/judge.log"
+pnpm exec rstest run scripts/browser-tests-ran.test.ts scripts/slow-tests.test.ts scripts/ci-windows-draft.test.ts
+bash -c 'set -e; out=$(mktemp -d); files=$(node scripts/browser-tests-ran.ts --list); A11Y_TEST_CHROMIUM=/nonexistent A11Y_RSTEST_SUMMARY_FILE="$out/summary.json" pnpm exec rstest run $files; rc=0; node scripts/browser-tests-ran.ts "$out/summary.json" > "$out/judge.log" 2>&1 || rc=$?; [ "$rc" -eq 1 ]; grep -q "::error::skipped: src/js-dialog-watch-cdp.test.ts :: " "$out/judge.log"'
 ```
