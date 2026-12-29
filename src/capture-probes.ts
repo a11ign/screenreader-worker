@@ -4763,7 +4763,7 @@ function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<bo
     leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,
     readPage: readPageForWayBack,
     bringToFront: bringPageToFront,
-    leaveFrame: restoreTopDocumentFocus,
+    focusDocument: restoreTopDocumentFocus,
     // Guidepup's ask IS the rebuild.
     rebuild: async () => { if (asked) await refreshBrowseBuffer(diag); },
     anchor: () => anchorToTop(holdEscape),

@@ -62,7 +62,7 @@ function fake(over: Partial<World> = {}, backend: "refreshed" | "readingMode" = 
       world.keyboardLost = false;
       if (world.frameTakesFocusOn === "front") frameTakesFocus();
     },
-    leaveFrame: async () => {
+    focusDocument: async () => {
       sent.push("leaveFrame");
       focusInField = false;
       if (world.frameHeld) return;
@@ -339,7 +339,7 @@ test("guidepup leaves a field that the reload focused, rather than reload the pa
     return null;
   };
   run.seams.readPage = async () => ({ held: true, inFrame: false, inField });
-  run.seams.leaveFrame = async () => { run.sent.push("blur"); inField = false; };
+  run.seams.focusDocument = async () => { run.sent.push("blur"); inField = false; };
   await proveBrowseMode("dialogEscape", dialog, run.seams);
   assert.deepEqual(run.sent, ["NVDA+F5", "blur", "NVDA+F5", "rebuild", "anchor"]);
   assert.deepEqual(steps(run), ["leaveField"]);

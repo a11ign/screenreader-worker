@@ -102,7 +102,7 @@ export type BrowseModeProofSeams = {
   readPage: () => Promise<PageFocus | null>;
   bringToFront: () => Promise<unknown>;
   /** Put the focus back on the page's own document, out of a frame or a field. It presses no key. */
-  leaveFrame: () => Promise<unknown>;
+  focusDocument: () => Promise<unknown>;
   /** Rebuild the buffer where the ask did not. */
   rebuild: () => Promise<unknown>;
   anchor: () => Promise<unknown>;
@@ -158,7 +158,7 @@ const readPage = (seams: BrowseModeProofSeams) => seams.readPage().catch(() => n
 /** Put the focus back on the page's own document when a frame has it. True when it did. */
 async function leftFrame(page: PageFocus | null, seams: BrowseModeProofSeams, record: WayBack): Promise<boolean> {
   if (!page?.inFrame) return false;
-  await seams.leaveFrame().catch(unlessFault(undefined));
+  await seams.focusDocument().catch(unlessFault(undefined));
   record.took("leaveFrame");
   return true;
 }
@@ -191,7 +191,7 @@ function asker(seams: BrowseModeProofSeams) {
   async function reachPageForTheKey() {
     const { page } = await reachPage(seams, record);
     if (!unanswered || !page?.inField || page.inFrame) return;
-    await seams.leaveFrame().catch(unlessFault(undefined));
+    await seams.focusDocument().catch(unlessFault(undefined));
     record.took("leaveField");
   }
 
