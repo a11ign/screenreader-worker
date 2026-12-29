@@ -611,6 +611,8 @@ class Session {
   private async askFocus(): Promise<StreamEvent> {
     const { client } = this.connected();
     const id = ++this.nextId;
+    // What NVDA says for a focus it is asked to take again is the question's, not the last key's (A11-1133).
+    this.unanswered.close();
     this.send(() => client.sendFocus(id));
     return await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
       ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
@@ -929,6 +931,7 @@ class Session {
   private async step(key: string, kindNow: () => Kind,
     { recordAs = key, preparation, asked, stretch }: { recordAs?: string; preparation?: Preparation; asked?: Asked; stretch?: Stretch } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
+    await this.answerLate(); // judged now, against the page it was said on: this key may replace it (A11-1133)
     // `act()` and `type()` have asked already.
     const { caughtUp, question, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
     if (this.modeInDoubt) await this.ping();

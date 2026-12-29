@@ -75,9 +75,12 @@ rs.mock("./capture-setup.ts", () => ({
   anchorToTop: async () => undefined,
   waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
   reportedTitle: async () => "Shop",
+  refuseForeignWindow: async () => undefined,
   STATE_POLL_MS: 1,
   warmUpScreenReader: async () => ({ ok: false, error: "not warmed in a test" }),
 }));
+// What a focus-riding probe owes on its way out is not under test here, and it needs a page.
+rs.mock("./browse-mode-proof.ts", () => ({ proveBrowseMode: async () => undefined, modeSoundQuestion: () => undefined }));
 rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
 rs.mock("./page-after-press.ts", () => ({
   watchPageAfterPress: async () => {
@@ -118,7 +121,7 @@ rs.mock("./browser-session.ts", () => ({
 }));
 
 import { server } from "./server.ts";
-import { activateAndCaptureDelta, probeRouteChange, recordIfLeftTheSite, recordLandingsNotMade } from "./capture-probes.ts";
+import { activateAndCaptureDelta, probeDialogEscape, probeRouteChange, recordIfLeftTheSite, recordLandingsNotMade } from "./capture-probes.ts";
 import { createDiagnostics, recordWhatWasAsked } from "./capture-pure.ts";
 import { mustLoadAfterPressing } from "./press-last.ts";
 import { forBackend } from "./screen-reader-backend.ts";
@@ -254,6 +257,15 @@ describe("the followed link", () => {
     notMeasured(await follow(), why, why);
   });
 
+  test("an unresolved title that comes before the Tab is marked as that (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.answersAfterCheck = "unknown";
+    const into = interaction();
+    await probeRouteChange({ interaction: into, deadline: Date.now() + 60_000, diag: createDiagnostics() });
+    expect(into.formChanges).toMatchObject([{ kind: "route", after: "unknown", afterUnresolved: true }]);
+  });
+
   test("an answer that comes after the wait, before the Tab, is the link's (A11-1133)", async () => {
     asked(false);
     world.state.said = [""];
@@ -283,6 +295,27 @@ describe("the followed link", () => {
     asked(signals);
     world.state.readFails = true;
     notMeasured(await follow(), "the read timed out", "not measured: the read timed out");
+  });
+});
+
+describe("another probe's silence (A11-1133)", () => {
+  const escape = async () => {
+    const diag = createDiagnostics();
+    const result = await probeDialogEscape({ interaction: interaction(), deadline: Date.now() + 60_000, diag });
+    return { result, mark: diag.entries.find((entry) => entry.event === "dialogEscape") };
+  };
+
+  test("an Escape that cannot be settled is not measured, with the reason, never \"\"", async () => {
+    world.nvda.press = async () => { world.state.log.push(""); return undefined; };
+    world.state.unsettled = "NVDA's queue was not empty";
+    const { result, mark } = await escape();
+    expect(result).toBeNull();
+    expect(mark).toMatchObject({ error: "not measured: NVDA's queue was not empty" });
+  });
+
+  test("a settled silent one is \"\"", async () => {
+    world.nvda.press = async () => { world.state.log.push(""); return undefined; };
+    expect((await escape()).result).toMatchObject({ announced: "" });
   });
 });
 

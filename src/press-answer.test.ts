@@ -115,15 +115,17 @@ describe("the wait over the phrase log", () => {
 });
 
 describe("silence is checked before it is recorded", () => {
-  const check = (phrases: string[], why: string | null, now: string[]) =>
+  const check = ({ phrases, why, now }: { phrases: string[]; why: string | null; now: string[] }) =>
     checkSilence({ phrases, unsettled: async () => why, reread: async () => now });
 
   test.each([
-    ["settled and still silent", [""], null, [""], { phrases: [""], unmeasured: null }],
-    ["not settled and still silent", [""], "NVDA's queue was not empty", [""], { phrases: [""], unmeasured: "not measured: NVDA's queue was not empty" }],
-    ["answered during the check", [""], "a document was still loading", ["Loading page"], { phrases: ["Loading page"], unmeasured: null }],
-  ])("%s", async (_name, phrases, why, now, expected) => {
-    expect(await check(phrases, why, now)).toEqual(expected);
+    ["settled and still silent", { phrases: [""], why: null, now: [""] }, { phrases: [""], unmeasured: null }],
+    ["not settled and still silent", { phrases: [""], why: "NVDA's queue was not empty", now: [""] },
+      { phrases: [""], unmeasured: "not measured: NVDA's queue was not empty" }],
+    ["answered during the check", { phrases: [""], why: "a document was still loading", now: ["Loading page"] },
+      { phrases: ["Loading page"], unmeasured: null }],
+  ])("%s", async (_name, given, expected) => {
+    expect(await check(given)).toEqual(expected);
   });
 
   test("words already heard, and guidepup, which cannot say, are not asked about", async () => {

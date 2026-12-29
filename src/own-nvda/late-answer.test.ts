@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "@rstest/core";
 import type { LiveTextSnapshot } from "../page-speech.ts";
-import { FakeAddon, gesture, nvdaEvent, says, scriptDone, settled, speech, type Reply } from "./fake-addon.ts";
+import { FakeAddon, focusRetaken, gesture, nvdaEvent, says, scriptDone, settled, speech, type Reply } from "./fake-addon.ts";
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
@@ -50,7 +50,7 @@ describe("a key with no answer (A11-1133)", () => {
   });
 
   test("speech from before the next key's gesture is the closed key's, however late it is judged", async () => {
-    const { addon, session } = await started((key) => (key === "enter" ? silentEnter : [answer, ...says(["next"])]));
+    const { session } = await started((key) => (key === "enter" ? silentEnter : [answer, ...says(["next"])]));
     await session.press("Enter");
     await session.press("h");
     expect(await session.spokenPhraseLog()).toEqual(["Loading page", "next"]);
@@ -75,6 +75,25 @@ describe("a key with no answer (A11-1133)", () => {
     expect(await session.spokenPhraseLog()).toEqual(["", "second"]);
   });
 
+  test("what NVDA says for a focus it was asked to take again is not the key's", async () => {
+    const { addon, session } = await started();
+    await session.press("Enter");
+    addon.focus = () => [focusRetaken(true), speech(["the document"], "event", false), nvdaEvent("gainFocus"), settled];
+    await session.documentFocus!.takeAgain();
+    expect(await session.spokenPhraseLog()).toEqual([""]);
+  });
+
+  test("late speech is judged before the next key is sent, against the page it was said on", async () => {
+    const { addon, session } = await started((key) => (key === "enter" ? silentEnter : says(["next"])));
+    const readAt: number[] = [];
+    session.beginCapture({ liveText: async () => { readAt.push(addon.keys.length); return { texts: ["12:00"], regions: [], changes: 0, dropped: 0 }; } });
+    await session.press("Enter");
+    addon.send(speech(["ticker"], "unknown"));
+    await arrive();
+    await session.press("h");
+    expect(readAt).toEqual([1]);
+  });
+
   test("speech another key caused is that key's", async () => {
     const { addon, session } = await started();
     await session.press("Enter");
@@ -89,6 +108,9 @@ describe("a key with no answer (A11-1133)", () => {
     expect(addon.keys).toEqual(["NVDA+space".toLowerCase()]);
   });
 
+});
+
+describe("what else closes an open key, or does not answer it (A11-1133)", () => {
   test("a cleared log and a new capture have no entry to change", async () => {
     const { addon, session } = await started();
     await session.press("Enter");

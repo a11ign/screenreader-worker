@@ -18,7 +18,11 @@ Speech belongs to the last key until the reader's next key, unless something els
 - The press wait (`press-answer.ts`) also ends when an entry since the press gains words, and the route probe reads the
   answer once more before its Tab, which is the next key.
 - Before `""` is recorded for a press, NVDA must answer a marker, its queue be empty and no buffer be loading. Otherwise
-  the press is not measured, with the reason (A11-1105).
+  the press is not measured, with the reason (A11-1105). The typed, arrow and dialog-Escape probes check the same, and
+  record the probe as failed.
+- Speech the worker asks for is no key's: a focus NVDA is asked to take again closes the open key. A reload the worker
+  makes in the browser is not seen by the session, so what NVDA says of it can land in the last key's `""` in the log.
+  No probe reads that entry after its own action.
 
 guidepup listens 500 ms for a first phrase and drops what comes later, so on a page that answers after that (18111,
 18155) our `announced` has words where guidepup's is `""`. Ours is what NVDA said.

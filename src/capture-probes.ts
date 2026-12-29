@@ -4538,6 +4538,13 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
   }
 }
 
+/** A probe's words for its keys, settled: where it cannot be, it throws, and the probe's own catch records it as not measured. */
+async function settledPhrases(phrases: string[], before: number, kind: string): Promise<string[]> {
+  const heard = await silenceChecked({ phrases, unmeasured: null }, before, kind);
+  if (heard.unmeasured) throw new Error(heard.unmeasured);
+  return heard.phrases;
+}
+
 /** What the fixed wait heard since `before`, and why it may not be read as silence, where it heard nothing (A11-1133). */
 async function silenceChecked(heard: { phrases: string[]; unmeasured: string | null }, before: number, kind: string) {
   if (heard.unmeasured) return heard;
@@ -5574,7 +5581,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
         return settled;
       },
     });
-    const spoken = log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean);
+    const spoken = (await settledPhrases(log.slice(before), before, "typing")).map((x: unknown) => String(x).trim()).filter(Boolean);
     // A phrase is ECHO when it is one of the characters we sent, and ANNOUNCEMENT otherwise. Compared
     // against the string actually typed rather than against a character class, so a page that legitimately
     // speaks a digit is not silently written off as an echo.
@@ -5640,7 +5647,7 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
     // arrow navigation echoes at once -- and happening to work is not the same as being right. A silent
     // result here is the 2.1.1 finding, so a read that outran the speech would manufacture one.
     const log = await waitForAnnouncement(before, "arrowNav");
-    const announced = log.slice(before).map((x: unknown) => String(x).trim())
+    const announced = (await settledPhrases(log.slice(before), before, "arrowNav")).map((x: unknown) => String(x).trim())
       .filter(Boolean).join(" | ");
     const focusAfter = await reportFocusedControlWithRetry(interaction);
     // Silence after a key that failed is not the widget's silence (A11-1122).
@@ -5687,7 +5694,7 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
  *
  * @param {{ interaction: any, deadline: number, diag: Diag }} ctx
  */
-async function probeDialogEscape({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
+export async function probeDialogEscape({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("dialogEscape", fields);
   let exit: ProbeExit | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
@@ -5717,7 +5724,7 @@ async function probeDialogEscape({ interaction, deadline, diag }: { interaction:
     await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(failed);
     await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(failed);
     const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "dialogEscape")) || [];
-    const announced = log.slice(before).map((x: unknown) => String(x).trim())
+    const announced = (await settledPhrases(log.slice(before), before, "dialogEscape")).map((x: unknown) => String(x).trim())
       .filter(Boolean).join(" | ");
     const focusAfter = await reportFocusedControlWithRetry(interaction);
     mark({ focusBefore, announced: announced.slice(0, 120), focusAfter, ...(swallowed.length ? { swallowed } : {}),
@@ -5971,8 +5978,10 @@ type LinkPress = { after?: string | undefined; unmeasured?: string } | null;
 
 /** A press still "" takes what the log holds now, written into its entry: the last look before the next key. */
 async function answeredBeforeTab(activation: LinkPress, control: string, pressedFrom: number): Promise<void> {
-  if (activation?.after !== "") return;
+  // Only our NVDA's entry can gain words; guidepup's is left as it is.
+  if (activation?.after !== "" || !nvda.pressSpeech) return;
   activation.after = pageSpeechAfter(control, (await phraseLog("routeChange").read()).slice(pressedFrom));
+  if (isUnresolvedDocumentTitle(activation.after)) Object.assign(activation, { afterUnresolved: true });
 }
 
 /** A press that was not measured is `null` with why, never `""`, which is a page that said nothing (A11-1105). */
