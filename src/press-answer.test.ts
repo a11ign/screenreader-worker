@@ -100,6 +100,19 @@ describe("the wait over the phrase log", () => {
     expect(log).toEqual(["answer", "more"]);
   });
 
+  test("words filled in during the quiet keep it open, whatever was said before the press", async () => {
+    const empty = ["old", ""];
+    const filled = ["old", "answer"];
+    const logs = [...Array.from({ length: 5 }, () => empty), ...Array.from({ length: 4 }, () => filled), [...filled, "more"]];
+    expect(await onTheClock(waitForAnnouncement(reading(...logs), 1))).toEqual(["old", "answer", "more"]);
+  });
+
+  test("an unresolved title is waited past, and the title that resolves it is returned", async () => {
+    const logs = [...Array.from({ length: 12 }, () => ["unknown"]), ["unknown", "Claim details, document"]];
+    expect(await onTheClock(heardByFixedWait(reading(...logs), 0, { kind: "submit", control: "Claim, button" })))
+      .toEqual(["unknown", "Claim details, document"]);
+  });
+
   test("words that were there before the press are not the press's", async () => {
     const startedAt = Date.now();
     expect(await onTheClock(waitForAnnouncement(reading(["heading"]), 1))).toEqual(["heading"]);

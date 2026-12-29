@@ -1,7 +1,9 @@
 // A11-1133: the count of answers a capture lost, which is also step 2's pass rule on a box. Made-up records; no NVDA.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@rstest/core";
 import { captureFiles, lostAnswers } from "./late-answers.ts";
 
@@ -45,6 +47,28 @@ describe("the answers a capture lost", () => {
     expect(await lost(capture([enter], late, 68, { event: "liveText" }))).toEqual([[0, "price", "not separable"]]);
     expect(await lost(capture([enter], late, 66))).toEqual([[0, "price", "not separable"]]);
   });
+});
+
+test("a capture with no protocol number is an old one", async () => {
+  const made = capture([{ ...enter, utterances: [said("Loading page", 531)] }]);
+  delete (made as { environment?: unknown }).environment;
+  expect(await lost(made)).toEqual([[0, "Loading page", "not separable"]]);
+});
+
+test("run over a folder, it lists each answer lost and counts them by key", () => {
+  const folder = mkdtempSync(join(tmpdir(), "late-answers-"));
+  try {
+    const made = capture([enter, { key: "tab", kind: "tab", sentAtEpochMs: 11_000, utterances: [said("About, link", 50)] }],
+      [{ ...said("Loading page", 600), afterStep: 0 }]);
+    writeFileSync(join(folder, "a.p1.json"), JSON.stringify({ capture: made })); // as a fetched job keeps it
+    const script = fileURLToPath(new URL("./late-answers.ts", import.meta.url));
+    const out = execFileSync(process.execPath, [script, folder], { encoding: "utf8" });
+    expect(out).toContain('step 0 enter 600 ms live text none seen: "Loading page"');
+    expect(out).toContain("1 captures by our NVDA, 2 steps, 1 activations.");
+    expect(out).toContain("enter | 1 | 0");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("the captures of a folder are its <page>.p<pass>.json files, and a file is itself", () => {

@@ -1,6 +1,6 @@
 /**
- * WAITING FOR WHAT A PRESS SAID, in the phrase log (A11-1133, `docs/late-speech-a11-1133.md`). The log, the sleep and the
- * clock are passed in, so the wait is tested without NVDA.
+ * WAITING FOR WHAT A PRESS SAID, in the phrase log (A11-1133, `docs/late-speech-a11-1133.md`). The log and the sleep are
+ * passed in, so the wait is tested without NVDA.
  *
  * The log holds one entry per key with our NVDA, "" until it is answered, and the answer may take that entry's place
  * later. So a wait ends on a new entry, or on an entry since the press gaining words: the length alone would miss it.
@@ -22,7 +22,6 @@ export const PRESS_WAIT = {
 export interface PressLog {
   read(): Promise<string[]>;
   sleep(ms: number): Promise<unknown>;
-  now?: () => number;
   /** A line for the capture's sweep log. */
   note?: (line: string) => void;
 }
@@ -42,22 +41,22 @@ const past = (now: Progress, then: Progress): boolean => now.length > then.lengt
  * Poll until the log gets past `from`, then until it goes quiet. A page that announces nothing must still be allowed to,
  * so nothing is given up before `waitMs`. Returns the full log, for the caller to slice from `since`.
  */
-export async function waitForAnnouncement({ read, sleep, now = Date.now }: PressLog, since: number,
+export async function waitForAnnouncement({ read, sleep }: PressLog, since: number,
   from: Progress = { length: since, words: 0 }): Promise<string[]> {
-  const deadline = now() + PRESS_WAIT.waitMs;
+  const deadline = Date.now() + PRESS_WAIT.waitMs;
   let log: string[] = [];
-  while (now() < deadline) {
+  while (Date.now() < deadline) {
     log = await read();
     if (past(progressOf(log, since), from)) break;
     await sleep(PRESS_WAIT.pollMs);
   }
   if (!past(progressOf(log, since), from)) return log; // genuinely silent: the finding, not a failure
   let heard = progressOf(log, since);
-  for (let quiet = now() + PRESS_WAIT.quietMs; now() < quiet && now() < deadline;) {
+  for (let quiet = Date.now() + PRESS_WAIT.quietMs; Date.now() < quiet && Date.now() < deadline;) {
     await sleep(PRESS_WAIT.pollMs);
     log = await read();
     const reached = progressOf(log, since);
-    if (past(reached, heard)) quiet = now() + PRESS_WAIT.quietMs;
+    if (past(reached, heard)) quiet = Date.now() + PRESS_WAIT.quietMs;
     heard = reached;
   }
   return log;

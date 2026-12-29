@@ -94,12 +94,21 @@ describe("a key with no answer (A11-1133)", () => {
     expect(readAt).toEqual([1]);
   });
 
+  test("speech the key itself caused is its answer, however late", async () => {
+    const { addon, session } = await started();
+    await session.press("Enter");
+    expect(await late(addon, session, speech(["of this key"]))).toEqual(["of this key"]);
+  });
+
   test("speech another key caused is that key's", async () => {
     const { addon, session } = await started();
     await session.press("Enter");
     expect(await late(addon, session, { ...speech(["of another"]), trigger: { kind: "key", commandId: 99 } })).toEqual([""]);
   });
 
+});
+
+describe("what a late utterance can answer (A11-1133)", () => {
   test("a script's key takes what the browser says for it after its scriptDone", async () => {
     const { addon, session } = await started(() => [gesture, speech(["focus mode"], "event", false), scriptDone, settled]);
     await session.press("NVDA+Space");
@@ -157,5 +166,32 @@ describe("the two records that showed it, replayed", () => {
     const { log, step } = await replayed("18182");
     expect(log).toEqual(["heading, level 1, Measuring America's People and Economy"]);
     expect(step.lateAnswer).toEqual({ phrase: log[0], ms: 262 });
+  });
+});
+
+describe("whether silence can be recorded (A11-1133)", () => {
+  const asked = async () => {
+    const { addon, session } = await started();
+    await session.press("Enter");
+    return { addon, unsettled: () => session.pressSpeech!.unsettled() };
+  };
+
+  test("once NVDA has answered a marker with an empty queue and nothing loading", async () => {
+    expect(await (await asked()).unsettled()).toBeNull();
+  });
+
+  test("not where NVDA does not answer the marker", async () => {
+    const { addon, unsettled } = await asked();
+    addon.answersPings = false;
+    expect(await unsettled()).toBe("NVDA did not answer a marker in 60 ms");
+  });
+
+  test("not while NVDA's queue holds something; an empty queue a moment later is waited for", async () => {
+    const { addon, unsettled } = await asked();
+    addon.send(speech(["more"], "unknown"));
+    await arrive();
+    expect(await unsettled()).toBe("NVDA's queue was not empty");
+    setTimeout(() => addon.send(settled), 15);
+    expect(await unsettled()).toBeNull();
   });
 });

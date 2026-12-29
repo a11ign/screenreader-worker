@@ -60,7 +60,7 @@ import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
 import { characterKey, nvdaKey, OWN_KEYBOARD_COMMANDS, type OwnCommand } from "./keys.ts";
-import { causedByAnotherKey, LateAnswers } from "./late-answer.ts";
+import { LateAnswers } from "./late-answer.ts";
 import { startOwnNvda, type OwnNvda, type OwnNvdaOptions } from "./lifecycle.ts";
 import { spokenPhrase } from "./speech-text.ts";
 
@@ -978,7 +978,7 @@ class Session {
     const afterStep = this.steps.length - 1;
     const took = ({ phrase, ms }: SpokenUtterance) => { record.lateAnswer = { phrase, ms }; };
     this.unanswered.wait({ ...judged, commandId, index: this.log.length - 1, took },
-      this.late.filter((utterance) => utterance.afterStep === afterStep && !causedByAnotherKey(utterance, commandId)));
+      this.late.filter((utterance) => utterance.afterStep === afterStep));
   }
 
   /** NVDA+Tab alone says "off screen", so no other key is asked about. */
