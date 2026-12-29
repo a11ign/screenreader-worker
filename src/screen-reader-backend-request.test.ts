@@ -20,7 +20,7 @@ rs.mock("./capture-core.ts", () => ({
   runningBrowserApp: () => captureSetup.runningBrowserApp(),
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean}) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean }) => {
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);
     world.atOnce.push(opts.ownPressAtOnce);
