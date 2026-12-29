@@ -1,5 +1,6 @@
 // The wait before NVDA+Tab against a real Chromium, with our session and the real page watch (A11-1124). NVDA is made up:
-// its focus answer is where the page had the focused element a set time ago, as a tree that lags the page would say it.
+// after a Tab its focus answer is, for a set number of questions, where the focused element stood before it, as a tree
+// that lags the page would say it.
 // What the page "had" is Chromium's IntersectionObserver, not the rule's own reckoning. No speech claim.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start.
@@ -7,6 +8,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 
+import { waitForScrollToSettle } from "./browser-session.ts";
 import { SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
 import { FOCUS_PLACE_EXPRESSION, type FocusPlaceMode, type PageFocus, type PageFocusPlace } from "./focus-place.ts";
 import { connect, fixturePage, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
@@ -62,18 +64,20 @@ async function tab(): Promise<void> {
   for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
 }
 
-/** A tree `lagMs` behind the page: until then it says where the newly focused element stood before the Tab. */
-async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, lagMs: number) {
+/** A tree behind the page for the first `staleAsks` questions after a Tab: it says where the new focus stood before. */
+async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, staleAsks: number) {
   await load(name);
   const addon = new FakeAddon();
   let beforeTab: Record<string, Seen> = {};
-  let tabbedAt = 0;
+  let asks = 0;
+  /** What the tree says to the question after `asks` of them. */
   const tree = async (): Promise<Seen> => {
-    const now = (await seeAll())[await focusedId()]!;
-    return Date.now() - tabbedAt < lagMs ? beforeTab[await focusedId()]! : now;
+    const id = await focusedId();
+    return asks < staleAsks ? beforeTab[id]! : (await seeAll())[id]!;
   };
   addon.near = async () => {
     const { left, top, width, height, offscreen } = await tree();
+    asks += 1;
     return nearAnswer(undefined, "next", { states: offscreen ? ["OFFSCREEN"] : [], rect: { left, top, width, height } });
   };
   /** What the tree and the page said as NVDA+Tab arrived. */
@@ -84,7 +88,7 @@ async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, lagM
       addon.send(gesture);
       if (key === "tab") {
         beforeTab = await seeAll();
-        tabbedAt = Date.now();
+        asks = 0;
         await tab();
         addon.send(speech(["link"])); // a Tab that says nothing is waited on for longer than the tree lags
       } else {
@@ -97,7 +101,7 @@ async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, lagM
     return [];
   };
   const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" },
-    { start: addon.start, bounds: { gestureMs: 2_000, scriptMs: 2_000, tabMs: 2_000, pingMs: 2_000 } });
+    { start: addon.start, bounds: { gestureMs: 2_000, scriptMs: 2_000, tabMs: 2_000, pingMs: 2_000 }, focusPlaceBounds: { laterMs: [5, 10] } });
   await session.start();
   session.beginCapture({ page: watchPageChanges(), catchUp: false, focusPlace: mode });
   const stops = await page.evaluate("document.querySelectorAll('a[id]').length") as number;
@@ -118,7 +122,7 @@ async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, lagM
 const EXPECTED_SLIDER = [["before", false], ["stays", false], ["leaves", true], ["gone", true], ["back", false]] as const;
 
 test("on a slider the key waits until the tree says off screen what the page does, both ways", { skip: SKIP, timeout: 90_000 }, async () => {
-  const { atKey, steps, totals } = await walk("slider", "wait", 500);
+  const { atKey, steps, totals } = await walk("slider", "wait", 2);
   assert.deepEqual(atKey.map(({ id, tree }) => [id, tree]), EXPECTED_SLIDER.map((stop) => [...stop]));
   assert.ok(atKey.every((stop) => stop.tree === stop.page), JSON.stringify(atKey));
   // `leaves` and `back` are where the tree was behind.
@@ -129,7 +133,7 @@ test("on a slider the key waits until the tree says off screen what the page doe
 });
 
 test("recording alone presses the key while the tree is behind, and notes the tree catching up", { skip: SKIP, timeout: 90_000 }, async () => {
-  const { atKey, steps, totals } = await walk("slider", "record", 500);
+  const { atKey, steps, totals } = await walk("slider", "record", 2);
   assert.deepEqual(atKey.filter((stop) => stop.tree !== stop.page).map((stop) => stop.id), ["leaves", "back"]);
   assert.equal(totals.waits, 0);
   const leaves = steps[2]!;
@@ -143,7 +147,7 @@ test("a page with nothing off screen waits for nothing, and a link brought into 
   const current = await walk("window-scroll", "wait", 0);
   assert.equal(current.totals.waits, 0);
   assert.equal(current.totals.asked, 3);
-  const behind = await walk("window-scroll", "wait", 500);
+  const behind = await walk("window-scroll", "wait", 2);
   assert.equal(behind.totals.ceilings, 0);
   assert.ok(behind.totals.waits >= 1, JSON.stringify(behind.totals));
   assert.ok(behind.atKey.every((stop) => !stop.tree && !stop.page), JSON.stringify(behind.atKey));
@@ -224,4 +228,5 @@ test("the scroll wait also says where the focused element stands and what is scr
   assert.equal(place.offscreen, true);
   assert.ok(place.box.left < 0, JSON.stringify(place.box));
   assert.deepEqual(place.scrolled, [{ depth: 2, left: 1150, top: 0 }]);
+  assert.deepEqual((await waitForScrollToSettle())?.place, place, "and the worker's own read of the wait keeps it");
 });

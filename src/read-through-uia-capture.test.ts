@@ -7,6 +7,7 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 import * as actualSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as actualSession from "./own-nvda/session.ts" with { rstest: "importActual" };
 import { captureWithNvda } from "./capture-core.ts";
+import { readingWith } from "./screen-reader-backend.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 
 /** What the capture's sweeps heard for the frame key, and what our add-on said the documents were read through. */
@@ -106,4 +107,12 @@ describe("a capture NVDA read through UIA fails", () => {
     read.apis = backend === "own" ? ["virtualBuffer"] : [];
     await expect(capture(backend)).resolves.toMatchObject({ structure: { frames: ["frame, Map"] } });
   });
+});
+
+test("the capture hands the request's waits, and its focus place, to our reader (A11-1124)", async () => {
+  await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own", ownCatchUp: false, ownFocusPlace: "wait" });
+  // What the capture asked for is what the next session to read with it is given.
+  const beginCapture = rs.fn();
+  readingWith({ beginCapture } as never);
+  expect(beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ catchUp: false, focusPlace: "wait" }));
 });

@@ -126,7 +126,7 @@ test.each([
   expect(world.asked).toEqual([]);
 });
 
-test.each([[undefined, "off"], ["off", "off"], ["record", "record"], ["wait", "wait"]])("ownFocusPlace %s reaches our NVDA's capture as %s", async (sent, mode) => {
+test.each([[undefined, "off"], [null, "off"], ["off", "off"], ["record", "record"], ["wait", "wait"]])("ownFocusPlace %s reaches our NVDA's capture as %s", async (sent, mode) => {
   const { status } = await capture({ screenReaderBackend: "own", ownFocusPlace: sent });
   expect(status).toBe(200);
   expect(world.focusPlace).toEqual([mode]);

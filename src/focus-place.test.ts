@@ -3,6 +3,7 @@ import { describe, expect, test } from "@rstest/core";
 
 import { FocusPlace, FOCUS_PLACE_BOUNDS, type FocusPlaceIo, type NotComparable, type PageFocus, type PageFocusPlace } from "./focus-place.ts";
 import type { NearAnswer } from "./page-caught-up.ts";
+import { watchPageChanges } from "./page-changes.ts";
 
 const BOX = { left: -200, top: 40, width: 90, height: 20 };
 const place = (offscreen: boolean, ratio = 1): PageFocusPlace => ({ box: BOX, offscreen, ratio, scrolled: [] });
@@ -173,5 +174,23 @@ describe('"record" never waits', () => {
     await rule.afterKey(io, step, { tabAt: null, sentAt: 1_000 });
     expect(asked).toEqual({ page: 1, near: 1 });
     expect(step).not.toHaveProperty("later");
+  });
+});
+
+// The page watch's side of the question, with a made-up DevTools socket.
+describe("the page watch asks where the focus is", () => {
+  const watching = (value: unknown) => watchPageChanges({ open: () => ({
+    send: async (method: string) => (method === "Page.getFrameTree" ? { frameTree: { frame: { id: "frame" } } }
+      : method === "Page.createIsolatedWorld" ? { executionContextId: 1 } : { result: { value } }),
+    dropped: () => false,
+    close: () => undefined,
+  }) as never });
+
+  test("and hands on the page's answer", async () => {
+    expect(await watching(place(true)).focused()).toEqual(place(true));
+  });
+
+  test("and says null where the page answered nothing", async () => {
+    expect(await watching(undefined).focused()).toBeNull();
   });
 });
