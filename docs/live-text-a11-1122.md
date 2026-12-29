@@ -122,5 +122,14 @@ Where the three captures of 18164 differ (the page's own content), pass 3 agains
 **What the boxes do not show.** On 0.39.6 one of three captures had the page's text at Escape, so three empty ones can
 also happen by chance. The fix is held by the tests in `src/own-nvda/session.test.ts`.
 
-18527 and 18663 were not read again: their readings above stand (18527 is reported by reader, and further tries are a
-limit, not a count to reach).
+Which release each page was read on, with both readers unless said:
+
+| Page | Release | Jobs |
+|---|---|---|
+| 18164 | 0.39.6; 0.39.11 (our reader) | `fj-20261229T183835Z-0f5e87`, `fj-20261229T183839Z-354450`; `fj-20261229T202824Z-1da2f4` |
+| generated | 0.39.6; 0.39.11 (our reader) | the same three |
+| 18527 | 0.39.6 only | `fj-20261229T183835Z-0f5e87`, `fj-20261229T183839Z-354450` |
+| 18663 | 0.39.6 only | the same two |
+
+18527 and 18663 were not read again on 0.39.11, which changes only the second Escape on a page that never rests. A11-1132
+reads all development pages with both readers on a release that holds it.
