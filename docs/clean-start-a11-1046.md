@@ -2,7 +2,8 @@
 
 The plan has four steps: time each part and remove the worker's own waits (this one), measure and build the clean
 start, try the modes and keep the fastest proved clean, then the proof, the time and the gate. A box runs only a
-published release, so step 2 measured on step 1's (0.31.0) and its own build is not measured yet: that is step 3.
+published release, so step 2 measured on step 1's (0.31.0); its own build was measured in step 3. Each section below
+is the state when it was written, and the last one holds the latest figures.
 
 Step 1 changes nothing a capture reads, so `CAPTURE_PROTOCOL_VERSION` stays. Step 2 raises it.
 
@@ -295,7 +296,8 @@ any box: a trial puts it on with `own-nvda.yml -e` (control, `docs/fleet-jobs.md
 ## Step 4: the proof and the time, on 0.35.2 (2026-12-28)
 
 Trial `@a11ign/screenreader-worker@0.35.2`, our NVDA from add-on run `52179708849`, frozen pages, probes on. All jobs are
-`fj-20261228T…` and are named by the rest of their id.
+`fj-20261228T…` and are named by the rest of their id. This section is the state on 0.35.2: what it left open was taken
+later on 0.36.4, under [the figures for the production decision](#the-proof-and-the-figures-for-the-production-decision-2026-12-28-and-29-0364).
 
 ### One box smoke, and two things first seen on a box
 
@@ -395,19 +397,20 @@ says nothing. All 16 captures of ours had the right title. The worker makes its 
 restored.
 
 What is left to try is Edge's `UserFeedbackAllowed` policy (`SOFTWARE\Policies\Microsoft\Edge`), which turns Edge's
-feedback feature off. Its page does not mention the toolbar button, and it was not tried: it changes a box's setup.
+feedback feature off. Its page does not mention the toolbar button, and it was not tried on 0.35.2: it changes a box's setup.
+It was tried later and stops the notice (below).
 
 Our NVDA attributes the notice to the title key, with the same cause and source as the title. The add-on now says whether a
 key's script made each utterance (`inScript`, add-on run `52270420110`), and the worker takes the title and the current
 line only from those. guidepup gives no such signal, so **with guidepup nothing stops the notice being taken for the
-title**. Neither the add-on build nor this worker change has run on a box.
+title**. Neither the add-on build nor this worker change had run on a box then; both ran later with 0.36.4.
 
 It does not explain the long 18514 capture: all ten captures of that job pair record the notice before the first key.
 
-### Not done: the self-agreement gate
+### The self-agreement gate on 0.35.2 was cancelled
 
 The gate was run on 0.35.2 (`071318Z-0ce39e`) and cancelled when the notice fix was asked for: the gate that counts runs
-on the release with the fix, which does not exist yet. The pin does not move.
+on the release with the fix. It has since run on 0.36.4 and passed, under [the figures for the production decision](#the-proof-and-the-figures-for-the-production-decision-2026-12-28-and-29-0364).
 
 ### The boxes
 
@@ -428,8 +431,8 @@ prepare, calm. "Start and wait" is the time to the first read plus the time outs
 | 18514, ours | +16.6 s | +15.4 | +2.7 | -1.5 | nothing |
 | 18514, guidepup | +16.7 s | +17.2 | +0.3 | -0.8 | nothing |
 
-The last column is the `focusContext` load of the 0.35.2 captures, which the change does not make. **It is not timed on a
-box yet:** the change needs a release.
+The last column is the `focusContext` load of the 0.35.2 captures, which the change was expected not to make. Measured
+since on 0.36.4: that saving did not happen. The load was made on 18160 (the watch saw `dom` and `frames` change) and on 18506 (`tab-count`).
 
 ### Why a new profile's reload did not give the keyboard back
 
@@ -441,14 +444,15 @@ That load was then not used by `focusContext`, which loaded the page again: 3.1 
 **The change:** the window is brought to the front first and the page loaded after it, so the load is one nothing has
 focused and `focusContext` starts on it (`takeKeyboardBack`). Where the page does not hold the keyboard at the load's end,
 it is brought forward again and `focusContext` loads its own, as before. `CAPTURE_PROTOCOL_VERSION` is 64.
-**Unchecked on a box:** that `Page.bringToFront` before the load keeps the keyboard through it. If it does not, the
-captures read as on 0.35.2 and `keyboardReturn` followed by a reloading `contextStartReload` shows it.
+**Seen on a box since (0.36.4):** on 18100, 18106 and 18108 the page held the keyboard after `Page.bringToFront` and the
+load, and `focusContext` started on that load. Where it does not, `keyboardReturn` followed by a reloading
+`contextStartReload` shows it.
 
 ### What stays, with its cause and its seconds
 
 - **Three loads more on a page whose walk stays in it** (18101, 18514): before `focusContext`, before `focusReveal` and
   before the presses, 3.2 to 6.3 s each. Each probe is owed a page nothing has focused. Since protocol 65 a load is left
-  out where the page is as loaded (below); what that leaves of these is not measured.
+  out where the page is as loaded (below); on 18101 and 18514 none of these was left out.
 - **The wait for the next start** (2.5 to 3.6 s more than before on our NVDA, with the shorter start taken off): a capture
   that follows another at once waits 5 to 8 s for the last NVDA and Edge to end and the next to start (NVDA 3.4 to 4.4 s,
   Edge 1.4 to 1.5 s, one after the other, as NVDA starts before Edge). A capture after a pause does not wait.
@@ -472,8 +476,34 @@ rule for `focusContext` after `keyboardReturn` (`loadedBy: "keyboardReturn"`): t
 - **Not shown by any reading:** what a page's script keeps in variables, storage or timers, a closed shadow root on a
   plain element, a style rule rewritten in place, a running animation and a canvas. A change a handler makes later than the question is not seen either.
 
-**The proof is not taken yet.** On one box, our reader first: 18101, 18160, 18506, 18514 and generated pages, 5 captures
-with `loadBeforeEveryProbe: true` and 5 without. `focusContext`, `focusReveal`, `formChanges`, `stateChanges` and
-`postSubmitFields` must be the same, unit for unit. A difference the shorter way causes keeps that load, written here with
-its page and cause. Then those pages are timed against today's release on the same box. The ticket gives this half a day;
-without the proof by then, the loads stay.
+### The proof, and the figures for the production decision (2026-12-28 and 29, 0.36.4)
+
+**The proof passed on both backends.** 18101, 18160, 18506 and 18514 have no pairs of 5: the capture leaves no load out on
+them, so both settings run the same steps and a pair could only show how alike two captures are, which the self-agreement
+gate measured on 65 pages (99.85%). On the pages where loads are left out (18100: 3 a capture, 18106: 2, 18108: 1), 5 captures with `loadBeforeEveryProbe: true` and 5
+without gave the same `focusContext`, `focusReveal`, `formChanges`, `stateChanges` and `postSubmitFields`, unit for unit,
+apart from `baselineWaitedMs`. The load is left out. With our reader it saves 10, 6 and 3 s a capture (median); under
+guidepup the seconds were not timed.
+
+**Seconds a capture on the same box**, median (lowest to highest), captures. 18101 and 18160 on one box, 18506 and 18514 on
+another:
+
+| Page | 0.30.7 (production), guidepup | 0.36.4, guidepup | 0.36.4, our reader |
+|---|---|---|---|
+| 18101 | 327 (327 to 327), 2 | 330 (330 to 330), 2, +1% | 168 (168 to 168), 2, -49% |
+| 18160 | 469 (469 to 469), 2 | 448 (448 to 448), 2, -4% | 224 (223 to 225), 2, -52% |
+| 18506 | 417 (416 to 418), 2 | 379 (379 to 379), 2, -9% | 197 (197 to 197), 2, -53% |
+| 18514 | 329 (328 to 330), 2 | 343 (340 to 346), 2, +4% | 169 (169 to 172), 3, -49% |
+
+The goal (no page slower than today) is missed under guidepup on 18514 (+14 s) and 18101 (+3 s). 18122 was not timed.
+One capture with our reader on 18506 failed ("NVDA's main thread did not answer in 2000 ms") and was taken again.
+
+**The self-agreement gate passed** (job `fj-20261228T204436Z-24d122`, guidepup, frozen pages): 99.85% overall (13583 of
+13604), 99.91% on `focusOrder` (5721 of 5726), 65 pages, 130 of 130 captures, 0.01% incomplete, `CORRECTNESS: ok`. The gate
+of 0.30.7 gave 99.91% and 99.91%. Our reader was not gated.
+
+**Edge's "Send feedback button removed from toolbar"**, 10 captures of 10 pages a backend: without a policy our reader
+recorded it in 10 and guidepup in 0 (guidepup records no speech between keys); with the Edge policy `UserFeedbackAllowed`=0,
+0 and 0. The policy is in a11ign/control#260, to go live with the clean start and not before it.
+
+Production stays on 0.30.7 until the owner has decided on these figures.
