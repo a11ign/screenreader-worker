@@ -365,7 +365,7 @@ test("each ask records whether the page saw a focus event or scrolled", async ()
 test("each sound is recorded with how long after its press it came", async () => {
   const now = 100;
   const sounds: ModeSounds = { count: () => 0, reported: () => null, last: () => null, next: async () => ({ mode: "browse", atMs: now + 40 }) };
-  const asked = await askByModeSound({ press: async () => undefined, sounds, page: still, now: () => now });
+  const asked = await askByModeSound({ queueFree: free, press: async () => undefined, sounds, page: still, now: () => now });
   assert.deepEqual(asked.sounds, [{ mode: "browse", afterMs: 40 }]);
 });
 
