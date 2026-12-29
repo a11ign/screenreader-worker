@@ -1,13 +1,14 @@
 # A11-1135: why media, a counter and the focus differ between the two readers on four pages
 
-**Four causes, not one. None is the window's state, and nothing of ours is changed.** Three come from a key that one
-reader sends or a wait that one reader has, and the page's own script answers it. All four were reproduced on a
-generated page on a box.
+**Four causes, not one. None is the window's state, and nothing of ours is changed.** Each comes from a key that one
+reader sends or a wait that one reader has, and the page's own script answers it. Three were reproduced on a generated
+page on a box in every capture. The counter was reproduced only in part: our reader read the finished figure every time,
+and guidepup read it part way in 1 of 3.
 
 ## The run
 
 Box `a11y-worker-14`, 29 December 2026. Worker 0.39.11 (a trial), our add-on from run 52580393905, NVDA 2026.3.2,
-Edge 156.0.4314.42. **37 minutes** of box time, one box, deploy to read-back (21:43Z to 22:20Z).
+Edge 156.0.4314.42. **38 minutes** of box time, one box, deploy to read-back (21:42Z to 22:20Z).
 The page is [`src/fixtures/reader-keys/index.html`](../src/fixtures/reader-keys/index.html), served by
 `physical-key/serve.ts`; `page.test.ts` runs its rules in Chromium. Three captures a reader, alternating, and one of ours
 with `ownCatchUp: false`. The request is A11-1126's for 18511 (`probeFocus` only, `steps` 600).
@@ -18,20 +19,26 @@ with `ownCatchUp: false`. The request is A11-1126's for 18511 (`probeFocus` only
 | guidepup | `fj-20261229T220223Z-08aed7`, `fj-20261229T220248Z-302647`, `fj-20261229T220318Z-3092bd` |
 | ours, `ownCatchUp: false` | `fj-20261229T220331Z-04a5c5` |
 
-A first round (`fj-20261229T214928Z-31c23e` and six after it) is used only for Escape and Control: the page's videos had
-`controls`, and the Tab walk of both readers ended on them after three stops (`stalled`).
+A first round (`fj-20261229T214928Z-31c23e` and six after it) is used only for Escape, Control and autoplay: the page's
+videos had `controls`, and the Tab walk of both readers ended on them after three stops (`stalled`).
 
 The logs and the fetched jobs are on the agents host in `~/.local/share/a11ign/fleet-records/a11-1135/`.
 
 ## Window, focus and activation: the same
 
-Both readers: the window visible, focused from 0.9 to 1.3 s after the page started and still focused, about 32
-animation frames and 10 timers of 100 ms a second, and user activation from the first Tab. Guess 1 and guess 2 of the
-ticket are not causes. For guess 2: Blink grants activation on a `keydown` that is neither a modifier nor Escape
-(`third_party/blink/renderer/core/input/keyboard_event_manager.cc` lines 253 to 260 at tag 156.0.8078.159), so the keys
-that differ here (Control, Shift, an early Escape) grant none. Autoplay: every load of the second round played both
-videos under both readers. In the first round two of our three loads refused the unmuted one; why is not known, and none
-of the four differences rests on it.
+Each capture loads the page twice: the load it reads (about 50 to 90 s of log) and a second of 3 to 4 s. The figures
+here are of the first.
+
+Both readers: the window visible, focused from 0.9 to 1.3 s after the page started and still focused, 30 to 46 animation
+frames a second (about 33) and 10 timers of 100 ms. The page had no user activation through the read-through, and had it
+by the first Tab of the Tab walk, under both. What granted it is not in the log: in several loads it is there before that
+Tab. Guess 1 and guess 2 of the ticket are not causes. For guess 2: Blink grants activation on a `keydown` that is neither
+a modifier nor Escape (`third_party/blink/renderer/core/input/keyboard_event_manager.cc` lines 253 to 260 at tag
+156.0.8078.159), so the keys that differ here (Control, Shift, an early Escape) grant none.
+
+Autoplay: the muted video played in every load. The unmuted one was refused now and then under both readers: in the
+second round in 1 of 3 of guidepup's read loads, 0 of 4 of ours and all 7 of the short second loads, and in the first
+round in 2 of 3 of our read loads. Why is not known, and none of the four differences rests on it.
 
 ## The keys that reach the page
 
@@ -91,8 +98,8 @@ it again.
 | after the Tab | on the button | it reads |
 |---|---|---|
 | 0 ms | `keyup` Tab | Pause |
-| 0.22 s | `keyup` Control | Play |
-| 0.50 s | `keyup` Control | Pause |
+| 0.23 s | `keyup` Control | Play |
+| 0.51 s | `keyup` Control | Pause |
 
 The stop's words are NVDA+Tab's, asked between the two Controls: **Play** in 3 of 3 of guidepup's, **Pause** in 4 of 4 of
 ours, which send no `keyup` there but Tab's.
@@ -119,7 +126,7 @@ scrolls it into view again and restarts the count. Ours holds a key while the pa
 | ours, `ownCatchUp: false` | 9th | none |
 | guidepup, 3 captures | 10th, 10th, 9th | |
 
-The kept captures of 18634 itself show the same wait on the key that differs: our `k` was held 660 to 698 ms as `near`,
+A11-1126's captures of 18634 itself show the same wait on the key that differs: our `k` was held 660 to 698 ms as `near`,
 and said 10TH where guidepup's link list said 1TH. **One limit of the generated page:** its links and headings sweeps
 read 0th under both readers, so it shows the rule at a Tab stop and not at a `k`.
 
@@ -157,8 +164,9 @@ would still be missed.
 
 ## Also seen
 
-- Where a page moves the focus 600 ms after a Tab, pace decides what is read. Ours, a Tab each 0.4 to 0.6 s, read the
-  landing link as a stop of its own; guidepup, a Tab each 0.8 to 1.0 s, did not. This is none of the eight units.
+- Where a page moves the focus 600 ms after a Tab, pace decides what is read. In the first load of each reader, the next
+  Tab came 0.41 s after the one that reached that button under ours and 1.05 s under guidepup: ours read the landing link
+  as a stop of its own, guidepup did not. This is none of the eight units.
 - guidepup's Control, Shift or Alt for a key NVDA runs as a script is what a person's keyboard sends, and ours sends
   none (accepted by A11-1130). Its Control before **every** action is what a person does not send.
 - Our reader still presses Control before an Enter (`src/own-nvda/session.ts`, A11-1012), so a page with listeners like

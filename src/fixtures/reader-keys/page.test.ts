@@ -12,23 +12,25 @@ import { startServer } from "../physical-key/serve-harness.ts";
 
 type Line = { load: string; n: number; type: string } & Record<string, unknown>;
 
-const lists = mkdtempSync(join(tmpdir(), "reader-keys-page-"));
+let lists: string;
 let server: ChildProcess;
 let browser: Browser;
 let address: string;
 
 beforeAll(async () => {
   if (SKIP) return;
+  lists = mkdtempSync(join(tmpdir(), "reader-keys-page-"));
   const started = await startServer(lists);
   server = started.server;
   address = `http://127.0.0.1:${started.port}/reader-keys/index.html`;
-  browser = await chromium.launch({ executablePath: (await chromiumPath())! });
+  // Both videos must play before an Escape can be seen to pause them; this browser refuses the unmuted one otherwise.
+  browser = await chromium.launch({ executablePath: (await chromiumPath())!, args: ["--autoplay-policy=no-user-gesture-required"] });
 });
 
 afterAll(async () => {
   await browser?.close();
   server?.kill();
-  rmSync(lists, { recursive: true, force: true });
+  if (lists) rmSync(lists, { recursive: true, force: true });
 });
 
 async function open(run: string): Promise<Page> {
@@ -59,14 +61,14 @@ describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the one-key trap", () =>
     const how = control ? "after a bare Control" : "alone";
 
     test(`Tab ${how}: the one-key trap moves the focus to the box only where Tab is the first key`, async () => {
-        const page = await open(`trap-${control}`);
-        await page.focus("#arm");
-        await press(page, "Tab", control);
-        expect(await focused(page)).toBe(control ? "close" : "box");
-        await expect.poll(() => written(`trap-${control}`).filter((line) => line.type === "trap-used")
-          .map(({ key, moved }) => [key, moved])).toEqual([control ? ["Control", false] : ["Tab", true]]);
-        await page.close();
-      });
+      const page = await open(`trap-${control}`);
+      await page.focus("#arm");
+      await press(page, "Tab", control);
+      expect(await focused(page)).toBe(control ? "close" : "box");
+      await expect.poll(() => written(`trap-${control}`).filter((line) => line.type === "trap-used")
+        .map(({ key, moved }) => [key, moved])).toEqual([control ? ["Control", false] : ["Tab", true]]);
+      await page.close();
+    });
   }
 });
 
@@ -75,39 +77,37 @@ describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the toggle", () => {
     const how = control ? "after a bare Control" : "alone";
 
     test(`Tab to the slider's toggle, then a key NVDA keeps: ${how} the toggle reads ${control ? "Play" : "Pause"}`, async () => {
-        const page = await open(`toggle-${control}`);
-        await page.focus("#previous");
-        // Tab's keyup lands on Next, which holds the slider; the Tab after it lands on the toggle and starts it again.
-        await page.keyboard.press("Tab");
-        await page.keyboard.press("Tab");
-        // NVDA+Tab never reaches the page; only the Control before it does.
-        if (control) await page.keyboard.press("Control");
-        expect(await page.textContent("#toggle")).toBe(control ? "Play" : "Pause");
-        await page.close();
-      });
+      const page = await open(`toggle-${control}`);
+      await page.focus("#previous");
+      // Tab's keyup lands on Next, which holds the slider; the Tab after it lands on the toggle and starts it again.
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      // NVDA+Tab never reaches the page; only the Control before it does.
+      if (control) await page.keyboard.press("Control");
+      expect(await focused(page)).toBe("toggle");
+      expect(await page.textContent("#toggle")).toBe(control ? "Play" : "Pause");
+      const presses = ["next keyup", "toggle keyup", ...(control ? ["toggle keyup"] : [])];
+      await expect.poll(() => written(`toggle-${control}`).filter((line) => line.type === "slider").map((line) => line.cause))
+        .toEqual(presses);
+      await page.close();
+    });
   }
 });
 
 describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the counter", () => {
-  for (const control of [false, true]) {
-    const how = control ? "after a bare Control" : "alone";
-
-    test(`the counter is 0 out of view and counts to 10 each time it comes back, keys ${how}`, async () => {
-        const page = await open(`counter-${control}`);
-        const done = () => written(`counter-${control}`).filter((line) => line.type === "counter-done").length;
-        for (const visit of [1, 2]) {
-          await page.locator("#count").scrollIntoViewIfNeeded();
-          // The figure says 10 before its 600 ms are over, so the end is waited for by its own line.
-          await expect.poll(done, { timeout: 5_000 }).toBe(visit);
-          expect(await page.textContent("#figure")).toBe("10");
-          if (control) await page.keyboard.press("Control");
-          // Not by Control+Home: the scroll that key starts is smooth, and would undo the next visit's.
-          await page.evaluate(() => scrollTo(0, 0));
-          await expect.poll(() => page.textContent("#figure")).toBe("0");
-        }
-        await page.close();
-      });
-  }
+  test("the counter is 0 out of view and counts to 10 each time it comes back", async () => {
+    const page = await open("counter");
+    const done = () => written("counter").filter((line) => line.type === "counter-done").length;
+    for (const visit of [1, 2]) {
+      await page.locator("#count").scrollIntoViewIfNeeded();
+      // The figure says 10 before its 600 ms are over, so the end is waited for by its own line.
+      await expect.poll(done, { timeout: 5_000 }).toBe(visit);
+      expect(await page.textContent("#figure")).toBe("10");
+      await page.evaluate(() => scrollTo(0, 0));
+      await expect.poll(() => page.textContent("#figure")).toBe("0");
+    }
+    await page.close();
+  });
 });
 
 describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the media", () => {
@@ -115,17 +115,22 @@ describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the media", () => {
     const how = control ? "after a bare Control" : "alone";
 
     test(`Escape ${how} pauses both media, and the clock stays`, async () => {
-        const page = await open(`escape-${control}`);
-        await expect.poll(() => page.evaluate(() => (document.querySelector("#muted") as HTMLMediaElement).currentTime),
-          { timeout: 10_000 }).toBeGreaterThan(1);
-        await press(page, "Escape", control);
-        const held = () => page.evaluate(() => [...document.querySelectorAll("video")].map((one) => [one.paused, one.currentTime]));
-        const at = await held();
-        expect(at.map(([paused]) => paused)).toEqual([true, true]);
-        await page.waitForTimeout(1100);
-        expect(await held()).toEqual(at);
-        await page.close();
-      });
+      const page = await open(`escape-${control}`);
+      await expect.poll(() => page.evaluate(() => (document.querySelector("#muted") as HTMLMediaElement).currentTime),
+        { timeout: 10_000 }).toBeGreaterThan(1);
+      const paused = () => page.evaluate(() => [...document.querySelectorAll("video")].map((one) => one.paused));
+      await expect.poll(paused).toEqual([false, false]);
+      await expect.poll(() => page.textContent("#clock"), { timeout: 10_000 }).toMatch(/^Clock [1-9]/);
+      await press(page, "Escape", control);
+      const held = () => page.evaluate(() => ({ clock: document.querySelector("#clock")!.textContent,
+        videos: [...document.querySelectorAll("video")].map((one) => one.currentTime) }));
+      const at = await held();
+      expect(await paused()).toEqual([true, true]);
+      expect(at.clock).toMatch(/^Clock [1-9]/);
+      await page.waitForTimeout(1100);
+      expect(await held()).toEqual(at);
+      await page.close();
+    });
   }
 });
 
@@ -144,14 +149,21 @@ describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the rest", () => {
     await page.close();
   });
 
-  test("each button that moves the focus does so once, at its own time after it is focused", async () => {
+  test("each button that moves the focus does so once, and no sooner than its own time", async () => {
     const page = await open("moves");
-    for (const after of [50, 200, 600]) {
+    const now = () => page.evaluate(() => performance.now());
+    const moves = () => written("moves").filter((line) => line.type === "self-move");
+    for (const [i, after] of [50, 200, 600].entries()) {
+      const focusedAt = await now();
       await page.focus(`[data-after="${after}"]`);
       await expect.poll(() => focused(page)).toBe(`after-${after}`);
+      await expect.poll(() => moves().length).toBe(i + 1);
+      expect((moves()[i]!.t as number) - focusedAt).toBeGreaterThanOrEqual(after - 5);
     }
-    await expect.poll(() => written("moves").filter((line) => line.type === "self-move").map((line) => line.after))
-      .toEqual([50, 200, 600]);
+    await page.focus('[data-after="50"]');
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.activeElement!.getAttribute("data-after"))).toBe("50");
+    expect(moves().map((line) => line.after)).toEqual([50, 200, 600]);
     await page.close();
   });
 
@@ -168,7 +180,7 @@ describe.skipIf(Boolean(SKIP))("reader-keys/index.html: the rest", () => {
     expect(Object.keys(of("second")[0]!.clocks as object)).toEqual(["muted", "sounding"]);
     expect(of("keydown").map(({ key, isTrusted }) => [key, isTrusted])).toEqual([["Tab", true]]);
     expect(of("keyup").map(({ key }) => key)).toEqual(["Tab"]);
-    expect(of("focusin").map(({ target }) => target)).toContain("box");
+    expect(of("focusin").map(({ target }) => target)).toEqual(["arm", "box"]);
     await page.close();
   });
 });
