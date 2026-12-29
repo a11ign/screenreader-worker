@@ -478,8 +478,9 @@ rule for `focusContext` after `keyboardReturn` (`loadedBy: "keyboardReturn"`): t
 
 ### The proof, and the figures for the production decision (2026-12-28 and 29, 0.36.4)
 
-**The proof passed on both backends.** On 18101, 18160, 18506 and 18514 no load was left out, so they compare nothing. On the
-pages where loads are left out (18100: 3 a capture, 18106: 2, 18108: 1), 5 captures with `loadBeforeEveryProbe: true` and 5
+**The proof passed on both backends.** 18101, 18160, 18506 and 18514 have no pairs of 5: the capture leaves no load out on
+them, so both settings run the same steps and a pair could only show how alike two captures are, which the self-agreement
+gate measured on 65 pages (99.85%). On the pages where loads are left out (18100: 3 a capture, 18106: 2, 18108: 1), 5 captures with `loadBeforeEveryProbe: true` and 5
 without gave the same `focusContext`, `focusReveal`, `formChanges`, `stateChanges` and `postSubmitFields`, unit for unit,
 apart from `baselineWaitedMs`. The load is left out. With our reader it saves 10, 6 and 3 s a capture (median); under
 guidepup the seconds were not timed.
