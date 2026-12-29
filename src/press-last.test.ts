@@ -150,7 +150,8 @@ const world = rs.hoisted(() => {
     if (state.loadLandsElsewhere) state.url = "http://elsewhere.example/";
   };
   const sound = (index: number) => (state.heard[index] ? { mode: state.heard[index]!, atMs: 0 } : null);
-  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1) };
+  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1),
+    reported: () => ({ mode: state.heard.at(-1) ?? "browse", ageMs: null }) };
   return { URL, state, nvda, modeSounds, elements, tabbable, reset, load };
 });
 
@@ -638,7 +639,8 @@ test("the question waits for the action that holds guidepup's queue, and is sent
   Object.assign(world.nvda, { queueHolder: () => holder });
   try {
     const pressed = liveModeSoundSeams(async (command) => { sent.push(command); }).press();
-    await new Promise((resolve) => { setImmediate(resolve); });
+    // A real moment, not one tick: the wait has a key's time limit, not none.
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
     assert.deepEqual(sent, [], "not queued behind the held action");
     holder = null;
     end();

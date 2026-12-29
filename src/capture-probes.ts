@@ -4720,9 +4720,11 @@ async function readWindowScroll(): Promise<string | null> {
  * earlier action that still waits for one is waited for first, so the key is never left queued behind it.
  */
 export function liveModeSoundSeams(perform: (command: Untyped, options: Record<string, unknown>) => Promise<unknown>): ModeSoundSeams {
+  const queueFree = () => untilQueueFree(() => nvda.queueHolder?.() ?? null, NAV_TIMEOUT_MS);
   return {
+    queueFree,
     press: async () => {
-      await untilQueueFree(() => nvda.queueHolder?.() ?? null, NAV_TIMEOUT_MS);
+      await queueFree();
       await perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode, { capture: false });
     },
     sounds: modeSounds,

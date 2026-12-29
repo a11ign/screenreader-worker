@@ -132,3 +132,44 @@ test("a wait from before a new NVDA start hears the new NVDA's first sound", asy
   socket.current.emit("data", BROWSE);
   assert.deepEqual(await sounds.next(0, 1), { mode: "browse", atMs: 0 });
 });
+
+const SPEECH = `${JSON.stringify({ type: "speak", sequence: ["Start"] })}\n`;
+
+test("with no sound the mode is browse mode only once a relay's first connection has carried speech", async () => {
+  const { socket, sounds } = await joined();
+  assert.equal(sounds.reported(), null, "no speech yet");
+  socket.current.emit("data", SPEECH);
+  assert.deepEqual(sounds.reported(), { mode: "browse", ageMs: null });
+});
+
+test("the mode reported is the last sound's, with its age", async () => {
+  let now = 100;
+  const { socket, sounds } = await joined(() => now);
+  socket.current.emit("data", FOCUS);
+  now = 160;
+  assert.deepEqual(sounds.reported(), { mode: "focus", ageMs: 60 });
+});
+
+test("a lost connection cannot tell the mode, and a later one of the same relay only from a sound of its own", async () => {
+  const { relay, socket, sounds } = await joined();
+  socket.current.emit("data", SPEECH + BROWSE);
+  socket.current.emit("close");
+  assert.equal(sounds.reported(), null);
+  const first = socket.current;
+  socket.current = madeUpSocket();
+  await relay.waitForNVDA(1);
+  socket.current.emit("data", SPEECH);
+  first.emit("data", SPEECH + FOCUS);
+  assert.equal(sounds.reported(), null, "what was played between the two was not heard");
+  assert.equal(sounds.count(), 1, "a socket left behind is not heard");
+  socket.current.emit("data", FOCUS);
+  assert.deepEqual(sounds.reported(), { mode: "focus", ageMs: 0 });
+});
+
+test("another relay is another NVDA, heard from its start", async () => {
+  const { Relay, socket, sounds } = await joined();
+  socket.current = madeUpSocket();
+  await new Relay({ cert: "", key: "" }).waitForNVDA(1);
+  socket.current.emit("data", SPEECH);
+  assert.deepEqual(sounds.reported(), { mode: "browse", ageMs: null });
+});

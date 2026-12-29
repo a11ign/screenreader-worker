@@ -3,12 +3,14 @@
  *
  * `anchorToTop`'s Escape does not leave a focus mode turned on with NVDA+Space, and the page's focus read says nothing
  * about NVDA's mode. So the dialog, arrow and typing probes ask NVDA, over seams so it is tested without NVDA: our own
- * NVDA says its mode, and guidepup's is asked with NVDA+Space and answers with its mode sound (`mode-sound.ts`).
+ * NVDA says its mode, and guidepup's says it with its mode sounds (`mode-sound.ts`).
  * A capture that cannot prove it fails before any further key.
  *
- * THE BROWSER NEVER TAKES GUIDEPUP'S QUESTION (A11-1117). NVDA+Space is a global command (`globalCommands.py`,
- * `script_toggleVirtualBufferPassThrough`), so no key of it loads, scrolls or types into the page. Each press toggles
- * the mode, so it is pressed until the browse mode sound is heard: the question is also the way out of focus mode.
+ * GUIDEPUP'S NVDA IS NOT PRESSED WHEN IT HAS ALREADY SAID BROWSE MODE (A11-1117). A press from browse mode goes into
+ * focus mode, and NVDA then focuses the control under its cursor (`browseMode.py`, `_set_disableAutoPassThrough`), which
+ * the probes after it read. So the last mode sound is the answer. NVDA+Space is pressed when that was focus mode, and
+ * when it cannot be told, until the browse mode sound is heard: it is a global command (`globalCommands.py`,
+ * `script_toggleVirtualBufferPassThrough`), so no key of it loads, scrolls or types into the page.
  *
  * THERE IS ONE WAY BACK, FOR EVERY PROBE AND BOTH READERS (A11-1112). The page is brought to the front, the focus is put
  * back on the page's own document when a frame has it, and only then is focus mode left. NVDA's answer proves browse
@@ -34,6 +36,8 @@ const MAX_ASKS = 3;
 export type PageSigns = { focusEvents: number | null; scroll: string | null };
 
 export type ModeSoundSeams = {
+  /** Wait for an earlier guidepup action that has not ended; throws `QueueHeldError` when it still has not. */
+  queueFree: () => Promise<void>;
   /** NVDA+Space, sent without waiting for NVDA to stop speaking or to start. */
   press: () => Promise<unknown>;
   sounds: ModeSounds;
@@ -47,7 +51,9 @@ type SoundOutcome = ReadingMode | "silent" | "not-sent";
 
 /**
  * One ask: what each sent press was answered with (`null` when the limit passed), and whether the page saw a focus event
- * or moved its scroll. `heldBy` names the guidepup action a key that was not sent waited for.
+ * or moved its scroll. `lastModeSound` is set when nothing was pressed because NVDA had said browse mode, with that
+ * sound's age (`null`: none since NVDA started). `modeUntold` marks a press made without knowing the mode, which can
+ * move the focus. `heldBy` names the guidepup action a key that was not sent waited for.
  */
 export type SoundAsk = {
   outcome: SoundOutcome;
@@ -57,7 +63,18 @@ export type SoundAsk = {
   scrolled: boolean | null;
   error?: string;
   heldBy?: string;
+  lastModeSound?: { ageMs: number | null };
+  modeUntold?: true;
 };
+
+/** The ask that sent nothing more, because `error` kept it from going out. A fault is the capture's own. */
+function notSent(error: unknown, sounds: SoundAsk["sounds"]): Omit<SoundAsk, "focusMoved" | "scrolled"> {
+  if (faultCode(error)) throw error;
+  return {
+    outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error),
+    ...(error instanceof QueueHeldError && { heldBy: error.action }),
+  };
+}
 
 async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved" | "scrolled">> {
   const sounds: SoundAsk["sounds"] = [];
@@ -70,11 +87,7 @@ async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "
     try {
       await seams.press();
     } catch (error) {
-      if (faultCode(error)) throw error;
-      return {
-        outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error),
-        ...(error instanceof QueueHeldError && { heldBy: error.action }),
-      };
+      return notSent(error, sounds);
     }
     const heard = await seams.sounds.next(since, MODE_SOUND_MS);
     sounds.push(heard && { mode: heard.mode, afterMs: heard.atMs - pressedAt });
@@ -87,10 +100,24 @@ async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "
 const changed = <T>(before: T | null, after: T | null): boolean | null =>
   before === null || after === null ? null : before !== after;
 
+/** NVDA's last word when it was browse mode, and otherwise the presses that bring it there. */
+async function answerBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved" | "scrolled">> {
+  // A key still queued would change the mode after it was read.
+  try {
+    await seams.queueFree();
+  } catch (error) {
+    return notSent(error, []);
+  }
+  const reported = seams.sounds.reported();
+  if (reported?.mode === "browse") return { outcome: "browse", presses: 0, sounds: [], lastModeSound: { ageMs: reported.ageMs } };
+  const pressed = await pressUntilBrowse(seams);
+  return { ...pressed, ...(!reported && pressed.presses > 0 && { modeUntold: true as const }) };
+}
+
 export async function askByModeSound(seams: ModeSoundSeams): Promise<SoundAsk> {
   const unread: PageSigns = { focusEvents: null, scroll: null };
   const before = await seams.page().catch(() => unread);
-  const asked = await pressUntilBrowse(seams);
+  const asked = await answerBrowse(seams);
   const after = await seams.page().catch(() => unread);
   return { ...asked, focusMoved: changed(before.focusEvents, after.focusEvents), scrolled: changed(before.scroll, after.scroll) };
 }
@@ -136,6 +163,7 @@ export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "toggl
 export type BrowseModeProofSeams = {
   /** NVDA's mode, or `null` when it cannot be told. */
   ask: () => Promise<ReadingMode | null>;
+  /** A `modeSound` proof that pressed nothing is marked `lastModeSound`. */
   provenBy: "readingMode" | "modeSound";
   /** Set for `modeSound`: the question `ask` puts, with what it heard. */
   question?: ModeSoundQuestion | undefined;
@@ -306,6 +334,9 @@ function notProvenMessage(exit: ProbeExit, { asks, mode, reason, notSent }: Fail
   return `after the ${exit.probe} probe ${where}, NVDA ${state} after ${asks} checks${why}`;
 }
 
+const proofSource = ({ provenBy, question }: BrowseModeProofSeams) =>
+  question?.asks.at(-1)?.lastModeSound ? "lastModeSound" : provenBy;
+
 /**
  * Leave the probe in browse mode, proven by NVDA, with the cursor at the top. Marks `<label>BrowseRestored` with what
  * was proven, the way back's steps and its time, and throws `browse-mode-not-proven` when nothing was. guidepup's mark
@@ -321,7 +352,7 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   const { question } = seams;
   const reason = proven || !question ? undefined : whyNotProven(question);
   seams.mark(`${label}BrowseRestored`, {
-    via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? seams.provenBy : null,
+    via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? proofSource(seams) : null,
     wayBack: nvda.record.steps, ms: Date.now() - startedAt,
     ...(question && { asked: question.asks }), ...(reason && { reason }),
   });

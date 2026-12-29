@@ -30,23 +30,31 @@ type World = {
   noBuffer: boolean;
   /** NVDA+Space cannot be sent: an earlier guidepup action holds the queue. */
   queueHeld: boolean;
+  /** NVDA's mode cannot be told from its sounds, so every ask presses. */
+  untold: boolean;
 };
 
-/** The model's sounds, as `mode-sound.ts` gives them. A sound it has not played is one that never comes. */
-function soundsOf(heard: readonly ("browse" | "focus")[]): ModeSounds {
+/**
+ * The model's sounds, as `mode-sound.ts` gives them. A sound it has not played is one that never comes. `told` false is
+ * a connection that cannot tell NVDA's mode.
+ */
+function soundsOf(heard: readonly ("browse" | "focus")[], told = true): ModeSounds {
   const at = (index: number) => (heard[index] ? { mode: heard[index]!, atMs: 0 } : null);
-  return { count: () => heard.length, next: async (since) => at(since), last: () => at(heard.length - 1) };
+  const last = () => at(heard.length - 1);
+  const reported = () => (told ? { mode: last()?.mode ?? "browse", ageMs: last() ? 0 : null } : null);
+  return { count: () => heard.length, next: async (since) => at(since), last, reported };
 }
 
 type Backend = "modeSound" | "readingMode";
 
 const still = async () => ({ focusEvents: 0, scroll: "0,0" });
+const free = async () => undefined;
 
 function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
   const nvda = createNvdaModeModel();
   const world: World = {
     origin: 1, refocus: 0, keyboardLost: false, stuck: false, inFrame: false, frameTakesFocusOnFront: false, frameHeld: false,
-    noBuffer: false, queueHeld: false, ...over,
+    noBuffer: false, queueHeld: false, untold: false, ...over,
   };
   const sent: string[] = [];
   const marks: Array<[string, Record<string, unknown>]> = [];
@@ -58,7 +66,7 @@ function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
     if (!world.stuck && !(world.noBuffer && nvda.buffer() === null)) nvda.toggle();
   };
   const question = backend === "modeSound"
-    ? modeSoundQuestion({ press: toggle, sounds: soundsOf(nvda.heard), page: still, now: () => 0 })
+    ? modeSoundQuestion({ queueFree: free, press: toggle, sounds: soundsOf(nvda.heard, !world.untold), page: still, now: () => 0 })
     : undefined;
   const seams: BrowseModeProofSeams = {
     provenBy: backend,
@@ -124,12 +132,34 @@ test("after a landing by NVDA+Space, Escape alone leaves focus mode on; one pres
   assert.deepEqual(heardBy(run.marks[0]![1].asked), [["browse"]]);
 });
 
-test("in browse mode the question is two presses and ends in browse mode", async () => {
+test("NVDA that has played no sound since it started is in browse mode: nothing is pressed", async () => {
   const run = fake();
+  await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
+  assert.deepEqual(run.sent, ["rebuild", "anchor"]);
+  assert.deepEqual(marked(run), [["dialogEscapeBrowseRestored", {
+    via: "anchorToTop", asks: 1, mode: "browse", provenBy: "lastModeSound", wayBack: [],
+  }]]);
+  assert.deepEqual((run.marks[0]![1].asked as SoundAsk[])[0]!.lastModeSound, { ageMs: null });
+  assert.deepEqual(heardBy(run.marks[0]![1].asked), [[]]);
+});
+
+test("NVDA whose last sound was browse mode is not pressed, and the sound's age is marked", async () => {
+  const run = fake();
+  run.nvda.focusEditable();
+  run.nvda.escape();
+  await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
+  assert.deepEqual(run.sent, ["rebuild", "anchor"]);
+  assert.deepEqual((run.marks[0]![1].asked as SoundAsk[])[0]!.lastModeSound, { ageMs: 0 });
+});
+
+test("a mode that cannot be told is asked with NVDA+Space, and the ask is marked as one that can move the focus", async () => {
+  const run = fake({ untold: true });
   await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
   assert.equal(run.nvda.inFocusMode(), false);
   assert.deepEqual(run.sent, ["NVDA+Space", "NVDA+Space", "rebuild", "anchor"]);
   assert.deepEqual(heardBy(run.marks[0]![1].asked), [["focus", "browse"]]);
+  assert.equal((run.marks[0]![1].asked as SoundAsk[])[0]!.modeUntold, true);
+  assert.equal(run.marks[0]![1].provenBy, "modeSound");
 });
 
 test("focus mode NVDA turned on by itself is left by one press", async () => {
@@ -139,15 +169,35 @@ test("focus mode NVDA turned on by itself is left by one press", async () => {
   assert.deepEqual(run.sent, ["NVDA+Space", "rebuild", "anchor"]);
 });
 
-test("a first press that NVDA answers with nothing is followed by one that sounds, from either mode", async () => {
-  // NVDA last reported focus mode, and the new document is in browse mode: the press to focus mode says nothing.
-  const fromBrowse = fake();
-  fromBrowse.nvda.toggle();
-  fromBrowse.nvda.newDocument();
-  await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, fromBrowse.seams);
-  assert.deepEqual(heardBy(fromBrowse.marks[0]![1].asked), [["-", "browse"]]);
-  assert.equal(fromBrowse.nvda.inFocusMode(), false);
+test("a focus sound a new document has outdated: a silent press, then the browse sound", async () => {
+  const run = fake();
+  run.nvda.toggle();
+  run.nvda.newDocument();
+  await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
+  assert.deepEqual(heardBy(run.marks[0]![1].asked), [["-", "browse"]]);
+  assert.equal(run.nvda.inFocusMode(), false);
+  assert.equal((run.marks[0]![1].asked as SoundAsk[])[0]!.modeUntold, undefined);
+});
 
+test("a held queue is waited for before the mode is read, and one that stays held is not-asked with no key", async () => {
+  const run = scripted([]);
+  const order: string[] = [];
+  const reported = () => { order.push("read"); return { mode: "browse" as const, ageMs: null }; };
+  const sounds = { ...run.seams.sounds, reported };
+  await askByModeSound({ ...run.seams, sounds, queueFree: async () => { order.push("waited"); } });
+  assert.deepEqual(order, ["waited", "read"]);
+
+  const held = await askByModeSound({ ...run.seams, sounds, queueFree: async () => { throw new QueueHeldError("press Escape"); } });
+  assert.deepEqual([held.outcome, held.heldBy, held.presses, held.modeUntold, run.presses()], ["not-sent", "press Escape", 0, undefined, 0]);
+});
+
+test("a key that could not be sent in a mode that cannot be told is not marked as one that can move the focus", async () => {
+  const run = scripted([]);
+  const asked = await askByModeSound({ ...run.seams, press: async () => { throw new QueueHeldError("press Escape"); } });
+  assert.deepEqual([asked.outcome, asked.modeUntold], ["not-sent", undefined]);
+
+  const failed = await askByModeSound({ ...run.seams, press: async () => { throw new Error("timed out"); } });
+  assert.deepEqual([failed.error, "heldBy" in failed], ["timed out", false], "only a held queue names what held it");
 });
 
 /** NVDA answering each press with the next of `answers`; `null` is a press it says nothing to. */
@@ -155,8 +205,8 @@ function scripted(answers: ("browse" | "focus" | null)[]) {
   const heard: ("browse" | "focus")[] = [];
   let presses = 0;
   const seams: ModeSoundSeams = {
-    press: async () => { const answer = answers[presses++]; if (answer) heard.push(answer); },
-    sounds: soundsOf(heard), page: still, now: () => 0,
+    queueFree: free, press: async () => { const answer = answers[presses++]; if (answer) heard.push(answer); },
+    sounds: soundsOf(heard, false), page: still, now: () => 0,
   };
   return { seams, presses: () => presses };
 }
@@ -180,7 +230,7 @@ test("a fault a step carries is the capture's, not an answer, and so is another 
   const closed = fake({}, "readingMode");
   closed.seams.ask = async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); };
   await assert.rejects(proveBrowseMode("typing", exit, closed.seams), { code: "own-nvda-socket-closed" });
-  const mute = fake({ stuck: true });
+  const mute = fake({ stuck: true, untold: true });
   mute.seams.refuseOtherCause = async () => { throw captureFault(FAULT.SCREEN_READER_MUTE, "mute"); };
   await assert.rejects(proveBrowseMode("typing", exit, mute.seams), { code: "screen-reader-mute" });
 });
@@ -188,8 +238,8 @@ test("a fault a step carries is the capture's, not an answer, and so is another 
 test("a press that fails with a fault is the capture's own, not a key that was not sent", async () => {
   const run = fake();
   const question = modeSoundQuestion({
-    press: async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); },
-    sounds: soundsOf([]), page: still, now: () => 0,
+    queueFree: free, press: async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); },
+    sounds: soundsOf([], false), page: still, now: () => 0,
   });
   run.seams.ask = question.ask;
   await assert.rejects(proveBrowseMode("typing", exit, run.seams), { code: "own-nvda-socket-closed" });
@@ -208,7 +258,7 @@ async function failure(run: ReturnType<typeof fake>) {
 }
 
 test("no buffer that NVDA can make: two silent presses an ask, and the reason is no-buffer", async () => {
-  const run = fake({ noBuffer: true });
+  const run = fake({ noBuffer: true, untold: true });
   assert.deepEqual(await failure(run), {
     message: "after the dialog probe on no field, NVDA is not known to be in browse mode after 3 checks (no-buffer)",
     reason: "no-buffer", told: "no-buffer",
@@ -218,7 +268,7 @@ test("no buffer that NVDA can make: two silent presses an ask, and the reason is
 });
 
 test("no buffer until NVDA+Space makes one is proven", async () => {
-  const run = fake();
+  const run = fake({ untold: true });
   run.nvda.focusMoved(null);
   await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
   assert.equal(run.nvda.buffer(), "page");
@@ -230,7 +280,7 @@ function focusComesBack() {
   const heard: ("browse" | "focus")[] = [];
   const run = fake();
   const question = modeSoundQuestion({
-    press: async () => { heard.push("focus"); }, sounds: soundsOf(heard), page: still, now: () => 0,
+    queueFree: free, press: async () => { heard.push("focus"); }, sounds: soundsOf(heard, false), page: still, now: () => 0,
   });
   Object.assign(run.seams, { question, ask: question.ask });
   return { run, heard };
@@ -247,7 +297,7 @@ test("focus mode that comes back each time is focus-mode, and nothing was anchor
 });
 
 test("a key that could not be sent is not-asked, naming what held the queue, not an answer of NVDA's", async () => {
-  const run = fake({ queueHeld: true });
+  const run = fake({ queueHeld: true, untold: true });
   assert.deepEqual(await failure(run), {
     message: "after the dialog probe on no field, NVDA was not asked for its mode (not-asked): " +
       "guidepup's queue was still held by press Escape",
@@ -306,7 +356,7 @@ test("each ask records whether the page saw a focus event or scrolled", async ()
   const signs = (focusEvents: number | null, scroll: string | null) => ({ focusEvents, scroll });
   const moved = async (before: ReturnType<typeof signs>, after: ReturnType<typeof signs>) => {
     const reads = [before, after];
-    const seams: ModeSoundSeams = { press: async () => undefined, sounds: soundsOf([]), page: async () => reads.shift()!, now: () => 0 };
+    const seams: ModeSoundSeams = { queueFree: free, press: async () => undefined, sounds: soundsOf([]), page: async () => reads.shift()!, now: () => 0 };
     const asked = await askByModeSound(seams);
     return [asked.focusMoved, asked.scrolled];
   };
@@ -318,8 +368,8 @@ test("each ask records whether the page saw a focus event or scrolled", async ()
 
 test("each sound is recorded with how long after its press it came", async () => {
   const now = 100;
-  const sounds: ModeSounds = { count: () => 0, last: () => null, next: async () => ({ mode: "browse", atMs: now + 40 }) };
-  const asked = await askByModeSound({ press: async () => undefined, sounds, page: still, now: () => now });
+  const sounds: ModeSounds = { count: () => 0, reported: () => null, last: () => null, next: async () => ({ mode: "browse", atMs: now + 40 }) };
+  const asked = await askByModeSound({ queueFree: free, press: async () => undefined, sounds, page: still, now: () => now });
   assert.deepEqual(asked.sounds, [{ mode: "browse", afterMs: 40 }]);
 });
 
@@ -359,7 +409,7 @@ test("after 3 failed asks the fault names the probe, the field and the mode, and
 });
 
 test("a keyboard lost to the browser is brought back to the page before the question", async () => {
-  const run = fake({ keyboardLost: true });
+  const run = fake({ keyboardLost: true, untold: true });
   await proveBrowseMode("dialogEscape", { probe: "dialog", field: null }, run.seams);
   assert.deepEqual(run.sent, ["front", "NVDA+Space", "NVDA+Space", "rebuild", "anchor"]);
 });
@@ -381,7 +431,7 @@ for (const backend of READERS) {
   test(`${backend}: the focus in a frame with no buffer ends proven, in the page's own document`, async () => {
     const run = inUnbufferedFrame(backend);
     await proveBrowseMode("dialogEscape", dialog, run.seams);
-    assert.equal(run.marks[0]![1].provenBy, backend);
+    assert.equal(run.marks[0]![1].provenBy, backend === "modeSound" ? "lastModeSound" : backend);
     assert.deepEqual([run.world.inFrame, run.nvda.buffer()], [false, "page"]);
     assert.deepEqual(steps(run), ["leaveFrame"]);
   });
@@ -391,7 +441,7 @@ for (const backend of READERS) {
     run.nvda.focusMoved(null);
     run.seams.bringToFront = async () => { run.world.keyboardLost = false; run.nvda.focusMoved("page"); };
     await proveBrowseMode("dialogEscape", dialog, run.seams);
-    assert.equal(run.marks[0]![1].provenBy, backend);
+    assert.equal(run.marks[0]![1].provenBy, backend === "modeSound" ? "lastModeSound" : backend);
     assert.deepEqual(steps(run), ["front"]);
   });
 
@@ -399,7 +449,7 @@ for (const backend of READERS) {
     const run = fake({ keyboardLost: true, frameTakesFocusOnFront: true }, backend);
     run.nvda.focusMoved(null);
     await proveBrowseMode("dialogEscape", dialog, run.seams);
-    assert.equal(run.marks[0]![1].provenBy, backend);
+    assert.equal(run.marks[0]![1].provenBy, backend === "modeSound" ? "lastModeSound" : backend);
     assert.deepEqual(steps(run), ["front", "leaveFrame"]);
     assert.equal(run.nvda.inFocusMode(), false);
   });
