@@ -3,7 +3,8 @@
 The add-on pressed every key with scan code 0, so a page read an empty `KeyboardEvent.code` (`focus-place-a11-1124.md`).
 `a11ign/nvda-speech-stream#46` gives each key the scan code Windows holds for it. This is what one box saw of that build.
 
-**Both readers now give a page the same `code`, and 18633's eight stops agree.**
+**A key both readers send now gives a page the same `code`, and 18633's eight stops agree.** Typed text differs: ours gives the
+keyboard's `code` and guidepup none.
 
 ## Set-up
 
@@ -26,8 +27,8 @@ not "off screen" (fj-20261229T172545Z-037bd0, build 52333225670).
 
 ## 18633
 
-122 Tab stops each, and the two lists of announcements are the same at every one. Stops 72, 73, 75 and 77 to 81 say
-"off screen" under both.
+122 Tab stops each, and the two lists of announcements are the same at every one. Stops 72, 73, 75 and 77 to 81
+(counting from 0) say "off screen" under both.
 
 ## Every key that reached `keys.html`
 
@@ -60,7 +61,7 @@ not "off screen" (fj-20261229T172545Z-037bd0, build 52333225670).
 
 ## What differs, and why
 
-The first ten rows are equal. The rest are these, and none is a scan code:
+The first eleven rows are equal. The rest are these, and none is a scan code:
 
 - **Typed text.** guidepup types through `WScript.SendKeys`, which gives the page an empty `code`. Ours gives each character the
   `code` a keyboard would. The ticket's Decisions hold typed text to a keyboard's `code`, not to guidepup's.
@@ -84,6 +85,7 @@ Of `src/own-nvda/keys.ts` and of `press`, on this page:
 - **Table moves** (control+alt+arrows): NVDA's commands inside a table. What the page gets is the `Unidentified` above.
 - **Keys inside the Elements List** (Alt+letter, Tab, Home, ArrowDown): they go to NVDA's own dialog.
 - **Control+End**, the worker's caret anchor: NVDA moves its own caret in browse mode.
+- **Most presses of Control+Home and ArrowDown:** the same. Only those pressed in focus mode reached the page, two and one.
 - **Shift+Tab** was pressed by no probe on this page, so this run says nothing of it. `test/physical-keys.mjs` of
   `nvda-speech-stream` checks it on real Windows and Edge, in the build's own run.
 
