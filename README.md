@@ -84,7 +84,9 @@ follows, unless focus types. The wait counts against the capture's `maxMs`. guid
 nothing changed counts only where a frame or a custom element that may hide a change is drawn); where something changed near
 what the key will read, the key waits until nothing has changed there for 300 ms and NVDA says the same place and text
 twice. "Near" is reading order for what comes into the page and for images still loading (between the current line and the
-next in the document, wherever it is drawn), and the two lines' rectangle for a change to what was there; `catchUp.byHeight`
+next in the document, wherever it is drawn), and the two lines' rectangle for a change to what was there. Text put in, taken
+out or changed in length before the current line is waited for too, since it moves NVDA's place; a change of the same length,
+a style or a picture there is not. `catchUp.byHeight`
 counts the questions where no element of the lines was found and height alone decided. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
 ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture for the waits near a line) and the record says so:
 `caughtUp` on a step that waited, `catchUp` for the capture, in `ownNvdaRecord`, and on each step the page was asked before

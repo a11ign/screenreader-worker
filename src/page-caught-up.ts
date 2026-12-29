@@ -19,7 +19,8 @@
  * changed there for `nearQuietMs`, NVDA has answered a marker, and a second `near` says the same place and text.
  * "There" for what the page puts in, and for an image still loading, is READING ORDER: between the current line and the next in
  * the document, wherever it is drawn (`page-changes.ts` has NVDA's lines that give that order). A change to what was already
- * there is near when it touches the two lines' rectangle.
+ * there is near when it touches the two lines' rectangle. Text put in, taken out or changed in length BEFORE the current line
+ * counts too, wherever it is drawn: NVDA holds its place as an offset, which such text moves (18180).
  * After a load (a document no key was pressed in) the question is about the whole page: loaded, and no change, scroll or
  * buffer update for `loadQuietMs`, with the focus object standing the same at both ends of it.
  * WHAT THE PAGE CANNOT SEE (a frame, a closed shadow root): where it is near and the buffer changed since the last key, the

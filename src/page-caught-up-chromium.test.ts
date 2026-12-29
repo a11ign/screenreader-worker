@@ -158,6 +158,121 @@ for (const [name, place] of [["?before", "before the current line"], ["?after", 
   });
 }
 
+/**
+ * The links read backwards from the last, as 18180's sweep reads them. The fixture moves its caret as NVDA's quick key does:
+ * to the offset the item had before it was spoken, which text typed above in that time leaves short of it.
+ */
+async function linksReadBackwards(r: Reading, page: string) {
+  await r.open(page);
+  r.addon.near = async () => {
+    const { rect, text } = await r.cdp.evaluate("near()");
+    return nearAnswer(rect, text);
+  };
+  r.addon.reply = () => {
+    void r.cdp.evaluate("previousLink()");
+    return [gesture, { ...scriptDone, afterMs: 30 }, { ...settled, afterMs: 30 }];
+  };
+  await r.session.next(); // the load's own wait, on a page not yet changing
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await r.cdp.evaluate("window.go()");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let key = 0; key < 8; key += 1) await r.session.next();
+  return r.cdp.evaluate("window.seen") as Promise<string[]>;
+}
+
+test("text typed above a list of links passes no link over", { skip: SKIP, timeout: 90_000 }, async () => {
+  await reading(async (r) => {
+    const seen = await linksReadBackwards(r, "types-above.html");
+    assert.deepEqual(seen, [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `link ${n}`));
+    assert.ok(waitsNearALine(r.session).length > 0);
+  });
+});
+
+test("text above that changes at the same length holds no step", { skip: SKIP, timeout: 90_000 }, async () => {
+  await reading(async (r) => {
+    const seen = await linksReadBackwards(r, "types-above.html?clock");
+    assert.deepEqual(seen, [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `link ${n}`));
+    assert.deepEqual(waitsNearALine(r.session), []);
+    assert.ok(await r.cdp.evaluate("Number(clock.textContent)") > 0, "the clock ran");
+  });
+});
+
+test("only text before the line that gets longer or shorter moves NVDA's place", { skip: SKIP, timeout: 90_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<div id=above style=height:40px;overflow:hidden><span>12:00</span></div>")`);
+    const rect = await cdp.evaluate(NEAR(2)).then((near: { rect: PageRect }) => near.rect);
+    const watch = watchPageChanges();
+    const near = async (put: string) => {
+      await watch.ask({ rect, recentMs: 0 });
+      await cdp.evaluate(put);
+      const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
+      await cdp.evaluate("new Promise((resolve) => setTimeout(resolve, 20))");
+      return answer.nearStillForMs !== null;
+    };
+    const span = "above.firstChild";
+    assert.equal(await near(`${span}.textContent = "12:01"`), false, "replaced at the same length");
+    assert.equal(await near(`${span}.firstChild.data = "12:02"`), false, "changed at the same length");
+    assert.equal(await near(`${span}.style.color = "red"`), false, "a style");
+    for (const unread of ["<img src=/x.png>", "<svg width=10 height=10><text>logo</text></svg>", "<i hidden>unread</i>", "<script></script>"]) {
+      assert.equal(await near(`above.insertAdjacentHTML("beforeend", ${JSON.stringify(unread)})`), false, `${unread} is not text`);
+    }
+    assert.equal(await near(`above.insertAdjacentHTML("beforeend", "<b></b>"); above.lastChild.textContent = ""`), false, "nothing to read");
+    assert.equal(await near(`${span}.firstChild.data = "12:02 pm"`), true, "longer");
+    assert.equal(await near(`${span}.textContent = "12"`), true, "shorter");
+    assert.equal(await near(`${span}.remove()`), true, "taken out");
+    assert.equal(await near(`document.body.insertAdjacentHTML("beforeend", "<p style=position:absolute;left:600px;top:0>after</p>")`), false, "after both lines");
+
+    const lines = "document.querySelectorAll('p.line')";
+    await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<div id=bar style=height:40px;overflow:hidden><span>menu</span><i style=display:none>closed</i><em aria-hidden=true>x</em><!--mark--></div>")`);
+    // What leaves and what is left the same, or is not read, moves nothing.
+    assert.equal(await near(`{ const probe = document.createElement("b"); probe.textContent = "measure"; bar.append(probe); probe.remove(); }`), false, "put in and taken out again");
+    assert.equal(await near(`bar.querySelector("i").remove()`), false, "what was not drawn is taken out");
+    const bold = `const b = document.createElement("b"); b.textContent = "x";`;
+    assert.equal(await near(`{ ${bold} bar.append(b); main.append(b); }`), false, "put in above and moved below in one task");
+    await near(`bar.insertAdjacentHTML("beforeend", "<u>12:00</u>")`);
+    const rebuilt = `{ const u = document.createElement("u"); bar.querySelector("u").replaceWith(u); u.textContent = "12:01"; }`;
+    assert.equal(await near(rebuilt), false, "rebuilt at the same length, its text set once it is in");
+    assert.equal(await near(`bar.lastChild.data = "x=123456"`), false, "a comment");
+    assert.equal(await near(`bar.querySelector("em").append("more")`), false, "hidden from a screen reader");
+    // What does move it, however the page goes about it.
+    assert.equal(await near(`main.prepend("banner"); main.append("footer")`), true, "put in before and after the lines in one task");
+    assert.equal(await near(`bar.append("z"); main.append("footer")`), true);
+    assert.equal(await near(`main.append("footer"); main.prepend("banner")`), true);
+    assert.equal(await near(`document.querySelector("main, div#main").append(bar.querySelector("span"))`), true, "moved from above the lines to below them");
+    assert.equal(await near(`{ const row = main.firstChild; main.prepend(row); row.textContent = "a much longer row"; }`), true, "moved and edited in one task");
+    assert.equal(await near(`bar.append(document.createElement("x-late")); bar.lastChild.remove()`), false);
+    assert.equal(await near(`{ const host = document.createElement("x-host"); host.attachShadow({ mode: "open" }).innerHTML = "<p>inside</p>"; bar.prepend(host); }`), true, "a component's own text");
+    assert.equal(await near(`${lines}[5].append(" after the lines")`), false, "after both lines");
+    await cdp.evaluate(`bar.innerHTML = "<textarea rows=1></textarea><input type=hidden>"`);
+    await near("0"); // the fields are seen
+    assert.equal(await near(`bar.firstChild.value = "typed by a script"`), true, "a field's text, which makes no mutation");
+    assert.equal(await near(`bar.firstChild.value = "TYPED BY A SCRIPT"`), false, "at the same length");
+    assert.equal(await near(`bar.lastChild.value = "token"`), false, "a field that is not read");
+    // Far above, in the container that holds the lines too: only its neighbour says where it was.
+    Object.assign(rect, await cdp.evaluate(NEAR(20)).then((near: { rect: PageRect }) => near.rect));
+    assert.equal(await near(`document.querySelector("#main").firstElementChild.remove()`), true, "taken out far above the line");
+    watch.close();
+  });
+});
+
+test("a large batch of rows costs the page no more than it takes to add them", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    await watch.ask({ rect: null, recentMs: 0 });
+    const { result } = await cdp.send("Runtime.evaluate", { expression: `(async () => {
+      const at = performance.now();
+      for (let row = 0; row < 20_000; row += 1) main.appendChild(document.createElement("p")).textContent = "row";
+      await null; // the watch's observer has run by now
+      return performance.now() - at;
+    })()`, awaitPromise: true, returnByValue: true });
+    const ms = result.value as number;
+    assert.ok(ms < 5_000, `${ms} ms`);
+    watch.close();
+  });
+});
+
 test("what comes into the page is placed as the browser's tree reads it: aria-owns and slots move it", { skip: SKIP, timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
@@ -175,11 +290,11 @@ test("what comes into the page is placed as the browser's tree reads it: aria-ow
     const lines = "document.querySelectorAll('p.line')";
     await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<div id=late style=position:absolute;left:600px;top:0></div>")`);
     assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=first>new</b>")`), false, "after both lines in the document");
-    assert.equal(await near(`main.insertAdjacentHTML("afterbegin", "<b style=position:absolute;left:10px;top:90px>new</b>")`), false, "drawn over the lines, but before them in the document");
+    assert.equal(await near(`main.insertAdjacentHTML("afterbegin", "<img src=/x.png width=20 height=20 style=position:absolute;left:10px;top:90px>")`), false, "drawn over the lines, but before them in the document");
     await cdp.evaluate(`${lines}[2].setAttribute("aria-owns", "none owned")`);
     assert.equal(await near(`late.insertAdjacentHTML("beforeend", "<b id=owned>new</b>")`), true, "the same place, owned by a line");
     await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-box></x-box>"); document.querySelector("x-box").attachShadow({ mode: "open" }).innerHTML = "<slot name=s></slot>"`);
-    assert.equal(await near(`document.querySelector("x-box").insertAdjacentHTML("beforeend", "<b slot=s style=position:absolute;left:600px;top:80px>new</b>")`), false, "slotted before the lines");
+    assert.equal(await near(`document.querySelector("x-box").insertAdjacentHTML("beforeend", "<img slot=s src=/x.png width=20 height=20 style=position:absolute;left:600px;top:80px>")`), false, "slotted before the lines");
     watch.close();
   });
 });
@@ -248,6 +363,17 @@ test("with no element found for the lines, what came in is judged by their heigh
     await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<b style=position:absolute;left:600px;top:10px>new</b>")`);
     const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
     assert.deepEqual([answer.byHeight, answer.nearStillForMs !== null], [true, true]);
+    // Text that moves NVDA's place is judged the same way: above the lines' height it counts, below it does not.
+    const lower = { left: 2_000, top: 400, width: 10, height: 40 };
+    const moves = async (line: number) => {
+      await watch.ask({ rect: lower, recentMs: 0 });
+      await cdp.evaluate(`document.querySelectorAll("p.line")[${line}].append(" more")`);
+      const moved = (await watch.ask({ rect: lower, recentMs: 5_000 }))!;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return [moved.byHeight, moved.nearStillForMs !== null];
+    };
+    assert.deepEqual(await moves(100), [true, false]);
+    assert.deepEqual(await moves(1), [true, true]);
     watch.close();
   });
 });
@@ -329,6 +455,30 @@ test("what the watch remembers as never stopping is the widget, never the body i
     await watch.ignore();
     await cdp.evaluate(`main.children[5].textContent = "changed"`);
     assert.equal(await ask(), true, "the neighbour of a removal did not change, so it is not ignored");
+
+    // What moves NVDA's place is remembered the same way: the text typed into, or the element put into, and never the body.
+    const rect = await cdp.evaluate(NEAR(20)).then((near: { rect: PageRect }) => near.rect);
+    const moves = async (put: string) => {
+      await watch.ask({ rect, recentMs: 0 });
+      await cdp.evaluate(put);
+      const answer = (await watch.ask({ rect, recentMs: 5_000 }))!;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return answer.nearStillForMs !== null;
+    };
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(await moves(`main.children[1].firstChild.data += " typed"`), true);
+    await watch.ignore();
+    assert.equal(await moves(`main.children[1].firstChild.data += " typed"`), false, "typed in the same text again");
+    assert.equal(await moves(`main.children[2].append("added")`), true);
+    await watch.ignore();
+    assert.equal(await moves(`main.children[2].append("added")`), false, "put into the same element again");
+    assert.equal(await moves(`document.body.prepend("loose text")`), true);
+    await watch.ignore();
+    assert.equal(await moves(`document.body.prepend("more loose text")`), true, "the body is never ignored for what is put into it");
+    // Its own style is another matter: a page that animates it costs one bound, as before.
+    await moves(`document.body.style.color = "red"`);
+    await watch.ignore();
+    assert.equal(await moves(`document.body.style.color = "blue"`), false);
     watch.close();
   });
 });
