@@ -71,8 +71,29 @@ The waits the session makes for [`page-caught-up.ts`](page-caught-up-a11-1091.md
 
 ## The boxes
 
-**Before**, job `fj-20261229T171145Z-2b3a73`, `a11y-worker-11`: `@a11ign/screenreader-worker` 0.39.5 (worker code
-`343b57037dcd232b`), our add-on of `nvda-speech-stream` run 52333225670, our reader, `ownFocusPlace: "off"`. Six pages,
-two captures each: `tab-bar.html` and `frame.html` (`src/fixtures/focus-left-in-frame/`), 18182, 18100, 18110 and 18142.
+**Before**, jobs `fj-20261229T171811Z-086cb7` and `fj-20261229T171819Z-2ea49c`, `a11y-worker-11`:
+`@a11ign/screenreader-worker` 0.39.5 (worker code `343b57037dcd232b`), our add-on of `nvda-speech-stream` run 52333225670,
+our reader, `ownFocusPlace: "off"`. Six pages, one capture each in each job: `tab-bar.html` and `frame.html`
+(`src/fixtures/focus-left-in-frame/`), 18182, 18100, 18110 and 18142. All 12 captures succeeded. The records are on the
+agents host, `~/.local/share/a11ign/fleet-records/a11-1116/`. The box was put back on the manifest and read back.
+
+The restores that brought the page to the front, each with two asks:
+
+| Page and mark | First job | Second job |
+|---|---|---|
+| `tab-bar.html`, `focusContextBrowseRestored` | 7,140 ms | 7,222 ms |
+| `frame.html`, `focusContextBrowseRestored` | 7,328 ms | 7,301 ms |
+| `frame.html`, `focusRevealBrowseRestored` | 7,353 ms | 7,296 ms |
+
+| Page, whole capture | First job | Second job |
+|---|---|---|
+| `tab-bar.html` | 73.2 s | 71.6 s |
+| `frame.html` | 92.3 s | 90.2 s |
+| 18182 | 235.9 s | 244.8 s |
+| 18100 | 155.0 s | 150.9 s |
+| 18110 | 163.5 s | 165.5 s |
+| 18142 | 157.0 s | 158.4 s |
+
+An earlier job, `fj-20261229T171145Z-2b3a73`, is not used: `?r=1` on the development pages' addresses answered 404.
 
 **After**: not captured yet. It needs the release that holds this change.
