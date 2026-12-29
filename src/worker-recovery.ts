@@ -39,8 +39,8 @@ import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** Faults a fresh screen reader fixes. Keyed on FAULT codes, never on message text — see capture-faults.ts. */
 const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.FOREIGN_WINDOW, FAULT.FOCUS_WALK_DEADLINE,
-  // A11-1076 / A11-1073: the capture is not of the page; a new browser and NVDA load and read it again.
-  FAULT.PAGE_NOT_READ, FAULT.PAGE_NEVER_DREW,
+  // A11-1076 / A11-1073 / A11-1120: the capture is not of the page; a new browser and NVDA load and read it again.
+  FAULT.PAGE_NOT_READ, FAULT.PAGE_NEVER_DREW, FAULT.PAGE_NEVER_ANSWERED,
   // Our NVDA (A11-814): a fresh one has a new socket and a free main thread. A key NVDA would not press stays refused.
   FAULT.OWN_NVDA_SOCKET_CLOSED, FAULT.OWN_NVDA_NO_SCRIPT_DONE, FAULT.OWN_NVDA_FROZEN, FAULT.OWN_NVDA_EVENTS_LOST,
   // A11-973: NVDA that never got into the page at its start; a fresh one asks Edge anew.

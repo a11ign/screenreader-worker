@@ -88,3 +88,7 @@ test("a page that was not read, or never drew, is retried locally (A11-1076, A11
   assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NOT_READ, "NVDA read nothing of the page")), true);
   assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NEVER_DREW, "the page never drew")), true);
 });
+
+test("a page that never answered is retried locally (A11-1120)", () => {
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NEVER_ANSWERED, "the page never answered")), true);
+});

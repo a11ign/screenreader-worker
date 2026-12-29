@@ -467,6 +467,9 @@ export function endCaptureUrls() {
  */
 const PAGE_ENABLE_TIMEOUT_MS = 5_000;
 
+/** How long a `Runtime.evaluate` on the navigation's own socket gets to be answered. */
+const PAGE_READ_TIMEOUT_MS = 5_000;
+
 /** Counts navigations and capture ends, so one that was abandoned cannot write into a later capture's state (A11-879). */
 let navigations = 0;
 
@@ -550,12 +553,15 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       return { loadedBy };
     } catch (error) {
       if (!(error instanceof NavigationLoadTimeout)) throw error;
-      // A11-879: a refused navigation is not a slow page. No reply at all is: Chromium replies when the server does.
-      const refusal = (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === 2)?.error;
+      // A11-879: a refused navigation is not a slow page. No reply to it at all can be: Chromium replies when the server does.
+      const replyTo = (id: number) => (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === id);
+      const refusal = replyTo(2)?.error;
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
       resolveUrl();
-      // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not. No answer rethrows the timeout.
-      const held = await evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not.
+      const held = await Promise.race([evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE))), closed]);
+      // A11-1120: `held` is null for an error reply too, so silence is read from the messages. An unreadable answer rethrows the timeout.
+      if (!replyTo(4)) throw neverAnswered(error, { navigateReplied: replyTo(2) !== undefined });
       const why = whyNeverDrew(readPageContentAnswer(held));
       if (why) throw captureFault(FAULT.PAGE_NEVER_DREW, `${error.message}: the page never drew, ${why}`, { cause: error });
       throw error;
@@ -568,6 +574,14 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       void error;
     }
   }
+}
+
+/** A11-1120. Chromium holds a read while a navigation is pending, so the reply to `Page.navigate` says which silence this is. */
+function neverAnswered(timeout: NavigationLoadTimeout, { navigateReplied }: { navigateReplied: boolean }): Error {
+  const said = navigateReplied
+    ? `its document was reached, and then its renderer gave no reply for ${PAGE_READ_TIMEOUT_MS / 1000} s`
+    : "the server had not answered the request for it";
+  return captureFault(FAULT.PAGE_NEVER_ANSWERED, `${timeout.message}: the page never answered: ${said}`, { cause: timeout });
 }
 
 /** What the browser says is on the capture's page (A11-1076), or `null` when it cannot say. */
@@ -2680,7 +2694,7 @@ function rejectsWhenClosed(socket: WebSocket): Promise<never> {
 
 /** `Runtime.evaluate` of a by-value expression on an open socket, answering null when it fails (A11-726: a failed read keeps the load wait going). */
 async function evaluateOn(socket: WebSocket, id: number, expression: string): Promise<Untyped> {
-  const reply = waitForResult(socket, id, 5_000);
+  const reply = waitForResult(socket, id, PAGE_READ_TIMEOUT_MS);
   socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
   try { return (await reply)?.result?.value ?? null; } catch { return null; }
 }

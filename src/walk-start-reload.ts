@@ -39,7 +39,7 @@ export type WalkStartReload = {
   reloaded: boolean;
   /** Why the reload did not happen or did not finish. `null` when it was not needed or it worked. */
   error: string | null;
-  /** Present when the reloaded page is not the page: no tab stop at the limit where the load had some, or it never drew. */
+  /** Present when the reloaded page is not the page: no tab stop at the limit where the load had some, or it never drew or answered. */
   stayedEmpty?: true;
 };
 
@@ -64,6 +64,9 @@ export type WalkStartReloadSeams = {
   sleep: (ms: number) => Promise<unknown>;
   now: () => number;
 };
+
+/** A load that ends in one of these left no page behind it. */
+const NOT_THERE_TO_READ = new Set<string | null>([FAULT.PAGE_NEVER_DREW, FAULT.PAGE_NEVER_ANSWERED]);
 
 /** True when both counts were read and they differ. An unreadable count is not a difference: there is nothing to compare. */
 export function walkStartReloadNeeded({ atLoad, atWalk }: { atLoad: number | null; atWalk: number | null }): boolean {
@@ -154,9 +157,9 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
   try {
     prepareError = await reloadAndCalm(atLoad.url, seams);
   } catch (error) {
-    // A11-1073: the document was replaced by one that never drew, so the probes after this are not of the page.
-    const neverDrew = faultCode(error) === FAULT.PAGE_NEVER_DREW;
-    return reloadRecord({ ...counts, error: messageOf(error), ...(neverDrew ? { reloaded: true, stayedEmpty: true as const } : {}) });
+    // A11-1073 / A11-1120: the document was replaced by one that is not there to read, so the probes after this are not of the page.
+    const notThere = NOT_THERE_TO_READ.has(faultCode(error));
+    return reloadRecord({ ...counts, error: messageOf(error), ...(notThere ? { reloaded: true, stayedEmpty: true as const } : {}) });
   }
   const landed = await seams.currentPageUrl();
   if (landed !== atLoad.url) {

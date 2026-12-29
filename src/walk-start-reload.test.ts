@@ -183,6 +183,13 @@ test("a reload that never drew is an empty page until a later reload fills it; a
   assert.deepEqual([other.reloaded, other.stayedEmpty], [false, undefined]);
 });
 
+test("a reload whose page never answered is an empty page too (A11-1120)", async () => {
+  const silent = seams([217], { navigate: async () => { throw captureFault(FAULT.PAGE_NEVER_ANSWERED, "the page never answered"); } });
+  const record = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, silent.s);
+  assert.deepEqual([record.reloaded, record.stayedEmpty, record.error], [true, true, "the page never answered"]);
+  assert.equal(emptyPageLeftBy({ entries: [{ event: "walkStartReload", ...record }] }), "the page never answered");
+});
+
 test("a load that failed, or landed elsewhere, is not watched: a later step may not be spared its load (A11-1046)", async () => {
   const cases: Partial<WalkStartReloadSeams>[] = [
     { calm: async () => ({ error: "no style" }) },
