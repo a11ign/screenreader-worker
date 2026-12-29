@@ -134,10 +134,10 @@ read one page clock. It starts at `frozenPage.clock` and stands still until the 
 | for a document nobody prepares (opened by a link or the route probe), after its `load` | 2,000 ms |
 
 A zero delay runs without the clock moving; one started by a timer's callback is at least 1 ms later, and an interval
-turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`); what such a creep makes due runs in the next move, not at once. The browser itself is
-never paused. At every 100 ms of a move, a CSS animation or transition with an end is finished, and an endless one stands
-at the page's clock. A hidden page (a link that opens a new tab) has no frames, so its move waits for one real task
-instead; what the browser delivers only with a frame (`animationend`, frame-bound observers) waits there until the page
+turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`); what such a creep
+makes due runs in the next move, not at once. The browser itself is never paused. At every 100 ms of a move, a CSS
+animation or transition with an end is finished, and an endless one stands at the page's clock. A hidden page (a link
+that opens a new tab) has no frames, so its move waits for one real task instead; what the browser delivers only with a frame (`animationend`, frame-bound observers) waits there until the page
 is visible again, held or not.
 
 **Where a move cannot wait (A11-1104).** A frame Chromium does not render (`display: none`, far off screen in another
