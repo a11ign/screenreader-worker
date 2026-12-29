@@ -639,7 +639,8 @@ test("the question waits for the action that holds guidepup's queue, and is sent
   Object.assign(world.nvda, { queueHolder: () => holder });
   try {
     const pressed = liveModeSoundSeams(async (command) => { sent.push(command); }).press();
-    await new Promise((resolve) => { setImmediate(resolve); });
+    // A real moment, not one tick: the wait has a key's time limit, not none.
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
     assert.deepEqual(sent, [], "not queued behind the held action");
     holder = null;
     end();

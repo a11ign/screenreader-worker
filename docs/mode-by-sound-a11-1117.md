@@ -46,9 +46,11 @@ browse mode: it says nothing, and the next one sounds.
 The queue is waited for before the mode is read too, since a key still queued would change it.
 
 An ask that presses nothing does not learn that NVDA has no buffer (`no-buffer`) or says nothing (`screen-reader-mute`),
-and it makes no buffer where a press would have. The Decision accepts losing the `no-buffer` reason, and expects the
-reading after the anchor to fail such a capture still. That reading is of the page's focus, not of NVDA, so by the code it
-does not.
+and it makes no buffer where a press would have. So a missing NVDA buffer is not noticed at that step: the reading after
+the anchor is of the page's focus, not of NVDA. The ticket's Decisions accept this (2026-12-29, the correction): a capture
+waits for a ready buffer at its start (`bufferQuiet`), no restore of the box run lacked one, and the restore still proves
+that the page holds the keyboard and no frame does. It stops being acceptable if a box shows a reading after a restore that
+is empty where 0.38.3 or our own reader read words.
 
 Before each press, an earlier guidepup action that has not ended is waited for, for as long as a key is given
 (`NAV_TIMEOUT_MS`): its own promise is the signal. A key sent behind it would go out whenever it ends.

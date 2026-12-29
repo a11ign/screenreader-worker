@@ -140,6 +140,7 @@ test("NVDA that has played no sound since it started is in browse mode: nothing 
     via: "anchorToTop", asks: 1, mode: "browse", provenBy: "lastModeSound", wayBack: [],
   }]]);
   assert.deepEqual((run.marks[0]![1].asked as SoundAsk[])[0]!.lastModeSound, { ageMs: null });
+  assert.deepEqual(heardBy(run.marks[0]![1].asked), [[]]);
 });
 
 test("NVDA whose last sound was browse mode is not pressed, and the sound's age is marked", async () => {
@@ -194,6 +195,9 @@ test("a key that could not be sent in a mode that cannot be told is not marked a
   const run = scripted([]);
   const asked = await askByModeSound({ ...run.seams, press: async () => { throw new QueueHeldError("press Escape"); } });
   assert.deepEqual([asked.outcome, asked.modeUntold], ["not-sent", undefined]);
+
+  const failed = await askByModeSound({ ...run.seams, press: async () => { throw new Error("timed out"); } });
+  assert.deepEqual([failed.error, "heldBy" in failed], ["timed out", false], "only a held queue names what held it");
 });
 
 /** NVDA answering each press with the next of `answers`; `null` is a press it says nothing to. */
