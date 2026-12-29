@@ -27,9 +27,8 @@ renderer.
 is a way to reproduce, not a part of the worker.
 
 **Edge on the boxes.** The boxes run Edge `156.0.4314.42`. Chromium `156.0.8078.82` has the same `CHECK(image_complete_)`,
-the same `image_complete_ = false` without a cancel, and the same `OnResize`. The crash was **not** seen on a box: they keep
-no dump. What a box did record (no renderer ever the largest process, the browser still answering) is what a dead renderer
-looks like.
+the same `image_complete_ = false` without a cancel, and the same `OnResize`. Edge's renderer does crash on a box while these
+pages load ([below](#the-look-on-one-box-a11-1121)). The boxes keep no dump, that the cause there is this CHECK too is an inference.
 
 **Not this cause.** The stored failures of 19606 and 18125 are not explained: neither page holds a lazy `sizes=auto`
 picture after its scripts ran, and neither crashed here. The `Chrome_ChildIOT` traps in the same kernel log are another
@@ -55,3 +54,33 @@ What holds for every page is to say so at once and try a new browser.
   there, and the capture goes on with it.
 
 Not covered: a renderer that crashes after the load event. 0 of 82 loads that had their load event had died 6 s later.
+
+## The look on one box (A11-1121)
+
+2026-12-29, one box: worker 0.39.3 (code `8ac89cb844cf0c47`) as a trial, Edge `156.0.4314.42`, NVDA 2026.3.2, Windows
+26300.9711. Saved copies of the five pages, served with the same bytes as the set they were recorded in (equal `served` hashes).
+
+**Smoke** (job `fj-20261229T150233Z-2f85aa`, 18100 and 18114, `frozenPage`): 2 of 2 captures done, no `reportFocus timed
+out`, `NVDA read ""` or `structure-sweeps-skipped`; the transcripts hold 90 and 361 phrases and the focus orders 66 and 150
+entries. `a11ign-gate-report` against `fj-20261224T112912Z-1ac520`: 2 captures, 0 failed,
+`withStructure` 2, `CORRECTNESS: ok`.
+
+**Loads** (job `fj-20261229T151652Z-1521c3`): 100 asked for, cancelled at the time limit with 15 captures made. They hold 19
+loads, because the worker tries a load that ended `page-never-answered` once more. A load is timed from `browserAnswering` to
+`pageLoaded`, or, for a failed one, to the clean-up's first mark.
+
+| page | loads | `pageLoaded` | `page-never-answered` | of those, "renderer crashed" | slowest |
+|---|---|---|---|---|---|
+| 18527 | 4 | 3 | 1 | 1 | 1.2 s |
+| 19266 | 3 | 3 | 0 | 0 | 1.0 s |
+| 19272 | 6 | 2 | 4 | 4 | 1.6 s |
+| 19606 | 3 | 3 | 0 | 0 | 1.0 s |
+| 18125 | 3 | 3 | 0 | 0 | 0.7 s |
+
+- Every load answered or ended within 40 s.
+- The new browser recovered 3 of the 4 captures whose first load crashed. 19272's first capture crashed both times and failed.
+- 19266 crashed on Linux and was not seen to crash here in 3 loads. No load of 19606 or 18125 failed in 3 loads each.
+- 19 loads say that the crash happens on Edge. They do not give its rate.
+- The smoke and the loads held the box for 48 min 38 s (15:02:30Z to 15:51:08Z), 3 min 38 s over the 45 planned: the job was
+  cancelled at 15:48:22Z and the capture then on the box ran to its end. The box was then put back on the manifest and read
+  back there.
