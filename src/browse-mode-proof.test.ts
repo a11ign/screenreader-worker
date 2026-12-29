@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 
-import { askByRefresh, proveBrowseMode, requestedWayBack, type BrowseModeProofSeams, type ProbeExit } from "./browse-mode-proof.ts";
+import { askByRefresh, proveBrowseMode, type BrowseModeProofSeams, type ProbeExit } from "./browse-mode-proof.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { createNvdaModeModel } from "./fixtures/nvda-mode-model.ts";
 
@@ -319,14 +319,6 @@ test("askByRefresh gives no mode for a key that replaced the document, whatever 
     listen: async () => undefined, spokenLog: async () => [...log], now: () => 0,
   });
   assert.equal(mode, null);
-});
-
-test("requestedWayBack takes \"toggle\" with our NVDA only", () => {
-  assert.equal(requestedWayBack(undefined, "guidepup"), undefined);
-  assert.equal(requestedWayBack(null, "own"), undefined);
-  assert.equal(requestedWayBack("toggle", "own"), "toggle");
-  assert.throws(() => requestedWayBack("toggle", "guidepup"), /browseModeWayBack needs screenReaderBackend "own"/);
-  assert.throws(() => requestedWayBack("escape", "own"), /browseModeWayBack is "toggle", got "escape"/);
 });
 
 test("guidepup leaves a field that the reload focused, rather than reload the page at every ask", async () => {

@@ -60,7 +60,6 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
 import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp } from "./screen-reader-backend.ts";
-import { requestedWayBack } from "./browse-mode-proof.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -752,8 +751,6 @@ function captureOptions(parsed: Untyped) {
     // A11-1049: the two-signal wait after a press, and the listening that measures what it missed. Refused without `own`.
     pressEnd: requestedPressEnd(parsed.pressEnd, requestedBackend(parsed.screenReaderBackend)),
     pressEndCheckMs: requestedPressEndCheck(parsed.pressEndCheckMs, requestedBackend(parsed.screenReaderBackend)),
-    // A11-1112: the toggle alone, for the box check of the way back to browse mode. Refused without `own`.
-    browseModeWayBack: requestedWayBack(parsed.browseModeWayBack, requestedBackend(parsed.screenReaderBackend)),
     // A11-697: a frozen copy. Refuses `auth` beside it.
     ...frozenPageOptionsFor(parsed),
     // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
