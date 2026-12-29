@@ -3,10 +3,12 @@ import { test } from "node:test";
 import { rs } from "@rstest/core";
 import assert from "node:assert/strict";
 
+import { createDiagnostics } from "./capture-pure.ts";
 import { NAV_TIMEOUT_MS, withTimeout } from "./capture-setup.ts";
+import { atOwnPace, type Pace } from "./own-nvda/pace.ts";
 import { guidepupSession, type GuidepupNvda } from "./guidepup-session.ts";
 import { LONGEST_INPUT_MOVE_MS } from "./held-timers.ts";
-import { actBoundMs, HELD_KEY_CALL_BOUND_MS, typeBoundMs, withPageClock } from "./page-clock-session.ts";
+import { actBoundMs, HELD_KEY_CALL_BOUND_MS, typeBoundMs, withPageClock, type HeldCall } from "./page-clock-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
 const MOVING = ["press", "perform", "type", "act", "next"] as const;
@@ -90,4 +92,69 @@ test("a held page's key call outlasts a caller's shorter bound, and is still bou
 
 test("a held key call's bound is a navigation's own and two of the longest input moves", () => {
   assert.equal(HELD_KEY_CALL_BOUND_MS, NAV_TIMEOUT_MS + 2 * LONGEST_INPUT_MOVE_MS);
+});
+
+/** A pace that holds every key `holdMs`, and says so into `log`. */
+const paceInto = (log: string[], holdMs: number) => () =>
+  ({ nextKeyHoldMs: () => holdMs, sleep: async (ms: number) => { log.push(`held ${ms}`); } }) as unknown as Pace;
+
+test("a paced key call is held first, then waits for the move, is made and pays; a read is neither held nor bounded (A11-1126)", async () => {
+  const log: string[] = [];
+  const session = withPageClock(BACKENDS.own(log), movesInto(log), paceInto(log, 40_000));
+  const press = session.press("Tab") as HeldCall;
+  assert.equal(press.heldBoundMs, 40_000 + HELD_KEY_CALL_BOUND_MS);
+  await press;
+  assert.deepEqual(log, ["held 40000", "settle", "press Tab", "pay"]);
+  log.length = 0;
+  await session.lastSpokenPhrase();
+  assert.deepEqual(log, ["lastSpokenPhrase"]);
+});
+
+test("a pace alone wraps the session: the key waits its hold, and its bound is the hold and ten seconds (A11-1126)", async () => {
+  for (const [holdMs, calls] of [[3_000, ["held 3000", "press Tab"]], [0, ["press Tab"]]] as const) {
+    const log: string[] = [];
+    const press = withPageClock(BACKENDS.own(log), () => null, paceInto(log, holdMs)).press("Tab") as HeldCall;
+    assert.equal(press.heldBoundMs, holdMs + 10_000);
+    await press;
+    assert.deepEqual(log, calls);
+  }
+});
+
+test("a session wrapped for a pace that has ended holds nothing and gives no longer bound (A11-1126)", async () => {
+  const log: string[] = [];
+  let running: Pace | null = paceInto(log, 5_000)();
+  const session = withPageClock(BACKENDS.own(log), () => null, () => running);
+  running = null;
+  const press = session.press("Tab") as HeldCall;
+  assert.equal(press.heldBoundMs, undefined);
+  await press;
+  assert.deepEqual(log, ["press Tab"]);
+});
+
+test("the pace of the running capture is the one a session is wrapped with, and its hold outlasts the caller's bound (A11-1126)", async () => {
+  const session = BACKENDS.own([]);
+  const pace = { checkpoints: [{ event: "pageSettled", nth: 1, ageMs: 60_000, spanMs: 0, keys: 0 }, { event: "done", nth: 1, ageMs: 0, spanMs: 0, keys: 0 }] };
+  rs.useFakeTimers();
+  try {
+    const done = atOwnPace(pace, createDiagnostics(), async (diag) => {
+      diag.mark("pageSettled", { waitedMs: 0 });
+      return await withTimeout(withPageClock(session, () => null).press("Tab"), 6_000, "tab");
+    });
+    await rs.advanceTimersByTimeAsync(61_000);
+    assert.equal(await done, "press");
+  } finally { rs.useRealTimers(); }
+  assert.equal(withPageClock(session, () => null), session);
+});
+
+test("our way out of focus mode, two keys behind the wrapper, is held and counted as two at a pace, and untouched without one (A11-1126)", async () => {
+  const log: string[] = [];
+  const control = { current: async () => "focus" as const, leaveFocusMode: async () => { log.push("left"); } };
+  const own = { ...BACKENDS.own([]), readingMode: control } as ScreenReaderSession;
+  let holds = 0;
+  const pace = () => ({ nextKeyHoldMs: () => (holds += 1) * 1_000, sleep: async (ms: number) => { log.push(`held ${ms}`); } }) as unknown as Pace;
+  const paced = withPageClock(own, () => null, pace).readingMode!;
+  assert.equal(await paced.current(), "focus");
+  await paced.leaveFocusMode();
+  assert.deepEqual(log, ["held 1000", "held 2000", "left"]);
+  assert.equal(withPageClock(own, movesInto([]), () => null).readingMode, control);
 });

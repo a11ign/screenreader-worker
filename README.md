@@ -105,6 +105,20 @@ NVDA+Tab, which counts against the key's own 6 s and the Tab walk's time, and ev
 with the field off. It showed why page 18633 had no "off screen" with our NVDA: the page stood differently, not NVDA's
 answer ([`docs/focus-place-a11-1124.md`](docs/focus-place-a11-1124.md)).
 
+`ownPace` (A11-1126) **is for measuring only: production never waits this way, and a wait that production needs ends on a
+signal.** It holds our NVDA's keys to the moments of another reader's capture of the same page, to tell the page's time from
+the reader's fault. `{ "checkpoints": [{ "event", "type"?, "nth", "ageMs", "spanMs", "keys" }] }`: each checkpoint is a
+`diagnostics` mark both captures write (the `nth` of that `event` and `type`, from 1), `ageMs` the page's age there since its
+latest `pageSettled`, `spanMs` the other capture's time to the next checkpoint, and `keys` our key calls in that stretch.
+After a checkpoint, key call k (from 0) is not made before the page is `ageMs + min(k / keys, 1) * spanMs` old; a later key
+is made at once. Where the capture looks at the page and then presses (the walk's start, a look for an open dialog before
+Escape, the rest before a press, a title or a count read before its key), the hold is taken before the look. Nothing is held before the first load, after the last checkpoint, after a load the pace does not name (until
+its next named mark), or once the capture has ended. The capture's `ownPace` mark records, for each checkpoint reached, the
+age asked and the age it had, the checkpoints that never came, and the holds. Holds count against the capture's own budgets,
+so a part a budget ended early says nothing; only the Tab walk's limit for one press leaves them out. It is a 400 without
+`"own"`, with `frozenPage.holdTimers`, or for any other shape (1 to 500 checkpoints, times to 720,000 ms, keys to 5,000).
+There is no default pace. `node scripts/own-pace.ts <guidepup capture> <our capture> [--until <event>]` makes one.
+
 With either backend, the `focusOrder` mark's `scrollSettle.places` holds, for each Tab, where the focused element stood
 once the scrolling had settled or been given up on, whether that is off screen, and which ancestors were scrolled.
 

@@ -5,6 +5,7 @@
  */
 import { setTimeout as sleepFor } from "node:timers/promises";
 import { TRIGGER_WINDOW_MS } from "./dialog-watch.ts";
+import { pacedWait } from "./own-nvda/pace.ts";
 
 export const SCROLL_MAX_MS = 1_000;
 
@@ -35,6 +36,7 @@ async function answeredWithin(answer: Promise<number | null | undefined>, ms: nu
 
 /** Waits until nothing has scrolled for more than `TRIGGER_WINDOW_MS`, or `SCROLL_MAX_MS` passed, and tallies a wait it made. */
 export async function restAfterScroll({ sinceScrollMs, sleep = sleepFor, now = Date.now }: RestIo): Promise<void> {
+  await pacedWait(); // A11-1126: a paced capture waits before the rest, so nothing scrolls between the rest and the press
   const start = now();
   let rested = false;
   for (;;) {

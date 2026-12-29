@@ -1,6 +1,8 @@
 // A11-969: the rest before a press: how long it waits for a scroll to end, and what it tallies. Who rests is in `press-last.test.ts`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createDiagnostics } from "./capture-pure.ts";
+import { atOwnPace } from "./own-nvda/pace.ts";
 import { restAfterScroll, restsFromNow, SCROLL_MAX_MS } from "./press-rest.ts";
 
 /** A clock that only sleeping moves, over a page that last scrolled at `scrolledAt(now)`. */
@@ -35,4 +37,15 @@ test("a page that does not answer is not waited for past the limit", { timeout: 
   await restAfterScroll({ sinceScrollMs: () => new Promise(() => undefined) });
   assert.ok(Date.now() - from < SCROLL_MAX_MS + 500);
   assert.equal(rests().unread, 1);
+});
+
+test("a paced capture waits for its pace before the rest, so nothing comes between the rest and the press (A11-1126)", async () => {
+  const log: string[] = [];
+  const checkpoint = (event: string) => ({ event, nth: 1, ageMs: 5_000, spanMs: 0, keys: 0 });
+  const clock = { now: () => 0, sleep: async (ms: number) => { log.push(`held ${ms}`); } };
+  await atOwnPace({ checkpoints: [checkpoint("pageSettled"), checkpoint("done")] }, createDiagnostics(), async (diag) => {
+    diag.mark("pageSettled", { waitedMs: 0 });
+    await restAfterScroll({ sinceScrollMs: async () => { log.push("asked"); return null; } });
+  }, clock);
+  assert.deepEqual(log, ["held 5000", "asked"]);
 });

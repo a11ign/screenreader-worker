@@ -6,6 +6,7 @@
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
 import { FAULT, captureFault } from "./capture-faults.ts";
+import { pacedHeldMs, pacedWait } from "./own-nvda/pace.ts";
 import {
   CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, FOCUS_CYCLE_CONFIRM, WORST_CASE_STARTUP_MS, focusOrderCycled,
 } from "./capture-pure.ts";
@@ -318,6 +319,7 @@ export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops:
       result.leftPage = { ...evidence, recovered, early };
       if (early && recovered === 0) {
         recovered = 1;
+        await pacedWait(); // before the retry puts the focus back, not between that and its Tab
         step = await seams.retryFromLastStop(state);
         result.leftPage.recovered = step.end ? 0 : 1;
       }
@@ -332,21 +334,38 @@ export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops:
 /** The seams, with each Tab press (`press` and the retry's) stamped into `pressTimes` just before it is sent, and given `STOP_LIMIT_MS`. */
 function withPressLimits(seams: WalkSeams, pressTimes: number[]): WalkSeams {
   const limited = (send: WalkSeams["press"]) => (state: WalkState) => {
-    pressTimes.push(seams.now());
-    return answeredInTime(send(state), state, pressTimes.length);
+    const stamped = () => {
+      pressTimes.push(seams.now());
+      const heldBefore = pacedHeldMs();
+      return answeredInTime(send(state), state, pressTimes.length, () => pacedHeldMs() - heldBefore);
+    };
+    // A11-1126: a paced press is stamped when it is sent, not when its hold begins.
+    const wait = pacedWait();
+    return wait ? wait.then(stamped) : stamped();
   };
   return { ...seams, press: limited(seams.press), retryFromLastStop: limited(seams.retryFromLastStop) };
 }
 
-/** `press`, or the walk's fault once `STOP_LIMIT_MS` has passed without its answer. A press that rejects later is already handled by the race. */
-async function answeredInTime(press: Promise<WalkPress>, state: WalkState, pressNumber: number): Promise<WalkPress> {
+/**
+ * `press`, or the walk's fault once `STOP_LIMIT_MS` has passed without its answer. A press that rejects later is already handled
+ * by the race. What a paced capture held the press's keys (`heldMs`, A11-1126) is not counted.
+ */
+async function answeredInTime(press: Promise<WalkPress>, state: WalkState, pressNumber: number, heldMs: () => number): Promise<WalkPress> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let allowedMs = 0;
   const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
+    const expire = () => {
+      const more = heldMs() - allowedMs;
+      if (more > 0) {
+        allowedMs += more;
+        timer = setTimeout(expire, more);
+        return;
+      }
       state.abandoned = true;
       reject(captureFault(FAULT.FOCUS_WALK_DEADLINE,
         `Tab press ${pressNumber} of the walk did not answer in ${STOP_LIMIT_MS} ms, after ${state.stops.length} recorded stop(s)`));
-    }, STOP_LIMIT_MS);
+    };
+    timer = setTimeout(expire, STOP_LIMIT_MS);
   });
   try {
     return await Promise.race([press, limit]);
@@ -365,11 +384,13 @@ async function firstTab(seams: WalkSeams, state: WalkState, result: WalkResult):
   const outside = (end: WalkStop | null) => end === "left-page" || end === "browser-lost";
   // The one place the walk's start is set, and the press is the very next statement: whatever a banner's timer or a focus trap did since the
   // probes ran is undone here (A11-724). No branch on a dialog.
+  await pacedWait(); // A11-1126: a paced capture waits before the start is set, never after it
   result.documentStart = await seams.startAtDocument();
   let step = await seams.press(state);
   result.startCheck.inPage = !outside(step.end);
   if (!result.startCheck.inPage) {
     result.startCheck.retried = true;
+    await pacedWait();
     await seams.restartAtDocumentStart();
     step = await seams.press(state);
     result.startCheck.inPage = !outside(step.end);

@@ -64,6 +64,7 @@ import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import { heldMoves } from "./held-timers.ts";
 import { withPageClock, type HeldCall } from "./page-clock-session.ts";
+import { pacedWait } from "./own-nvda/pace.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
 import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
@@ -2003,6 +2004,7 @@ async function anchorToRecover(diag: Diag, where: "documentWait" | "returnToPage
 
 /** `anchorToTop` over its two seams, so a test can see which keys it presses. */
 export async function anchorWith(io: { press: (key: string, label: string) => Promise<unknown>; settle: () => Promise<unknown> }, holdEscape?: () => Promise<boolean>) {
+  await pacedWait(); // A11-1126: a paced capture waits before the dialog is looked for, not between that and the Escape
   if (!(await holdEscape?.())) await io.press("Escape", "esc");
   await io.press("Control+Home", "ctrlHome");
   await io.settle();

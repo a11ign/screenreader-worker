@@ -59,6 +59,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
+import { requestedOwnPace } from "./own-nvda/pace.ts";
 import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp, requestedFocusPlace } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
@@ -750,6 +751,8 @@ function captureOptions(parsed: Untyped) {
     ownCatchUp: requestedCatchUp(parsed.ownCatchUp, requestedBackend(parsed.screenReaderBackend)),
     // A11-1124: where the focus is before each NVDA+Tab, recorded or waited for. Refused without `own`.
     ownFocusPlace: requestedFocusPlace(parsed.ownFocusPlace, requestedBackend(parsed.screenReaderBackend)),
+    // A11-1126: our NVDA's keys held to another capture's moments, for measuring only. Refused without `own`.
+    ownPace: requestedOwnPace(parsed.ownPace, requestedBackend(parsed.screenReaderBackend), parsed.frozenPage),
     // A11-1049: the two-signal wait after a press, and the listening that measures what it missed. Refused without `own`.
     pressEnd: requestedPressEnd(parsed.pressEnd, requestedBackend(parsed.screenReaderBackend)),
     pressEndCheckMs: requestedPressEndCheck(parsed.pressEndCheckMs, requestedBackend(parsed.screenReaderBackend)),

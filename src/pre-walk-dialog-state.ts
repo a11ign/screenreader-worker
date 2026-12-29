@@ -28,6 +28,7 @@
  * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
  * against 150). So `focusReveal` does not run on a capture that began with a dialog open, and decides that before its deadline.
  */
+import { pacedWait } from "./own-nvda/pace.ts";
 import { focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 
@@ -93,6 +94,7 @@ export function escapeHoldFor(
   return {
     shouldHold,
     pressUnlessHeld: async (press) => {
+      await pacedWait(); // A11-1126: a paced capture waits before the dialog is looked for, not between that and the key
       if (await shouldHold()) return false;
       await press();
       return true;
