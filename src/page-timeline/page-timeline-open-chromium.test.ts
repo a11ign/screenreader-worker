@@ -22,6 +22,7 @@ import { BROWSERS } from "../browsers.ts";
 import { chromiumPath, dialogPage, SKIP } from "../js-dialog-chromium-harness.ts";
 import { createJsDialogWatch } from "../js-dialog-watch.ts";
 import { createPageTimeline } from "./recorder.ts";
+import * as standInTimers from "../stand-in-clock.ts" with { rstest: "importActual" };
 import type { PageTimeline } from "./record.ts";
 
 const opts = { skip: SKIP || process.platform === "win32", timeout: 120_000 };
@@ -96,12 +97,16 @@ test("a page that opens a dialog on load has its timeline written, bounded, befo
   const order: string[] = [];
   const told = { mark: (event: string) => { order.push(event); } };
   const watch = createJsDialogWatch(told);
-  const startedAt = Date.now();
+  // The page answers nothing under its dialog, so the recorder's own bounds are what end it: waited out on the stand-in clock.
+  const finish = async () => {
+    standInTimers.useStandInClock("real-pace");
+    try { await standInTimers.advanceUntil(recorder.finish()); } finally { standInTimers.useRealClock(); }
+    order.push("timeline");
+  };
   try {
     await withChromium(async (app) => {
       await assert.rejects(openPage(page.url, told as never, {
-        app, jsDialogWatch: watch,
-        recorder: { beforeNavigation: recorder.beforeNavigation, finish: async () => { await recorder.finish(); order.push("timeline"); } },
+        app, jsDialogWatch: watch, recorder: { beforeNavigation: recorder.beforeNavigation, finish },
       }), /dialog/);
       return null;
     });
@@ -110,6 +115,7 @@ test("a page that opens a dialog on load has its timeline written, bounded, befo
     await page.close();
   }
   assert.equal(marks.length, 1);
-  assert.ok(Date.now() - startedAt < 30_000, `${Date.now() - startedAt} ms`);
+  assert.match(marks[0]!.error!, /the page did not answer/);
+  assert.ok(marks[0]!.cost.readMs < 20_000, `${marks[0]!.cost.readMs} ms`);
   assert.ok(order.indexOf("timeline") >= 0 && order.indexOf("timeline") < order.indexOf("browserClosed"), order.join(" "));
 });

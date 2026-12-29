@@ -202,17 +202,19 @@ test("6: pointer events, and the ones the browser makes after a scroll with no m
 });
 
 test("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", { skip: SKIP }, async () => {
+  // Long enough for a 0 ms timer and its microtasks; the run is made twice, so the usual pause would take the test past 5 s.
+  const PAUSE_MS = 80;
   const run = async (cdp: Cdp) => {
     await cdp.evaluate("document.getElementById('go').focus()");
-    await press(cdp, "x", "KeyX", SETTLE_MS);
+    await press(cdp, "x", "KeyX", PAUSE_MS);
     await mouse(cdp, "mousePressed", 500, 500);
-    await sleep(SETTLE_MS);
+    await sleep(PAUSE_MS);
     await mouse(cdp, "mouseReleased", 500, 500);
-    await sleep(SETTLE_MS);
+    await sleep(PAUSE_MS);
     await cdp.evaluate("setTimeout(act, 0)");
-    await sleep(SETTLE_MS);
+    await sleep(PAUSE_MS);
     await cdp.evaluate("scrollTo(0, 500)");
-    await sleep(SETTLE_MS);
+    await sleep(PAUSE_MS);
   };
   const look = async (cdp: Cdp) => {
     const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -254,26 +256,30 @@ test("a navigation and a reload in the middle: entries from both documents, on o
   assert.ok(Math.abs(found.clock.driftMs!) < 50, `drift ${found.clock.driftMs}`);
 });
 
+const flood = async (cdp: Cdp) => {
+  await cdp.evaluate("flood(200)");
+  await sleep(SETTLE_MS);
+  await press(cdp, "z");
+};
+const count = (found: PageTimeline, kind: Kind) => of(found, kind).length + (found.dropped.entries[kind] ?? 0);
+
 test("the bounds: what each left out is counted by kind, keys first, and so are the elements not watched", { skip: SKIP }, async () => {
-  const act = async (cdp: Cdp) => {
-    await cdp.evaluate("flood(200)");
-    await sleep(SETTLE_MS);
-    await press(cdp, "z");
-  };
-  const whole = await record("flood.html", act);
-  const some = await record("flood.html", act, { entries: 20, bytes: 1024 * 1024 });
+  const whole = await record("flood.html", flood);
+  const some = await record("flood.html", flood, { entries: 20, bytes: 1024 * 1024 });
   assert.equal(some.entries.length, 20);
   assert.equal(of(some, "key").length, 2);
-  const count = (found: PageTimeline, kind: Kind) => of(found, kind).length + (found.dropped.entries[kind] ?? 0);
   assert.equal(of(whole, "change").filter((entry) => entry.attribute === "title").length, 200);
   assert.equal(count(some, "change"), count(whole, "change"));
   assert.equal(count(some, "timer"), count(whole, "timer"));
   assert.ok(some.dropped.entries.change! > 100);
   assert.ok(whole.dropped.elementsNotWatched >= 100, String(whole.dropped.elementsNotWatched));
-  const small = await record("flood.html", act, { entries: 20_000, bytes: 4_000 });
+});
+
+test("the byte bound: the record fits it, and what it left out is counted by kind", { skip: SKIP }, async () => {
+  const small = await record("flood.html", flood, { entries: 20_000, bytes: 4_000 });
   assert.ok(JSON.stringify(small.entries).length <= 4_000);
-  assert.equal(count(small, "change"), 0 + of(small, "change").length + (small.dropped.entries.change ?? 0));
-  assert.ok(small.dropped.bytes.change! > 0);
+  assert.equal(of(small, "key").length, 2);
+  assert.ok(of(small, "change").length + small.dropped.bytes.change! >= 200);
 });
 
 test("no page text and no address reaches a log", { skip: SKIP }, async () => {
