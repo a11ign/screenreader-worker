@@ -449,3 +449,11 @@ test("an NVDA+F5 that loaded the page again, on a page that focuses its field, i
     assert.deepEqual(stepsOf(mark), ["leaveField"]);
   } finally { world.state.reloadsOnce = false; }
 });
+
+test("a probe that only anchors, and that NVDA does not prove, fails the capture naming that probe", async () => {
+  Object.assign(world.state, { inFrame: true, deafRefresh: true });
+  try {
+    await assert.rejects(capture({ dialog: false, focus: "button" }, { probeFocusContext: true }),
+      { code: "browse-mode-not-proven", message: /^after the focusContext probe on no field, / });
+  } finally { Object.assign(world.state, { inFrame: false, deafRefresh: false }); }
+});
