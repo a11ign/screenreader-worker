@@ -1,0 +1,253 @@
+/**
+ * A probe's walk that ends on an error keeps the error (A11-1122): its mark says at which step and with what message, and
+ * `observed` says the probe could not do its work, which is not "the page had none".
+ *
+ * The capture runs as in production, through the guidepup adapter, over a made-up guidepup and page. A key named by
+ * `fails` throws, as guidepup's does when its wait for a quiet page runs out.
+ */
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
+import { guidepupSession, type GuidepupNvda } from "./guidepup-session.ts" with { rstest: "importActual" };
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rs } from "@rstest/core";
+
+const world = rs.hoisted(() => {
+  const URL = "http://page.example/";
+  const state = { fails: [] as string[], failsOnce: [] as string[], reveals: false, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "" };
+  const elements = () => [
+    { type: "heading", say: "Title, heading, level 1" },
+    { type: "formField", also: "editField", say: "Name, edit" },
+    { type: "formField", also: "radio", say: "Yes, radio button" },
+    { type: "formField", say: "Search, button" },
+    { type: "table", say: "table with 2 rows and 2 columns" },
+    { type: "link", say: "Home, link" },
+  ];
+  const tabbable = () => elements().filter((e) => e.type === "link" || e.type === "formField");
+  const say = (phrase: string) => { state.log.push(phrase); };
+  const refuse = (key: string) => {
+    const once = state.failsOnce.indexOf(key);
+    if (once >= 0) state.failsOnce.splice(once, 1);
+    if (once >= 0 || state.fails.includes(key)) throw new Error("the walk timed out");
+  };
+  const move = (command: string) => {
+    const [direction, type] = command.split(":") as [string, string];
+    const list = elements();
+    const is = (e: { type: string; also?: string }) => e.type === type || e.also === type;
+    const from = Math.min(state.caret, list.length);
+    const at = direction === "next" ? list.findIndex((e, i) => i > from && is(e)) : list.map((e, i) => i < from && is(e)).lastIndexOf(true);
+    if (at < 0) return say(`no ${direction} ${type}`);
+    state.caret = at;
+    say(list[at]!.say);
+  };
+  const quickNav = (name: string, type: string) => ({ [`moveToNext${name}`]: `next:${type}`, [`moveToPrevious${name}`]: `previous:${type}` });
+  const nvda = {
+    keyboardCommands: {
+      ...quickNav("Heading", "heading"), ...quickNav("Landmark", "landmark"), ...quickNav("Link", "link"), ...quickNav("Graphic", "graphic"),
+      ...quickNav("List", "list"), ...quickNav("Frame", "frame"), ...quickNav("FormField", "formField"), ...quickNav("Table", "table"),
+      ...quickNav("EditField", "editField"), ...quickNav("RadioButton", "radio"),
+      reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave", refreshBrowseDocument: "refresh",
+      toggleBetweenBrowseAndFocusMode: "toggle", moveToNextColumn: "column", moveToNextRow: "row",
+    } as Record<string, string>,
+    perform: async (command: string) => {
+      refuse(command);
+      if (command === "focus") {
+        const focused = state.focus >= 0 ? tabbable()[state.focus] : elements()[state.caret];
+        return say(`${focused?.say ?? "document"}, focused`);
+      }
+      if (command.includes(":")) move(command);
+    },
+    act: async () => { refuse("act"); state.submitted = true; say("document"); },
+    press: async (key: string) => {
+      refuse(key);
+      if (key === "Control+End") state.caret = elements().length;
+      if (key === "Control+Home") state.caret = -1;
+      if (key === "Tab") {
+        state.focus = (state.focus + 1) % tabbable().length;
+        say(`${tabbable()[state.focus]!.say}, focused`);
+      }
+    },
+    type: async (text: string) => { refuse("type"); say(text); },
+    spokenPhraseLog: async () => [...state.log],
+    lastSpokenPhrase: async () => state.log.at(-1) ?? "",
+  };
+  const reset = () => Object.assign(state, { fails: [], failsOnce: [], reveals: false, caret: -1, focus: -1, submitted: false, log: [] });
+  return { URL, state, nvda, tabbable, reset };
+});
+
+rs.mock("./capture-setup.ts", () => ({
+  // The guidepup adapter as production builds it, over the made-up guidepup.
+  nvda: guidepupSession(world.nvda as unknown as GuidepupNvda),
+  modeSounds: { count: () => 0, next: async () => null, last: () => null, reported: () => ({ mode: "browse", ageMs: null }) },
+  ensureGuidepup: async () => undefined,
+  withTimeout: <T>(promise: Promise<T>) => promise,
+  errMsg: (error: Error) => error.message,
+  anchorToTop: async () => { world.state.caret = -1; },
+  waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
+  waitForPageToSettle: async () => undefined,
+  refreshBrowseBuffer: async () => undefined,
+  refuseForeignWindow: async () => undefined,
+  reportedTitle: async () => "A page",
+  NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
+}));
+
+rs.mock("./browser-session.ts", () => {
+  const counts = () => ({ heading: 1, landmark: 0, link: 1, graphic: 0, formControl: 3, tabbable: world.tabbable().length });
+  const button = { hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false };
+  const matched = { targetMatch: "matched" };
+  return {
+    installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["dom"] }),
+    currentPageUrl: async () => world.URL, lastResolvedPageUrl: () => null,
+    mediaCensus: async () => ({ elements: [] }), formInputCensus: async () => ({ elements: [] }),
+    // With `reveals`, the second Tab stop shows one more link than the page had.
+    structuralCensus: async () => ({ ...counts(), link: world.state.reveals && world.state.focus >= 1 ? 2 : 1, names: [] }), domCensus: async () => counts(),
+    truncatedAnnouncements: () => [], restoreTopDocumentFocus: async () => ({ blurred: true }),
+    collectDialogWatch: async () => ({ entries: [], targetMatch: "matched" }),
+    installFocusEventLog: async () => ({ installed: true, ...matched }), collectFocusEventLog: async () => ({ events: [], ...matched }),
+    resetFocusToDocumentStart: async () => { world.state.focus = -1; return { blurred: true, ...matched }; },
+    readOpenDialog: async () => ({ open: false, name: null }), focusIsInsideOpenDialog: async () => false,
+    documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
+    installSubmitEventLog: async () => ({ installed: false }), collectSubmitEventLog: async () => ({ submits: null }),
+    pageExtent: async () => null, navigateExisting: async () => { world.state.caret = -1; world.state.focus = -1; },
+    installDialogWatch: async () => ({ installed: true }), installDocumentWatches: async () => ({ installed: true }),
+    focusedElementIdentity: async () => ({ inPage: true, identity: `stop ${world.state.focus}`, pageAnswered: true }),
+    tabbableCount: async () => world.tabbable().length, bringPageToFront: async () => undefined, calmPage: async () => ({ error: null }),
+    waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }), msSinceScroll: async () => null,
+    installLiveTextLog: async () => undefined, readLiveTexts: async () => [], readLiveTextSnapshot: async () => null,
+    openPageSession: () => ({
+      evaluate: async () => button, close: () => undefined, onEvent: () => undefined,
+      send: async (_method: string, params: { awaitPromise?: boolean; expression?: string }) => ({ result: { value: params.awaitPromise
+        ? { scroll: "0,0", focus: button }
+        : params.expression?.startsWith("(window.__a11ignCancelKeys") ? true : { installed: true, framesNotWatched: 0 } } }),
+    }),
+    FOCUS_RESTORE_EXPRESSION: "",
+    readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: 0 }),
+    refocusStop: async () => undefined, readDocumentOrigin: async () => null, keepDialogWatchLog: async () => undefined,
+  };
+});
+
+import { createDiagnostics } from "./capture-pure.ts";
+import { navigateByStructureThenAudit, probeFocusReveal, probeRouteChange, recordProbeFailures } from "./capture-probes.ts";
+
+type Failed = { step: string; message: string };
+
+/** One capture; `failsFrom` names the mark after which `keys` start to throw, for a walk that shares its key with an earlier one. */
+async function capture(keys: string[], options: Record<string, unknown> = {}, failsFrom?: string) {
+  world.reset();
+  if (!failsFrom) world.state.fails = keys;
+  const diag = createDiagnostics();
+  const mark = diag.mark.bind(diag);
+  diag.mark = (event, detail) => { mark(event, detail); if (event === failsFrom) world.state.fails = keys; };
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({
+    deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, ...options,
+  });
+  const marks = (event: string) => diag.entries.filter((e) => e.event === event) as unknown as Record<string, unknown>[];
+  const failed = (channel: string) => (result.observed[channel] as { failed?: Failed } | undefined)?.failed;
+  return { ...result, marks, failed };
+}
+
+const keptTheError = (failure: Failed | undefined, channel: string) => {
+  assert.match(failure?.message ?? "", /the walk timed out/, channel);
+  assert.ok(failure!.step.length > 0, `${channel} says at which step`);
+};
+
+test("with nothing failing, no channel says `failed`: the control for every test below", async () => {
+  const result = await capture([], {
+    probeTables: true, probeDialog: true, probeArrows: true, probeTyping: true, probeFocusContext: true, probeFocusReveal: true, probeNavigation: true,
+  });
+  assert.deepEqual(Object.entries(result.observed).filter(([, o]) => (o as { failed?: unknown }).failed), []);
+  assert.ok(result.structure.headings.length > 0, "positive control: the sweeps read the page");
+});
+
+test("a sweep's walk", async () => {
+  const result = await capture(["next:heading", "previous:heading"]);
+  const mark = result.marks("sweep").find((m) => m.type === "heading") as { nextError?: { step: number; message: string } };
+  assert.match(mark.nextError!.message, /the walk timed out/);
+  assert.equal(typeof mark.nextError!.step, "number");
+  keptTheError(result.failed("headings"), "headings");
+  assert.equal(result.failed("links"), undefined);
+});
+
+test("the press walk: no budget was spent by presses never made", async () => {
+  const result = await capture(["next:formField", "previous:formField"], {}, "focusOrder");
+  for (const channel of ["stateChanges", "formChanges", "postSubmitFields"]) keptTheError(result.failed(channel), channel);
+  const [budget] = result.marks("activationBudget") as { exhausted: boolean; skipped: number; notReached: number }[];
+  assert.deepEqual([budget!.exhausted, budget!.skipped], [false, 0]);
+  assert.ok(budget!.notReached > 0);
+});
+
+test("the re-read after a submit", async () => {
+  const result = await capture(["next:formField", "previous:formField"], {}, "pressWalk");
+  assert.ok(result.interaction.formChanges.length > 0, "positive control: a submit was pressed");
+  keptTheError(result.failed("postSubmitFields"), "postSubmitFields");
+});
+
+test("the table walk", async () => {
+  const result = await capture(["next:table", "previous:table"], { probeTables: true });
+  keptTheError(result.failed("tableCells"), "tableCells");
+});
+
+test("the Tab walk", async () => {
+  const result = await capture(["Tab"]);
+  keptTheError(result.failed("focusOrder"), "focusOrder");
+});
+
+test("a Tab walk that reached stops before a key failed is incomplete, not never asked", () => {
+  const observed = { focusOrder: { asked: true } };
+  recordProbeFailures({ observed, interaction: {}, pressFailed: undefined, walkFailed: { step: "the Tab walk", message: "timed out" },
+    walkedStops: 3, formsAsked: false, postSubmitFields: [] });
+  assert.deepEqual(observed.focusOrder, { asked: true, complete: false, failed: { step: "the Tab walk", message: "timed out" } });
+});
+
+test("focusContext's and focusReveal's Tabs", async () => {
+  const result = await capture(["Tab"], { probeFocusContext: true, probeFocusReveal: true });
+  keptTheError(result.failed("focusContext"), "focusContext");
+  keptTheError(result.failed("focusReveal"), "focusReveal");
+});
+
+test("a Tab that failed before the one that revealed something leaves focusReveal answered", async () => {
+  world.reset();
+  Object.assign(world.state, { reveals: true, failsOnce: ["Tab"] });
+  const diag = createDiagnostics();
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  await probeFocusReveal({ interaction: { sweepLog: [] }, deadline: Date.now() + 60_000, diag });
+  const mark = diag.entries.find((e) => e.event === "focusReveal") as unknown as { failed?: Failed; revealedAt: number; swallowed: string[] };
+  assert.ok(mark.revealedAt >= 0, JSON.stringify(diag.entries));
+  assert.deepEqual([mark.failed, mark.swallowed], [undefined, ["the walk timed out"]]);
+});
+
+test("a configured fill's key that fails is kept, without the text", async () => {
+  const result = await capture(["type"], { formState: { state: "error", submit: "Search", fields: [{ field: "Name", value: "hunter2" }] } });
+  const marked = JSON.stringify(result.marks("configuredFormError"));
+  assert.match(marked, /fill/);
+  assert.ok(!marked.includes("hunter2"));
+});
+
+test("typing's and the arrows' landing on their control", async () => {
+  const result = await capture(["next:editField", "next:radio"], { probeTyping: true, probeArrows: true });
+  keptTheError(result.failed("typedFeedback"), "typedFeedback");
+  keptTheError(result.failed("arrowNavigation"), "arrowNavigation");
+});
+
+test("the arrows' and Escape's own keys", async () => {
+  const result = await capture(["Down", "Right", "Escape"], { probeArrows: true, probeDialog: true });
+  keptTheError(result.failed("arrowNavigation"), "arrowNavigation");
+  keptTheError(result.failed("dialogEscape"), "dialogEscape");
+});
+
+test("route change's walk to the first link", async () => {
+  world.reset();
+  world.state.fails = ["next:link"];
+  const diag = createDiagnostics();
+  await probeRouteChange({ interaction: { sweepLog: [], formChanges: [], stateChanges: [], leftSite: null }, deadline: Date.now() + 60_000, diag });
+  const mark = diag.entries.find((e) => e.event === "routeChange") as unknown as { failed?: Failed };
+  keptTheError(mark.failed, "routeChange");
+});
+
+test("a configured form's walk to its named control", async () => {
+  const result = await capture(["next:formField", "previous:formField"], { formState: { state: "error", submit: "Search", fields: [{ field: "Name", action: "type", text: "x" }] } }, "formProbe");
+  keptTheError(result.failed("formChanges"), "formChanges");
+  assert.equal(result.marks("configuredFormError").length, 1);
+});

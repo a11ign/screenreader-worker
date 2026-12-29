@@ -97,6 +97,8 @@ rs.mock("./browser-session.ts", () => ({
   readOpenDialog: async () => ({ open: world.dialog, name: world.dialog ? "consent" : null }),
   installFocusEventLog: async () => { world.installs.push("listener"); return { installed: true }; },
   installDialogWatch: async () => { world.installs.push("dialogWatch"); return { installed: true }; },
+  readLiveTextSnapshot: async () => null,
+  installDocumentWatches: async () => { world.installs.push("dialogWatch"); return { installed: true }; },
 }));
 
 beforeAll(async () => {

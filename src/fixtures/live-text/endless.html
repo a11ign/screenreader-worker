@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A page that never rests</title></head>
+<body>
+  <h1>Ticker</h1>
+  <p role="status" id="ticker">powers economie</p>
+  <label>Search <input type="text" id="search"></label>
+  <button type="button" aria-expanded="false">Menu</button>
+  <button type="button" aria-expanded="false">Filters</button>
+  <button type="button" aria-expanded="false">Details</button>
+  <button type="button" aria-expanded="false">Help</button>
+  <script>
+    for (const button of document.querySelectorAll("button")) {
+      button.addEventListener("click", () => button.setAttribute("aria-expanded", "true"));
+    }
+    // The same words again and again: nothing on screen changes, and a screen reader says them every time.
+    setInterval(() => { document.getElementById("ticker").textContent = "powers economie"; }, 150);
+  </script>
+</body>
+</html>

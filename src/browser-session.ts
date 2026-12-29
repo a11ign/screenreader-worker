@@ -33,6 +33,7 @@
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
 import { setMaxListeners } from "node:events";
+import type { LiveTextSnapshot } from "./page-speech.ts";
 import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -1756,29 +1757,85 @@ export async function calmPage() {
 /**
  * The text of every live region as it changes (A11-693). A polite live region that updates while a quick-nav sweep
  * runs is spoken after the step's own speech and, being last, was recorded in place of the element
- * (`withoutLiveRegionSpeech`). Installed once per page, idempotent; read back as the strings the regions were seen to
- * hold. A live region is `aria-live` other than `off`, or role `status`, `alert` or `log`.
+ * (`withoutLiveRegionSpeech`). Installed once per document, idempotent; read back as the strings the regions were seen
+ * to hold. A live region is `aria-live` other than `off`, or role `status`, `alert` or `log`.
+ *
+ * A11-1122: a full log drops its oldest text, so an endless page's latest is still in it; the changed element's text is
+ * kept beside its region's, because NVDA speaks that (`ia2LiveRegions.cpp`); changes and drops are counted; and each
+ * region says how long ago its latest changes were, which is how a page that talks by itself is known. A change that
+ * leaves a region empty is not counted: clearing before writing is one change.
  */
 export const LIVE_TEXT_LOG_INSTALL = `(() => {
   if (window.__a11ignLiveText) return true;
+  const MAX_TEXTS = 500, MAX_REGIONS = 50, MAX_REGION_TEXTS = 100, MAX_REGION_CHANGES = 512;
   const seen = new Set();
   window.__a11ignLiveText = seen;
+  const regions = new Map();
+  let changes = 0, dropped = 0;
   const SELECTOR = '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"]';
-  const note = (node) => {
+  const keep = (set, max, text) => {
+    set.delete(text);
+    set.add(text);
+    if (set.size <= max) return 0;
+    set.delete(set.values().next().value);
+    return 1;
+  };
+  const trimmed = (node) => (node && node.textContent ? node.textContent.trim().slice(0, 300) : "");
+  const regionOf = (element) => {
+    if (!regions.has(element)) {
+      regions.set(element, { texts: new Set(), times: [] });
+      if (regions.size > MAX_REGIONS) regions.delete(regions.keys().next().value);
+    }
+    return regions.get(element);
+  };
+  const note = (node, changed) => {
     try {
       const el = node && node.nodeType === 1 ? node : node && node.parentElement;
       const region = el && el.closest ? el.closest(SELECTOR) : null;
-      const text = region && region.textContent ? region.textContent.trim() : "";
-      if (text && seen.size < 500) seen.add(text.slice(0, 300));
+      const text = trimmed(region);
+      if (!text) return;
+      const own = regionOf(region);
+      for (const said of [text, trimmed(el)]) {
+        if (!said) continue;
+        dropped += keep(seen, MAX_TEXTS, said);
+        keep(own.texts, MAX_REGION_TEXTS, said);
+      }
+      if (changed) changed.add(own);
     } catch (e) { /* a log must never break the page */ }
   };
-  document.querySelectorAll(SELECTOR).forEach(note);
-  new MutationObserver((records) => records.forEach((r) => note(r.target)))
-    .observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  document.querySelectorAll(SELECTOR).forEach((region) => note(region));
+  new MutationObserver((records) => {
+    const changed = new Set();
+    records.forEach((r) => {
+      note(r.target, changed);
+      r.addedNodes.forEach((added) => note(added, changed));
+    });
+    const now = performance.now();
+    changed.forEach((own) => {
+      changes += 1;
+      own.times.push(now);
+      if (own.times.length > MAX_REGION_CHANGES) own.times.shift();
+    });
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  window.__a11ignLiveTextState = () => ({
+    texts: Array.from(seen), changes, dropped,
+    regions: Array.from(regions.values(), (own) => ({ texts: Array.from(own.texts), agesMs: own.times.map((at) => performance.now() - at) })),
+  });
   return true;
 })()`;
 
 export const LIVE_TEXT_LOG_READ = `(() => Array.from(window.__a11ignLiveText || []))()`;
+export const LIVE_TEXT_SNAPSHOT_READ = `(() => (window.__a11ignLiveTextState ? window.__a11ignLiveTextState() : null))()`;
+
+/** The live-text log with each region's changes (A11-1122); `null` when there is no log or the page cannot answer. */
+export async function readLiveTextSnapshot(): Promise<LiveTextSnapshot | null> {
+  try {
+    return (await evaluateOnPageTarget(LIVE_TEXT_SNAPSHOT_READ)).value ?? null;
+  } catch (error) {
+    void error;
+    return null;
+  }
+}
 
 /** Install the live-text log. Never throws: a page that cannot be asked simply has no log. */
 export async function installLiveTextLog(): Promise<boolean> {
@@ -1788,6 +1845,12 @@ export async function installLiveTextLog(): Promise<boolean> {
     void error;
     return false;
   }
+}
+
+/** The page-side watches a new document needs before the first key: the live-text log, then the dialog watch. */
+export async function installDocumentWatches(): ReturnType<typeof installDialogWatch> {
+  await installLiveTextLog();
+  return installDialogWatch();
 }
 
 /** What the page's live regions were seen to say; `[]` when there is no log or the page cannot answer. */

@@ -74,6 +74,8 @@ rs.mock("./browser-session.ts", () => ({
   currentPageUrl: async () => "http://127.0.0.1/",
   readOpenDialog: async () => null,
   installDialogWatch: async () => { world.calls.push("install"); return { installed: world.installed, targetMatch: "matched" }; },
+  readLiveTextSnapshot: async () => null,
+  installDocumentWatches: async () => { world.calls.push("install"); return { installed: world.installed, targetMatch: "matched" }; },
   collectDialogWatch: async () => {
     world.calls.push("collect");
     if (world.collectThrows) throw new Error("socket closed");

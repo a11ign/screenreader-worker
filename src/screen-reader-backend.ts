@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import type { OwnNvdaOptions } from "./own-nvda/lifecycle.ts";
-import type { OwnSession } from "./own-nvda/session.ts";
+import type { OwnSession, ReadLiveText } from "./own-nvda/session.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
 import type { PressWaitRequest } from "./end-of-speech.ts";
 import type { PageChanges } from "./page-changes.ts";
@@ -128,11 +128,14 @@ export function restsBeforePress(): boolean {
   return reading !== null && !requested.pressAtOnce;
 }
 
-/** `watchPage` makes the page watch our session's waits ask; a capture that asked for no waits gets none. */
-export function readingWith(own: OwnSession | null, watchPage?: () => PageChanges): void {
+/**
+ * `watchPage` makes the page watch our session's waits ask; a capture that asked for no waits gets none. `liveText` reads
+ * the page's live-text log, which every capture's answers go by (A11-1122).
+ */
+export function readingWith(own: OwnSession | null, watchPage?: () => PageChanges, liveText?: ReadLiveText): void {
   reading = own;
   const { catchUp, ...capture } = requested;
-  own?.beginCapture({ ...capture, page: catchUp && watchPage ? watchPage() : null });
+  own?.beginCapture({ ...capture, page: catchUp && watchPage ? watchPage() : null, liveText: liveText ?? null });
 }
 
 /** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */

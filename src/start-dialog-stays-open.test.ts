@@ -172,6 +172,8 @@ rs.mock("./browser-session.ts", () => {
     tabbableCount: async () => 1,
     documentTitle: async () => ({ title: "A page", targetMatch: "matched", candidates: 1 }),
     installDialogWatch: async () => ({ installed: false }),
+    readLiveTextSnapshot: async () => null,
+    installDocumentWatches: async () => ({ installed: false }),
     collectDialogWatch: async () => ({ entries: null, targetMatch: null }),
     resetFocusToDocumentStart: async () => ({ blurred: false, logSuppressed: false, startMoved: false, scope: "document" }),
     endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null,

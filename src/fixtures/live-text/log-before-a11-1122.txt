@@ -1,0 +1,18 @@
+(() => {
+  if (window.__a11ignLiveText) return true;
+  const seen = new Set();
+  window.__a11ignLiveText = seen;
+  const SELECTOR = '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"]';
+  const note = (node) => {
+    try {
+      const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      const region = el && el.closest ? el.closest(SELECTOR) : null;
+      const text = region && region.textContent ? region.textContent.trim() : "";
+      if (text && seen.size < 500) seen.add(text.slice(0, 300));
+    } catch (e) { /* a log must never break the page */ }
+  };
+  document.querySelectorAll(SELECTOR).forEach(note);
+  new MutationObserver((records) => records.forEach((r) => note(r.target)))
+    .observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  return true;
+})()

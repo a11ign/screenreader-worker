@@ -63,7 +63,7 @@ export type PressStepInput = {
   captureDeadline: number;
   /** The guarded press callback, and the count of fields it was never offered. */
   offer: (phrase: string) => Promise<unknown>;
-  skipUnoffered: (fields: readonly string[]) => void;
+  skipUnoffered: (fields: readonly string[], why: string) => void;
   leftSite: () => boolean;
 };
 
@@ -83,11 +83,11 @@ export async function runPressStep(input: PressStepInput, io: PressStepIo, now: 
   return { notRun, postSubmitFields: await io.reread(input.captureDeadline + PRESS_OVERRUN_MS) };
 }
 
-/** Why no field could be offered, or `null` when the walk ran. Fields it did not reach are counted as skipped. */
+/** Why no field could be offered, or `null` when the walk ran. Fields it did not reach are counted as not reached. */
 async function pressTheFields(input: PressStepInput, io: PressStepIo, now: () => number): Promise<string | null> {
   const stopsAt = pressStopsAt(input.captureDeadline);
   const skipAll = (why: string) => {
-    input.skipUnoffered(input.fields);
+    input.skipUnoffered(input.fields, why);
     return why;
   };
   if (now() > stopsAt) return skipAll(OUT_OF_TIME);
@@ -95,7 +95,7 @@ async function pressTheFields(input: PressStepInput, io: PressStepIo, now: () =>
   if (refusal) return skipAll(`the page could not be loaded again before pressing: ${refusal}`);
   if (now() > stopsAt) return skipAll(OUT_OF_TIME);
   const cutShort = await io.walkFields(stopsAt);
-  if (cutShort && !input.leftSite()) input.skipUnoffered(input.fields);
+  if (cutShort && !input.leftSite()) input.skipUnoffered(input.fields, cutShort);
   // A11-882: no field was offered at all, so the channel must not read as a page with nothing to press.
   return cutShort === NO_KEYBOARD ? NO_KEYBOARD : null;
 }
