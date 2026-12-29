@@ -14,6 +14,7 @@ import LISTS from "./own-nvda/fixtures/addon-file-lists.json" with { type: "json
 import { ownNvdaSession } from "./own-nvda/session.ts";
 
 const OLDER = 51221135139;
+const BEFORE_RIGHT = 52333225670;
 const RIGHT = 52580393905;
 const NEEDED = "run 52580393905 (commit 32c2ed92)";
 
@@ -93,7 +94,7 @@ describe("the table of builds", () => {
   });
 
   test("at least one listed build is taken, and run 51221135139 is not", () => {
-    expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([52333225670, RIGHT]);
+    expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([BEFORE_RIGHT, RIGHT]);
     expect(lackedBy(BUILDS.find((build) => build.run === OLDER)!)).toEqual(["bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"]);
   });
 });
