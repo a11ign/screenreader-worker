@@ -186,7 +186,7 @@ test("a message that only mentions the crash event, as a page's own address can,
   const landed = { method: "Page.frameNavigated", params: { frame: { url: "http://127.0.0.1:1/Inspector.targetCrashed" } } };
   const load = { method: "Page.loadEventFired" };
   const { error } = await navigateAgainst({ reply: accepted, afterNavigate: [landed, load] });
-  assert.equal(error, undefined, String(error));
+  assert.equal(error ?? null, null, String(error));
 });
 
 test("a connection that closes while the silent page is read is a lost browser, not a page that never answered", async () => {
