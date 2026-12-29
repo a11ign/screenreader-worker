@@ -1,0 +1,35 @@
+# Saves Chromium for `ci.yml`'s `browser-tests` job (A11-978). A run reads the caches of its own ref and of `main` only, and `ci.yml` never runs
+# on `main`: without this, every pull request and merge-queue entry would download the browser again. The path and the key are that job's.
+name: chromium-cache
+
+on:
+  push:
+    branches: [main]
+    # The key holds the Playwright version, which the lockfile decides.
+    paths: [pnpm-lock.yaml, .github/workflows/chromium-cache.yml]
+  # GitHub removes a cache nobody has read for 7 days.
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - id: playwright
+        run: |
+          version=$(pnpm exec playwright --version)
+          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - run: pnpm exec playwright install --with-deps chromium

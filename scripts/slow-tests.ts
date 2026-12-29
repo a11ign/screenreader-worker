@@ -1,11 +1,13 @@
 /**
  * No test takes over 5 s unless `slow-tests.json` names it with a reason, and that list only shrinks (A11-1086). CI runs this on the run's own
  * JSON report, and compares the list with the one of `HEAD^1`: the base of a pull request's merge commit and of a merge-queue entry.
+ * `--partial` is for a run of some files only (A11-978): it judges the entries of the files in the report and leaves the others to the full run.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
 export const LIMIT_MS = 5000;
 /** A listed test that is now this quick has no reason to stay listed. Well under the limit, so a slower runner does not move it in and out. */
@@ -59,12 +61,14 @@ function entryProblems(entry: Entry, took: Map<string, (number | undefined)[]>, 
 }
 
 /** `baseList` is `null` where the base has no list yet: the commit that adds it has nothing to shrink from. */
-export function problems(report: Report, list: Entry[], baseList: Entry[] | null): string[] {
+export function problems(report: Report, list: Entry[], baseList: Entry[] | null, { partial = false } = {}): string[] {
   const took = durations(report);
   if (took.size === 0) return ["the report holds no test"];
   const listed = new Set(list.map((entry) => keyOf(entry.file, entry.title)));
   const base = baseList && new Set(baseList.map((entry) => keyOf(entry.file, entry.title)));
-  return [...unlisted(took, listed), ...list.flatMap((entry) => entryProblems(entry, took, base))];
+  const ran = new Set(report.files.map((file) => file.testPath));
+  const judged = partial ? list.filter((entry) => ran.has(entry.file)) : list;
+  return [...unlisted(took, listed), ...judged.flatMap((entry) => entryProblems(entry, took, base))];
 }
 
 /** The list as `HEAD^1` holds it. A checkout with no `HEAD^1` throws: read as "no list", it would let the list grow. */
@@ -77,8 +81,9 @@ export function baseList(root: string): Entry[] | null {
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, "utf8")) as T;
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const { values, positionals } = parseArgs({ options: { partial: { type: "boolean" } }, allowPositionals: true });
   const root = resolve(import.meta.dirname, "..");
-  const found = problems(readJson<Report>(process.argv[2]!), readJson<Entry[]>(resolve(root, LIST_PATH)), baseList(root));
+  const found = problems(readJson<Report>(positionals[0]!), readJson<Entry[]>(resolve(root, LIST_PATH)), baseList(root), values);
   for (const problem of found) console.error(`::error::${problem}`);
   process.exitCode = found.length === 0 ? 0 : 1;
 }
