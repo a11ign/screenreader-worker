@@ -11,7 +11,8 @@ after it. The browser process stays up.
 
 `ImageLoader::DispatchPendingLoadEvent` (`third_party/blink/renderer/core/loader/image_loader.cc`) does
 `if (!image_content_) return; CHECK(image_complete_);`. The load event is posted as a task. `UpdateFromElement()` sets
-`image_complete_ = false` without cancelling that task, and `HTMLImageElement::OnResize` reaches it for a
+`image_complete_ = false` without cancelling that task in the builds read here (the fix is
+[below](#known-to-chromium-and-fixed-a11-1131)), and `HTMLImageElement::OnResize` reaches it for a
 `loading="lazy"` picture with `sizes="auto, …"` whose box changes size. When the queued event then runs, the CHECK ends the
 renderer.
 
@@ -80,7 +81,8 @@ Not measured: 19266 and 19272, the 160 and 161 builds with the fix, and any Edge
 
 What it means here:
 
-- Playwright's `chromium-1260` is 161.0.8219.4 and does not hold the fix.
+- Playwright's `chromium-1260` is 161.0.8219.4 and does not hold the fix. Neither does `chromium-1259` (160.0.8195.19),
+  which the Playwright 1.66.0 in this repository's lockfile installs.
 - The boxes' Edge `156.0.4314.42` is built from a milestone older than any that got the fix. That an Edge built on a
   Chromium at or past the versions above gets it is an inference: Edge's source is not public.
 - `page-never-answered` and its one retry stay. They serve any renderer that dies or goes silent, and this bug does not
