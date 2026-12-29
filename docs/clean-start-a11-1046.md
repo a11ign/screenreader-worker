@@ -429,7 +429,8 @@ prepare, calm. "Start and wait" is the time to the first read plus the time outs
 | 18514, guidepup | +16.7 s | +17.2 | +0.3 | -0.8 | nothing |
 
 The last column is the `focusContext` load of the 0.35.2 captures, which the change does not make. **It is not timed on a
-box yet:** the change needs a release.
+box yet:** the change needs a release. Measured since on 0.36.4: that saving did not happen.
+The load was made on 18160 (the watch saw `dom` and `frames` change) and on 18506 (`tab-count`).
 
 ### Why a new profile's reload did not give the keyboard back
 
