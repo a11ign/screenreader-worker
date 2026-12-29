@@ -1108,6 +1108,20 @@ describe("an Escape pressed again is one ask with the press before it (A11-1122)
     expect(await session.lastSpokenPhrase()).toBe(REGION);
   });
 
+  test("the key right after an Escape is not judged by the Escape's time", async () => {
+    let times: number[] = [];
+    const { addon, session } = await readingPage(async () =>
+      ({ texts: [REGION], regions: [{ texts: [REGION], agesMs: times.map((at) => Date.now() - at) }], changes: 9, dropped: 0 }), focused("Name, edit"));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 80));
+    times = [Date.now() - 30, Date.now() - 60];
+    addon.reply = () => answers();
+    await session.press("Escape");
+    addon.reply = () => answers(announced(REGION));
+    await session.press("Enter");
+    expect(await session.lastSpokenPhrase()).toBe(REGION);
+  });
+
   test("another key pressed twice is judged each time by itself", async () => {
     let times: number[] = [];
     const { addon, session } = await readingPage(async () =>
