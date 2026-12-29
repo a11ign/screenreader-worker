@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>focus</title>
+<button id="first">first</button>
+<button id="second">second</button>
+<button id="third">third</button>
+<script>
+  document.getElementById("second").addEventListener("keydown", function moveOn(event) {
+    if (event.key === "m") document.getElementById("third").focus();
+  });
+</script>

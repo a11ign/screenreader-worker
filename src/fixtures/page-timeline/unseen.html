@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>unseen</title>
+<button id="go" aria-pressed="false">go</button>
+<div id="quiet"></div><div id="heard"></div>
+<div style="height: 3000px"></div>
+<script>
+  window.log = [];
+  const at = (id) => document.getElementById(id);
+  // A page that looks for a watcher: its own console and stack formatter say when anything formats an error.
+  for (const name of ["log", "debug", "warn", "error", "timeStamp"]) console[name] = () => log.push("console." + name);
+  Error.prepareStackTrace = () => { log.push("prepareStackTrace"); return ""; };
+  debugger;
+  new MutationObserver(() => log.push("observer")).observe(at("heard"), { attributes: true });
+  for (const type of ["keydown", "keyup", "focusin", "pointerdown", "scroll"]) {
+    addEventListener(type, () => {
+      log.push(type + " listener");
+      queueMicrotask(() => log.push(type + " microtask"));
+      setTimeout(() => log.push(type + " timer"), 0);
+    }, true);
+  }
+  window.act = () => {
+    // The order of these two microtasks is what an observer of the whole document would turn round.
+    at("quiet").setAttribute("data-a", "1");
+    Promise.resolve().then(() => log.push("promise"));
+    at("heard").setAttribute("data-b", "1");
+    at("go").setAttribute("aria-pressed", "true");
+    console.error(new Error("seen?"));
+  };
+  window.globals = () => Object.getOwnPropertyNames(window).sort().join(",") + "|" + document.styleSheets.length + "|" + document.adoptedStyleSheets.length;
+</script>

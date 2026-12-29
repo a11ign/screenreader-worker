@@ -55,7 +55,7 @@ import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } f
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
-import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDocumentWatches, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDocumentWatches, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl, CDP_PORT } from "./browser-session.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
@@ -71,6 +71,7 @@ import {
 } from "./capture-setup.ts";
 import { documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { atOwnPace, type OwnPace } from "./own-nvda/pace.ts";
+import { pageTimelineFor, toldToTimeline, type PageTimelineRecorder } from "./page-timeline/recorder.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
@@ -231,6 +232,8 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
 
 type OpenOpts = {
   frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean; loadBeforeEveryProbe?: boolean;
+  /** A11-1138: started before the navigation; `null` unless the request asked for a page timeline. */
+  recorder?: PageTimelineRecorder | null;
 };
 
 /** This capture's browser on the requested page, and the guard a frozen copy opens before the page starts. */
@@ -239,7 +242,7 @@ async function openForCapture(url: string, diag: Diag, app: ReturnType<typeof br
   const timeStart = !!opts.timeStart;
   // A11-1046: a timed start has to be a start, and NVDA before Edge, so nothing made ahead is used for it.
   if (timeStart) await endPreparedStart("a timed start");
-  const through = { app, backend, jsDialogWatch: opts.jsDialogWatch, beforeBrowser: () => startCleanScreenReader({ backend, timeStart, diag }) };
+  const through = { app, backend, jsDialogWatch: opts.jsDialogWatch, recorder: opts.recorder, beforeBrowser: () => startCleanScreenReader({ backend, timeStart, diag }) };
   if (opts.frozenPage) return openFrozenPage(url, diag, { ...through, frozenPage: opts.frozenPage });
   return { browser: await openPage(url, diag, through), guard: null };
 }
@@ -293,8 +296,11 @@ interface OwnNvdaWaits {
  */
 export async function captureWithNvda(url: string, opts: CaptureRequest = {}): Promise<Capture> {
   // A11-1126: with `ownPace` every mark of this capture also tells the pace; without it `diag` is the one made here.
-  return atOwnPace(opts.ownPace, createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined)),
-    async (diag) => await captureWithDiagnostics(url, opts, diag));
+  return atOwnPace(opts.ownPace, createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined)), async (diag) => {
+    // A11-1138: the same for `pageTimeline` and its recorder.
+    const recorder = pageTimelineFor(opts, { port: CDP_PORT, mark: diag.mark });
+    return await captureWithDiagnostics(url, opts, toldToTimeline(diag, recorder), recorder);
+  });
 }
 
 type CaptureRequest = {
@@ -325,9 +331,11 @@ type CaptureRequest = {
     pressEndCheckMs?: number;
     /** A11-1126, for measuring only: the moments our NVDA's keys are held to (`own-nvda/pace.ts`). */
     ownPace?: OwnPace;
+    /** A11-1138, for finding causes only: record what the page did (`page-timeline/recorder.ts`). */
+    pageTimeline?: boolean;
 } & OwnNvdaWaits;
 
-async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: Diag): Promise<Capture> {
+async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: Diag, recorder: PageTimelineRecorder | null): Promise<Capture> {
   const captureStartedAtMs = Date.now();
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
   // here rather than reaching a shell; and recorded on the result, because the browser is evidence — the
@@ -342,7 +350,7 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
   } });
   // A11-974: a held capture that never reached its `finally` must not leave this one's page scripts wrapped.
   setHoldingTimers(false);
-  const { browser, guard } = await openForCapture(url, diag, app, opts);
+  const { browser, guard } = await openForCapture(url, diag, app, { ...opts, recorder });
   // ADR 0038: an authenticated capture signs in HERE, in the window just launched and before anything reads the
   // page, so the transcript cannot begin during the login. `null` for every capture that asked for none, which
   // leaves everything below byte-for-byte what it was.
@@ -374,6 +382,7 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
     // must close. So must the browser of an ordinary capture (A11-679): left running, it holds the profile and
     // fails the next capture's clean start. A wrong page ends the whole profile, since the window on screen may
     // belong to an earlier browser.
+    await recorder?.finish();
     await guard?.close();
     await endAfterPreReadFailure(error, preReadFailureSteps({ authentication, diag, browser, app }));
     throw error;
@@ -397,6 +406,8 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
     succeeded = documentReady && Array.isArray(result.transcript) && result.transcript.length > 0;
     return { ...result, dialogEvents, cleanStart: cleanStartOf(opts, result.diagnostics) };
   } finally {
+    // A11-1138: read while the browser and the page are still there, on success and on failure.
+    await recorder?.finish();
     // A failed capture still takes the observer and listeners off the page.
     await tearDownDialogWatch(diag, dialogWatchRead);
     // A worker is long-lived and serves many captures, so an expectation set by THIS capture and never

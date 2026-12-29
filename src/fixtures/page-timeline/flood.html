@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>flood</title>
+<div id="box"></div>
+<script>
+  for (let i = 0; i < 2100; i += 1) document.getElementById("box").appendChild(document.createElement("i"));
+  window.flood = (times) => {
+    for (let i = 0; i < times; i += 1) setTimeout(() => document.getElementById("box").setAttribute("title", String(i)), 0);
+  };
+</script>

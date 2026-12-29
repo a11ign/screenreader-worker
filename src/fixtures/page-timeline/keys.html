@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>keys</title>
+<input id="field" class="one two" role="combobox">
+<button id="next">next</button>
+<script>
+  document.getElementById("field").addEventListener("keydown", (event) => { if (event.key === "a") event.preventDefault(); });
+  window.fire = () => document.getElementById("next").dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", bubbles: true }));
+  document.getElementById("field").focus();
+</script>
