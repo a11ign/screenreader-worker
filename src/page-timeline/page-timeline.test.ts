@@ -223,16 +223,6 @@ test("a media action that two elements' events could answer is given neither's n
   assert.deepEqual(of([played(200, "a"), played(300, "b")]).map((e) => e.node?.id ?? null), [null, "a", "b"]);
 });
 
-test("trace events past what the worker holds are left out, and the record says from when", async () => {
-  const marks: (PageTimeline & { event: string })[] = [];
-  const events = [2_100_000, 2_200_000, 2_300_000].map((ts) => report(ts, { report: "inView", node: { tag: "p" } }));
-  const recorder = createPageTimeline({ port: 1, open: fakeBrowser({ events }), now: () => 10_002_000, traceEvents: 2, mark: (event, info) => marks.push({ event, ...info } as never) });
-  await recorder.beforeNavigation();
-  await recorder.finish();
-  assert.equal(marks[0]!.entries.length, 2);
-  assert.equal(marks[0]!.dropped.lostFromEpochMs, Math.round(2_300 + marks[0]!.clock.startOffsetMs!));
-});
-
 test("a browser that never answers holds the start and the end of a capture for a bounded time", async () => {
   for (const [silent, said] of [["Tracing.start", /did not start/], ["Tracing.end", /the trace did not end/]] as const) {
     const marks: (PageTimeline & { event: string })[] = [];

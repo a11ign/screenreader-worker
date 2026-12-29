@@ -23,8 +23,6 @@ const UNSEEN = [
 export type Seen = {
   events: TraceEvent[]; media: MediaAction[];
   bufferPercent: () => number | null;
-  /** The time of the first trace event the worker did not keep, or `null`. */
-  leftOutFrom: () => number | null;
 };
 
 /** What the recorder read about itself while it ran. */
@@ -55,7 +53,6 @@ export function recordOf({ seen, listeners, readings, token }: Recorded, limits:
   const timed = startOffset === null ? [] : onEpochClock(joined.entries, readings);
   const { entries, dropped } = bounded(timed, limits);
   const lastEventUs = seen.events.reduce((latest, event) => Math.max(latest, event.ts), 0);
-  const lostFromUs = seen.leftOutFrom() ?? (readings.lost ? lastEventUs : null);
   return {
     version: 1,
     measuringOnly: true,
@@ -68,7 +65,7 @@ export function recordOf({ seen, listeners, readings, token }: Recorded, limits:
     cost: { startMs: readings.startMs, listMs: readings.listMs, readMs: readings.readMs, traceBufferPercent: seen.bufferPercent() },
     dropped: {
       ...dropped, elementsNotWatched: joined.notWatched,
-      lostFromEpochMs: lostFromUs !== null && startOffset !== null ? Math.round(lostFromUs / 1000 + startOffset) : null,
+      lostFromEpochMs: readings.lost && startOffset !== null ? Math.round(lastEventUs / 1000 + startOffset) : null,
     },
     quiet: joined.quiet,
     unseen: UNSEEN,

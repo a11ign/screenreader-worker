@@ -18,9 +18,6 @@ export const LIMITS = {
   text: 80,
   /** Chromium's trace buffer. */
   traceBufferKb: 200 * 1024,
-  /** Trace events, and listeners, the worker holds before it reads them. */
-  traceEvents: 400_000,
-  listeners: 5_000,
 } as const;
 
 export type Limits = { entries: number; bytes: number };
@@ -70,7 +67,7 @@ export type Dropped = {
   bytes: Partial<Record<Kind, number>>;
   /** Elements over `LIMITS.watched`, so never seen coming into view. */
   elementsNotWatched: number;
-  /** Set only when Chromium's own trace buffer filled: trace events are missing from this time on. */
+  /** Set when Chromium's trace buffer filled, or the trace could not be read to its end: events are missing from this time on. */
   lostFromEpochMs: number | null;
 };
 

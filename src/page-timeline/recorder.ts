@@ -32,7 +32,7 @@ const CATEGORIES = ["devtools.timeline", "devtools.timeline.stack", "disabled-by
   "disabled-by-default-devtools.timeline.inputs", "disabled-by-default-devtools.timeline.invalidationTracking"];
 
 const START_TIMEOUT_MS = 10_000;
-const READ_TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 60_000;
 /** A page that answers nothing (a JavaScript dialog is open) holds the last look at it no longer than this. */
 const LAST_LOOK_TIMEOUT_MS = 5_000;
 /** Chromium's media log sends at most once a second. */
@@ -49,14 +49,9 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
   try { return await Promise.race([work, tooLong]); } finally { clearTimeout(timer); }
 }
 
-/** What the browser has sent so far, at most `most` trace events of it: the first of those left out says from when. */
-function collected(most: number) {
+/** What the browser has sent so far. Chromium's own buffer is what bounds the trace events held here. */
+function collected() {
   const events: TraceEvent[] = [];
-  let leftOutFrom: number | null = null;
-  const keep = (event: TraceEvent) => {
-    if (events.length < most) events.push(event);
-    else leftOutFrom = Math.min(leftOutFrom ?? event.ts, event.ts);
-  };
   const media: MediaAction[] = [];
   const frames = new Map<string, boolean>();
   let buffer: number | null = null;
@@ -64,7 +59,7 @@ function collected(most: number) {
   let complete: (lost: boolean) => void = () => undefined;
   const completed = new Promise<boolean>((resolve) => { complete = resolve; });
   const readers: Record<string, (params: Untyped) => void> = {
-    "Tracing.dataCollected": ({ value }) => { for (const event of value) if (READ_EVENTS.has(event.name)) keep(event); },
+    "Tracing.dataCollected": ({ value }) => { for (const event of value) if (READ_EVENTS.has(event.name)) events.push(event); },
     "Tracing.tracingComplete": ({ dataLossOccurred }) => complete(dataLossOccurred === true),
     "Tracing.bufferUsage": ({ percentFull }) => { buffer = Math.max(buffer ?? 0, Math.round((percentFull ?? 0) * 100)); },
     "Media.playerCreated": () => { players = true; },
@@ -79,7 +74,6 @@ function collected(most: number) {
   };
   return {
     events, media, frames, completed,
-    leftOutFrom: () => leftOutFrom,
     bufferPercent: () => buffer,
     hasMedia: () => players,
     read: (method: string, params: Untyped) => readers[method]?.(params),
@@ -129,19 +123,16 @@ export type PageTimelineRecorder = {
   finish: () => Promise<void>;
 };
 
-type Dependencies = { port: number; mark: Mark; open?: Open; now?: () => number; limits?: Limits; traceEvents?: number };
+type Dependencies = { port: number; mark: Mark; open?: Open; now?: () => number; limits?: Limits };
 
 export function createPageTimeline({
   port, mark, open = openDevtools, now = () => Date.now(), limits = { entries: LIMITS.entries, bytes: LIMITS.bytes - HEAD_BYTES },
-  traceEvents = LIMITS.traceEvents,
 }: Dependencies): PageTimelineRecorder {
   const token = `a11y-page-timeline:${randomUUID()}:`;
-  const seen = collected(traceEvents);
+  const seen = collected();
   // Listed again at each mark, so each is kept once; two that differ only in `once` are both kept.
   const listeners = new Map<string, Listed>();
-  const found = (one: Listed) => {
-    if (listeners.size < LIMITS.listeners) listeners.set(`${one.scriptId}:${one.lineNumber}:${one.columnNumber}:${one.type}:${one.once}`, one);
-  };
+  const found = (one: Listed) => { listeners.set(`${one.scriptId}:${one.lineNumber}:${one.columnNumber}:${one.type}:${one.once}`, one); };
   const readings: Readings = { startedAt: now(), endedAt: 0, startOffset: null, endOffset: null, startMs: 0, listMs: 0, readMs: 0, lost: false, error: null };
   let session: Devtools | null = null;
   let queue = Promise.resolve();
@@ -179,6 +170,8 @@ export function createPageTimeline({
     if (seen.hasMedia()) await new Promise((resolve) => setTimeout(resolve, MEDIA_BATCH_MS));
     await attempt(() => within(LAST_LOOK_TIMEOUT_MS, "the page did not answer", lastLook(live)));
     await attempt(async () => { readings.endOffset = await within(LAST_LOOK_TIMEOUT_MS, "the clock was not read", clockOffset(live, now)); });
+    // A trace not read to its end is missing events from the last one that came.
+    readings.lost = true;
     await attempt(() => within(READ_TIMEOUT_MS, "the trace did not end", (async () => {
       await live.send("Tracing.end");
       readings.lost = await seen.completed;

@@ -88,8 +88,8 @@ reaches `window`); a listener on an element would make assistive technology call
 
 Chromium's trace buffer is 200 MB, `recordUntilFull`. The record holds at most 20,000 entries and 4 MB; keys, focus, media
 and listeners are kept first. At most 2,000 elements of a document are watched for coming into view. What the two record
-bounds leave out is counted by kind. If Chromium's own buffer fills, or the trace holds more than
-the worker keeps, `lostFromEpochMs` says from when events are missing; their number is not given.
+bounds leave out is counted by kind. If Chromium's own buffer fills, or the trace cannot be read to its end,
+`lostFromEpochMs` says from when events are missing; their number is not given.
 
 `media` entries have `node: null` and no `clock` where two elements' events are equally near one action; each element's event
 is then an entry of its own. A listener of an event the script does not report (`focus`, `blur`, `mouse*`, `input`, `wheel`,
@@ -97,9 +97,9 @@ is then an entry of its own. A listener of an event the script does not report (
 
 ## What it costs the capture
 
-Its time is inside the capture's own budget. Starting is bounded at 10 s; reading at the end at about 40 s, and is longer the
+Its time is inside the capture's own budget. Starting is bounded at 10 s; reading at the end at about 70 s, and is longer the
 fuller the trace is (measured on a page that restyles 500 elements every frame: 8 s after 3 s of it, over 20 s after 15 s).
-The worker holds at most 400,000 trace events and 5,000 listeners.
+What the worker holds while it reads is bounded by Chromium's buffer.
 
 ## What it cannot see
 
