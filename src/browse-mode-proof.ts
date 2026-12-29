@@ -36,6 +36,8 @@ const MAX_ASKS = 3;
 export type PageSigns = { focusEvents: number | null; scroll: string | null };
 
 export type ModeSoundSeams = {
+  /** Wait for an earlier guidepup action that has not ended; throws `QueueHeldError` when it still has not. */
+  queueFree: () => Promise<void>;
   /** NVDA+Space, sent without waiting for NVDA to stop speaking or to start. */
   press: () => Promise<unknown>;
   sounds: ModeSounds;
@@ -65,6 +67,15 @@ export type SoundAsk = {
   modeUntold?: true;
 };
 
+/** The ask that sent nothing more, because `error` kept it from going out. A fault is the capture's own. */
+function notSent(error: unknown, sounds: SoundAsk["sounds"]): Omit<SoundAsk, "focusMoved" | "scrolled"> {
+  if (faultCode(error)) throw error;
+  return {
+    outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error),
+    ...(error instanceof QueueHeldError && { heldBy: error.action }),
+  };
+}
+
 async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved" | "scrolled">> {
   const sounds: SoundAsk["sounds"] = [];
   let silentInARow = 0;
@@ -76,11 +87,7 @@ async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "
     try {
       await seams.press();
     } catch (error) {
-      if (faultCode(error)) throw error;
-      return {
-        outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error),
-        ...(error instanceof QueueHeldError && { heldBy: error.action }),
-      };
+      return notSent(error, sounds);
     }
     const heard = await seams.sounds.next(since, MODE_SOUND_MS);
     sounds.push(heard && { mode: heard.mode, afterMs: heard.atMs - pressedAt });
@@ -95,9 +102,16 @@ const changed = <T>(before: T | null, after: T | null): boolean | null =>
 
 /** NVDA's last word when it was browse mode, and otherwise the presses that bring it there. */
 async function answerBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved" | "scrolled">> {
+  // A key still queued would change the mode after it was read.
+  try {
+    await seams.queueFree();
+  } catch (error) {
+    return notSent(error, []);
+  }
   const reported = seams.sounds.reported();
   if (reported?.mode === "browse") return { outcome: "browse", presses: 0, sounds: [], lastModeSound: { ageMs: reported.ageMs } };
-  return { ...(await pressUntilBrowse(seams)), ...(!reported && { modeUntold: true as const }) };
+  const pressed = await pressUntilBrowse(seams);
+  return { ...pressed, ...(!reported && pressed.presses > 0 && { modeUntold: true as const }) };
 }
 
 export async function askByModeSound(seams: ModeSoundSeams): Promise<SoundAsk> {
@@ -320,7 +334,7 @@ function notProvenMessage(exit: ProbeExit, { asks, mode, reason, notSent }: Fail
   return `after the ${exit.probe} probe ${where}, NVDA ${state} after ${asks} checks${why}`;
 }
 
-const provenByWhat = ({ provenBy, question }: BrowseModeProofSeams) =>
+const proofSource = ({ provenBy, question }: BrowseModeProofSeams) =>
   question?.asks.at(-1)?.lastModeSound ? "lastModeSound" : provenBy;
 
 /**
@@ -338,7 +352,7 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   const { question } = seams;
   const reason = proven || !question ? undefined : whyNotProven(question);
   seams.mark(`${label}BrowseRestored`, {
-    via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? provenByWhat(seams) : null,
+    via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? proofSource(seams) : null,
     wayBack: nvda.record.steps, ms: Date.now() - startedAt,
     ...(question && { asked: question.asks }), ...(reason && { reason }),
   });

@@ -43,8 +43,12 @@ way into focus mode (`_set_disableAutoPassThrough`), so:
 A new document does not reset what NVDA reported last, so a focus sound can be out of date. The press then starts from
 browse mode: it says nothing, and the next one sounds.
 
-An ask that presses nothing does not learn that NVDA has no buffer (`no-buffer`). The Decision accepts that. The check
-after the anchor reads the page's focus, not NVDA's buffer, so it does not show it either.
+The queue is waited for before the mode is read too, since a key still queued would change it.
+
+An ask that presses nothing does not learn that NVDA has no buffer (`no-buffer`) or says nothing (`screen-reader-mute`),
+and it makes no buffer where a press would have. The Decision accepts losing the `no-buffer` reason, and expects the
+reading after the anchor to fail such a capture still. That reading is of the page's focus, not of NVDA, so by the code it
+does not.
 
 Before each press, an earlier guidepup action that has not ended is waited for, for as long as a key is given
 (`NAV_TIMEOUT_MS`): its own promise is the signal. A key sent behind it would go out whenever it ends.

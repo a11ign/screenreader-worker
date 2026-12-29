@@ -48,6 +48,7 @@ function soundsOf(heard: readonly ("browse" | "focus")[], told = true): ModeSoun
 type Backend = "modeSound" | "readingMode";
 
 const still = async () => ({ focusEvents: 0, scroll: "0,0" });
+const free = async () => undefined;
 
 function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
   const nvda = createNvdaModeModel();
@@ -65,7 +66,7 @@ function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
     if (!world.stuck && !(world.noBuffer && nvda.buffer() === null)) nvda.toggle();
   };
   const question = backend === "modeSound"
-    ? modeSoundQuestion({ press: toggle, sounds: soundsOf(nvda.heard, !world.untold), page: still, now: () => 0 })
+    ? modeSoundQuestion({ queueFree: free, press: toggle, sounds: soundsOf(nvda.heard, !world.untold), page: still, now: () => 0 })
     : undefined;
   const seams: BrowseModeProofSeams = {
     provenBy: backend,
@@ -177,12 +178,30 @@ test("a focus sound a new document has outdated: a silent press, then the browse
   assert.equal((run.marks[0]![1].asked as SoundAsk[])[0]!.modeUntold, undefined);
 });
 
+test("a held queue is waited for before the mode is read, and one that stays held is not-asked with no key", async () => {
+  const run = scripted([]);
+  const order: string[] = [];
+  const reported = () => { order.push("read"); return { mode: "browse" as const, ageMs: null }; };
+  const sounds = { ...run.seams.sounds, reported };
+  await askByModeSound({ ...run.seams, sounds, queueFree: async () => { order.push("waited"); } });
+  assert.deepEqual(order, ["waited", "read"]);
+
+  const held = await askByModeSound({ ...run.seams, sounds, queueFree: async () => { throw new QueueHeldError("press Escape"); } });
+  assert.deepEqual([held.outcome, held.heldBy, held.presses, held.modeUntold, run.presses()], ["not-sent", "press Escape", 0, undefined, 0]);
+});
+
+test("a key that could not be sent in a mode that cannot be told is not marked as one that can move the focus", async () => {
+  const run = scripted([]);
+  const asked = await askByModeSound({ ...run.seams, press: async () => { throw new QueueHeldError("press Escape"); } });
+  assert.deepEqual([asked.outcome, asked.modeUntold], ["not-sent", undefined]);
+});
+
 /** NVDA answering each press with the next of `answers`; `null` is a press it says nothing to. */
 function scripted(answers: ("browse" | "focus" | null)[]) {
   const heard: ("browse" | "focus")[] = [];
   let presses = 0;
   const seams: ModeSoundSeams = {
-    press: async () => { const answer = answers[presses++]; if (answer) heard.push(answer); },
+    queueFree: free, press: async () => { const answer = answers[presses++]; if (answer) heard.push(answer); },
     sounds: soundsOf(heard, false), page: still, now: () => 0,
   };
   return { seams, presses: () => presses };
@@ -215,7 +234,7 @@ test("a fault a step carries is the capture's, not an answer, and so is another 
 test("a press that fails with a fault is the capture's own, not a key that was not sent", async () => {
   const run = fake();
   const question = modeSoundQuestion({
-    press: async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); },
+    queueFree: free, press: async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); },
     sounds: soundsOf([], false), page: still, now: () => 0,
   });
   run.seams.ask = question.ask;
@@ -257,7 +276,7 @@ function focusComesBack() {
   const heard: ("browse" | "focus")[] = [];
   const run = fake();
   const question = modeSoundQuestion({
-    press: async () => { heard.push("focus"); }, sounds: soundsOf(heard, false), page: still, now: () => 0,
+    queueFree: free, press: async () => { heard.push("focus"); }, sounds: soundsOf(heard, false), page: still, now: () => 0,
   });
   Object.assign(run.seams, { question, ask: question.ask });
   return { run, heard };
@@ -333,7 +352,7 @@ test("each ask records whether the page saw a focus event or scrolled", async ()
   const signs = (focusEvents: number | null, scroll: string | null) => ({ focusEvents, scroll });
   const moved = async (before: ReturnType<typeof signs>, after: ReturnType<typeof signs>) => {
     const reads = [before, after];
-    const seams: ModeSoundSeams = { press: async () => undefined, sounds: soundsOf([]), page: async () => reads.shift()!, now: () => 0 };
+    const seams: ModeSoundSeams = { queueFree: free, press: async () => undefined, sounds: soundsOf([]), page: async () => reads.shift()!, now: () => 0 };
     const asked = await askByModeSound(seams);
     return [asked.focusMoved, asked.scrolled];
   };
