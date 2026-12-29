@@ -96,4 +96,54 @@ The restores that brought the page to the front, each with two asks:
 
 An earlier job, `fj-20261229T171145Z-2b3a73`, is not used: `?r=1` on the development pages' addresses answered 404.
 
-**After**: not captured yet. It needs the release that holds this change.
+**After**, jobs `fj-20261229T193857Z-1f8a19` (first below) and `fj-20261229T193906Z-1a76d4`, the same box, request body and
+pages: `@a11ign/screenreader-worker` 0.39.9 (worker code `d6da3d942b39cdef`), the same add-on run 52333225670, put on
+again and read back. All 12 captures succeeded. 0.39.9 also holds what merged after 0.39.5 besides this change: #277
+(A11-1124), #278 (A11-1126) and #281 (A11-1105). The box was put back on the manifest and read back.
+
+### The seconds
+
+| Page and restore mark | Before | After |
+|---|---|---|
+| `tab-bar.html`, `focusContext` | 7,140 and 7,222 ms | 1,957 and 1,936 ms |
+| `frame.html`, `focusContext` | 7,328 and 7,301 ms | 2,331 and 2,540 ms |
+| `frame.html`, `focusReveal` | 7,353 and 7,296 ms | 1,745 and 1,765 ms |
+| `frame.html`, `dialogEscape` | 3,103 and 3,098 ms | 1,702 and 1,690 ms |
+| 18182, `dialogEscape` | 3,060 and 7,201 ms | 1,625 and 1,676 ms |
+| 18182, `typing` | 3,757 and 4,264 ms | 1,854 and 1,706 ms |
+
+The marks listed with two `asks` before have one after, except the `typing` restores of `frame.html`, 18110 and 18142,
+which still ask twice and take what they took. On `tab-bar.html` the gap between the key before the `focusContext` restore
+(`nvda+t`) and its first key (`escape`) went from 6,552 and 6,810 ms to 1,212 and 971 ms. No capture reached
+`modeDocumentMs`: no `askFailures`, and no `reason` in `readMode`.
+
+| Page, whole capture | Before | After |
+|---|---|---|
+| `tab-bar.html` | 73.2 and 71.6 s | 66.7 and 68.0 s |
+| `frame.html` | 92.3 and 90.2 s | 82.0 and 81.3 s |
+| 18182 | 235.9 and 244.8 s | 234.1 and 237.4 s |
+| 18100 | 155.0 and 150.9 s | 160.0 and 151.7 s |
+| 18110 | 163.5 and 165.5 s | 164.5 and 164.2 s |
+| 18142 | 157.0 and 158.4 s | 157.5 and 157.8 s |
+
+18100's first after capture is 5.0 s over its slower before capture: that is the route probe waiting for an announcement
+that was not logged (below).
+
+### The units
+
+Compared: the transcript, `structure` and `interaction`, times left out. `a11ign-gate-report` of each after job against a
+before job ends `CORRECTNESS: ok`.
+
+On `tab-bar.html`, `frame.html`, 18110 and 18142 all four captures are the same. On 18182 and 18100 each after capture but
+the ones below is the same as a before capture:
+
+| Page and unit | What differs | Traced to |
+|---|---|---|
+| 18182 `dialogEscape` | the document's name with or without its frame's address | it also differs between the two before captures |
+| 18100 `formChanges`, `routeChange`, first after capture | the link's answer is empty, not "Loading page" | NVDA said it 531 ms after the Enter, past the 500 ms in which `act()` counts speech (`firstSpeechMs`, A11-1012). The page was slow that once: its `gainFocus` came at 568 ms, against 254 to 392 ms on this page's other three captures |
+| 18182 `formChanges`, `routeChange`, second after capture | the same, for the heading the link leads to | NVDA said it 262 ms after the Enter, inside the window, and the record has it as late: the step had closed. **Why is not established** |
+
+So 2 of the 34 activations of the after captures were logged silent, and 0 of the 34 before. Each is in one of its page's
+two captures only. This change does not alter the path of either: before both Enters, Control's `cancel` arrived, so no
+`ping` stood in for it, and no mode is asked inside the step. 18100's restores took the same time on both sides, so no
+time was taken out of that capture before the link. 18182's restores did get shorter, earlier in the capture.
