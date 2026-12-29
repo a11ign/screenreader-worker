@@ -249,6 +249,9 @@ test("only text before the line that gets longer or shorter moves NVDA's place",
     assert.equal(await near(`bar.firstChild.value = "typed by a script"`), true, "a field's text, which makes no mutation");
     assert.equal(await near(`bar.firstChild.value = "TYPED BY A SCRIPT"`), false, "at the same length");
     assert.equal(await near(`bar.lastChild.value = "token"`), false, "a field that is not read");
+    // Far above, in the container that holds the lines too: only its neighbour says where it was.
+    Object.assign(rect, await cdp.evaluate(NEAR(20)).then((near: { rect: PageRect }) => near.rect));
+    assert.equal(await near(`document.querySelector("#main").firstElementChild.remove()`), true, "taken out far above the line");
     watch.close();
   });
 });
