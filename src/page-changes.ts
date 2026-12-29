@@ -315,16 +315,15 @@ export const PAGE_CHANGES_INSTALL = `(() => {
         && ![...overlaid].some((a) => a.contains(el)));
     // A sticky header over the lines is not one of them, unless nothing else is there.
     const inPage = held.filter((el) => !laidOver(el));
-    const covering = inPage.length ? inPage : held;
-    // The body with text of its own holds every other line, and nothing would be read before it.
-    const inside = covering.filter((el) => el !== document.body);
-    const lines = inside.length ? inside : covering;
+    const lines = inPage.length ? inPage : held;
     if (!lines.length) return null;
     const first = lines.reduce((a, b) => (order(b, a, owners) < 0 ? b : a));
     const last = lines.reduce((a, b) => (order(b, a, owners) > 0 ? b : a));
+    // A container with text of its own holds the other lines, and nothing in it would be read before it: not this one.
+    const firstInside = lines.reduce((a, b) => (a.contains(b) || (!b.contains(a) && order(b, a, owners) < 0) ? b : a));
     return {
       between: (element) => order(element, first, owners) >= 0 && order(element, last, owners) <= 0,
-      before: (node) => order(node, first, owners) < 0,
+      before: (node) => order(node, firstInside, owners) < 0,
     };
   };
 
