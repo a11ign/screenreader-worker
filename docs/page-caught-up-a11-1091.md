@@ -43,7 +43,7 @@ into an editor above them. So a key also waits while the text before the current
 shorter. A change of the same length, a style, an attribute or a picture (`img`, `svg`) does not count. A field's value set
 by a script makes no mutation, so the lengths of the fields' text are compared from one question to the next. An element taken
 out that only a class had hidden cannot be told from one that was read, and is waited for. That the offset is what
-displaced 18180's place is read from the source and the captures' steps, not proven on a box: **no box has run this rule.**
+displaced 18180's place is read from the source and the captures' steps; with the rule, the last run below misses no link there.
 
 ## What it costs a still page
 
@@ -236,7 +236,38 @@ accepted. With the rule on, our reader takes less than guidepup on the same page
 ours it does: 18111, 18133, 18141 and 18180 (the third pass's table; 18180 with the rule on, 156.7 s here against 264.5 s
 there). No pass here took guidepup on 18100, 18110 or 18142.
 
-## What remains
+## The boxes (step 3, last run, 2026-12-29)
 
-One box run on the released worker that holds the text-above rule: 18180 three captures (no link missed), and one capture each
-of 18100, 18109, 18111, 18133, 18141 and 18142, to see that nothing else moved.
+**Passed.** Worker 0.38.2 (code `45100f52b0285dac`), which holds the text-above rule, on boxes 13 to 16, same add-on and
+body as before, one job a capture, the rule on only: 18180 three times, the other six pages once. No capture failed, and the
+manifest of each reads this worker code on its box.
+
+This run took no guidepup captures. Each capture was compared with guidepup's from earlier runs on other boxes and releases
+(18100 and 18142: 3 captures of A11-1050; 18109: 6; the rest: 9 from the passes above), by the tool's own `channels` and
+`classify`, because `compare` refuses captures of more than one worker code. The same was done for the earlier rule-on
+captures, to see what moved.
+
+| Page | Units alike | Not alike, and not put down to the page | Against the earlier rule-on captures |
+|---|---|---|---|
+| 18100 | 278 of 278 | none | the same |
+| 18109 | 268 | 3 units (1 `stops`, 2 `field`): the page types its placeholder without stop | the same 3 |
+| 18111 | 270 | transcript 121: a settled counter, ours only. The ticket's two units are alike | the same line, ours only before too |
+| 18133 | 365 | none | the same |
+| 18141 | 389 | 8 `routeChange` units are not in guidepup's captures, which its clock cut. The logo line is alike | the same 8 |
+| 18142 | 298 of 298 | none | the same |
+| 18180 | 153 of 155, 3 captures | none: 2 `title` units vary with the page. **No link is missed, 3 of 3** | 7 `links` units that varied or were missed are now alike |
+
+Seconds a capture, request to answer. guidepup's is the median of the captures above, taken on other boxes and releases.
+
+| Page | Ours, rule on | guidepup | Waits | Time waited | Bounds reached |
+|---|---|---|---|---|---|
+| 18100 (still) | 154 | 321 | 2 | 1.5 s | 0 |
+| 18109 | 215 | 334 | 16 | 30.7 s | 4 |
+| 18111 | 183 | 316 | 20 | 17.4 s | 0 |
+| 18133 | 170 | 345 | 5 | 2.9 s | 0 |
+| 18141 | 262 | 467 | 30 | 8.4 s | 0 |
+| 18142 (still) | 161 | 327 | 23 | 6.1 s | 0 |
+| 18180 (140, 148, 150) | 148 | 269 | 14 to 17 | 12.4 to 13.5 s | 4 to 5 |
+
+On every page our reader with the rule on takes less than guidepup, which is the bound. This run has no rule-off side, so it
+says nothing new of what the rule adds: that is in the passes above. 18110 was not in this run.
