@@ -10,6 +10,7 @@
  * Everything here is data or a string the page receives, so a test can run the very text Edge runs.
  */
 import { FAULT } from "./capture-faults.ts";
+import { PAGE_FOCUS_FUNCTION, type PageFocus } from "./focus-place.ts";
 
 /** Launch flags that calm the page from its first paint, with no CDP session to keep alive. */
 export const CALM_LAUNCH_ARGS: readonly string[] = ["--force-prefers-reduced-motion", "--disable-smooth-scrolling"];
@@ -51,14 +52,21 @@ export const SCROLL_MAX_MS = 1_000;
  * Resolve once the scroll position and the focused element's box have not changed for `SCROLL_STABLE_MS`,
  * or at `SCROLL_MAX_MS`. Sampled once per animation frame in ONE awaited page-side promise, so there is no
  * CDP round trip per sample. A timer backs the frame loop: a window that is not painting never fires a frame.
+ *
+ * It also answers `place`: where the focused element is once it has settled or been given up on, and which ancestors are
+ * scrolled (A11-1124). For both readers, and read after the wait has ended: it changes no key and no wait.
  */
 export const SCROLL_SETTLE_EXPRESSION = `new Promise((resolve) => {
   const start = performance.now();
   let finished = false;
+  ${PAGE_FOCUS_FUNCTION}
   const finish = (timedOut) => {
     if (finished) return;
     finished = true;
-    resolve({ settledMs: Math.round(performance.now() - start), timedOut });
+    const settledMs = Math.round(performance.now() - start);
+    let place = null;
+    try { place = a11ignPageFocus(); } catch (error) { /* a place that cannot be read must not lose the wait */ }
+    resolve({ settledMs, timedOut, place });
   };
   const read = () => {
     const el = document.activeElement;
@@ -80,14 +88,18 @@ export const SCROLL_SETTLE_EXPRESSION = `new Promise((resolve) => {
   requestAnimationFrame(tick);
 })`;
 
-/** What the Tab walk counts about its scroll waits, for the `focusOrder` mark. */
-export type ScrollSettleTally = { waits: number; timedOut: number; maxMs: number };
+/** What one scroll wait answered; `place` is `null` when the page could not say. */
+export type ScrollSettleRead = { settledMs: number; timedOut: boolean; place?: PageFocus | null };
 
-export const newScrollSettleTally = (): ScrollSettleTally => ({ waits: 0, timedOut: 0, maxMs: 0 });
+/** What the Tab walk counts about its scroll waits, for the `focusOrder` mark. `places` is one a wait, in order. */
+export type ScrollSettleTally = { waits: number; timedOut: number; maxMs: number; places: (PageFocus | null)[] };
+
+export const newScrollSettleTally = (): ScrollSettleTally => ({ waits: 0, timedOut: 0, maxMs: 0, places: [] });
 
 /** Fold one wait into the tally. A wait that gave no answer (`null`) is counted as a wait, not as settled. */
-export function recordScrollSettle(tally: ScrollSettleTally, read: { settledMs: number; timedOut: boolean } | null) {
+export function recordScrollSettle(tally: ScrollSettleTally, read: ScrollSettleRead | null) {
   tally.waits += 1;
+  tally.places.push(read?.place ?? null);
   if (!read) { tally.timedOut += 1; return; }
   if (read.timedOut) tally.timedOut += 1;
   tally.maxMs = Math.max(tally.maxMs, read.settledMs);

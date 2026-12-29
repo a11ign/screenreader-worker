@@ -94,6 +94,18 @@ ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture
 for measuring only; it is a 400 without `"own"` or when it is not a boolean. It needs a build whose add-on's `hello` says
 `nearLine`.
 
+`ownFocusPlace` (A11-1124) is about NVDA+Tab, the one key of a Tab stop that can say "off screen": NVDA asks the browser
+for that state, and the browser may answer from a tree that has not yet caught up with where the page drew the focus.
+`"off"` (the default) asks nothing. `"record"` notes, before each NVDA+Tab, the focused element's box and whether the page
+has it off screen beside NVDA's place and state (the add-on's `near`), presses the key, and asks both again 250 ms and 1 s
+after it. `"wait"` holds the key while the two differ about off screen and NVDA's place is not yet the page's box, asking
+every 50 ms, at most 1 s a key and 5 s a capture. Each step's `focusPlace` and the capture's totals are in `ownNvdaRecord`,
+with no page text. It is a 400 without `"own"` or for any other value. That a late tree is why "off screen" goes missing is
+not established: `"record"` is there to measure it.
+
+With either backend, the `focusOrder` mark's `scrollSettle.places` holds, for each Tab, where the focused element stood
+once the scrolling had settled or been given up on, whether that is off screen, and which ancestors were scrolled.
+
 Before each press of the press step an `own` capture also lets a scroll end: while anything in the top document scrolled
 in the last 250 ms it waits, at most 1 s, and the `pressWalk` mark's `rests` says how many presses waited (`count`), for how
 long (`ms`), and how often the page could not be asked (`unread`: it did not answer in time, or it is a document with no

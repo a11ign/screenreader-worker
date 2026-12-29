@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What clips a box, and what does not</title>
+<style>
+  body { margin: 0; overflow: hidden }
+  .box { position: relative; overflow: hidden; width: 200px; height: 40px }
+  .plain { overflow: hidden; width: 200px; height: 40px }
+  button { width: 80px; height: 20px }
+</style>
+<div class="box"><button id="inside">inside</button></div>
+<div class="box"><button id="clipped" style="position: absolute; left: 300px">clipped</button></div>
+<div class="box"><button id="partly" style="position: absolute; left: 180px">partly</button></div>
+<div class="box"><button id="below" style="position: absolute; top: 60px">below</button></div>
+<div class="plain"><button id="escapes" style="position: absolute; left: 300px">escapes a static block</button></div>
+<div class="plain"><button id="static" style="margin-left: 300px">clipped by a static block</button></div>
+<div class="box"><button id="fixed" style="position: fixed; left: 400px; top: 300px">fixed</button></div>
+<div class="box" style="transform: translateX(0)"><button id="fixed-held" style="position: fixed; left: 300px; top: 0">fixed in a transform</button></div>
+<div class="box"><div style="display: contents; overflow: hidden"><button id="contents">in a contents element</button></div></div>
+<div style="width: 200px; height: 40px; contain: paint"><button id="painted" style="margin-left: 300px">clipped by paint containment</button></div>
+<span style="overflow: hidden"><button id="inline" style="position: relative; left: 300px">in an inline element</button></span>
+<div class="box"><div style="width: 900px"><button id="slot-scrolled" style="margin-left: 500px">scrolled to</button></div></div>
+<button id="window-left" style="position: absolute; left: -200px; top: 500px">left of the window</button>
+<button id="window-below" style="position: absolute; top: 5000px">below the window</button>
+<div id="host"></div>
+<script>
+  // A slotted button is clipped by what clips its slot.
+  const root = document.getElementById("host").attachShadow({ mode: "open" });
+  root.innerHTML = '<div style="position: relative; overflow: hidden; width: 200px; height: 40px"><slot></slot></div>';
+  document.getElementById("host").innerHTML = '<button id="slotted" style="position: absolute; left: 300px">slotted</button>';
+</script>

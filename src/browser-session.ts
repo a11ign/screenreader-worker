@@ -43,7 +43,7 @@ import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor }
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, PAGE_CLOCK_EXPRESSION, clockOffset, mergeDialogEntries, onWorkerClock, type ClockSample, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
-import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
+import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION, type ScrollSettleRead } from "./clean-capture.ts";
 import { withRealTimers } from "./held-timers.ts";
 
 // JSON from the browser or the page (a CDP reply, a `page.evaluate` result, a request body): its shape is the other end's, and
@@ -1868,10 +1868,10 @@ export async function readLiveTexts(): Promise<string[]> {
  * Wait until scrolling has settled (A11-667): `SCROLL_SETTLE_EXPRESSION`, awaited in the page. `null` when the page
  * could not answer, which the caller counts as a wait that did not settle. Never throws.
  */
-export async function waitForScrollToSettle(): Promise<{ settledMs: number; timedOut: boolean } | null> {
+export async function waitForScrollToSettle(): Promise<ScrollSettleRead | null> {
   try {
     const { value } = await evaluateOnPageTarget(SCROLL_SETTLE_EXPRESSION, { awaitPromise: true });
-    return value && typeof value.settledMs === "number" ? { settledMs: value.settledMs, timedOut: value.timedOut === true } : null;
+    return value && typeof value.settledMs === "number" ? { settledMs: value.settledMs, timedOut: value.timedOut === true, place: value.place ?? null } : null;
   } catch (error) {
     void error; // a settle that cannot run must not fail the walk
     return null;

@@ -59,7 +59,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
-import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp } from "./screen-reader-backend.ts";
+import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp, requestedFocusPlace } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -748,6 +748,8 @@ function captureOptions(parsed: Untyped) {
     // A11-969: no rest before a press, for the recording that shows what scrolls. Refused without `own`.
     ownPressAtOnce: requestedPressAtOnce(parsed.ownPressAtOnce, requestedBackend(parsed.screenReaderBackend)),
     ownCatchUp: requestedCatchUp(parsed.ownCatchUp, requestedBackend(parsed.screenReaderBackend)),
+    // A11-1124: where the focus is before each NVDA+Tab, recorded or waited for. Refused without `own`.
+    ownFocusPlace: requestedFocusPlace(parsed.ownFocusPlace, requestedBackend(parsed.screenReaderBackend)),
     // A11-1049: the two-signal wait after a press, and the listening that measures what it missed. Refused without `own`.
     pressEnd: requestedPressEnd(parsed.pressEnd, requestedBackend(parsed.screenReaderBackend)),
     pressEndCheckMs: requestedPressEndCheck(parsed.pressEndCheckMs, requestedBackend(parsed.screenReaderBackend)),

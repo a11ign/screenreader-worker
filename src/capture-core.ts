@@ -262,6 +262,8 @@ interface OwnNvdaWaits {
   ownPressAtOnce?: boolean;
   /** A11-1091, for measuring only: `false` presses without waiting for the page and NVDA's buffer to catch up. */
   ownCatchUp?: boolean;
+  /** A11-1124: record, or wait for, where the browser has the focus before each NVDA+Tab. Off when absent. */
+  ownFocusPlace?: import("./focus-place.ts").FocusPlaceMode;
 }
 
 /**
@@ -325,7 +327,7 @@ export async function captureWithNvda(url: string, opts: {
   // Frozen-page mode (A11-697) opens through its own path, which attaches the guard before the page starts. Without
   // `frozenPage` this is the call it always was.
   if (opts.frozenPage && opts.auth) throw new Error("frozenPage cannot be combined with auth");
-  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce, { catchUp: opts.ownCatchUp, press: {
+  forBackend(opts.screenReaderBackend, opts.ownStepPauseMs, opts.ownPressAtOnce, { catchUp: opts.ownCatchUp, focusPlace: opts.ownFocusPlace, press: {
     signals: opts.pressEnd === "signals", checkMs: opts.pressEndCheckMs ?? 0, mark: (fields) => diag.mark("pressWait", fields),
   } });
   // A11-974: a held capture that never reached its `finally` must not leave this one's page scripts wrapped.

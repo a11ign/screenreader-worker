@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Where the focus is not one box of this document</title>
+<iframe id="frame" tabindex="0" srcdoc="<a href='#'>in a frame</a>"></iframe>
+<div id="list" role="listbox" tabindex="0" aria-activedescendant="active"><div role="option" id="active" style="width: 70px; height: 20px">active option</div></div>
+<a href="#empty" id="empty" style="display: inline-block; width: 0; height: 0"></a>
+<div id="closed"></div>
+<closed-widget></closed-widget>
+<div id="open"></div>
+<div id="scroller" style="overflow: auto; height: 30px"><p style="height: 90px">only text to scroll</p></div>
+<script>
+  const button = (host, mode, name) => host.attachShadow({ mode }).appendChild(Object.assign(document.createElement("button"), { textContent: name }));
+  window.closedButtons = [button(document.getElementById("closed"), "closed", "one"), button(document.querySelector("closed-widget"), "closed", "two")];
+  button(document.getElementById("open"), "open", "inside an open root");
+</script>

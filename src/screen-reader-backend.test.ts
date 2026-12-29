@@ -62,10 +62,10 @@ describe("what the screen reader says of a capture", () => {
     const session = sessionWith(null);
     forBackend("guidepup", 500);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false, page: null, liveText: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false, catchUp: true, focusPlace: "off", page: null, liveText: null });
     forBackend(undefined);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null, liveText: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, catchUp: true, focusPlace: "off", page: null, liveText: null });
   });
 
   test("our session is given the way to read the page's live text (A11-1122)", () => {
@@ -77,21 +77,29 @@ describe("what the screen reader says of a capture", () => {
 
   test("our session is given a page watch to wait with, unless the request said ownCatchUp: false (A11-1091)", () => {
     const session = sessionWith(null);
-    const page = { ask: rs.fn(), ignore: rs.fn(), close: rs.fn() };
+    const page = { ask: rs.fn(), focused: rs.fn(), ignore: rs.fn(), close: rs.fn() };
     const watchPage = rs.fn(() => page);
     forBackend(undefined);
     readingWith(session, watchPage);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page, liveText: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, catchUp: true, focusPlace: "off", page, liveText: null });
     forBackend(undefined, 0, false, { catchUp: false });
     readingWith(session, watchPage);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null, liveText: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, catchUp: false, focusPlace: "off", page: null, liveText: null });
     expect(watchPage).toHaveBeenCalledTimes(1);
     forBackend(undefined); // the next capture's waits are on again
     readingWith(session, watchPage);
     expect(watchPage).toHaveBeenCalledTimes(2);
   });
 
-  test("the page watch is closed when the capture ends, also when it fails (A11-1091)", async () => {
+  test.each(["record", "wait"] as const)("a capture that asked for its focus place (%s) has a page watch even with ownCatchUp: false (A11-1124)", (focusPlace) => {
+  const session = sessionWith(null);
+  const page = { ask: rs.fn(), focused: rs.fn(), ignore: rs.fn(), close: rs.fn() };
+  forBackend(undefined, 0, false, { catchUp: false, focusPlace });
+  readingWith(session, () => page);
+  expect(session.beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ catchUp: false, focusPlace, page }));
+});
+
+test("the page watch is closed when the capture ends, also when it fails (A11-1091)", async () => {
     const session = sessionWith(null);
     readingWith(session);
     await runOnScreenReader(async () => "a transcript", diag());

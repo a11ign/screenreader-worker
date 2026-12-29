@@ -623,6 +623,7 @@ async function reading(answer: (question: PageQuestion) => PageAnswer | null = (
   const closed = { count: 0 };
   const page: PageChanges = {
     ask: async (question) => { asked.push({ ...question, keys: addon.keys.length }); return answer(question); },
+    focused: async () => null,
     ignore: async () => undefined,
     close: () => { closed.count += 1; },
   };
@@ -747,7 +748,7 @@ describe("an activation's and typed text's waits (A11-1091)", () => {
     await session.next();
     session.beginCapture({ page: {
       ask: async () => { if (!silent) return still; await new Promise((resolve) => setTimeout(resolve, 40)); return null; },
-      ignore: async () => undefined, close: () => undefined,
+      focused: async () => null, ignore: async () => undefined, close: () => undefined,
     } });
     await session.next();
     silent = true;
@@ -791,7 +792,7 @@ describe("the page watch over a capture (A11-1091)", () => {
   test("a new capture closes the watch of the one before and starts its counts and documents again", async () => {
     const { session, closed } = await reading();
     await session.next();
-    session.beginCapture({ page: { ask: async () => still, ignore: async () => undefined, close: () => undefined } });
+    session.beginCapture({ page: { ask: async () => still, focused: async () => null, ignore: async () => undefined, close: () => undefined } });
     await session.next();
     expect(closed.count).toBe(1);
     expect(waits(session)).toEqual([["load", "quiet"]]);
@@ -979,5 +980,127 @@ describe("a silencing act() on a page that speaks (A11-1122)", () => {
     const [first, second] = session.record().steps.map((step) => step.preparation!);
     expect([first!.gaveUp, first!.rounds]).toEqual([false, 1]);
     expect([second!.gaveUp, second!.rounds > 1]).toEqual([true, true]);
+  });
+});
+
+// Before NVDA+Tab, where the page and NVDA have the focus (A11-1124).
+const BOX = { left: -200, top: 40, width: 90, height: 20 };
+const offPage = { box: BOX, offscreen: true, ratio: 1, scrolled: [] };
+const focusNear = (offscreen: boolean) =>
+  nearAnswer(undefined, "next", { states: offscreen ? ["OFFSCREEN"] : [], rect: { ...BOX, left: offscreen ? BOX.left : 140 } });
+
+/** A page that is still for the waits of A11-1091, with a focused link off screen; `nvda` says whether NVDA has it off too. */
+async function placing(mode: "off" | "record" | "wait" | undefined, nvda: () => boolean = () => true) {
+  const addon = new FakeAddon();
+  const session = ownNvdaSession(OPTIONS, { start: addon.start, bounds: BOUNDS, catchUpBounds: CATCH_UP,
+    focusPlaceBounds: { askEveryMs: 5, ceilingMs: 300, laterMs: [30, 60] } });
+  await session.start();
+  addon.near = () => focusNear(nvda());
+  const focused: number[] = [];
+  const page: PageChanges = {
+    ask: async () => still, ignore: async () => undefined, close: () => undefined,
+    focused: async () => { focused.push(addon.keys.length); return offPage; },
+  };
+  session.beginCapture({ page, catchUp: false, ...(mode ? { focusPlace: mode } : {}) });
+  return { addon, session, focused, page };
+}
+
+const stepOf = (session: OwnSession) => session.record().steps.at(-1)!;
+
+describe("before NVDA+Tab, where the focus is (A11-1124)", () => {
+  test.each([undefined, "off" as const])("with the field %s, neither the page nor NVDA is asked and nothing is recorded", async (mode) => {
+    const { addon, session, focused } = await placing(mode);
+    await session.press("Tab");
+    await session.perform(session.keyboardCommands.reportCurrentFocus!);
+    expect([focused.length, addon.nearAsked]).toEqual([0, 0]);
+    expect(stepOf(session)).not.toHaveProperty("focusPlace");
+    expect(session.record()).not.toHaveProperty("focusPlace");
+  });
+
+  test.each(["record", "wait"] as const)("with %s, only NVDA+Tab asks: no other key, no Enter, no typing", async (mode) => {
+    const { addon, session, focused } = await placing(mode);
+    await session.press("Tab");
+    await session.press("Shift+Tab");
+    await session.next();
+    await session.act();
+    await session.type("a");
+    await session.perform(session.keyboardCommands.reportTitle!);
+    expect([focused.length, addon.nearAsked]).toEqual([0, 0]);
+    await session.perform(session.keyboardCommands.reportCurrentFocus!);
+    expect(focused[0]).toBe(addon.keys.length - 1); // asked before the key
+    expect(session.record().focusPlace).toMatchObject({ mode, asked: 1 });
+  });
+
+  test('"wait" holds the key until NVDA agrees, and the wait is no part of the step\'s times', async () => {
+    let agreeAt = Infinity;
+    const { addon, session } = await placing("wait", () => Date.now() >= agreeAt);
+    await session.press("Tab");
+    const tabbedAt = stepOf(session).sentAtEpochMs;
+    agreeAt = Date.now() + 80;
+    await session.press("NVDA+Tab");
+    const step = stepOf(session);
+    expect(step.focusPlace).toMatchObject({ endedBy: "agreed", atKey: { nvda: { offscreen: true } } });
+    expect(step.sentAtEpochMs).toBeGreaterThanOrEqual(agreeAt);
+    expect(step.focusPlace!.first.pageAtMs).toBeGreaterThanOrEqual(0);
+    expect(step.focusPlace!.first.pageAtMs).toBeLessThanOrEqual(step.sentAtEpochMs - tabbedAt);
+    expect(addon.keys.length).toBe(2);
+  });
+
+  test.each(["Tab", "Shift+Tab"])("times are counted from the last %s", async (key) => {
+    const { session } = await placing("wait");
+    await session.press("NVDA+Tab");
+    expect(stepOf(session).focusPlace!.first.pageAtMs).toBeNull();
+    await session.press(key);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await session.press("NVDA+Tab");
+    expect(stepOf(session).focusPlace!.first.pageAtMs).toBeGreaterThanOrEqual(30);
+  });
+
+  test('"record" presses at once and asks again after the key', async () => {
+    const { session, focused } = await placing("record", () => false);
+    await session.press("NVDA+Tab");
+    const step = stepOf(session);
+    expect(step.focusPlace).toMatchObject({ endedBy: "differs" });
+    expect(step.focusPlace!.later).toHaveLength(2);
+    expect(focused).toEqual([0, 1, 1]);
+    expect(session.record().focusPlace).toMatchObject({ waits: 0, waitedMs: 0 });
+  });
+
+});
+
+describe("a focus place nobody can give, and the watch it needs (A11-1124)", () => {
+  test("an unanswered near with a frozen NVDA is still a fault", async () => {
+    const { addon, session } = await placing("wait");
+    addon.near = () => null;
+    addon.answersPings = false;
+    expect(await codeOf(session.press("NVDA+Tab"))).toBe(FAULT.OWN_NVDA_FROZEN);
+  });
+
+  test("an unanswered near with NVDA answering presses the key and is counted", async () => {
+    const { addon, session } = await placing("wait");
+    addon.near = () => null;
+    await session.press("NVDA+Tab");
+    expect(stepOf(session).focusPlace).toMatchObject({ endedBy: "not-comparable", first: { notComparable: "nvda unanswered" } });
+    expect(addon.keys).toHaveLength(1);
+  });
+
+  test("with no page watch nothing is asked, and a later capture's Tab times start again", async () => {
+    const { addon, session, page } = await placing("wait");
+    await session.press("Tab");
+    session.beginCapture({ page, catchUp: false, focusPlace: "wait" });
+    await session.press("NVDA+Tab");
+    expect(stepOf(session).focusPlace!.first.pageAtMs).toBeNull();
+    session.beginCapture({ page: null, focusPlace: "wait" });
+    const asked = addon.nearAsked;
+    await session.press("NVDA+Tab");
+    expect(addon.nearAsked).toBe(asked);
+    expect(session.record()).not.toHaveProperty("focusPlace");
+  });
+
+  test("a capture that asked for no waits for changes still has its focus place", async () => {
+    const { session } = await placing("wait");
+    await session.next();
+    expect(session.record()).not.toHaveProperty("catchUp");
+    expect(session.record()).toHaveProperty("focusPlace");
   });
 });
