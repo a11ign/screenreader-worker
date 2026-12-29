@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { freePort, launch, SKIP } from "./js-dialog-chromium-harness.ts";
+import { advanceUntil, useRealClock, useStandInClock } from "./stand-in-clock.ts";
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 // `browser-session.ts` reads the DevTools port as it loads, so the port is chosen first.
@@ -46,7 +47,18 @@ async function load(html: string, whenPictureAsked: () => unknown = () => undefi
 }
 
 test("a page whose renderer gives no reply after the load limit never answered", OPTIONS, async () => {
-  const outcome = await load(page("for (;;) {}"));
+  let asked!: () => void;
+  const reached = new Promise<void>((resolve) => { asked = resolve; });
+  // The load limit and the read's bound are 8 s: the clock stands in, and is moved over them once the page is there.
+  useStandInClock("real-pace");
+  let outcome: unknown;
+  try {
+    const loading = load(`${page("")}<img src=/held.png alt=""><script>for (;;) {}</script>`, asked);
+    await reached;
+    outcome = await advanceUntil(loading);
+  } finally {
+    useRealClock();
+  }
   assert.equal(faultCode(outcome), FAULT.PAGE_NEVER_ANSWERED, String(outcome));
   assert.match(String(outcome), /its document was reached, and then its renderer gave no reply/);
 });
