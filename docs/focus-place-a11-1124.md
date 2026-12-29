@@ -14,8 +14,8 @@ for the page it was asked about, and so was the browser's tree. Nothing was late
    the focused slide only when the focus follows within 10 ms (the served `embla-carousel.umd.js`,
    `function f(n){"Tab"===n.code&&(l=(new Date).getTime())}`).
 
-So under guidepup the slider moves its track to the focused slide while the browser's own scroll of the section (1149 or
-1159 px) stays, and the link ends left of the window. Under our NVDA the slider does nothing, and the browser's scroll to
+So under guidepup the slider moves its track to the focused slide while the browser's own scroll of the section (about 940
+to 1160 px) stays, and the link ends left of the window. Under our NVDA the slider does nothing, and the browser's scroll to
 the focus puts the link about in the middle of the window. The ticket's candidate 3, with a different reason from the two it
 guessed (what ran before the walk, how long before it).
 
@@ -52,20 +52,21 @@ The key, on the generated `src/fixtures/focus-place/keyed-slider.html`, whose li
 (fj-20261229T171601Z-3c4b14, fj-20261229T171610Z-3da383): both links that end outside said "off screen".
 
 Before the measurement, 0.39.5 was smoked on one box with frozen 18100 and 18114 (fj-20261229T165532Z-355f17: both done,
-gate report `CORRECTNESS: ok`, `withStructure` 2). A first smoke (fj-20261229T165324Z-331440) failed on set-up: the add-on
+gate report `CORRECTNESS: ok`, `withStructure` 2; kept as `fleet-records/a11-1124/gate-report.txt`). A first smoke (fj-20261229T165324Z-331440) failed on set-up: the add-on
 was not installed.
 
 ## What was done
 
 - **The wait step 1 built is taken out.** `ownFocusPlace: "wait"` is a 400. `"record"` and the scroll mark's `places` stay.
 - **Our reader is not changed here.** The add-on is in `nvda-speech-stream`, and the ticket says that where the slider stands
-  differently nothing is changed in the reader. The missing scan code is filed as its own defect: it reaches every page
+  differently nothing is changed in the reader. The missing scan code goes to the board as its own defect (`found-on-path.json`): it reaches every page
   that reads `event.code`, with every key our NVDA presses, not Tab alone.
 - **Seconds a page.** With the field absent, the only thing A11-1124 adds is one read of the focused element's place inside
   the scroll wait each Tab already makes. It was timed in a headless Chromium at 1896x988 on this host (not on a box), 100
-  Tabs a page: mean 0.17 ms (18100), 0.17 ms (18110), 0.26 ms (18142), 0.19 ms (18153) and 8.6 ms (18657). Against the
+  Tabs a page (`fleet-records/a11-1124/plan/cost.mjs`, its output in `cost.txt` beside it): mean 0.17 ms (18100), 0.17 ms (18110), 0.26 ms (18142), 0.19 ms (18153) and 8.6 ms (18657). Against the
   stops and seconds of an A11-1050 capture of each, that is at most 1.2 s of 218 s (0.55%) on 18657 and under 0.05% on the
-  other four. Two runs of one page differ by up to 5%, so a pair of captures could not have shown this.
+  other four. Two runs of one page differ by up to 5% (`page-caught-up-a11-1091.md`), so a pair of captures could not have
+  shown this.
 
 ## What `"record"` does not see
 

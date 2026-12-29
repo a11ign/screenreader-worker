@@ -1046,8 +1046,11 @@ describe("before NVDA+Tab, where the focus is (A11-1124)", () => {
   test('"record" presses at once and asks again after the key', async () => {
     const { session, focused } = await placing("record", () => false);
     await session.press("Tab");
+    const tabbedAt = stepOf(session).sentAtEpochMs;
     await session.press("NVDA+Tab");
     const step = stepOf(session);
+    // Asked before the key, so no part of the step's own times.
+    expect(step.focusPlace!.first.pageAtMs).toBeLessThanOrEqual(step.sentAtEpochMs - tabbedAt);
     expect(step.focusPlace!.first.nvda!.offscreen).toBe(false);
     expect(step.focusPlace!.later).toHaveLength(2);
     // At the session's own bounds (30 and 60 ms here), not the default 250 ms and 1 s.

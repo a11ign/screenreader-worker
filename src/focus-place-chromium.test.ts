@@ -1,6 +1,6 @@
 // What is recorded around NVDA+Tab against a real Chromium, with our session and the real page watch (A11-1124). NVDA is
 // made up: after a Tab its focus answer is, for a set number of questions, where the focused element stood before it, as a
-// tree that lags the page would say it. The last tests hold the rule that stops on 18633 turned on: a page may move its
+// tree that lags the page would say it. The keyed-slider tests hold the rule that stops on 18633 turned on: a page may move its
 // slider only for a key whose `code` it knows.
 // What the page "had" is Chromium's IntersectionObserver, not the rule's own reckoning. No speech claim.
 //
@@ -147,7 +147,7 @@ test('a slider that asks for `code` "Tab" leaves its focused slide off screen', 
   assert.deepEqual(await slides("Tab"), [{ named: "second slide, code Tab", offscreen: true }, { named: "third slide, code Tab", offscreen: true }]);
 });
 
-test("the same slider, given a Tab with no `code`, shows its focused slide: the page differs, not the tree", { skip: SKIP, timeout: 60_000 }, async () => {
+test("the same slider, given a Tab with no `code`, shows its focused slide: the page stands differently", { skip: SKIP, timeout: 60_000 }, async () => {
   assert.deepEqual(await slides(""), [{ named: "second slide, code none", offscreen: false }, { named: "third slide, code none", offscreen: false }]);
 });
 

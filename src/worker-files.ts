@@ -97,7 +97,7 @@ export const WORKER_FILES = [
   "end-of-speech.ts",
   "page-after-press.ts",
   "page-changes.ts",
-  // A11-1124: whether the browser's tree has the focus where the page drew it; `page-changes.ts`, `clean-capture.ts`,
+  // A11-1124: records where the page and NVDA each have the focus before NVDA+Tab; `page-changes.ts`, `clean-capture.ts`,
   // `screen-reader-backend.ts` and `own-nvda/session.ts` import it.
   "focus-place.ts",
   "page-caught-up.ts",
