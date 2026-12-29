@@ -126,14 +126,15 @@ test.each([
   expect(world.asked).toEqual([]);
 });
 
-test.each([[undefined, "off"], [null, "off"], ["off", "off"], ["record", "record"], ["wait", "wait"]])("ownFocusPlace %s reaches our NVDA's capture as %s", async (sent, mode) => {
+test.each([[undefined, "off"], [null, "off"], ["off", "off"], ["record", "record"]])("ownFocusPlace %s reaches our NVDA's capture as %s", async (sent, mode) => {
   const { status } = await capture({ screenReaderBackend: "own", ownFocusPlace: sent });
   expect(status).toBe(200);
   expect(world.focusPlace).toEqual([mode]);
 });
 
 test.each([
-  ["without our NVDA", { ownFocusPlace: "wait" }],
+  ["without our NVDA", { ownFocusPlace: "record" }],
+  ["the wait that was taken out", { screenReaderBackend: "own", ownFocusPlace: "wait" }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownFocusPlace: "off" }],
   ["no mode", { screenReaderBackend: "own", ownFocusPlace: "on" }],
   ["a boolean", { screenReaderBackend: "own", ownFocusPlace: true }],

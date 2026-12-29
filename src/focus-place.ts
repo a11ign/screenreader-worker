@@ -1,36 +1,29 @@
 /**
- * BEFORE NVDA+Tab: HAS THE BROWSER'S TREE CAUGHT UP WITH WHERE THE PAGE DREW THE FOCUS? (A11-1124)
+ * BEFORE NVDA+Tab: WHERE THE PAGE AND NVDA EACH HAVE THE FOCUS, RECORDED (A11-1124)
  *
  * NVDA+Tab is the only key of a Tab stop that can say "off screen" (NVDA 2026.3.2 `source/globalCommands.py`
  * `script_reportCurrentFocus`, reason QUERY; `source/controlTypes/processAndLabelStates.py` keeps `OFFSCREEN` for QUERY
  * alone). The state is `accState`, asked of the browser as NVDA speaks, and Chromium works it out from the tree its
- * browser process holds: `AXPlatformNodeWin` (`ax_platform_node_win.cc`, `IsOffscreen`) over
- * `AXTree::RelativeToTreeBoundsInternal` (`ui/accessibility/ax_tree.cc`), which walks up the containers, takes away each
- * one's scroll offset, and says off screen where a container that clips no longer meets the box. Position changes reach
- * that tree later than the page's own layout (`AXObjectCacheImpl::GetLocationSerializationDelay`), so a page that is
- * still may have a tree that is not. Whether that is why our reader missed "off screen" on 18633 is NOT established:
- * `"record"` measures it.
+ * browser process holds (`ax_platform_node_win.cc` `IsOffscreen` over `ui/accessibility/ax_tree.cc`
+ * `AXTree::RelativeToTreeBoundsInternal`).
  *
- * THE RULE. The page is asked where the focused element is and whether it is off screen by the rule above; NVDA is asked
- * with the add-on's `near`, which says the focus object's live states and place and presses nothing.
- *  - Both say the same about off screen: the key is pressed.
- *  - They differ, and NVDA's place is not where the page's box is: the tree has not caught up. Both are asked again until
- *    they say the same, or the two boxes agree.
- *  - The boxes agree and the states still differ: the tree has caught up and this is the browser's own answer.
- * The signal is the browser's answer. The two ceilings are the last guard, and reaching one is recorded.
+ * So a stop that lacks "off screen" is either a tree behind the page or a page that stands differently, and this tells
+ * them apart: the page is asked for the focused element's box and whether it is off screen by that rule, and NVDA is
+ * asked with the add-on's `near`, which says the focus object's live states and place and presses nothing. On 18633 it
+ * was the page (`docs/focus-place-a11-1124.md`), so NO KEY IS EVER WAITED FOR here.
  *
- * NOT COMPARABLE, so pressed at once and counted: no element focused, a frame, a closed shadow root, a box with no width
- * or height (Chromium then gives another node's), and no answer from the page or NVDA.
+ * NOT COMPARABLE, so counted: no element focused, a frame, a closed shadow root, a box with no width or height
+ * (Chromium then gives another node's), and no answer from the page or NVDA.
  *
- * WHAT IT CANNOT SEE: a closed shadow root whose host is focusable by itself (the host is then compared, and a focused
- * element inside it that differs costs the key's ceiling), and a clip-path, which Chromium's rule does not read either.
+ * WHAT IT CANNOT SEE: a closed shadow root whose host is focusable by itself (the host is then recorded), and a
+ * clip-path, which Chromium's rule does not read either.
  */
 import type { PageRect } from "./page-changes.ts";
 import type { NearAnswer } from "./page-caught-up.ts";
 
-/** `"off"`: nothing is asked. `"record"`: asked and never waited for. `"wait"`: the rule. */
-export type FocusPlaceMode = "off" | "record" | "wait";
-export const FOCUS_PLACE_MODES: readonly FocusPlaceMode[] = ["off", "record", "wait"];
+/** `"off"`: nothing is asked. `"record"`: asked before the key and again after it. */
+export type FocusPlaceMode = "off" | "record";
+export const FOCUS_PLACE_MODES: readonly FocusPlaceMode[] = ["off", "record"];
 
 export type NotComparable = "no element" | "frame" | "closed shadow root" | "no box" | "page unanswered" | "nvda unanswered" | "no nvda place";
 
@@ -91,14 +84,7 @@ export const PAGE_FOCUS_FUNCTION = `const a11ignPageFocus = () => {
 export const FOCUS_PLACE_EXPRESSION = `(() => { ${PAGE_FOCUS_FUNCTION} return a11ignPageFocus(); })()`;
 
 export const FOCUS_PLACE_BOUNDS = {
-  /** As `CATCH_UP_BOUNDS.askEveryMs`. */
-  askEveryMs: 50,
-  /** The last guard, for one key and for all the waits of one capture. */
-  ceilingMs: 1_000,
-  captureCeilingMs: 5_000,
-  /** How far apart NVDA's left and top may be from the page's box, in device pixels. */
-  agreePx: 2,
-  /** When `"record"` asks again, after the key was sent. */
+  /** When the two are asked again, after the key was sent. */
   laterMs: [250, 1_000] as readonly number[],
 };
 
@@ -115,26 +101,18 @@ export interface FocusSample {
 }
 
 export interface FocusPlaceStep {
-  /** The first question; `atKey` is the last before the key, where more than one was asked. */
+  /** Asked before the key. */
   first: FocusSample;
-  atKey?: FocusSample;
-  /** `"agreed"`: the same about off screen. `"boxes"`: the boxes agree, the states not. `"differs"`: `"record"` did not wait. */
-  endedBy: "agreed" | "boxes" | "differs" | "ceiling" | "not-comparable";
-  waitedMs?: number;
-  /** `"record"` only: asked again after the key. */
+  /** Asked again after it. */
   later?: FocusSample[];
 }
 
 /** What the capture records. */
 export interface FocusPlaceRecord {
   mode: FocusPlaceMode;
-  /** Keys asked about, and the time of the first questions before them. */
+  /** Keys asked about, and the time of the questions before them. */
   asked: number;
   askedMs: number;
-  waits: number;
-  waitedMs: number;
-  /** Waits that ended on a ceiling, and keys not waited for because the capture's was spent. */
-  ceilings: number;
   notComparable: number;
 }
 
@@ -148,28 +126,17 @@ export interface FocusPlaceIo {
   now(): number;
 }
 
-type Verdict = "agreed" | "boxes" | "differs" | "not-comparable";
-
-function verdictOf({ page, nvda }: FocusSample, agreePx: number): Verdict {
-  if (!page || !nvda) return "not-comparable";
-  if (page.offscreen === nvda.offscreen) return "agreed";
-  const boxes = Math.abs(nvda.rect.left - page.box.left * page.ratio) <= agreePx && Math.abs(nvda.rect.top - page.box.top * page.ratio) <= agreePx;
-  return boxes ? "boxes" : "differs";
-}
-
 /** One capture's. `tabAt` is when the last Tab was sent, on `now`'s clock; `null` before any. */
 export class FocusPlace {
-  private readonly mode: Exclude<FocusPlaceMode, "off">;
   private readonly bounds: FocusPlaceBounds;
-  private readonly totals: Omit<FocusPlaceRecord, "mode"> = { asked: 0, askedMs: 0, waits: 0, waitedMs: 0, ceilings: 0, notComparable: 0 };
+  private readonly totals = { asked: 0, askedMs: 0, notComparable: 0 };
 
-  constructor(mode: Exclude<FocusPlaceMode, "off">, bounds: Partial<FocusPlaceBounds> = {}) {
-    this.mode = mode;
+  constructor(bounds: Partial<FocusPlaceBounds> = {}) {
     this.bounds = { ...FOCUS_PLACE_BOUNDS, ...bounds };
   }
 
   record(): FocusPlaceRecord {
-    return { mode: this.mode, ...this.totals };
+    return { mode: "record", ...this.totals };
   }
 
   async beforeKey(io: FocusPlaceIo, tabAt: number | null): Promise<FocusPlaceStep> {
@@ -177,47 +144,17 @@ export class FocusPlace {
     const startedAt = io.now();
     const first = await this.sample(io, tabAt);
     this.totals.askedMs += io.now() - startedAt;
-    const verdict = verdictOf(first, this.bounds.agreePx);
-    if (verdict === "not-comparable") this.totals.notComparable += 1;
-    if (verdict !== "differs" || this.mode === "record") return { first, endedBy: verdict };
-    return this.waitForTree(io, tabAt, first);
+    if (first.notComparable) this.totals.notComparable += 1;
+    return { first };
   }
 
-  /** `"record"`: ask again at each of `laterMs` after the key was sent. */
+  /** Ask again at each of `laterMs` after the key was sent. */
   async afterKey(io: FocusPlaceIo, step: FocusPlaceStep, { tabAt, sentAt }: { tabAt: number | null; sentAt: number }): Promise<void> {
-    if (this.mode !== "record") return;
     step.later = [];
     for (const afterMs of this.bounds.laterMs) {
       await io.listen(Math.max(0, sentAt + afterMs - io.now()));
       step.later.push(await this.sample(io, tabAt));
     }
-  }
-
-  private async waitForTree(io: FocusPlaceIo, tabAt: number | null, first: FocusSample): Promise<FocusPlaceStep> {
-    const left = this.bounds.captureCeilingMs - this.totals.waitedMs;
-    if (left <= 0) {
-      this.totals.ceilings += 1;
-      return { first, endedBy: "ceiling", waitedMs: 0 };
-    }
-    const startedAt = io.now();
-    const deadline = startedAt + Math.min(this.bounds.ceilingMs, left);
-    let atKey = first;
-    let endedBy: FocusPlaceStep["endedBy"] = "ceiling";
-    while (io.now() < deadline) {
-      await io.listen(Math.min(this.bounds.askEveryMs, deadline - io.now()));
-      atKey = await this.sample(io, tabAt);
-      const verdict = verdictOf(atKey, this.bounds.agreePx);
-      if (verdict !== "differs") {
-        endedBy = verdict;
-        break;
-      }
-    }
-    const waitedMs = io.now() - startedAt;
-    this.totals.waits += 1;
-    this.totals.waitedMs += waitedMs;
-    if (endedBy === "ceiling") this.totals.ceilings += 1;
-    if (endedBy === "not-comparable") this.totals.notComparable += 1;
-    return { first, atKey, endedBy, waitedMs };
   }
 
   /** NVDA is not asked where the page's answer already leaves nothing to compare. */

@@ -72,13 +72,13 @@ export function requestedCatchUp(value: unknown, backend: ScreenReaderBackend): 
 
 /**
  * The request's `ownFocusPlace` (A11-1124): `"record"` notes where the page and NVDA have the focus before each NVDA+Tab,
- * `"wait"` also holds the key until they agree (`focus-place.ts`). Refused for guidepup.
+ * then asks both again after it (`focus-place.ts`). Refused for guidepup.
  */
 export function requestedFocusPlace(value: unknown, backend: ScreenReaderBackend): FocusPlaceMode {
   if (value === undefined || value === null) return "off";
   if (backend !== "own") throw new Error('ownFocusPlace needs screenReaderBackend "own"');
   if ((FOCUS_PLACE_MODES as readonly unknown[]).includes(value)) return value as FocusPlaceMode;
-  throw new Error(`ownFocusPlace is "off", "record" or "wait", got ${JSON.stringify(value)}`);
+  throw new Error(`ownFocusPlace is "off" or "record", got ${JSON.stringify(value)}`);
 }
 
 const MAX_PRESS_END_CHECK_MS = 5_000;

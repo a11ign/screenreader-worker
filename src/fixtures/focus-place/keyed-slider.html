@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A slider that follows the focus only on a key the page knows as Tab</title>
+<style>
+  body { margin: 0 }
+  #slider { overflow: hidden; width: 100%; height: 120px }
+  #track { position: relative; width: 6000px; height: 120px }
+  #track a { position: absolute; top: 40px; width: 200px }
+</style>
+<a href="#start" id="before">before the slider</a>
+<section id="slider">
+  <div id="track">
+    <a href="#a" style="left: 20px">first slide</a>
+    <a href="#b" style="left: 2500px">second slide</a>
+    <a href="#c" style="left: 4500px">third slide</a>
+  </div>
+</section>
+<script>
+  // As Embla's `SlideFocus` does: a slide that gets the focus is brought to the slider's own place only when a `keydown`
+  // with `code` "Tab" came just before (within 10 ms). Otherwise the browser's own scroll to the focus is all that moves.
+  // Each link also names the `code` the page saw, so that a screen reader's report says which key the page was given.
+  let tabAt = 0;
+  let code = "";
+  addEventListener("keydown", (event) => {
+    code = event.code;
+    if (event.code === "Tab") tabAt = Date.now();
+  }, true);
+  const slider = document.getElementById("slider");
+  for (const link of document.querySelectorAll("#track a")) {
+    const name = link.textContent;
+    link.addEventListener("focus", () => {
+      link.textContent = `${name}, code ${code || "none"}`;
+      if (Date.now() - tabAt > 10) return;
+      // The track goes to the slide and the section keeps the scroll the browser gave it, so the slide ends outside.
+      document.getElementById("track").style.left = `${-link.offsetLeft}px`;
+      if (slider.scrollLeft === 0) slider.scrollLeft = 1000;
+    });
+  }
+</script>

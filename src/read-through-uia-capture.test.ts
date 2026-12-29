@@ -110,9 +110,9 @@ describe("a capture NVDA read through UIA fails", () => {
 });
 
 test("the capture hands the request's waits, and its focus place, to our reader (A11-1124)", async () => {
-  await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own", ownCatchUp: false, ownFocusPlace: "wait" });
+  await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own", ownCatchUp: false, ownFocusPlace: "record" });
   // What the capture asked for is what the next session to read with it is given.
   const beginCapture = rs.fn();
   readingWith({ beginCapture } as never);
-  expect(beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ catchUp: false, focusPlace: "wait" }));
+  expect(beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ catchUp: false, focusPlace: "record" }));
 });
