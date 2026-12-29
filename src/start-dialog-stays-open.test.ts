@@ -42,6 +42,9 @@ const world = rs.hoisted(() => {
     /** A11-913: NVDA never answers NVDA+F5, as when it stays in focus mode. */
     deafRefresh: false,
     navigationFails: false,
+    /** A11-1112: a frame is the page's active element until the focus is put back on the page's own document. */
+    inFrame: false,
+    framesLeft: 0,
     /** What NVDA says when it is asked what has focus. */
     focused: "Accept, button",
     /** Every key in order, with where the page stood as NVDA sent it. */
@@ -108,7 +111,7 @@ rs.mock("./capture-setup.ts", () => ({
 rs.mock("./browser-session.ts", () => {
   const tags = { body: "body", button: "button", field: "input" };
   const evaluate = async (expression: string) => {
-    if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: true, crossOrigin: false, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
+    if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: true, crossOrigin: false, inFrame: world.state.inFrame, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
     if (expression === "restore-focus" && !world.state.pageHoldsField) world.state.focus = "body";
     return null;
   };
@@ -116,6 +119,7 @@ rs.mock("./browser-session.ts", () => {
   return {
     installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
     FOCUS_RESTORE_EXPRESSION: "restore-focus",
+    restoreTopDocumentFocus: async () => { world.state.inFrame = false; world.state.framesLeft += 1; return { blurred: true }; },
     installFocusEventLog: async () => ({ installed: true }), // a reload that cannot reinstall it failed
     collectFocusEventLog: async () => ({ entries: null, targetMatch: null }),
     mediaCensus: async () => null,
@@ -157,10 +161,10 @@ rs.mock("./browser-session.ts", () => {
 rs.mock("./pointer.ts", () => ({ parkPointer: async () => undefined }));
 rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () => undefined }));
 
-type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean; provenBy?: string | null; via?: string; settleWaits?: unknown };
+type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean; provenBy?: string | null; via?: string; settleWaits?: unknown; wayBack?: { step: string }[] };
 
 async function capture(start: { dialog: boolean; focus: "body" | "button" | "field" }, opts: Record<string, unknown> = {}) {
-  Object.assign(world.state, { ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [] });
+  Object.assign(world.state, { framesLeft: 0, ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [] });
   const sink: Mark[] = [];
   await captureWithNvda("http://127.0.0.1/", { probeFocus: true, diagnosticsSink: sink, ...opts });
   const sweepKeys = world.state.keys.filter((sent) => sent.key.startsWith("moveTo"));
@@ -383,4 +387,37 @@ test("each sweep's mark says what its reads waited for the page (A11-913)", asyn
   const sweeps = run.marks.filter((mark) => mark.event === "sweep");
   assert.ok(sweeps.length > 0, "the sweeps ran");
   assert.deepEqual(sweeps.filter((mark) => !mark.settleWaits), []);
+});
+
+// A11-1112: the live wiring of the way back. The focus is in a frame as the capture begins.
+const restoredAt = (run: Awaited<ReturnType<typeof capture>>, probe: string) => run.marks.find((mark) => mark.event === `${probe}BrowseRestored`)!;
+const stepsOf = (mark: Mark) => mark.wayBack?.map((taken) => taken.step);
+
+async function capturedInFrame(inFrame: boolean, opts: Record<string, unknown>) {
+  world.state.inFrame = inFrame;
+  try { return await capture({ dialog: false, focus: "button" }, opts); } finally { world.state.inFrame = false; }
+}
+
+test("a probe that only anchors proves browse mode when a frame has the focus, and leaves the frame first", async () => {
+  const run = await capturedInFrame(true, { probeFocusContext: true });
+  const mark = restoredAt(run, "focusContext");
+  assert.equal(mark.provenBy, "refreshed");
+  assert.deepEqual(stepsOf(mark), ["leaveFrame"]);
+  assert.equal(world.state.framesLeft, 1);
+});
+
+test("a probe that only anchors does no more than that on a page with no frame", async () => {
+  const run = await capturedInFrame(false, { probeFocusContext: true });
+  const mark: Mark & { atMs?: number } = { ...restoredAt(run, "focusContext") };
+  delete mark.atMs;
+  assert.deepEqual(mark, { event: "focusContextBrowseRestored", via: "anchorToTop" });
+  assert.equal(world.state.framesLeft, 0);
+});
+
+test("the dialog probe leaves the frame, and under browseModeWayBack \"toggle\" does not", async () => {
+  const left = await capturedInFrame(true, { probeDialog: true });
+  assert.deepEqual(stepsOf(restoredAt(left, "dialogEscape")), ["leaveFrame"]);
+  const kept = await capturedInFrame(true, { probeDialog: true, browseModeWayBack: "toggle" });
+  assert.deepEqual(stepsOf(restoredAt(kept, "dialogEscape")), []);
+  assert.equal(world.state.framesLeft, 0);
 });

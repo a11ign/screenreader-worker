@@ -422,7 +422,7 @@ test("a walk that leaves the page: the keyboard is put back before the presses, 
 });
 
 test("after a walk that left the page, focusContext asks the watch of the keyboard's load like any other (A11-1046)", async () => {
-  const result = await capture({ toolbarAtEnd: true, asLoaded: true }, { probeFocusContext: true });
+  const result = await capture({ toolbarAtEnd: true, frontGivesKeyboard: true, asLoaded: true }, { probeFocusContext: true });
   const { reloaded, skipped, changed } = result.marks("contextStartReload")[0]!;
   assert.deepEqual({ reloaded, skipped, changed }, { reloaded: false, skipped: "pageAsLoaded", changed: [] });
   assert.equal(world.state.navigations, 1, "the keyboard's load alone");
@@ -486,7 +486,8 @@ test("a keyboard that did not come back: the load before the presses is made wha
 });
 
 test("focusReveal loads its own page after focusContext, which moved the focus", async () => {
-  const result = await capture({ toolbarAtEnd: true }, { probeFocusContext: true, probeFocusReveal: true });
+  // A11-1112: focusContext's restore proves browse mode, so the window coming forward has to give the keyboard back.
+  const result = await capture({ toolbarAtEnd: true, frontGivesKeyboard: true }, { probeFocusContext: true, probeFocusReveal: true });
   assert.equal(result.marks("revealStartReload")[0]!.reloaded, true);
 });
 

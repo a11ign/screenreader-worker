@@ -57,7 +57,7 @@ import { MAX_REPRESSES, quickNavPresser, type KeyListener, type KeysCancelled, t
 import { proveAtEdge, proveOnTheWay, stepBack, type KnownPath, type Proof } from "./sweep-place.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
-import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
+import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type PageFocus, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -461,6 +461,7 @@ export async function navigateByStructureThenAudit(options: Record<string, Untyp
   // already resolved `nvda` -- but this is this file's ONE entry point from `capture-core.ts`, so it
   // guards itself rather than trusting call order.
   await ensureGuidepup();
+  wayBackAsked = options.browseModeWayBack;
   // The audit ADDS to what the structural pass produced -- the cross-check marks below -- so the
   // accumulator is declared rather than inferred, for the same reason as the two inside
   // `navigateByStructure`: an inferred type makes adding evidence the error and dropping it the default.
@@ -4672,9 +4673,11 @@ const NOTHING_FURTHER_RE = /\bno (next|previous) \w+/i;
  *
  * @param {string} label @param {Diag} diag
  * @param {ProbeExit} [exit] A11-913: the dialog, arrow and typing probes pass it, and NVDA must then prove browse mode.
+ *   A11-1112: without it, NVDA proves it too when the page does not hold the keyboard or a frame has the focus.
  */
 async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => Promise<boolean>, exit?: ProbeExit) {
-  if (exit) return proveBrowseMode(label, exit, liveProofSeams(label, diag, holdEscape));
+  const proveBy = exit ?? (await offTheDocument() ? { probe: label, field: null } : null);
+  if (proveBy) return proveBrowseMode(label, proveBy, liveProofSeams(label, diag, holdEscape));
   // `anchorToTop`, NOT the `BROWSE_MODE_REMEDIES` ladder, and getting that wrong cost a capture round.
   //
   // That ladder is an ESCALATION the sweep applies ONE AT A TIME, testing between -- its own comment says
@@ -4697,6 +4700,26 @@ async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => P
   diag.mark(label + "BrowseRestored", { via: "anchorToTop" });
 }
 
+async function readPageFocus(): Promise<PageFocus | null> {
+  const focus = await readFocusDescriptor();
+  return focus && { held: focus.hasFocus !== false, inFrame: focus.inFrame === true };
+}
+
+/** One page read says whether the keyboard left the page's own document; a page that did not answer is not taken to have. */
+async function offTheDocument(): Promise<boolean> {
+  const page = await readPageFocus().catch(() => null);
+  return page !== null && (!page.held || page.inFrame);
+}
+
+/** The `browseModeWayBack` of the capture in flight (A11-1112, for measuring only): set as each capture's probes start. */
+let wayBackAsked: "toggle" | undefined;
+
+/** As `readPageFocus`; under `"toggle"` it hides the frame, so that nothing takes the focus out of it. */
+async function readPageForWayBack(): Promise<PageFocus | null> {
+  const page = await readPageFocus();
+  return page && wayBackAsked === "toggle" ? { ...page, inFrame: false } : page;
+}
+
 /**
  * The ask's own NVDA+F5, only where the page holds the keyboard, as `refreshBrowseBuffer`'s (A11-943). Not pressed, nothing
  * is heard, the ask answers "focus", and the proof brings the page to the front.
@@ -4710,6 +4733,7 @@ async function askRefreshKey(diag: Diag, press: () => Promise<unknown>) {
   });
   if (!pressed || documentReplaced) diag.mark("browseRefreshAsk", { pressed, why, documentReplaced });
   if (documentReplaced) await waitForPageToSettle(diag);
+  return { documentReplaced };
 }
 
 /** guidepup's side of the ask: NVDA+F5, and listening on while a load it announced goes on. */
@@ -4735,8 +4759,9 @@ function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<bo
     toggle,
     readDocumentOrigin,
     leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,
-    holdsKeyboard: async () => (await readFocusDescriptor())?.hasFocus !== false,
+    readPage: readPageForWayBack,
     bringToFront: bringPageToFront,
+    leaveFrame: restoreTopDocumentFocus,
     // Guidepup's ask IS the rebuild.
     rebuild: async () => { if (asked) await refreshBrowseBuffer(diag); },
     anchor: () => anchorToTop(holdEscape),

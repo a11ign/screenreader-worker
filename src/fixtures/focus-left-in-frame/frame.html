@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- A11-1112: a same-origin frame takes the focus as it loads, on every load. Serve this folder. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus left in a frame</title></head>
+<body>
+  <main>
+    <h1>Order a map</h1>
+    <p>Choose a region, then search.</p>
+    <label for="region">Region</label> <input id="region" type="text">
+    <button type="button">Search</button>
+    <a href="#top">Back to the top</a>
+    <h2>Census search</h2>
+    <iframe id="census" title="Census search" src="frame-inner.html" onload="this.contentWindow.focus()" width="600" height="200"></iframe>
+  </main>
+</body>
+</html>
