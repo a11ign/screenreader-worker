@@ -914,7 +914,7 @@ class Session {
       this.stepIds.push(step.id);
     }
     const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
-    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, stretch ?? step.sentAtEpochMs)));
+    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, stretch ?? { afterMs: this.changedPageAt, beforeMs: step.sentAtEpochMs })));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
@@ -990,9 +990,8 @@ class Session {
    * When only the page could have changed itself before this key. An Escape right after an Escape is one ask with it,
    * as one `type()` call is: the dialog probe's two leave no time between them. No other key: a page may load between.
    */
-  private stretchOf(key: string, asked: Stretch | number): Stretch {
+  private stretchOf(key: string, own: Stretch): Stretch {
     const escape = key.toLowerCase() === "escape";
-    const own = typeof asked === "number" ? { afterMs: this.changedPageAt, beforeMs: asked } : asked;
     const stretch = (escape && this.escapeStretch) || own;
     this.escapeStretch = escape ? stretch : null;
     return stretch;
