@@ -218,9 +218,13 @@ add-on and body as before, one job a capture, six pairs on each still page.
 | 18111 | | | | 3 of 3: the ticket's units alike; one settled counter is ours only |
 | 18133 | | | | 3 of 3: 365 units alike, 2 titles vary with the page |
 | 18141 | | | | 3 of 3: the logo line is read; 8 `routeChange` units are not in guidepup's captures |
+| 18180 | 130.4 | 156.7 | +20% | **3 link units missed by ours, 3 of 3** (`links/4` to `6`), with the rule off too |
 
 Median seconds, request to answer. The rule-off and guidepup captures of 18111, 18133 and 18141 are the third pass's. 18100
 and 18110 are within the bound, by less than the captures of one side differ among themselves on 18100 (134 to 141 s off).
+
+**18180** types into an editor above its link list, which this release does not wait for: the reason for the rule above.
+With it on, 16 waits, 20.8 s in all, 4 of them ending on the bound.
 
 **18142 is not.** It has 23 waits, about 7 s in all: six after a load (3.3 to 3.9 s), and 17 near a line (1.8 s) where nothing
 changed on the page, our own Tab had updated NVDA's buffer and `ps-list-carousel-g`, a custom element with no open shadow root,
