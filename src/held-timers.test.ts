@@ -386,3 +386,51 @@ test("a load starts a watch only where none runs; a preparation starts it again 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(held.watches, ["7 true", "8 false"]);
 });
+
+/** A visible page whose frames come only when the test hands them out, its tasks run by hand, on a real clock that goes on. */
+function unpaintedWindow() {
+  let t = 0;
+  const frames: (() => void)[] = [];
+  const tasks: (() => void)[] = [];
+  const held = frozenWindow("", {
+    performance: { now: () => (t += 30), timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
+    requestAnimationFrame: (callback: () => void) => { frames.push(callback); return frames.length; },
+    later: (task: () => void) => { tasks.push(task); },
+  });
+  /** Runs tasks, and what they queue, until none is left or `limit` have run. */
+  const run = async (limit = 1_000) => {
+    for (let i = 0; i < limit; i++) {
+      for (let j = 0; j < 20; j++) await null; // what the last task resolved
+      tasks.shift()?.();
+    }
+  };
+  return { ...held, frames, run };
+}
+
+test("a document that got no frame asks for no other until that one comes (A11-1104)", { timeout: 10_000 }, async () => {
+  const { advance, frames, run } = unpaintedWindow();
+  for (let move = 0; move < 2; move++) {
+    const moved = advance(1_000);
+    await run();
+    await moved;
+  }
+  assert.equal(frames.length, 1);
+  frames[0]();
+  void advance(1_000);
+  await run();
+  assert.equal(frames.length, 2, "it waits for frames again");
+});
+
+test("a frame that came is not taken for a missing one while its wait ends (A11-1104)", { timeout: 10_000 }, async () => {
+  const { advance, frames, run, visibility } = unpaintedWindow();
+  let ended = false;
+  void advance(100).then(() => { ended = true; });
+  await run(1);
+  assert.equal(frames.length, 1);
+  frames[0](); // the task that ends the wait is this window's 'setTimeout', which never runs it
+  await run();
+  assert.equal(ended, false);
+  visibility(true); // ends the wait, so that the move does not stay open
+  await run();
+  assert.equal(ended, true);
+});

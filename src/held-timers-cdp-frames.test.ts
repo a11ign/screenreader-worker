@@ -114,8 +114,10 @@ test("what the preparation of a reloaded document causes is not unprompted", { s
       await page.evaluate("scrollTo(0, 3000)");
       await until("the list the scroll fills", 5_000, async () => (await page.evaluate("document.querySelectorAll('i').length")) === 1_100);
     });
+    await page.evaluate("document.body.append('later')");
     const mark = await end();
-    assert.deepEqual([...verdictOf(mark), mark.documents.at(-1).changes.unprompted.count], [...COUNTS, 0]);
+    const { count, first } = mark.documents.at(-1).changes.unprompted;
+    assert.deepEqual([...verdictOf(mark), count, first.length], [...COUNTS, 1, 1], "what comes after is counted, and listed");
   });
 });
 

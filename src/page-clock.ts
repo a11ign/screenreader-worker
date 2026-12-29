@@ -329,8 +329,7 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     // \`again\`: the preparation has ended, and what it caused is not the page's own doing (A11-1104).
     watch: (again) => {
       if (heldAt !== null && !again) return;
-      if (observer) onChanges(observer.takeRecords());
-      else {
+      if (!observer) {
         observer = new MutationObserver(onChanges);
         observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       }
