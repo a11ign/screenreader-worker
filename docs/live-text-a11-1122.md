@@ -87,7 +87,7 @@ Where our reader's three captures of a page differ:
 
 - **18164, Escape: our rule was wrong, and is changed here.** Pass 1 recorded `dialogEscape.announced` "feeds the worl",
   the others "". The second of the probe's two Escapes had no time before it in which to see the page writing (the rule
-  above). **No box has run the change yet.**
+  above). The change ran on the boxes afterwards (below).
 - **18164, route change (the page's own content).** Pass 3 recorded `routeChange.announced` and `formChanges[0].after`
   as "Research saves lives. Research feeds the world. Research helps animals. …", the others "Loading page". The Enter
   replaced the document, so there was no log left to ask and nothing is taken away.
@@ -99,6 +99,28 @@ Where our reader's three captures of a page differ:
 No capture had a `liveText` mark on 18164: the route probe's link replaces the document, and the mark was read after
 it. It is now read before the press as well.
 
-## Not yet shown
+## The proof of the second-Escape fix, 2026-12-29
 
-The change to the second Escape, on a box.
+Worker 0.39.11 and add-on build 52333225670 on a11y-worker-14, 15 and 16, our reader only, three
+captures a page, the same request. Smoke first on a11y-worker-14: `fj-20261229T201017Z-05adfb` (18100, 18114, the
+generated page), gate report `CORRECTNESS: ok` against `fj-20261229T182110Z-3a6528`. Then
+`fj-20261229T202824Z-1da2f4`: 6 of 6 done, self-agreement 100% (183 of 183 units). The boxes are back on the manifest,
+read back, with the add-on off. Box time for both proofs: 115 of 120 minutes.
+
+| Page | In all three captures |
+|---|---|
+| 18164 | typed "1 2 3 4 5 6", 7 controls operated, no `failed`, `dialogEscape.announced` "", a `liveText` mark (57 changes) |
+| generated | typed "1 2 3 4 5 6", 4 controls operated, no `failed`, equal but for times |
+
+Where the three captures of 18164 differ (the page's own content), pass 3 against passes 1 and 2:
+
+- `routeChange.announced` and `formChanges[0].after`: "helps", the others "Loading page" (and `baselineWaitedMs` 309
+  against 300). The page types "Research helps animals" and the like, and the link replaces the document.
+- Read-through: one line "blank" between "link, VR helps firefighters train to work – and communicate – in hazardous
+  situations" and "Slide Controls, navigation landmark, button, Previous slide", in the rotating slideshow.
+
+**What the boxes do not show.** On 0.39.6 one of three captures had the page's text at Escape, so three empty ones can
+also happen by chance. The fix is held by the tests in `src/own-nvda/session.test.ts`.
+
+18527 and 18663 were not read again: their readings above stand (18527 is reported by reader, and further tries are a
+limit, not a count to reach).
