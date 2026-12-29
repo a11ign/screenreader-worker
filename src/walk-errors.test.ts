@@ -13,9 +13,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 
-const world = rs.hoisted(() => {
-  const URL = "http://page.example/";
-  const state = { fails: [] as string[], failsOnce: [] as string[], reveals: false, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "" };
+/** The made-up world's state, and how a test puts it back. */
+const made = rs.hoisted(() => {
+  const atStart = {
+    fails: [] as string[], failsOnce: [] as string[], reveals: false, escapeSays: false, failEscapeAfterFocus: false, mute: false,
+    previous: "", changes: 0, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "",
+  };
+  const state = structuredClone(atStart);
   const elements = () => [
     { type: "heading", say: "Title, heading, level 1" },
     { type: "formField", also: "editField", say: "Name, edit" },
@@ -24,6 +28,12 @@ const world = rs.hoisted(() => {
     { type: "table", say: "table with 2 rows and 2 columns" },
     { type: "link", say: "Home, link" },
   ];
+  return { state, elements, reset: () => Object.assign(state, structuredClone(atStart)) };
+});
+
+const world = rs.hoisted(() => {
+  const URL = "http://page.example/";
+  const { state, elements, reset } = made;
   const tabbable = () => elements().filter((e) => e.type === "link" || e.type === "formField");
   const say = (phrase: string) => { state.log.push(phrase); };
   const refuse = (key: string) => {
@@ -42,16 +52,17 @@ const world = rs.hoisted(() => {
     say(list[at]!.say);
   };
   const quickNav = (name: string, type: string) => ({ [`moveToNext${name}`]: `next:${type}`, [`moveToPrevious${name}`]: `previous:${type}` });
+  const otherCommands = { toggleBetweenBrowseAndFocusMode: "toggle", moveToNextColumn: "column", moveToNextRow: "row" };
   const nvda = {
     keyboardCommands: {
       ...quickNav("Heading", "heading"), ...quickNav("Landmark", "landmark"), ...quickNav("Link", "link"), ...quickNav("Graphic", "graphic"),
       ...quickNav("List", "list"), ...quickNav("Frame", "frame"), ...quickNav("FormField", "formField"), ...quickNav("Table", "table"),
       ...quickNav("EditField", "editField"), ...quickNav("RadioButton", "radio"),
-      reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave", refreshBrowseDocument: "refresh",
-      toggleBetweenBrowseAndFocusMode: "toggle", moveToNextColumn: "column", moveToNextRow: "row",
+      reportCurrentFocus: "focus", moveToContainingBrowseModeDocument: "leave", refreshBrowseDocument: "refresh", ...otherCommands,
     } as Record<string, string>,
     perform: async (command: string) => {
       refuse(command);
+      state.previous = command;
       if (command === "focus") {
         const focused = state.focus >= 0 ? tabbable()[state.focus] : elements()[state.caret];
         return say(`${focused?.say ?? "document"}, focused`);
@@ -60,19 +71,28 @@ const world = rs.hoisted(() => {
     },
     act: async () => { refuse("act"); state.submitted = true; say("document"); },
     press: async (key: string) => {
+      const afterFocus = state.previous === "focus";
+      state.previous = key;
+      if (state.failEscapeAfterFocus && afterFocus && key === "Escape") {
+        state.failEscapeAfterFocus = false;
+        throw new Error("the walk timed out");
+      }
       refuse(key);
       if (key === "Control+End") state.caret = elements().length;
       if (key === "Control+Home") state.caret = -1;
+      if (key === "Escape" && state.escapeSays) say("dialog closed");
       if (key === "Tab") {
         state.focus = (state.focus + 1) % tabbable().length;
         say(`${tabbable()[state.focus]!.say}, focused`);
       }
     },
-    type: async (text: string) => { refuse("type"); say(text); },
+    type: async (text: string) => {
+      if (state.fails.includes("type")) throw new Error(`the walk timed out typing ${text}`);
+      say(text);
+    },
     spokenPhraseLog: async () => [...state.log],
-    lastSpokenPhrase: async () => state.log.at(-1) ?? "",
+    lastSpokenPhrase: async () => (state.mute ? "" : state.log.at(-1) ?? ""),
   };
-  const reset = () => Object.assign(state, { fails: [], failsOnce: [], reveals: false, caret: -1, focus: -1, submitted: false, log: [] });
   return { URL, state, nvda, tabbable, reset };
 });
 
@@ -114,7 +134,7 @@ rs.mock("./browser-session.ts", () => {
     focusedElementIdentity: async () => ({ inPage: true, identity: `stop ${world.state.focus}`, pageAnswered: true }),
     tabbableCount: async () => world.tabbable().length, bringPageToFront: async () => undefined, calmPage: async () => ({ error: null }),
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }), msSinceScroll: async () => null,
-    installLiveTextLog: async () => undefined, readLiveTexts: async () => [], readLiveTextSnapshot: async () => null,
+    installLiveTextLog: async () => undefined, readLiveTexts: async () => [], readLiveTextSnapshot: async () => (world.state.changes ? { texts: [], regions: [], changes: world.state.changes, dropped: 0 } : null),
     openPageSession: () => ({
       evaluate: async () => button, close: () => undefined, onEvent: () => undefined,
       send: async (_method: string, params: { awaitPromise?: boolean; expression?: string }) => ({ result: { value: params.awaitPromise
@@ -170,12 +190,67 @@ test("a sweep's walk", async () => {
   assert.equal(result.failed("links"), undefined);
 });
 
+test("a sweep whose forward walk alone failed says so, with that direction's error only", async () => {
+  const result = await capture(["next:heading"]);
+  const mark = result.marks("sweep").find((m) => m.type === "heading")!;
+  assert.deepEqual(["prevError" in mark, "nextError" in mark], [false, true]);
+  keptTheError(result.failed("headings"), "headings");
+  assert.match(result.failed("headings")!.step, /forward/);
+});
+
+test("a page whose live regions changed is marked, and one with no change is not", async () => {
+  assert.deepEqual((await capture([])).marks("liveText"), []);
+  world.reset();
+  world.state.changes = 4;
+  const diag = createDiagnostics();
+  await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined });
+  assert.equal(diag.entries.filter((e) => e.event === "liveText").length, 1);
+});
+
+test("a failed probe with no reason of its own is not observed because of that failure", () => {
+  const observed: Record<string, unknown> = {};
+  recordProbeFailures({ observed: observed as never, interaction: {}, pressFailed: undefined, walkFailed: { step: "the Tab walk", message: "timed out" },
+    walkedStops: 0, formsAsked: false, postSubmitFields: [] });
+  assert.match((observed.focusOrder as { why: string }).why, /the Tab walk failed: timed out/);
+});
+
+test("an Escape that was answered after its first press failed is the page's answer", async () => {
+  world.reset();
+  // The Escape that fails is the one straight after a focus report: the dialog probe's first, not an earlier step's.
+  Object.assign(world.state, { escapeSays: true, failEscapeAfterFocus: true });
+  const diag = createDiagnostics();
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({
+    deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true, probeDialog: true,
+  });
+  const mark = diag.entries.find((e) => e.event === "dialogEscape") as unknown as { swallowed?: string[] };
+  assert.deepEqual(mark.swallowed, ["the walk timed out"]);
+  assert.equal((result.observed.dialogEscape as { failed?: Failed } | undefined)?.failed, undefined);
+});
+
+test("typed text that failed is named in no message", async () => {
+  const result = await capture(["type"], { probeTyping: true });
+  keptTheError(result.failed("typedFeedback"), "typedFeedback");
+  assert.match(result.failed("typedFeedback")!.message, /typing the text/);
+});
+
+test("a link press that failed says what failed", async () => {
+  const result = await capture(["act"], { probeNavigation: true });
+  keptTheError(result.failed("routeChange"), "routeChange");
+});
+
+test("a configured form with nothing failing marks no error", async () => {
+  const result = await capture([], { formState: { state: "error", submit: "Search", fields: [] } });
+  assert.deepEqual(result.marks("configuredFormError"), []);
+});
+
 test("the press walk: no budget was spent by presses never made", async () => {
   const result = await capture(["next:formField", "previous:formField"], {}, "focusOrder");
   for (const channel of ["stateChanges", "formChanges", "postSubmitFields"]) keptTheError(result.failed(channel), channel);
   const [budget] = result.marks("activationBudget") as { exhausted: boolean; skipped: number; notReached: number }[];
   assert.deepEqual([budget!.exhausted, budget!.skipped], [false, 0]);
   assert.ok(budget!.notReached > 0);
+  assert.match((budget as unknown as { notReachedWhy: string }).notReachedWhy, /walk/);
 });
 
 test("the re-read after a submit", async () => {
@@ -187,6 +262,12 @@ test("the re-read after a submit", async () => {
 test("the table walk", async () => {
   const result = await capture(["next:table", "previous:table"], { probeTables: true });
   keptTheError(result.failed("tableCells"), "tableCells");
+
+  // With nothing spoken at all, no cell was read, so the walk has nothing to be incomplete about.
+  world.reset();
+  Object.assign(world.state, { fails: ["next:table", "previous:table"], mute: true });
+  const silent = await navigateByStructureThenAudit({ deadline: Date.now() + 300_000, diag: createDiagnostics(), checkReadDocument: async () => undefined, probeTables: true });
+  assert.equal((silent.observed.tableCells as { asked: boolean }).asked, false);
 });
 
 test("the Tab walk", async () => {
@@ -223,6 +304,7 @@ test("a configured fill's key that fails is kept, without the text", async () =>
   const marked = JSON.stringify(result.marks("configuredFormError"));
   assert.match(marked, /fill/);
   assert.ok(!marked.includes("hunter2"));
+  assert.match(marked, /typing the text/);
 });
 
 test("typing's and the arrows' landing on their control", async () => {

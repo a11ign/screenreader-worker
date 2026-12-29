@@ -939,6 +939,31 @@ describe("what stays a key's answer on a page that speaks (A11-1122)", () => {
     expect(await session.lastSpokenPhrase()).toBe("");
   });
 
+});
+
+describe("which region and which cause make speech the page's own (A11-1122)", () => {
+  test("a status message is kept when only another region changes by itself", async () => {
+    const { session } = await readingPage(logOf(CHANGING, { texts: ["3 results"], agesMs: [] }), announced("3 results"));
+    await session.press("Enter");
+    expect(await session.lastSpokenPhrase()).toBe("3 results");
+  });
+
+  test("a Tab passes over a live text of unknown cause even where its region has been still", async () => {
+    const { session } = await readingPage(logOf({ texts: [REGION], agesMs: [] }), announced(REGION, "unknown"), focused("Name, edit"));
+    await session.press("Tab");
+    expect(await session.lastSpokenPhrase()).toBe("Name, edit");
+  });
+
+  test("a focus announcement holds act() back although a live region has its words", async () => {
+    const { addon, session } = await readingPage(logOf(CHANGING));
+    addon.reply = (key) => key === "control" ? [gesture, scriptDone, { ...focused(REGION), afterMs: 1 }] : answers(focused("button"));
+    await session.act();
+    expect(session.record().steps.map((step) => step.preparation!.gaveUp)).toEqual([true]);
+  });
+
+});
+
+describe("a silencing act() on a page that speaks (A11-1122)", () => {
   test("an act() on a page that never rests goes out within its bound, and a page's other speech still holds it back", async () => {
     const { addon, session } = await readingPage(logOf(CHANGING));
     addon.reply = (key) => key === "control" ? [gesture, scriptDone, { ...announced(REGION, "unknown"), afterMs: 1 }] : answers(focused("button, pressed"));

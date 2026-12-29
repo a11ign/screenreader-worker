@@ -1,6 +1,6 @@
 // The per-capture choice between guidepup and our NVDA (A11-814, step 6).
 import { describe, expect, rs, test } from "@rstest/core";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
@@ -111,4 +111,9 @@ describe("what the screen reader says of a capture", () => {
     await expect(runOnScreenReader(async () => { throw new Error("its own"); }, marks)).rejects.toThrow("its own");
     expect(marks.mark).not.toHaveBeenCalled();
   });
+});
+
+// The wiring no unit test reaches: `ensureGuidepup` needs a screen reader to run.
+test("the capture hands our reader the way to read the page's live text (A11-1122)", () => {
+  expect(readFileSync(new URL("./capture-setup.ts", import.meta.url), "utf8")).toContain("readingWith(own, watchPageChanges, readLiveTextSnapshot);");
 });

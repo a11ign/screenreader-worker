@@ -109,7 +109,8 @@ const fromPage = (): Reply => ({ ...speech([WORDS], "unknown", false), trigger: 
 function madeUpNvda(): FakeAddon {
   const addon = new FakeAddon();
   addon.reply = (key) => {
-    if (key === "control") return [gesture, scriptDone, { ...fromPage(), afterMs: 5 }];
+    // NVDA says `cancel` for the Control that stops speech; the page talks on just after it.
+    if (key === "control") return [gesture, { type: "cancel" }, scriptDone, { ...fromPage(), afterMs: 5 }];
     void (async () => {
       await new Promise((resolve) => setImmediate(resolve)); // as a socket would: never before the key's write returns
       for (const event of [gesture, fromPage()]) addon.send(event);
@@ -124,6 +125,15 @@ function madeUpNvda(): FakeAddon {
   return addon;
 }
 
+/**
+ * A key a live region can answer loses live text only where the region changed twice since the last key that could
+ * change the page. The worker's own reads between two such keys take longer than that; the page is waited for here.
+ */
+async function regionChangedTwice(): Promise<void> {
+  const from = (await readLiveTextSnapshot())!.changes;
+  await until("two more changes", 5_000, async () => (await readLiveTextSnapshot())!.changes >= from + 2);
+}
+
 test("our reader types into the field and operates all four controls, and nothing it records is the page's", { skip: SKIP, timeout: 90_000 }, async () => {
   await load();
   await installDocumentWatches();
@@ -134,12 +144,11 @@ test("our reader types into the field and operates all four controls, and nothin
   session.beginCapture({ liveText: readLiveTextSnapshot });
   try {
     await session.press("Tab");
-    // A typed character loses live text only where the region changed twice since the last key that could change the
-    // page. The worker's own reads between a landing and its typing take longer than two of this region's changes.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await regionChangedTwice();
     await session.type("abc");
     for (let control = 0; control < 4; control += 1) {
       await session.press("Tab");
+      await regionChangedTwice();
       await session.act();
     }
     const spoken = await session.spokenPhraseLog();

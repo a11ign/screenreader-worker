@@ -14,7 +14,7 @@ const world = rs.hoisted(() => ({
   abandonsAtMs: undefined as number | undefined,
   press: undefined as { signals: boolean; checkMs: number } | undefined,
   calls: [] as string[], entries: null as unknown, collectThrows: false, installThrows: false,
-  failProbes: false, installed: true,
+  failProbes: false, installed: true, replaced: false,
 }));
 
 rs.mock("./capture-setup.ts", () => ({
@@ -31,7 +31,7 @@ rs.mock("./capture-setup.ts", () => ({
   resetSpeechLogs: async () => undefined,
   waitForDocument: async (diag: { mark: (event: string, info?: object) => void }) => { diag.mark("documentReady", { ok: true }); return "Title"; },
   requestedPageTitle: async () => null,
-  refreshBrowseBuffer: async () => undefined,
+  refreshBrowseBuffer: async () => (world.replaced ? { documentReplaced: true } : undefined),
   anchorToTop: async () => undefined,
   markBufferQuiet: async () => undefined,
   markDocumentFocus: async () => undefined,
@@ -83,7 +83,7 @@ rs.mock("./browser-session.ts", () => ({
   },
 }));
 
-const reset = () => { Object.assign(world, { calls: [], entries: null, collectThrows: false, installThrows: false, failProbes: false, installed: true }); };
+const reset = () => { Object.assign(world, { calls: [], entries: null, collectThrows: false, installThrows: false, failProbes: false, installed: true, replaced: false }); };
 const open = { kind: "opened", id: 0, role: "dialog", name: "Join our list", modal: true, trigger: "timer", focusMovedIn: true };
 
 test("a capture installs the watch before its probes and returns the dialogs it collected, placed at a step by the walk's presses", async () => {
@@ -104,6 +104,13 @@ test("a page with no dialog returns [] and a log that cannot be read returns nul
   reset();
   world.collectThrows = true;
   assert.equal((await captureWithNvda("http://127.0.0.1/", {}) as { dialogEvents: unknown }).dialogEvents, null);
+});
+
+test("a key that reloaded the page before the first read has the document's watches installed again (A11-1122)", async () => {
+  reset();
+  world.replaced = true;
+  await captureWithNvda("http://127.0.0.1/", {});
+  assert.deepEqual(world.calls, ["install", "install", "collect"]);
 });
 
 test("a capture that fails after the install still takes the watch off the page, and one that never installed makes no call", async () => {
