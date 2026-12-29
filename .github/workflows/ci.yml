@@ -1,6 +1,6 @@
-# The merge gate. Every pull request and every merge-queue entry runs lint, the typecheck and the tests (`checks`) and the changeset check
-# (`changeset`), the PowerShell helper's test on Windows (`powershell-windows`) and, when the change touches how the tree installs, the release's
-# version step on a scratch clone (`release-dry-run`), and the last job below, `gate`, waits for all four. It is named `gate` because that is the check `main`'s protection and the
+# The merge gate. Every pull request and every merge-queue entry runs lint, the typecheck and the tests (`checks`), the tests that drive a
+# real Chromium (`browser-tests`) and the changeset check (`changeset`), the PowerShell helper's test on Windows (`powershell-windows`) and, when the change touches how the tree installs, the release's
+# version step on a scratch clone (`release-dry-run`), and the last job below, `gate`, waits for all five. It is named `gate` because that is the check `main`'s protection and the
 # `merge-queue-main` ruleset require (`docs/code-repository-protection.json` in a11ign/a11ign names it). `merge_group` is what lets the queue's
 # temporary branches run it: a required check that never runs on one blocks the queue for ever.
 #
@@ -64,22 +64,54 @@ jobs:
       # (#3179). They run before the tests so a style or type failure reads red without waiting for the suite.
       - run: pnpm run lint
       - run: pnpm run typecheck
-      # The real-Chromium tests skip themselves where no browser can be driven, so CI installs one and then reads the run's own report: a
-      # skipped browser test fails here instead of reading green (A11-925). Not on a draft, whose run stays the quick one: `ready_for_review`
-      # starts the full run.
-      - if: github.event.pull_request.draft != true
-        run: pnpm exec playwright install --with-deps chromium
+      # No browser is installed here, so the real-Chromium tests skip themselves: `browser-tests` below runs them (A11-978).
       - run: pnpm test
         env:
           A11Y_RSTEST_SUMMARY_FILE: ${{ runner.temp }}/rstest-summary.json
-      - if: github.event.pull_request.draft != true
-        run: node --import tsx scripts/browser-tests-ran.ts "${{ runner.temp }}/rstest-summary.json"
-      # No test over 5 s unless `scripts/slow-tests.json` names it with a reason, and that list only shrinks (A11-1086). Not on a draft, whose
-      # browser tests are skipped: a listed test must have run to be judged.
+      # No test over 5 s unless `scripts/slow-tests.json` names it with a reason, and that list only shrinks (A11-1086). The listed browser tests
+      # are skipped here and timed in `browser-tests`; this full run is what fails an entry whose test was renamed or removed. Not on a draft.
       - if: github.event.pull_request.draft != true
         run: node --import tsx scripts/slow-tests.ts "${{ runner.temp }}/rstest-summary.json"
       # A full run must leave the tree as it found it. `--ignored` matters: `worker.log` is ignored, so plain
       # `git status` stays clean even when the tests still write it (A11-806).
+      - name: A full test run leaves the working tree clean
+        run: |
+          left=$(git status --porcelain --ignored | grep -vE '^!! (node_modules|dist|\.rstest)/$' || true)
+          if [ -n "$left" ]; then echo "The test run left files behind:"; echo "$left"; exit 1; fi
+
+  # The real-Chromium tests, in a job of their own so that they do not slow `checks` (A11-978). Each skips itself where no browser can be driven,
+  # so the run's own report is read: a skipped browser test fails here instead of reading green (A11-925). Not on a draft, whose run stays the
+  # quick one: `ready_for_review` starts the full run.
+  browser-tests:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    steps:
+      # Depth 2, for `HEAD^1`, as in `checks`.
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - id: playwright
+        run: |
+          version=$(pnpm exec playwright --version)
+          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
+      # Saved for `main` by `chromium-cache.yml`, whose path and key these are: a run reads caches of its own ref and of `main` only.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # Always: with the cache restored it downloads no browser and only installs the system packages, which the cache does not hold.
+      - run: pnpm exec playwright install --with-deps chromium
+      # On a line of its own: a failed `--list` inside the arguments would not stop the step, and `pnpm test` with none runs everything.
+      - run: |
+          files=$(node --import tsx scripts/browser-tests-ran.ts --list)
+          pnpm test $files
+        env:
+          A11Y_RSTEST_SUMMARY_FILE: ${{ runner.temp }}/rstest-summary.json
+      - run: node --import tsx scripts/browser-tests-ran.ts "${{ runner.temp }}/rstest-summary.json"
+      - run: node --import tsx scripts/slow-tests.ts --partial "${{ runner.temp }}/rstest-summary.json"
       - name: A full test run leaves the working tree clean
         run: |
           left=$(git status --porcelain --ignored | grep -vE '^!! (node_modules|dist|\.rstest)/$' || true)
@@ -179,12 +211,12 @@ jobs:
           fi
 
   # THE REQUIRED CHECK. `main`'s protection and the `merge-queue-main` ruleset name `gate`, so it stays the one check that answers for the run. It
-  # waits for the four jobs above and accepts `success` ONLY: `always()` because a job whose need failed is SKIPPED, and a skipped required check counts
+  # waits for the five jobs above and accepts `success` ONLY: `always()` because a job whose need failed is SKIPPED, and a skipped required check counts
   # as passed; and no `skipped` allowance, because the changeset job succeeds on a merge-group entry rather than skipping, and `release-dry-run` succeeds
   # without working when no install path changed, so a skip here means a job did not run. The one exception is
-  # `powershell-windows` on a draft, which cannot merge and runs the gate again when marked ready.
+  # `powershell-windows` and `browser-tests` on a draft, which cannot merge and runs the gate again when marked ready.
   gate:
-    needs: [changeset, checks, powershell-windows, release-dry-run]
+    needs: [changeset, checks, browser-tests, powershell-windows, release-dry-run]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     steps:
@@ -194,7 +226,9 @@ jobs:
         run: |
           windows="${{ needs.powershell-windows.result }}"
           if [ "$DRAFT" = true ] && [ "$windows" = skipped ]; then windows=success; fi
-          for result in "${{ needs.changeset.result }}" "${{ needs.checks.result }}" "$windows" "${{ needs.release-dry-run.result }}"; do
+          browser="${{ needs.browser-tests.result }}"
+          if [ "$DRAFT" = true ] && [ "$browser" = skipped ]; then browser=success; fi
+          for result in "${{ needs.changeset.result }}" "${{ needs.checks.result }}" "$browser" "$windows" "${{ needs.release-dry-run.result }}"; do
             if [ "$result" != "success" ]; then
               echo "::error::a job reported '$result', not success"
               exit 1

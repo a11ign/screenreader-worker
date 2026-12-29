@@ -1,6 +1,6 @@
 // no-token: none -- reads this repository's committed ci.yml and runs its `gate` script.
 /**
- * A11-860: the Windows job does not start on a draft pull request, and `gate` still requires it everywhere else.
+ * A11-860: the Windows job does not start on a draft pull request, and `gate` still requires it everywhere else. `browser-tests` likewise (A11-978).
  * The gate's script is RUN with each result substituted, so what it accepts is read off the file and not off its text.
  */
 import { test } from "node:test";
@@ -18,9 +18,9 @@ const CI = parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.
 const WINDOWS = "powershell-windows";
 const [GATE] = CI.jobs.gate!.steps;
 
-/** Whether `gate` passes when the Windows job ended this way and every other job succeeded. */
-function gatePasses(windows: string, { draft }: { draft: boolean }): boolean {
-  const script = GATE!.run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g, (_, job) => (job === WINDOWS ? windows : "success"));
+/** Whether `gate` passes when one job ended this way and every other job succeeded. */
+function gatePasses(result: string, { draft, of = WINDOWS }: { draft: boolean; of?: string }): boolean {
+  const script = GATE!.run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g, (_, job) => (job === of ? result : "success"));
   return spawnSync("bash", ["-ec", script], { env: { ...process.env, DRAFT: String(draft) } }).status === 0;
 }
 
@@ -36,6 +36,17 @@ test("gate accepts the skipped Windows job on a draft only", () => {
   assert.equal(gatePasses("success", { draft: false }), true);
   assert.equal(gatePasses("failure", { draft: true }), false);
   assert.equal(gatePasses("cancelled", { draft: true }), false);
+});
+
+test("gate needs browser-tests, and accepts it skipped on a draft only", () => {
+  const of = "browser-tests";
+  assert.ok(CI.jobs.gate!.needs!.includes(of));
+  assert.equal(gatePasses("skipped", { of, draft: true }), true);
+  assert.equal(gatePasses("skipped", { of, draft: false }), false);
+  assert.equal(gatePasses("success", { of, draft: false }), true);
+  for (const draft of [true, false]) {
+    for (const result of ["failure", "cancelled"]) assert.equal(gatePasses(result, { of, draft }), false, `${result}, draft ${draft}`);
+  }
 });
 
 test("the release dry run does no work on a draft", () => {

@@ -79,6 +79,15 @@ test("a report with no test is a failure, not a pass", () => {
   assert.deepEqual(problems({ files: [] }, [], null), ["the report holds no test"]);
 });
 
+test("a partial run judges only the entries of its own files, and still fails a slow test nobody listed", () => {
+  const elsewhere: Entry = { file: "src/b.test.ts", title: "not run here", reason: "why" };
+  assert.deepEqual(problems(report(["slow", 6000]), [entry("slow"), elsewhere], null, { partial: true }), []);
+  assert.deepEqual(verdicts(problems(report(["new", 6000]), [elsewhere], null, { partial: true })), ["over 5.0 s (6.0 s): src/a.test.ts :: new"]);
+  const renamed = problems(report(["quick", 3]), [entry("renamed")], null, { partial: true });
+  assert.deepEqual(verdicts(renamed), ["listed, but the run holds no such test: src/a.test.ts :: renamed"]);
+  assert.deepEqual(verdicts(problems(report(["quick", 3]), [elsewhere], null)), ["listed, but the run holds no such test: src/b.test.ts :: not run here"]);
+});
+
 /** A repository holding the script and `scripts/`, one commit per list given (`null`: a commit with no list). */
 function repository(...lists: (Entry[] | null)[]): string {
   const root = mkdtempSync(join(tmpdir(), "worker-slow-tests-"));
@@ -105,9 +114,9 @@ test("the base list is the one of HEAD^1, null before the first list, and a chec
 
 test("the command fails on a grown list and passes on the same list unchanged", () => {
   const run = report(["a", 6000], ["b", 6000]);
-  const command = (root: string) => {
+  const command = (root: string, ...flags: string[]) => {
     writeFileSync(join(root, "report.json"), JSON.stringify(run));
-    const { status, stderr } = spawnSync(process.execPath, [join(root, "scripts", "slow-tests.ts"), join(root, "report.json")], { encoding: "utf8" });
+    const { status, stderr } = spawnSync(process.execPath, [join(root, "scripts", "slow-tests.ts"), ...flags, join(root, "report.json")], { encoding: "utf8" });
     rmSync(root, { recursive: true });
     return { status, stderr };
   };
@@ -115,11 +124,16 @@ test("the command fails on a grown list and passes on the same list unchanged", 
   assert.equal(grown.status, 1);
   assert.match(grown.stderr, /::error::added to the list, which only shrinks: src\/a\.test\.ts :: b/);
   assert.deepEqual(command(repository([entry("a"), entry("b")], null)), { status: 0, stderr: "" });
+  const other = [entry("a"), entry("b"), { file: "src/b.test.ts", title: "not run here", reason: "why" }];
+  assert.deepEqual(command(repository(other, null), "--partial"), { status: 0, stderr: "" });
+  assert.equal(command(repository(other, null)).status, 1);
 });
 
-test("checks judges the report of its own test run, after the browser check, with a checkout that holds HEAD^1", () => {
-  const [tests, browser, judge] = [at("pnpm test"), at("node --import tsx scripts/browser-tests-ran.ts"), at("node --import tsx scripts/slow-tests.ts")];
-  assert.ok(tests >= 0 && tests < browser && browser < judge, `tests ${tests}, browser ${browser}, judge ${judge}`);
+test("checks judges the report of its own full test run, with a checkout that holds HEAD^1", () => {
+  const [tests, judge] = [at("pnpm test"), at("node --import tsx scripts/slow-tests.ts")];
+  assert.ok(tests >= 0 && tests < judge, `tests ${tests}, judge ${judge}`);
+  assert.equal(STEPS[tests]!.run, "pnpm test");
+  assert.ok(!STEPS[judge]!.run!.includes("--partial"), "the full run is what catches an entry whose test is gone");
   const path = STEPS[tests]!.env?.A11Y_RSTEST_SUMMARY_FILE;
   assert.ok(path && STEPS[judge]!.run!.includes(`"${path}"`), "the judge reads the file the test run writes");
   assert.equal(STEPS[judge]!.if, "github.event.pull_request.draft != true");
