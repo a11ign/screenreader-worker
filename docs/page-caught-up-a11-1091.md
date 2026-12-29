@@ -205,9 +205,31 @@ were not run.
   none is; no box has run that, and what it saves is not measured.
 * 18142 has one such element (`ps-list-carousel-g`, a custom element with no open shadow root), so it is asked there as before.
 
+## The boxes (step 3, fourth pass, 2026-12-29)
+
+Worker 0.37.4 (code `dbb8b676adad8ce8`), which does **not** hold the text-above rule. Boxes 6, 8, 12, 13, 15 and 16, same
+add-on and body as before, one job a capture, six pairs on each still page.
+
+| Page | Off | On | Change | Against guidepup, rule on |
+|---|---|---|---|---|
+| 18100 (still) | 136.7 | 140.5 | **+2.8%** | |
+| 18110 (still) | 159.4 | 164.0 | **+2.9%** | |
+| 18142 (still) | 145.7 | 153.3 | **+5.2%** | |
+| 18111 | | | | 3 of 3: the ticket's units alike; one settled counter is ours only |
+| 18133 | | | | 3 of 3: 365 units alike, 2 titles vary with the page |
+| 18141 | | | | 3 of 3: the logo line is read; 8 `routeChange` units are not in guidepup's captures |
+
+Median seconds, request to answer. The rule-off and guidepup captures of 18111, 18133 and 18141 are the third pass's. 18100
+and 18110 are within the bound, by less than the captures of one side differ among themselves on 18100 (134 to 141 s off).
+
+**18142 is not.** It has 23 waits, about 7 s in all: six after a load (3.3 to 3.9 s), and 17 near a line (1.8 s) where nothing
+changed on the page, our own Tab had updated NVDA's buffer and `ps-list-carousel-g`, a custom element with no open shadow root,
+touches the lines. The questions are 3.0 to 3.3 s more. 3% of this page is 4.4 s, so without the near waits it would still be
+about 4% slower: the waits after a load or the questions have to get cheaper too.
+
 ## What remains
 
-1. Make a still page at most 3% slower, and time it on the boxes: a wait after a load that counts the quiet already passed, a
-   question asked while the previous phrase is read, and a way to tell a custom element with no shadow root from one with a
-   closed one (18142).
-2. Run 18182 again once its `browse-mode-not-proven` failure is fixed.
+1. 18142 at most 3% slower: tell a custom element with no shadow root from one with a closed one (DevTools'
+   `DOM.describeNode` with `pierce` reports closed roots, a page script cannot), and count the quiet already passed in a wait
+   after a load.
+2. A box pass with the text-above rule: 18180 (no link passed over), and the time on the three still pages, 18109 and 18180.
