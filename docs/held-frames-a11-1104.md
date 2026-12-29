@@ -82,7 +82,8 @@ Linux with no NVDA by clicking the page's buttons under the hold:
    frames per frame (1 before), from tasks of its own that the hold does not control (a profiler's `onRender`, then
    `requestAnimationFrame`, then `scheduler.postTask`). A browser runs them at every frame. The held clock runs them
    only in a move, so they wait: over 200,000 within 20 s, and the next move cannot run them inside its ceiling. With
-   fix 1 the same page's moves answer and are `slow`. So 18121 stays void. Holding such a page needs another rule for
+   fix 1 the zero-delay run ends, but it is as long as the pile it finds, so the same page's moves are `slow` in one run
+   and `silent` in another. So 18121 stays void. Holding such a page needs another rule for
    frame callbacks asked for while the clock stands, which changes what A11-985 holds still.
 
 The ticket's Decision of 2026-12-29 closes A11-1104 with 18121 void, leaves that rule to a ticket of its own, and
