@@ -10,6 +10,7 @@ import { errorText } from "../error-text.ts";
 import { bounded } from "./bounds.ts";
 import { openDevtools, type Devtools, type Open } from "./devtools.ts";
 import { join, type Listed, type MediaAction } from "./join.ts";
+import { listListeners } from "./listeners.ts";
 import { HANDLE, pageScript, WORLD } from "./page-script.ts";
 import { LIMITS, PAGE_TIMELINE_MARK, type Entry, type Limits, type PageTimeline } from "./record.ts";
 import { pageTimelineOptionFor } from "./request.ts";
@@ -20,15 +21,19 @@ type Untyped = any;
 
 type Mark = (event: string, info?: Record<string, unknown>) => unknown;
 
-/** The capture's marks after which no key is on its way: where listeners are listed and new elements watched. */
-const PHASE_MARKS = new Set(["pageSettled", "documentReady", "bufferQuiet", "readThrough", "sweep", "walkStartReload"]);
+/**
+ * The capture's marks before the sweeps and the walk press their keys: where listeners are listed and elements watched.
+ * Both run on the page's main thread, so neither runs at a mark that has keys right behind it.
+ */
+const PHASE_MARKS = new Set(["pageSettled", "documentReady", "bufferQuiet", "walkStartReload"]);
 
 const CATEGORIES = ["devtools.timeline", "devtools.timeline.stack", "disabled-by-default-devtools.timeline.stack",
   "disabled-by-default-devtools.timeline.inputs", "disabled-by-default-devtools.timeline.invalidationTracking"];
 
 /**
  * The attributes a screen reader reads that may draw nothing. A style rule that names them, in a sheet only DevTools can
- * see, makes Chromium put a change of one in the trace, with its node and the script's line.
+ * see, makes Chromium put a change of one in the trace, with its node and the script's line. Its selector can never match
+ * (`:not(*)`) and it declares nothing, so no computed style changes.
  */
 const READ_ATTRIBUTES = ["role", "title", "alt", "hidden", "disabled", "checked", "selected", "open", "inert", "readonly", "required",
   "tabindex", "placeholder", "value",
@@ -38,10 +43,13 @@ const READ_ATTRIBUTES = ["role", "title", "alt", "hidden", "disabled", "checked"
     "multiselectable", "orientation", "owns", "placeholder", "posinset", "pressed", "readonly", "relevant", "required",
     "roledescription", "rowcount", "rowindex", "rowindextext", "rowspan", "selected", "setsize", "sort", "valuemax", "valuemin",
     "valuenow", "valuetext"].map((name) => `aria-${name}`)];
-const STYLE_RULE = `${[...READ_ATTRIBUTES.map((name) => `[${name}]`), ":checked", ":disabled", ":indeterminate"].join(",")}{--a11y-page-timeline:0}`;
+const STYLE_RULE = `${[...READ_ATTRIBUTES.map((name) => `[${name}]`), ":checked", ":disabled", ":indeterminate"]
+  .map((selector) => `${selector}:not(*)`).join(",")}{}`;
 
 const UNSEEN = [
   "frames in another process",
+  "a focus move inside a shadow root that appeared after the last mark before the walk",
+  "the listeners of events other than key, focus, pointer, mouse, touch, wheel, scroll, click and input",
   "the listeners of an event a script made (focus(), click(), dispatchEvent): the trace names only the calls the browser made itself, "
     + "so a script that asked from inside such a listener is said as the call around it",
   "closed shadow roots",
@@ -51,7 +59,8 @@ const UNSEEN = [
   "a change that draws nothing, of an attribute a screen reader does not read, or made before the recorder's style rule was in the document",
 ];
 
-const READ_TIMEOUT_MS = 60_000;
+const START_TIMEOUT_MS = 10_000;
+const READ_TIMEOUT_MS = 30_000;
 /** A page that answers nothing (a JavaScript dialog is open) holds the last look at it no longer than this. */
 const LAST_LOOK_TIMEOUT_MS = 5_000;
 /** Chromium's media log sends at most once a second. */
@@ -68,9 +77,14 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
   try { return await Promise.race([work, tooLong]); } finally { clearTimeout(timer); }
 }
 
-/** What the browser has sent so far. */
-function collected() {
+/** What the browser has sent so far, at most `most` trace events of it: the first of those left out says from when. */
+function collected(most: number) {
   const events: TraceEvent[] = [];
+  let leftOutFrom: number | null = null;
+  const keep = (event: TraceEvent) => {
+    if (events.length < most) events.push(event);
+    else leftOutFrom = Math.min(leftOutFrom ?? event.ts, event.ts);
+  };
   const media: MediaAction[] = [];
   const frames = new Map<string, boolean>();
   let buffer: number | null = null;
@@ -78,7 +92,7 @@ function collected() {
   let complete: (lost: boolean) => void = () => undefined;
   const completed = new Promise<boolean>((resolve) => { complete = resolve; });
   const readers: Record<string, (params: Untyped) => void> = {
-    "Tracing.dataCollected": ({ value }) => { for (const event of value) if (READ_EVENTS.has(event.name)) events.push(event); },
+    "Tracing.dataCollected": ({ value }) => { for (const event of value) if (READ_EVENTS.has(event.name)) keep(event); },
     "Tracing.tracingComplete": ({ dataLossOccurred }) => complete(dataLossOccurred === true),
     "Tracing.bufferUsage": ({ percentFull }) => { buffer = Math.max(buffer ?? 0, Math.round((percentFull ?? 0) * 100)); },
     "Media.playerCreated": () => { players = true; },
@@ -93,6 +107,7 @@ function collected() {
   };
   return {
     events, media, frames, completed,
+    leftOutFrom: () => leftOutFrom,
     bufferPercent: () => buffer,
     hasMedia: () => players,
     read: (method: string, params: Untyped) => readers[method]?.(params),
@@ -121,17 +136,6 @@ async function inEveryFrame(session: Devtools, what: "flush" | "watch") {
     for (const child of node.childFrames ?? []) await walk(child);
   };
   await walk(frameTree);
-}
-
-/** Every listener on the window and in the document, one-time ones said as such. */
-async function listListeners(session: Devtools, into: Listed[]) {
-  const objectGroup = "a11yPageTimeline";
-  for (const expression of ["window", "document"]) {
-    const { result } = await session.send("Runtime.evaluate", { expression, objectGroup });
-    const { listeners } = await session.send("DOMDebugger.getEventListeners", { objectId: result.objectId, depth: -1, pierce: true });
-    for (const { scriptId, lineNumber, columnNumber, type, once } of listeners) into.push({ scriptId, lineNumber, columnNumber, type, once });
-  }
-  await session.send("Runtime.releaseObjectGroup", { objectGroup });
 }
 
 /** Our style rule in every frame's document that does not have it yet. */
@@ -184,6 +188,7 @@ function recordOf({ seen, listeners, readings, token }: Recorded, limits: Limits
   const timed = startOffset === null ? [] : onEpochClock(joined.entries, readings);
   const { entries, dropped } = bounded(timed, limits);
   const lastEventUs = seen.events.reduce((latest, event) => Math.max(latest, event.ts), 0);
+  const lostFromUs = seen.leftOutFrom() ?? (readings.lost ? lastEventUs : null);
   return {
     version: 1,
     measuringOnly: true,
@@ -196,7 +201,7 @@ function recordOf({ seen, listeners, readings, token }: Recorded, limits: Limits
     cost: { startMs: readings.startMs, listMs: readings.listMs, readMs: readings.readMs, traceBufferPercent: seen.bufferPercent() },
     dropped: {
       ...dropped, elementsNotWatched: joined.notWatched,
-      lostFromEpochMs: readings.lost && startOffset !== null ? Math.round(lastEventUs / 1000 + startOffset) : null,
+      lostFromEpochMs: lostFromUs !== null && startOffset !== null ? Math.round(lostFromUs / 1000 + startOffset) : null,
     },
     quiet: joined.quiet,
     unseen: UNSEEN,
@@ -214,14 +219,19 @@ export type PageTimelineRecorder = {
   finish: () => Promise<void>;
 };
 
-type Dependencies = { port: number; mark: Mark; open?: Open; now?: () => number; limits?: Limits };
+type Dependencies = { port: number; mark: Mark; open?: Open; now?: () => number; limits?: Limits; traceEvents?: number };
 
 export function createPageTimeline({
   port, mark, open = openDevtools, now = () => Date.now(), limits = { entries: LIMITS.entries, bytes: LIMITS.bytes - HEAD_BYTES },
+  traceEvents = LIMITS.traceEvents,
 }: Dependencies): PageTimelineRecorder {
   const token = `a11y-page-timeline:${randomUUID()}:`;
-  const seen = collected();
-  const listeners: Listed[] = [];
+  const seen = collected(traceEvents);
+  // Listed again at each mark, so each is kept once; two that differ only in `once` are both kept.
+  const listeners = new Map<string, Listed>();
+  const found = (one: Listed) => {
+    if (listeners.size < LIMITS.listeners) listeners.set(`${one.scriptId}:${one.lineNumber}:${one.columnNumber}:${one.type}:${one.once}`, one);
+  };
   const readings: Readings = { startedAt: now(), endedAt: 0, startOffset: null, endOffset: null, startMs: 0, listMs: 0, readMs: 0, lost: false, error: null };
   let session: Devtools | null = null;
   let queue = Promise.resolve();
@@ -235,7 +245,7 @@ export function createPageTimeline({
     const from = now();
     await addStyleRules(live, seen.frames);
     await inEveryFrame(live, "watch");
-    await listListeners(live, listeners);
+    await listListeners(live, LIMITS.watched, found);
     readings.listMs += now() - from;
   });
   const enqueue = (step: (live: Devtools) => Promise<unknown>) => {
@@ -245,7 +255,6 @@ export function createPageTimeline({
   const onEvent = (method: string, params: Untyped) => {
     seen.read(method, params);
     if (method === "Page.frameNavigated") enqueue((live) => attempt(() => addStyleRules(live, seen.frames)));
-    if (method === "Page.loadEventFired") enqueue(atPhase);
   };
 
   /** The page's last answers: what is still queued, the listeners, and the keys whose `defaultPrevented` is not yet read. */
@@ -259,28 +268,30 @@ export function createPageTimeline({
     // The browser sends a media element's events in batches, so the last of them is waited for where there is one.
     if (seen.hasMedia()) await new Promise((resolve) => setTimeout(resolve, MEDIA_BATCH_MS));
     await attempt(() => within(LAST_LOOK_TIMEOUT_MS, "the page did not answer", lastLook(live)));
-    await attempt(async () => { readings.endOffset = await clockOffset(live, now); });
-    await attempt(async () => {
+    await attempt(async () => { readings.endOffset = await within(LAST_LOOK_TIMEOUT_MS, "the clock was not read", clockOffset(live, now)); });
+    await attempt(() => within(READ_TIMEOUT_MS, "the trace did not end", (async () => {
       await live.send("Tracing.end");
-      readings.lost = await within(READ_TIMEOUT_MS, "the trace did not end", seen.completed);
-    });
+      readings.lost = await seen.completed;
+    })()));
     readings.readMs = now() - from;
   };
   const finish = async () => {
     if (session) await read(session);
     session?.close();
     readings.endedAt = now();
-    try { mark(PAGE_TIMELINE_MARK, recordOf({ seen, listeners, readings, token }, limits)); }
+    try { mark(PAGE_TIMELINE_MARK, recordOf({ seen, listeners: [...listeners.values()], readings, token }, limits)); }
     catch (error) { mark(PAGE_TIMELINE_MARK, { version: 1, measuringOnly: true, error: errorText(error), entries: [] }); }
   };
 
   return {
     beforeNavigation: () => attempt(async () => {
       readings.startedAt = now();
-      const live = await open(port, onEvent);
-      session = live;
-      await startSources(live, token);
-      readings.startOffset = await clockOffset(live, now);
+      await within(START_TIMEOUT_MS, "the recorder did not start", (async () => {
+        const live = await open(port, onEvent);
+        session = live;
+        await startSources(live, token);
+        readings.startOffset = await clockOffset(live, now);
+      })());
       readings.startMs = now() - readings.startedAt;
     }) as Promise<void>,
     phase: (event) => { if (PHASE_MARKS.has(event)) enqueue(atPhase); },

@@ -4,6 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { rs } from "@rstest/core";
 import { bounded } from "./bounds.ts";
 import type { Open } from "./devtools.ts";
 import { join } from "./join.ts";
@@ -119,7 +120,7 @@ test("the bounds keep keys, focus, media and listeners first and count the rest 
 });
 
 /** A DevTools session that answers as a browser would, and ends the trace with `events`. */
-function fakeBrowser({ events = [] as TraceEvent[], lost = false, fails = "" } = {}) {
+function fakeBrowser({ events = [] as TraceEvent[], lost = false, fails = "", silent = "" } = {}) {
   let looks = 0;
   let token = "";
   // The recorder's own token starts every report, so the recorded ones are given it.
@@ -130,11 +131,13 @@ function fakeBrowser({ events = [] as TraceEvent[], lost = false, fails = "" } =
     send: async (method, params) => {
       if (method === "Page.addScriptToEvaluateOnNewDocument") token = /a11y-page-timeline:[^"]*:/.exec((params as { source: string }).source)![0];
       if (method === fails) throw new Error(`no ${method}`);
+      if (method === silent) return new Promise(() => undefined);
       // The trace's clock reads 2 s and then 3 s while the worker's reads 10 002 000 and 10 003 004: 4 ms of drift.
       if (method === "Performance.getMetrics") return { metrics: [{ name: "Timestamp", value: [2, 3][looks++] }] };
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
       if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
       if (method === "Runtime.evaluate") return { result: { objectId: "o" } };
+      if (method === "DOM.getDocument") return { root: { nodeType: 9, nodeName: "#document", backendNodeId: 1 } };
       if (method === "DOMDebugger.getEventListeners") return { listeners: [] };
       if (method === "Tracing.end") {
         onEvent("Tracing.dataCollected", { value: stamped() });
@@ -199,4 +202,48 @@ test("the log line holds numbers only: no entry, node or address", () => {
   }];
   assert.equal(pageTimelineLogLine(diagnostics), "pageTimeline: 1 entries, 3 dropped, 18 ms");
   assert.equal(pageTimelineLogLine([{ event: "done" }]), null);
+});
+
+test("a pointer event far in time from any scroll is not the browser's after one", () => {
+  const pointer = (ts: number, type: string) => report(ts, { report: "event", id: `p:${ts}`, type, trusted: true, node: { tag: "div" }, x: 5, y: 1 });
+  const { entries } = join({
+    trace: readTrace([
+      pointer(10, "pointermove"), pointer(20, "pointerover"),
+      report(5_000_000, { report: "event", id: "s", type: "scroll", trusted: true, node: { tag: "#document" }, x: 0, y: 9 }),
+    ], TOKEN, 80), media: [], listeners: [],
+  });
+  assert.equal(entries.find((e) => e.type === "pointerover")!.afterScroll, undefined);
+});
+
+test("a media action that two elements' events could answer is given neither's node", () => {
+  const played = (ts: number, id: string) => report(ts, { report: "event", id, type: "play", trusted: true, node: { tag: "video", id }, clock: 0 });
+  const of = (events: TraceEvent[]) => join({ trace: readTrace(events, TOKEN, 80), media: [{ at: 100, action: "play" }], listeners: [] }).entries;
+  assert.equal(of([played(200, "a")])[0]!.node?.id, "a");
+  assert.deepEqual(of([played(200, "a"), played(300, "b")]).map((e) => e.node?.id ?? null), [null, "a", "b"]);
+});
+
+test("trace events past what the worker holds are left out, and the record says from when", async () => {
+  const marks: (PageTimeline & { event: string })[] = [];
+  const events = [2_100_000, 2_200_000, 2_300_000].map((ts) => report(ts, { report: "inView", node: { tag: "p" } }));
+  const recorder = createPageTimeline({ port: 1, open: fakeBrowser({ events }), now: () => 10_002_000, traceEvents: 2, mark: (event, info) => marks.push({ event, ...info } as never) });
+  await recorder.beforeNavigation();
+  await recorder.finish();
+  assert.equal(marks[0]!.entries.length, 2);
+  assert.equal(marks[0]!.dropped.lostFromEpochMs, Math.round(2_300 + marks[0]!.clock.startOffsetMs!));
+});
+
+test("a browser that never answers holds the start and the end of a capture for a bounded time", async () => {
+  for (const [silent, said] of [["Tracing.start", /did not start/], ["Tracing.end", /the trace did not end/]] as const) {
+    const marks: (PageTimeline & { event: string })[] = [];
+    const recorder = createPageTimeline({ port: 1, open: fakeBrowser({ silent }), mark: (event, info) => marks.push({ event, ...info } as never) });
+    rs.useFakeTimers();
+    try {
+      const whole = recorder.beforeNavigation().then(() => recorder.finish());
+      await rs.advanceTimersByTimeAsync(60_000);
+      await whole;
+    } finally {
+      rs.useRealTimers();
+    }
+    assert.match(marks[0]!.error!, said, silent);
+  }
 });

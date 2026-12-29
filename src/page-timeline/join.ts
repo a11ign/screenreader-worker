@@ -32,6 +32,10 @@ const MEDIA_REPORT = { play: "play", pause: "pause", seek: "seeking" } as const;
 /** How far a media element's own event may be from the `Media` domain's action, in microseconds. */
 const MEDIA_EARLY_US = 2_000;
 const MEDIA_LATE_US = 1_000_000;
+/** Two elements' events this near each other could both be one action's. */
+const MEDIA_SAME_US = 50_000;
+/** How near a scroll a pointer event the browser made for it is, in microseconds. */
+const SCROLL_NEAR_US = 200_000;
 
 const byScript = (place: Place | null): By => (!place ? "browser" : place.url ? "page" : "worker");
 
@@ -136,26 +140,38 @@ function taskDrafts(trace: Trace): { task: Task; draft: Draft }[] {
 /** The script running around a moment: `null` when the browser did it on its own. */
 type Running = Finder<Call>;
 
-/** `by` is absent when there is no trace to say who asked. */
-function mediaDraft(running: Running, traced: boolean, { at, action }: MediaAction, report: Report | undefined): Draft {
-  const call = running(at, null);
+/** `by` is absent when there is no trace to say who asked. Only the page's main thread can have asked: not a worker's. */
+function mediaDraft(running: Running, mainThread: string | null, { at, action }: MediaAction, report: Report | undefined): Draft {
+  const thread = report?.thread ?? mainThread;
+  const call = thread === null ? null : running(at, thread);
   return {
-    at, span: null, thread: call?.thread ?? report?.thread ?? null,
+    at, span: null, thread,
     entry: {
       kind: "media", type: action, node: report?.said.node ?? null, clock: report?.said.clock ?? null,
-      place: call?.place ?? null, ...(traced ? { by: byScript(call?.place ?? null) } : {}),
+      place: call?.place ?? null, ...(mainThread === null ? {} : { by: byScript(call?.place ?? null) }),
     },
   };
 }
 
-/** Each `Media` action with the element's own event after it; an event no action claims is an entry of its own. */
-function mediaDrafts(running: Running, traced: boolean, media: readonly MediaAction[], reports: readonly Report[]): Draft[] {
+/** The first of the candidates, unless another element's is about as near. */
+function nearestOfOne(candidates: readonly Report[]): Report | undefined {
+  const [first, ...others] = [...candidates].sort((a, b) => a.at - b.at);
+  const node = JSON.stringify(first?.said.node);
+  return others.some((other) => other.at - first!.at <= MEDIA_SAME_US && JSON.stringify(other.said.node) !== node) ? undefined : first;
+}
+
+/**
+ * Each `Media` action with the element's own event after it; an event no action claims is an entry of its own. `Media`
+ * names no element, so where events of two elements are about equally near an action, it is given neither.
+ */
+function mediaDrafts(running: Running, mainThread: string | null, media: readonly MediaAction[], reports: readonly Report[]): Draft[] {
   const unclaimed = new Set(reports);
   const drafts = [...media].sort((a, b) => a.at - b.at).map((action) => {
-    const report = [...unclaimed].find((candidate) => candidate.said.type === MEDIA_REPORT[action.action]
+    const candidates = [...unclaimed].filter((candidate) => candidate.said.type === MEDIA_REPORT[action.action]
       && candidate.at >= action.at - MEDIA_EARLY_US && candidate.at <= action.at + MEDIA_LATE_US);
+    const report = nearestOfOne(candidates);
     if (report) unclaimed.delete(report);
-    return mediaDraft(running, traced, action, report);
+    return mediaDraft(running, mainThread, action, report);
   });
   const alone = [...unclaimed].map((report): Draft => ({
     at: report.at, span: null, thread: report.thread,
@@ -177,20 +193,19 @@ function changeDrafts(trace: Trace, running: Running): { change: Change; draft: 
 
 /**
  * The pointer events the browser made after a scroll: an `over` or `out` where the mouse already was, with no move and no
- * press between it and a scroll. Chromium sends them BEFORE the `scroll` event, so a stretch without input is marked as
- * a whole once it ends.
+ * press between it and a scroll near in time. Chromium sends them BEFORE the `scroll` event, so both sides are looked at.
  */
 function markAfterScroll(entries: Entry[]) {
   let mouse: string | null = null;
   let stayed: Entry[] = [];
-  let scrolled = false;
+  let scrolls: number[] = [];
   const inputCame = () => {
-    if (scrolled) for (const entry of stayed) entry.afterScroll = true;
+    for (const entry of stayed) if (scrolls.some((at) => Math.abs(at - entry.atEpochMs) <= SCROLL_NEAR_US)) entry.afterScroll = true;
     stayed = [];
-    scrolled = false;
+    scrolls = [];
   };
   for (const entry of entries) {
-    if (entry.kind === "scroll") scrolled = true;
+    if (entry.kind === "scroll") scrolls.push(entry.atEpochMs);
     if (entry.kind !== "pointer" || entry.x === undefined) continue;
     const here = `${entry.x},${entry.y}`;
     if (PRESSES.has(entry.type!) || (entry.type === "pointermove" && here !== mouse)) {
@@ -238,10 +253,10 @@ export function join({ trace, media, listeners }: Sources): Joined {
   const tasks = taskDrafts(trace);
   const running = finder(trace.calls.filter((call) => !call.ours));
   const changes = changeDrafts(trace, running);
-  const traced = trace.dispatches.length + trace.calls.length > 0;
+  const mainThread = trace.reports[0]?.thread ?? trace.dispatches[0]?.thread ?? trace.calls[0]?.thread ?? null;
   const drafts = [
     ...events.drafts, ...listenerDrafts(trace, listeners, events.ofDispatch), ...tasks.map(({ draft }) => draft),
-    ...mediaDrafts(running, traced, media, events.mediaReports), ...changes.map(({ draft }) => draft),
+    ...mediaDrafts(running, mainThread, media, events.mediaReports), ...changes.map(({ draft }) => draft),
   ];
   const { entries, indexOf } = inOrder(drafts);
   const nodeIdOf = new Map(changes.map(({ change, draft }) => [indexOf.get(draft)!, change.nodeId]));

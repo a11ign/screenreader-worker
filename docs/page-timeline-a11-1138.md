@@ -39,7 +39,7 @@ Every entry has `atEpochMs`, `kind`, `node` and `cause`: the index of the entry 
 | `media` | `type` (`play`, `pause`, `seek`), `clock` (`currentTime`, s), `by`, `place` |
 | `timer`, `frame` | `by`, `place`; listed only when something is its effect |
 | `scroll` | `x`, `y` |
-| `inView` | an element that came into view |
+| `inView` | an element that was watched out of view and came into it; one inserted already in view is a `change` |
 | `change` | `type` (`inserted`, `removed`, `text`, `style`, `attribute`, `state`, `scrolled`), `attribute` (its name, never its value), `place`, `by` |
 | `pointer` | `type`, `isTrusted`, `x`, `y` (screen), `afterScroll` when the browser made it after a scroll |
 
@@ -72,26 +72,43 @@ the `Media` domain and with a small script in an isolated world, whose globals t
 
 The script reports with `console.timeStamp`, which writes into the trace. A binding would need `Runtime.enable`, which a
 page can detect by having an error formatted. Each report is then on the trace's clock and sits inside the event it is
-about. The script listens on `window` only, capturing and passive: a listener on an element makes assistive technology
-call it clickable. It has no `MutationObserver`: one in an isolated world changes the order of the page's own microtasks.
+about. The script listens on `window`, capturing and passive, and for focus on each open shadow root (a move inside one never
+reaches `window`); a listener on an element would make assistive technology call it clickable. It has no `MutationObserver`: one in an isolated world changes the order of the page's own microtasks.
 
 | Thing | Way | Why |
 |---|---|---|
 | Keys | trace for time, `key`, `code`; the script for `isTrusted`, target, `defaultPrevented` | the trace has none of the last three. `defaultPrevented` is read at a later event or at the end, when every listener has run |
 | Focus | trace for whether a script made it, and its line; the script for the target | `focusin` has a stack only when a script made it |
-| Listeners | trace (`FunctionCall`); `DOMDebugger.getEventListeners` on `window` and the document for one-time ones | the trace does not say `once`. They are listed at the capture's marks, never between the keys of a walk |
+| Listeners | trace (`FunctionCall`), for key, focus, pointer, mouse, touch, wheel, scroll, click and input events; `DOMDebugger.getEventListeners` for one-time ones | the trace does not say `once`. They are listed at the marks before the walk and at the end, never while the sweeps and the walk press their keys. Listing a node compiles its inline `on*` handlers, which the page can hear, so such a node is not listed |
 | Media | `Media` for play, pause, seek; trace for what asked; the script for the element and its clock | `Media` names no element and no script |
-| Timers, frames, scrolling, changes, view | trace; a DevTools-only style rule for attributes that draw nothing; an `IntersectionObserver` for view | a rule naming an attribute makes Chromium put its change in the trace, with the script's line. The page's `styleSheets` do not hold it |
+| Timers, frames, scrolling, changes, view | trace; a DevTools-only style rule for attributes that draw nothing; an `IntersectionObserver` for view | a rule naming an attribute makes Chromium put its change in the trace, with the script's line. Its selector never matches, so no style changes, and the page's `styleSheets` do not hold it |
 | Pointer | the script for type, target, position; the trace for listeners | the browser makes boundary events after a scroll, before the `scroll` event, and the trace does not name them as such |
 
 ## Bounds
 
 Chromium's trace buffer is 200 MB, `recordUntilFull`. The record holds at most 20,000 entries and 4 MB; keys, focus, media
 and listeners are kept first. At most 2,000 elements of a document are watched for coming into view. What the two record
-bounds leave out is counted by kind. If Chromium's own buffer fills, `lostFromEpochMs` says from when events are missing;
-Chromium does not say how many.
+bounds leave out is counted by kind. If Chromium's own buffer fills, or the trace holds more than
+the worker keeps, `lostFromEpochMs` says from when events are missing; their number is not given.
+
+`media` entries have `node: null` and no `clock` where two elements' events are equally near one action; each element's event
+is then an entry of its own. A listener of an event the script does not report (`focus`, `blur`, `mouse*`, `input`, `wheel`,
+`touch*`) has `node: null`.
+
+## What it costs the capture
+
+Its time is inside the capture's own budget. Starting is bounded at 10 s; reading at the end at about 40 s, and is longer the
+fuller the trace is (measured on a page that restyles 500 elements every frame: 8 s after 3 s of it, over 20 s after 15 s).
+The worker holds at most 400,000 trace events and 5,000 listeners.
 
 ## What it cannot see
+
+- **A page that restyles or rebuilds much on every frame fills the trace buffer**, in seconds in the worst case. Everything
+  after that is missing, keys included: `lostFromEpochMs` says from when.
+- Listeners of other events (`change`, `submit`, `toggle`, `resize`, `animationend` and the like).
+- One-time listeners added to an element after the last mark before the walk, or to a node that also has an inline handler:
+  `once: null`. What a key loaded during the walk is not listed or watched for view either.
+- A focus move inside a shadow root that appeared after the last mark before the walk.
 
 - **A listener of an event a script made** (`focus()`, `click()`, `dispatchEvent`): the trace names only the calls the
   browser made itself. The entry of the script that made the event is there, and a `play()` or a change from inside such a

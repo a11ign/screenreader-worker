@@ -20,6 +20,7 @@ rs.mock("./devtools.ts", () => ({
       if (method === "Performance.getMetrics") return { metrics: [{ name: "Timestamp", value: 1 }] };
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
       if (method === "Runtime.evaluate") return { result: { objectId: "o" } };
+      if (method === "DOM.getDocument") return { root: { nodeType: 9, nodeName: "#document", backendNodeId: 1 } };
       if (method === "DOMDebugger.getEventListeners") return { listeners: [] };
       if (method === "Tracing.end") onEvent("Tracing.tracingComplete", { dataLossOccurred: false });
       return {};
@@ -105,8 +106,8 @@ test("with it on the recorder starts before the navigation, lists at the capture
   before("Tracing.start", "navigate");
   before("Tracing.end", "closeBrowser");
   assert.deepEqual(result.diagnostics.filter((mark) => mark.event === "pageTimeline").map((mark) => mark.error), [null]);
-  // At `documentReady`, at `sweep` and at the end.
-  assert.equal(world.calls.filter((call) => call === "DOMDebugger.getEventListeners").length, 6);
+  // At `documentReady` and at the end, never at `sweep`, which has keys right behind it.
+  assert.equal(world.calls.filter((call) => call === "DOM.getDocument").length, 2);
 });
 
 test("a capture that fails in the probes, or before the page is read, keeps its timeline", async () => {

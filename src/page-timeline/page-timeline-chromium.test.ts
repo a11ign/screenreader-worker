@@ -198,7 +198,7 @@ test("6: pointer events, and the ones the browser makes after a scroll with no m
   assert.ok(of(found, "pointer").every((entry) => entry.isTrusted));
 });
 
-test("the page cannot see it, and nothing moved: the same log, globals and accessibility tree with and without", { skip: SKIP }, async () => {
+test("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", { skip: SKIP }, async () => {
   const run = async (cdp: Cdp) => {
     await cdp.evaluate("document.getElementById('go').focus()");
     await press(cdp, "x", "KeyX", SETTLE_MS);
@@ -214,7 +214,7 @@ test("the page cannot see it, and nothing moved: the same log, globals and acces
   const look = async (cdp: Cdp) => {
     const { nodes } = await cdp.send("Accessibility.getFullAXTree");
     const tree = nodes.map((node: Json) => [node.role?.value, node.name?.value, (node.properties ?? []).map((p: Json) => [p.name, p.value?.value])]);
-    return { log: await cdp.evaluate("log"), globals: await cdp.evaluate("globals()"), tree };
+    return { log: await cdp.evaluate("log"), globals: await cdp.evaluate("globals()"), styles: await cdp.evaluate("styles()"), tree };
   };
   const bare = await connect(browser.port);
   await bare.send("Page.enable");
@@ -287,4 +287,15 @@ test("no page text and no address reaches a log", { skip: SKIP }, async () => {
   const line = pageTimelineLogLine([{ event: "pageTimeline", ...found }])!;
   assert.match(line, /^pageTimeline: \d+ entries, 0 dropped, \d+ ms$/);
   assert.ok(!said.join("\n").includes("MARKER-TEXT") && !said.join("\n").includes("127.0.0.1"), said.join("\n"));
+});
+
+test("a page with an inline handler hears nothing of the listing, and focus is followed inside a shadow root", { skip: SKIP }, async () => {
+  let heard: unknown;
+  const record_ = await record("inline.html", async (cdp) => {
+    for (let pressed = 0; pressed < 3; pressed += 1) await press(cdp, "Tab", "Tab");
+    await press(cdp, "x");
+    heard = await cdp.evaluate("JSON.stringify(heard)");
+  });
+  assert.equal(heard, "[]", "listing compiled the page's inline handler");
+  assert.deepEqual(of(record_, "focus").filter((entry) => entry.type === "focusin").map((entry) => entry.node?.id), ["broken", "in1", "in2"]);
 });

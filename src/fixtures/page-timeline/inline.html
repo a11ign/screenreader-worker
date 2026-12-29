@@ -1,0 +1,10 @@
+<!doctype html>
+<script>window.heard = []; addEventListener("error", (event) => heard.push(event.message));</script>
+<button id="broken" onclick="(">never pressed</button>
+<div id="host"></div>
+<button id="once">once</button>
+<script>
+  const root = document.getElementById("host").attachShadow({ mode: "open" });
+  root.innerHTML = "<button id='in1'>one</button><button id='in2'>two</button>";
+  document.getElementById("once").addEventListener("keydown", function onceKey() {}, { once: true });
+</script>

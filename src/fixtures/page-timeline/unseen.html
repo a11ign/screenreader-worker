@@ -26,4 +26,9 @@
     console.error(new Error("seen?"));
   };
   window.globals = () => Object.getOwnPropertyNames(window).sort().join(",") + "|" + document.styleSheets.length + "|" + document.adoptedStyleSheets.length;
+  // Every computed property of every element, custom ones included.
+  window.styles = () => [...document.querySelectorAll("*")].map((element) => {
+    const style = getComputedStyle(element);
+    return [...style].map((name) => name + ":" + style.getPropertyValue(name)).join(";");
+  }).join("|");
 </script>

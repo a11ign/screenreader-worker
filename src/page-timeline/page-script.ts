@@ -7,7 +7,8 @@
  * trace event it is about.
  *
  * It listens on `window` only, in the capture phase, passively: a listener on an element would tell assistive technology
- * the element is clickable. There is NO `MutationObserver`, which changes the order of the page's microtasks, and nothing
+ * the element is clickable. An open shadow root is listened to as well, for the focus moves that never leave it.
+ * There is NO `MutationObserver`, which changes the order of the page's microtasks, and nothing
  * here queues a task or a microtask of its own.
  */
 
@@ -20,31 +21,45 @@ export const HANDLE = "__a11yPageTimeline";
 const EVENTS = ["keydown", "keyup", "focusin", "focusout", "pointerover", "pointerout", "pointerdown", "pointerup",
   "pointermove", "click", "scroll", "play", "pause", "seeking"];
 
-/** The part of the script that says which elements came into view; it uses `say` and `node` of the part before it. */
+/**
+ * The part of the script that says which elements came into view; it uses `say`, `node` and `a11yTimelineRecord` of the
+ * part before it.
+ */
 function watching(limit: number): string {
   return `  const watched = new WeakSet();
-  const there = new WeakSet();
+  const answered = new WeakSet();
   let watching = 0;
-  // The first answer for an element says where it is, not that it came: only an element watched after the document's first look can arrive.
+  // The first answer for an element says where it is, not that it came: an element new to the page is said as a change.
   const views = new IntersectionObserver(function a11yTimelineSeen(found) {
     for (const { target, isIntersecting } of found) {
-      const wasThere = there.delete(target);
-      if (isIntersecting && !wasThere) say({ report: "inView", node: node(target) });
+      if (answered.has(target) && isIntersecting) say({ report: "inView", node: node(target) });
+      answered.add(target);
     }
   });
-  let looked = false;
+  // A focus move inside a shadow root never reaches \`window\`.
+  const shadows = new WeakSet();
+  const elementsIn = function* (root) {
+    for (const element of root.querySelectorAll("*")) {
+      yield element;
+      const shadow = element.shadowRoot;
+      if (!shadow) continue;
+      if (!shadows.has(shadow)) {
+        shadows.add(shadow);
+        for (const type of ["focusin", "focusout"]) shadow.addEventListener(type, a11yTimelineRecord, { capture: true, passive: true });
+      }
+      yield* elementsIn(shadow);
+    }
+  };
   const a11yTimelineWatch = () => {
     if (!document.body) return;
     let left = 0;
-    for (const element of document.body.getElementsByTagName("*")) {
+    for (const element of elementsIn(document.body)) {
       if (watched.has(element)) continue;
       if (watching >= ${limit}) { left += 1; continue; }
       watched.add(element);
-      if (!looked) there.add(element);
       views.observe(element);
       watching += 1;
     }
-    looked = true;
     if (left) say({ report: "notWatched", count: left, scope });
   };
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", a11yTimelineWatch, { capture: true, once: true });
@@ -85,7 +100,11 @@ export function pageScript(token: string, limits: { text: number; watched: numbe
     return {};
   };
   // The trace names a call by its function: these names are how our own calls are known from the page's.
+  const recorded = new WeakSet();
   const a11yTimelineRecord = (event) => {
+    // An event that enters a shadow root is heard on \`window\` first and on the root after.
+    if (recorded.has(event)) return;
+    recorded.add(event);
     a11yTimelineFlush(false);
     if (event.type === "focusout" && event.relatedTarget) return;
     const target = event.composedPath()[0] || event.target;
