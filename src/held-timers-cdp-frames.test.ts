@@ -145,10 +145,11 @@ test("a timer that is due again each time the clock creeps does not keep an inpu
   });
 });
 
-test("a timer the clock crept past still runs before a zero delay asked for after it", { skip: SKIP, timeout: 60_000 }, async () => {
+test("what the clock crept past runs before a zero delay asked for after it, in the order it fell due, and no more", { skip: SKIP, timeout: 60_000 }, async () => {
   await held("spinning-timer.html", async ({ page }) => {
-    await page.evaluate("window.order = []; setTimeout(() => order.push('earlier'), 10); for (let i = 0; i < 50000; i++) performance.now(); void setTimeout(() => order.push('zero'), 0)");
-    await until("both", 5_000, async () => (await page.evaluate("order.length")) === 2).catch(() => {});
-    assert.equal(await page.evaluate("order.join()"), "earlier,zero");
+    await page.evaluate("window.order = []; const after = (name, ms) => setTimeout(() => order.push(name), ms); after('second', 20); after('first', 10); after('not due', 10000); for (let i = 0; i < 50000; i++) performance.now(); void after('zero', 0)");
+    await until("the zero delay", 5_000, async () => (await page.evaluate("order.includes('zero')")) === true);
+    await pause(200); // real time, for a timer that runs after it
+    assert.equal(await page.evaluate("order.join()"), "first,second,zero");
   });
 });
