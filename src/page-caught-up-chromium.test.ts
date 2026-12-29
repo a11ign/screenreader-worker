@@ -352,6 +352,20 @@ test("a hidden lazy image is not one that is loading, and a shadow root attached
   });
 });
 
+test("a question about the whole page says whether anything drawn could hide a change, only when asked to", { skip: SKIP, timeout: 60_000 }, async () => {
+  await reading(async ({ cdp, open }) => {
+    await open("still.html");
+    const watch = watchPageChanges();
+    const opaque = async (anywhere: boolean) => (await watch.ask({ rect: null, recentMs: 100, anywhere }))!.opaque;
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<iframe style=display:none></iframe>")`);
+    assert.equal(await opaque(true), false, "nothing on the still page, and a frame that is not drawn");
+    await cdp.evaluate(`document.body.insertAdjacentHTML("beforeend", "<iframe></iframe>")`);
+    assert.equal(await opaque(true), true);
+    assert.equal(await opaque(false), false);
+    watch.close();
+  });
+});
+
 test("a question right after a scroll is answered once what the page does on seeing it has been done", { skip: SKIP, timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");

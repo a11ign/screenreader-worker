@@ -21,6 +21,8 @@ export interface PageQuestion {
   rect: PageRect | null;
   /** How recent a change is that still counts: an older one has had its time to reach NVDA's buffer. */
   recentMs: number;
+  /** With no `rect`: say in `opaque` whether an element that may hold what the watch cannot see is drawn anywhere. */
+  anywhere?: boolean;
 }
 
 export interface PageAnswer {
@@ -36,7 +38,7 @@ export interface PageAnswer {
   changed: boolean;
   /** Since the last change within `recentMs` that touches `rect`, 0 while an image there is loading; `null` when nothing does. */
   nearStillForMs: number | null;
-  /** An element that may hold what the watch cannot see touches `rect`; `false` with no `rect`, which is not looked for. */
+  /** An element that may hold what the watch cannot see touches `rect`, or with no `rect` is drawn and `anywhere` was asked. */
   opaque: boolean;
   /** No element of the two lines was found, so what came into the page was judged by their height, in any column. */
   byHeight: boolean;
@@ -240,9 +242,9 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return el.localName === "iframe" || el.localName === "frame" || el.localName === "object" || (el.localName.includes("-") && !el.shadowRoot);
   };
   const opaque = (rect) => [...roots].flatMap((root) => [...root.querySelectorAll("*")]).filter(mayHide)
-    .some((el) => touches(el, rect));
+    .some((el) => rect ? touches(el, rect) : shown(el.getBoundingClientRect()));
 
-  const answer = ({ rect, recentMs }) => {
+  const answer = ({ rect, recentMs, anywhere }) => {
     take(observer.takeRecords());
     const at = now();
     for (const [element, entry] of changed) if (entry.at < at - recentMs) changed.delete(element);
@@ -266,7 +268,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       changed: changed.size > 0 || images.length > 0,
       nearStillForMs: nearImages.length ? 0 : near.length ? Math.min(...near.map(([, entry]) => at - entry.at)) : null,
       // Read only when it can matter: it walks the whole page.
-      opaque: rect ? opaque(rect) : false,
+      opaque: rect || anywhere ? opaque(rect) : false,
       byHeight,
     };
   };

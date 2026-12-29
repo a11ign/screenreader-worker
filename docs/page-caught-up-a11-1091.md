@@ -147,9 +147,55 @@ are the rule's 500 ms of quiet. 18142's waits near a line are for a page that ch
 see into touches the lines, and NVDA's buffer was updated by our own Tab's focus. A page where nothing changes should pay for
 the question only, and there it pays more.
 
+## The boxes (step 3, third pass, 2026-12-29)
+
+The first pass with "near" by reading order: worker 0.37.3 (code `352305446b06f8f0`), boxes 6, 12, 13, 15 and 16, same add-on
+and body as before, one job a capture, three a reader and side (the still pages: ours only).
+
+| Page | Rule on | Rule off |
+|---|---|---|
+| 18111 | The ticket's two units read as guidepup reads them, 3 of 3. One settled counter is ours only; with the rule off that unit varies | 2 units differ |
+| 18133 | 365 units alike, 2 titles vary with the page | 365 alike; 2 titles and 2 stops vary |
+| 18141 | **The logo line is read, 3 of 3**, after a wait near the line of about 400 ms. 8 `routeChange` units are not in guidepup's captures, which its clock cut | missed, 3 of 3 |
+| 18180 | 1 link unit missed by ours (`links/3`), 4 vary | 3 missed, 5 vary |
+| 18182 | **6 of 9 captures failed** `browse-mode-not-proven`, both readers (2 of 3 on, 3 of 3 off, 1 of 3 guidepup). The one of ours that survived reads every unit both asked as guidepup does | none survived |
+
+On no page does a unit differ with the rule on that was alike with it off. 18182 has one capture of ours, not three.
+
+On 18180 the unit missed with the rule on is one that our reader lists in 2 of 3 captures with it off. The page types into an
+editor above the link list without stop; at the keys of the link sweep the page had changed within 15 ms, `near` answered, and
+nothing near the two lines had changed, so the key was pressed. The rule waits for what changes near the line, as the ticket
+asks, and this change is above it.
+
+### Time a capture
+
+Median seconds, request to answer.
+
+| Page | Off | On | Change | guidepup | Asked | Waited, after a load | Waited, near a line |
+|---|---|---|---|---|---|---|---|
+| 18100 (still) | 133.1 | 137.6 | **+3.4%** | | 3.1 | 1.1 | 0.0 |
+| 18110 (still) | 155.8 | 165.1 | **+6.0%** | | 2.7 | 2.1 | 0.3 |
+| 18142 (still) | 147.9 | 152.7 | **+3.2%** | | 3.2 | 3.5 | 2.2 |
+| 18111 | 143.4 | 168.2 | +17% | 308.0 | | | |
+| 18133 | 157.8 | 170.6 | +8% | 345.0 | | | |
+| 18141 | 237.5 | 259.2 | +9% | 461.6 | | | |
+| 18180 | 127.1 | 142.9 | +12% | 264.5 | | | |
+| 18182 | | 227.3 (one) | | 466.0 | | | |
+
+The last three columns are the still pages' medians, in seconds. **All three are still over 3%.** Runs of one side differ by up to
+5% (18110 off: 150.1 to 157.7), so 18100 and 18142 are within what these runs can tell of the bound; the plan's extra pairs
+were not run.
+
+* The questions: on 18100, a question's median is 1 ms and its 99th percentile about 110 ms in the second pass's records, so a
+  few slow answers make most of the sum.
+* NVDA was asked `near` about 100 times on a still page where nothing changed, because our own Tab had updated its buffer. Such
+  an answer can hold no key unless an element that may hide a change is drawn. **Since this pass it is not asked for** where
+  none is; no box has run that, and what it saves is not measured.
+* 18142 has one such element (`ps-list-carousel-g`, a custom element with no open shadow root), so it is asked there as before.
+
 ## What remains
 
-1. Run the boxes on the release with the rule by reading order: 18141, and the other pages again.
-2. Make a still page at most 3% slower: no wait near a line for NVDA's own focus update beside an element the watch cannot see
-   into (18142), and a cheaper question (asked while the previous phrase is read).
-3. Run 18182 again once its `browse-mode-not-proven` failure is fixed, and find what its differing capture waited for.
+1. Make a still page at most 3% slower, and time it on the boxes: a wait after a load that counts the quiet already passed, a
+   question asked while the previous phrase is read, and a way to tell a custom element with no shadow root from one with a
+   closed one (18142).
+2. Run 18182 again once its `browse-mode-not-proven` failure is fixed.
