@@ -101,7 +101,9 @@ has it off screen beside NVDA's place and state (the add-on's `near`), presses t
 after it. `"wait"` holds the key while the two differ about off screen and NVDA's place is not yet the page's box, asking
 every 50 ms, at most 1 s a key and 5 s a capture. Each step's `focusPlace` and the capture's totals are in `ownNvdaRecord`,
 with no page text. It is a 400 without `"own"` or for any other value. That a late tree is why "off screen" goes missing is
-not established: `"record"` is there to measure it.
+not established: `"record"` is there to measure it. `"record"` is for measuring alone: its later questions add about a
+second to every NVDA+Tab, which counts against the key's own 6 s and the Tab walk's time, and every later stop is read
+that much later than with the field off.
 
 With either backend, the `focusOrder` mark's `scrollSettle.places` holds, for each Tab, where the focused element stood
 once the scrolling had settled or been given up on, whether that is off screen, and which ancestors were scrolled.

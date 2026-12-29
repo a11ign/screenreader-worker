@@ -153,7 +153,7 @@ describe('"record" never waits', () => {
     expect(step.endedBy).toBe("differs");
     expect(listened).toEqual([]);
     const sentAt = clock.now;
-    await rule.afterKey(io, 1_000, step, sentAt);
+    await rule.afterKey(io, step, { tabAt: 1_000, sentAt });
     expect(step.later!.map((sample) => [sample.pageAtMs! - (sentAt - 1_000), sample.nvda!.offscreen])).toEqual([[250, false], [1_000, true]]);
     expect(rule.record()).toEqual({ mode: "record", asked: 1, askedMs: 4, waits: 0, waitedMs: 0, ceilings: 0, notComparable: 0 });
   });
@@ -162,7 +162,7 @@ describe('"record" never waits', () => {
     const { io, listened } = world();
     const rule = new FocusPlace("record");
     const step = await rule.beforeKey(io, null);
-    await rule.afterKey(io, null, step, 0);
+    await rule.afterKey(io, step, { tabAt: null, sentAt: 0 });
     expect(listened).toEqual([0, 0]);
   });
 
@@ -170,7 +170,7 @@ describe('"record" never waits', () => {
     const { io, asked } = world();
     const rule = new FocusPlace("wait");
     const step = await rule.beforeKey(io, null);
-    await rule.afterKey(io, null, step, 1_000);
+    await rule.afterKey(io, step, { tabAt: null, sentAt: 1_000 });
     expect(asked).toEqual({ page: 1, near: 1 });
     expect(step).not.toHaveProperty("later");
   });

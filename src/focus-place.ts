@@ -53,7 +53,7 @@ export const PAGE_FOCUS_FUNCTION = `const a11ignPageFocus = () => {
   if (["iframe", "frame", "object", "embed"].includes(el.localName)) return { notComparable: "frame" };
   // Focused, though nothing of its own makes it focusable: the host of a root that cannot be looked into.
   const scroller = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
-  if (!el.shadowRoot && !el.hasAttribute("tabindex") && el.tabIndex < 0 && !el.isContentEditable && !scroller) return { notComparable: "closed shadow root" };
+  if (!el.shadowRoot && !el.hasAttribute("tabindex") && el.tabIndex < 0 && !el.isContentEditable && !scroller && el.localName !== "dialog") return { notComparable: "closed shadow root" };
   const id = el.getAttribute("aria-activedescendant");
   if (id) el = el.getRootNode().getElementById(id) || el;
   const own = el.getBoundingClientRect();
@@ -69,7 +69,8 @@ export const PAGE_FOCUS_FUNCTION = `const a11ignPageFocus = () => {
   let depth = 0;
   for (let node = up(el); node && node !== document.documentElement; node = up(node)) {
     depth += 1;
-    if (node !== document.body && (node.scrollLeft || node.scrollTop)) scrolled.push({ depth, left: Math.round(node.scrollLeft), top: Math.round(node.scrollTop) });
+    // A \`body\` whose overflow is the window's scrolls with it, and the window's own entry says so.
+    if ((node !== document.body || !bodyIsWindow) && (node.scrollLeft || node.scrollTop)) scrolled.push({ depth, left: Math.round(node.scrollLeft), top: Math.round(node.scrollTop) });
     const style = getComputedStyle(node);
     if (style.display === "contents") continue;
     // Only the chain of containing blocks clips: a positioned element escapes the ancestors between it and its block.
@@ -182,8 +183,8 @@ export class FocusPlace {
     return this.waitForTree(io, tabAt, first);
   }
 
-  /** `"record"`: ask again at each of `laterMs` after the key. */
-  async afterKey(io: FocusPlaceIo, tabAt: number | null, step: FocusPlaceStep, sentAt: number): Promise<void> {
+  /** `"record"`: ask again at each of `laterMs` after the key was sent. */
+  async afterKey(io: FocusPlaceIo, step: FocusPlaceStep, { tabAt, sentAt }: { tabAt: number | null; sentAt: number }): Promise<void> {
     if (this.mode !== "record") return;
     step.later = [];
     for (const afterMs of this.bounds.laterMs) {

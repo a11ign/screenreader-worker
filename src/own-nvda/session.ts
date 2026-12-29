@@ -833,7 +833,7 @@ class Session {
     }
     if (answers !== "script") this.changedPageAt = Date.now();
     // After the key's own record is made: what `"record"` asks later is no part of the step.
-    if (record.focusPlace) await this.focusPlace?.afterKey(this.focusPlaceIo(), this.tabSentAt, record.focusPlace, step.sentAtEpochMs);
+    if (record.focusPlace) await this.focusPlace?.afterKey(this.focusPlaceIo(), record.focusPlace, { tabAt: this.tabSentAt, sentAt: step.sentAtEpochMs });
   }
 
   /** NVDA+Tab alone says "off screen", so no other key is asked about. */

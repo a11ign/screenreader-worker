@@ -171,6 +171,25 @@ test("a box that only touches its clip's edge is off screen, as Chromium's empty
   assert.equal((await page.evaluate(FOCUS_PLACE_EXPRESSION)).offscreen, true);
 });
 
+test("a body that scrolls by itself is named, and one whose overflow is the window's is not", { skip: SKIP, timeout: 60_000 }, async () => {
+  await load("clipping");
+  const read = async (html: string) => await page.evaluate(`(() => {
+    document.documentElement.style.overflow = "${html}";
+    Object.assign(document.body.style, { position: "relative", height: "100vh", overflow: "auto" });
+    const el = document.getElementById("window-below");
+    el.focus({ preventScroll: true });
+    document.body.scrollTop = 4800;
+    return ${FOCUS_PLACE_EXPRESSION};
+  })()`) as PageFocusPlace;
+  const own = await read("hidden");
+  const top = await page.evaluate("document.body.scrollTop") as number; // the browser stops at the body's end
+  assert.ok(top > 4_000, `${top}`);
+  assert.deepEqual(own.scrolled, [{ depth: 1, left: 0, top: Math.round(top) }]);
+  assert.equal(own.offscreen, false);
+  await load("clipping");
+  assert.deepEqual((await read("visible")).scrolled, []);
+});
+
 test("the focus is followed into an open root and to the active descendant, and what cannot be compared says why", { skip: SKIP, timeout: 60_000 }, async () => {
   await load("not-comparable");
   const watch = watchPageChanges();
@@ -190,6 +209,7 @@ test("the focus is followed into an open root and to the active descendant, and 
     const open = await at("document.getElementById('open').shadowRoot.querySelector('button').focus()") as PageFocusPlace;
     assert.equal(open.box.width, await page.evaluate("document.getElementById('open').shadowRoot.querySelector('button').getBoundingClientRect().width"));
     assert.ok("box" in await byId("scroller"), "a scroller the browser lets be focused is its own box");
+    assert.ok("box" in await at("document.getElementById('dialog').showModal()"), "a dialog the browser focuses is its own box");
   } finally {
     watch.close();
   }
