@@ -45,6 +45,11 @@ const world = rs.hoisted(() => {
     /** A11-1112: a frame is the page's active element until the focus is put back on the page's own document. */
     inFrame: false,
     framesLeft: 0,
+    /** A11-1112: the keyboard is in the browser's own controls until the window is brought to the front. */
+    keyboardLost: false,
+    /** A11-1112: the next NVDA+F5 is taken by the browser, which loads the page again, and it focuses its field. */
+    reloadsOnce: false,
+    origin: 1,
     /** What NVDA says when it is asked what has focus. */
     focused: "Accept, button",
     /** Every key in order, with where the page stood as NVDA sent it. */
@@ -65,6 +70,10 @@ const world = rs.hoisted(() => {
       state.keys.push({ key: command, dialog: state.dialog, reachedPage: false });
       state.elementsList ||= command === "browseModeElementsList";
       if (command === "toggleBetweenBrowseAndFocusMode") state.focusMode = !state.focusMode;
+      if (command === "refreshBrowseDocument" && state.reloadsOnce) {
+        Object.assign(state, { reloadsOnce: false, origin: state.origin + 1, focus: "field" });
+        return;
+      }
       // A11-913: NVDA answers NVDA+F5 in browse mode only.
       const heard = command === "refreshBrowseDocument" && options?.capture && !state.focusMode && !state.deafRefresh ? "Refreshed" : "no next item";
       state.log.push(command === "browseModeElementsList" ? "Elements list" : heard);
@@ -111,7 +120,8 @@ rs.mock("./capture-setup.ts", () => ({
 rs.mock("./browser-session.ts", () => {
   const tags = { body: "body", button: "button", field: "input" };
   const evaluate = async (expression: string) => {
-    if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: true, crossOrigin: false, inFrame: world.state.inFrame, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
+    if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: !world.state.keyboardLost, crossOrigin: false, inFrame: world.state.inFrame, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
+    if (expression === "performance.timeOrigin") return world.state.origin;
     if (expression === "restore-focus" && !world.state.pageHoldsField) world.state.focus = "body";
     return null;
   };
@@ -119,7 +129,7 @@ rs.mock("./browser-session.ts", () => {
   return {
     installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
     FOCUS_RESTORE_EXPRESSION: "restore-focus",
-    restoreTopDocumentFocus: async () => { world.state.inFrame = false; world.state.framesLeft += 1; return { blurred: true }; },
+    restoreTopDocumentFocus: async () => { Object.assign(world.state, { inFrame: false, focus: "body" }); world.state.framesLeft += 1; return { blurred: true }; },
     installFocusEventLog: async () => ({ installed: true }), // a reload that cannot reinstall it failed
     collectFocusEventLog: async () => ({ entries: null, targetMatch: null }),
     mediaCensus: async () => null,
@@ -130,7 +140,7 @@ rs.mock("./browser-session.ts", () => {
     readLiveTexts: async () => [],
     focusedElementIdentity: async () => ({ inPage: true, identity: "accept", pageAnswered: true }),
     focusIsInsideOpenDialog: async () => world.state.dialog,
-    bringPageToFront: async () => undefined,
+    bringPageToFront: async () => { world.state.keyboardLost = false; },
     waitForScrollToSettle: async () => ({ settled: true, waitedMs: 0 }),
     openPageSession: () => ({
       evaluate,
@@ -420,4 +430,22 @@ test("the dialog probe leaves the frame, and under browseModeWayBack \"toggle\" 
   const kept = await capturedInFrame(true, { probeDialog: true, browseModeWayBack: "toggle" });
   assert.deepEqual(stepsOf(restoredAt(kept, "dialogEscape")), []);
   assert.equal(world.state.framesLeft, 0);
+});
+
+test("a probe that only anchors proves browse mode when the page does not hold the keyboard", async () => {
+  world.state.keyboardLost = true;
+  try {
+    const run = await capture({ dialog: false, focus: "button" }, { probeFocusContext: true });
+    assert.ok(run.marks.some((mark) => mark.event === "focusContextBrowseRestored" && mark.provenBy === "refreshed"));
+  } finally { world.state.keyboardLost = false; }
+});
+
+test("an NVDA+F5 that loaded the page again, on a page that focuses its field, is asked again with the field left", async () => {
+  world.state.reloadsOnce = true;
+  try {
+    const run = await capture({ dialog: false, focus: "button" }, { probeDialog: true });
+    const mark = restoredAt(run, "dialogEscape");
+    assert.equal(mark.provenBy, "refreshed");
+    assert.deepEqual(stepsOf(mark), ["leaveField"]);
+  } finally { world.state.reloadsOnce = false; }
 });

@@ -299,6 +299,7 @@ test("an ask that failed is not a missing mode: it is not toggled", async () => 
   const run = fake({}, "readingMode");
   run.seams.ask = async () => { throw new Error("timed out"); };
   await assert.rejects(proveBrowseMode("dialogEscape", dialog, run.seams), { code: "browse-mode-not-proven" });
+  assert.equal(run.marks[0]![1].mode, null);
   assert.equal(count(run.sent, "NVDA+Space"), 0);
 });
 
@@ -343,4 +344,26 @@ test("guidepup leaves a field that the reload focused, rather than reload the pa
   await proveBrowseMode("dialogEscape", dialog, run.seams);
   assert.deepEqual(run.sent, ["NVDA+F5", "blur", "NVDA+F5", "rebuild", "anchor"]);
   assert.deepEqual(steps(run), ["leaveField"]);
+});
+
+test("a field that had the focus at an ask that was answered is not left by it", async () => {
+  const run = fake();
+  run.nvda.focusEditable();
+  run.seams.readPage = async () => ({ held: true, inFrame: false, inField: true });
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.equal(run.sent.includes("leaveFrame"), false);
+});
+
+test("a field inside a frame is left once, with the frame", async () => {
+  const run = fake();
+  let asked = 0;
+  run.seams.ask = async () => (++asked === 1 ? null : "browse");
+  let reads = 0;
+  // The frame and its field take the focus with the load the first key made.
+  run.seams.readPage = async () => {
+    const framed = asked === 1 && ++reads === 2;
+    return { held: true, inFrame: framed, inField: framed };
+  };
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.deepEqual(steps(run), ["leaveFrame"]);
 });
