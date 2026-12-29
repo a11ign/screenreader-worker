@@ -5974,14 +5974,14 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
 }
 
 /** What the link's press gave: its words, or why it was not measured. `null`: the press, or a read after it, threw. */
-type LinkPress = { after?: string | undefined; unmeasured?: string } | null;
+type LinkPress = { after?: string | undefined; unmeasured?: string; afterUnresolved?: boolean } | null;
 
 /** A press still "" takes what the log holds now, written into its entry: the last look before the next key. */
-async function answeredBeforeTab(activation: LinkPress, control: string, pressedFrom: number): Promise<void> {
+async function takeLateAnswer(activation: LinkPress, control: string, pressedFrom: number): Promise<void> {
   // Only our NVDA's entry can gain words; guidepup's is left as it is.
   if (activation?.after !== "" || !nvda.pressSpeech) return;
   activation.after = pageSpeechAfter(control, (await phraseLog("routeChange").read()).slice(pressedFrom));
-  if (isUnresolvedDocumentTitle(activation.after)) Object.assign(activation, { afterUnresolved: true });
+  if (isUnresolvedDocumentTitle(activation.after)) activation.afterUnresolved = true;
 }
 
 /** A press that was not measured is `null` with why, never `""`, which is a page that said nothing (A11-1105). */
@@ -6041,7 +6041,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     const activation = await withNewDocument(() => activateAndCaptureDelta(control, interaction, "route"),
       { nvda, documentOrigin: () => readDocumentOrigin().catch(() => null), diag });
     // A11-1133: the Tab below is the next key, and until then the link's Enter can still be answered.
-    await answeredBeforeTab(activation, control, pressedFrom);
+    await takeLateAnswer(activation, control, pressedFrom);
     // FIRST, before anything moves the caret. This reading is where focus went as a RESULT of the
     // activation, and every other measurement below rewinds to the top of the document to take its own —
     // `firstHeadingFromTop` and `reportedTitle` both anchor. Taken afterwards it recorded the first link on
