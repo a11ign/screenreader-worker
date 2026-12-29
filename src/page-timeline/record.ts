@@ -18,7 +18,7 @@ export const LIMITS = {
   text: 80,
   /** Chromium's trace buffer. */
   traceBufferKb: 200 * 1024,
-  // What the worker holds of the trace, and of listeners, before it reads them.
+  /** Trace events, and listeners, the worker holds before it reads them. */
   traceEvents: 400_000,
   listeners: 5_000,
 } as const;

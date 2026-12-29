@@ -10,7 +10,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { connect, launch, SKIP, until, type Cdp, type Json } from "../js-dialog-chromium-harness.ts";
-import { createPageTimeline, pageTimelineLogLine } from "./recorder.ts";
+import { pageTimelineLogLine } from "./assemble.ts";
+import { createPageTimeline } from "./recorder.ts";
 import type { Entry, Kind, Limits, PageTimeline } from "./record.ts";
 
 const PAGES = join(import.meta.dirname, "..", "fixtures", "page-timeline");

@@ -7,14 +7,15 @@
  */
 import { randomUUID } from "node:crypto";
 import { errorText } from "../error-text.ts";
-import { bounded } from "./bounds.ts";
+import { recordOf, type Readings } from "./assemble.ts";
 import { openDevtools, type Devtools, type Open } from "./devtools.ts";
-import { join, type Listed, type MediaAction } from "./join.ts";
+import type { Listed, MediaAction } from "./join.ts";
 import { listListeners } from "./listeners.ts";
 import { HANDLE, pageScript, WORLD } from "./page-script.ts";
-import { LIMITS, PAGE_TIMELINE_MARK, type Entry, type Limits, type PageTimeline } from "./record.ts";
+import { LIMITS, PAGE_TIMELINE_MARK, type Limits } from "./record.ts";
 import { pageTimelineOptionFor } from "./request.ts";
-import { READ_EVENTS, readTrace, type TraceEvent } from "./trace.ts";
+import { addStyleRules } from "./style-rule.ts";
+import { READ_EVENTS, type TraceEvent } from "./trace.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CDP's JSON, shaped by the other end
 type Untyped = any;
@@ -29,35 +30,6 @@ const PHASE_MARKS = new Set(["pageSettled", "documentReady", "bufferQuiet", "wal
 
 const CATEGORIES = ["devtools.timeline", "devtools.timeline.stack", "disabled-by-default-devtools.timeline.stack",
   "disabled-by-default-devtools.timeline.inputs", "disabled-by-default-devtools.timeline.invalidationTracking"];
-
-/**
- * The attributes a screen reader reads that may draw nothing. A style rule that names them, in a sheet only DevTools can
- * see, makes Chromium put a change of one in the trace, with its node and the script's line. Its selector can never match
- * (`:not(*)`) and it declares nothing, so no computed style changes.
- */
-const READ_ATTRIBUTES = ["role", "title", "alt", "hidden", "disabled", "checked", "selected", "open", "inert", "readonly", "required",
-  "tabindex", "placeholder", "value",
-  ...["activedescendant", "atomic", "autocomplete", "braillelabel", "brailleroledescription", "busy", "checked", "colcount", "colindex",
-    "colindextext", "colspan", "controls", "current", "describedby", "description", "details", "disabled", "errormessage", "expanded",
-    "flowto", "haspopup", "hidden", "invalid", "keyshortcuts", "label", "labelledby", "level", "live", "modal", "multiline",
-    "multiselectable", "orientation", "owns", "placeholder", "posinset", "pressed", "readonly", "relevant", "required",
-    "roledescription", "rowcount", "rowindex", "rowindextext", "rowspan", "selected", "setsize", "sort", "valuemax", "valuemin",
-    "valuenow", "valuetext"].map((name) => `aria-${name}`)];
-const STYLE_RULE = `${[...READ_ATTRIBUTES.map((name) => `[${name}]`), ":checked", ":disabled", ":indeterminate"]
-  .map((selector) => `${selector}:not(*)`).join(",")}{}`;
-
-const UNSEEN = [
-  "frames in another process",
-  "a focus move inside a shadow root that appeared after the last mark before the walk",
-  "the listeners of events other than key, focus, pointer, mouse, touch, wheel, scroll, click and input",
-  "the listeners of an event a script made (focus(), click(), dispatchEvent): the trace names only the calls the browser made itself, "
-    + "so a script that asked from inside such a listener is said as the call around it",
-  "closed shadow roots",
-  "what ran before the recorder started",
-  "a change made before the document was first styled, which leaves no trace of itself",
-  "a place inside a library such as jQuery is the library's, not that of the code that called it",
-  "a change that draws nothing, of an attribute a screen reader does not read, or made before the recorder's style rule was in the document",
-];
 
 const START_TIMEOUT_MS = 10_000;
 const READ_TIMEOUT_MS = 30_000;
@@ -138,20 +110,6 @@ async function inEveryFrame(session: Devtools, what: "flush" | "watch") {
   await walk(frameTree);
 }
 
-/** Our style rule in every frame's document that does not have it yet. */
-async function addStyleRules(session: Devtools, frames: Map<string, boolean>) {
-  for (const [frameId, styled] of frames) {
-    if (styled) continue;
-    frames.set(frameId, true);
-    try {
-      const { styleSheetId } = await session.send("CSS.createStyleSheet", { frameId, force: true });
-      await session.send("CSS.setStyleSheetText", { styleSheetId, text: STYLE_RULE });
-    } catch {
-      frames.set(frameId, false); // no document yet: the next phase tries again
-    }
-  }
-}
-
 async function startSources(session: Devtools, token: string) {
   for (const domain of ["Page", "Performance", "DOM", "CSS", "Media"]) await session.send(`${domain}.enable`);
   await session.send("Page.addScriptToEvaluateOnNewDocument", { source: pageScript(token, LIMITS), worldName: WORLD, runImmediately: true });
@@ -160,54 +118,6 @@ async function startSources(session: Devtools, token: string) {
     bufferUsageReportingInterval: 1000,
     traceConfig: { recordMode: "recordUntilFull", traceBufferSizeInKb: LIMITS.traceBufferKb, includedCategories: CATEGORIES, excludedCategories: ["*"] },
   });
-}
-
-type Readings = {
-  startedAt: number; endedAt: number; startOffset: number | null; endOffset: number | null;
-  startMs: number; listMs: number; readMs: number; lost: boolean; error: string | null;
-};
-
-/** Trace microseconds to epoch milliseconds, the drift between the two looks spread over the capture. */
-function onEpochClock(entries: Entry[], { startedAt, endedAt, startOffset, endOffset }: Readings): Entry[] {
-  const drift = (endOffset ?? startOffset!) - startOffset!;
-  const length = Math.max(1, endedAt - startedAt);
-  return entries.map((entry) => {
-    const roughly = entry.atEpochMs / 1000 + startOffset!;
-    const share = Math.min(1, Math.max(0, (roughly - startedAt) / length));
-    return { ...entry, atEpochMs: Math.round((roughly + drift * share) * 10) / 10 };
-  });
-}
-
-const round = (value: number | null) => (value === null ? null : Math.round(value * 10) / 10);
-
-type Recorded = { seen: ReturnType<typeof collected>; listeners: Listed[]; readings: Readings; token: string };
-
-function recordOf({ seen, listeners, readings, token }: Recorded, limits: Limits): PageTimeline {
-  const { startOffset, endOffset } = readings;
-  const joined = join({ trace: readTrace(seen.events, token, LIMITS.text), media: seen.media, listeners });
-  const timed = startOffset === null ? [] : onEpochClock(joined.entries, readings);
-  const { entries, dropped } = bounded(timed, limits);
-  const lastEventUs = seen.events.reduce((latest, event) => Math.max(latest, event.ts), 0);
-  const lostFromUs = seen.leftOutFrom() ?? (readings.lost ? lastEventUs : null);
-  return {
-    version: 1,
-    measuringOnly: true,
-    startedAtEpochMs: readings.startedAt,
-    endedAtEpochMs: readings.endedAt,
-    clock: {
-      startOffsetMs: round(startOffset), endOffsetMs: round(endOffset),
-      driftMs: startOffset === null || endOffset === null ? null : round(endOffset - startOffset),
-    },
-    cost: { startMs: readings.startMs, listMs: readings.listMs, readMs: readings.readMs, traceBufferPercent: seen.bufferPercent() },
-    dropped: {
-      ...dropped, elementsNotWatched: joined.notWatched,
-      lostFromEpochMs: lostFromUs !== null && startOffset !== null ? Math.round(lostFromUs / 1000 + startOffset) : null,
-    },
-    quiet: joined.quiet,
-    unseen: UNSEEN,
-    error: readings.error,
-    entries,
-  };
 }
 
 export type PageTimelineRecorder = {
@@ -308,14 +218,4 @@ export function pageTimelineFor(request: { pageTimeline?: boolean; auth?: unknow
 export function toldToTimeline<T extends { mark: Mark }>(diag: T, recorder: PageTimelineRecorder | null): T {
   if (!recorder) return diag;
   return { ...diag, mark: (event: string, info?: Record<string, unknown>) => { const made = diag.mark(event, info); recorder.phase(event); return made; } };
-}
-
-/** The one log line about timelines: numbers only, never an entry, a node or an address. `null` without one. */
-export function pageTimelineLogLine(diagnostics: readonly object[] | undefined): string | null {
-  const record = (diagnostics as (Partial<PageTimeline> & { event?: string })[] | undefined)?.filter((m) => m.event === PAGE_TIMELINE_MARK).pop();
-  if (!record) return null;
-  const { entries = {}, bytes = {} } = record.dropped ?? {};
-  const dropped = [...Object.values(entries), ...Object.values(bytes)].reduce((sum, count) => sum + (count ?? 0), 0);
-  const { startMs = 0, listMs = 0, readMs = 0 } = record.cost ?? {};
-  return `pageTimeline: ${record.entries?.length ?? 0} entries, ${dropped} dropped, ${startMs + listMs + readMs} ms`;
 }

@@ -210,6 +210,8 @@ export const WORKER_FILES = [
   "page-timeline/bounds.ts",
   "page-timeline/devtools.ts",
   "page-timeline/listeners.ts",
+  "page-timeline/style-rule.ts",
+  "page-timeline/assemble.ts",
   "page-timeline/recorder.ts",
   "worker-files.ts",
   "code-version.ts",

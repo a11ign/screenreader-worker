@@ -55,7 +55,7 @@ import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, re
 import { removeLeftovers } from "./seed-profile.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { pageTimelineOptionFor } from "./page-timeline/request.ts";
-import { pageTimelineLogLine } from "./page-timeline/recorder.ts";
+import { pageTimelineLogLine } from "./page-timeline/assemble.ts";
 import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
