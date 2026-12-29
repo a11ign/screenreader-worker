@@ -7,6 +7,6 @@ The proof of browse mode presses NVDA+Space without waiting for speech and reads
 Acceptance:
 
 ```bash
-pnpm exec rstest run src/mode-sound src/browse-mode-proof src/browse-buffer-refresh src/start-dialog-stays-open src/press-last src/sealed-modal-capture
+pnpm exec rstest run src/mode-sound src/browse-mode-proof src/browse-buffer-refresh src/guidepup-queue src/start-dialog-stays-open src/press-last src/sealed-modal-capture
 pnpm run typecheck
 ```
