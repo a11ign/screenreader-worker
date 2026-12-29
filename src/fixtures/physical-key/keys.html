@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Every keydown this page gets, written down</title>
+<a href="#main">Skip to content</a>
+<nav aria-label="Sections"><a href="#form">Booking form</a> <a href="#prices">Prices</a></nav>
+<main id="main">
+  <h1>Keys</h1>
+  <p>This page sends each keydown to the server that served it.</p>
+
+  <h2>Details</h2>
+  <button type="button" aria-expanded="false" aria-controls="more">More details</button>
+  <div id="more" hidden><p>Doors open at seven.</p></div>
+
+  <h2 id="form">Booking form</h2>
+  <form aria-label="Booking">
+    <label>Full name <input type="text" name="name"></label>
+    <label><input type="checkbox" name="news"> Subscribe</label>
+    <label>Colour <select name="colour"><option>red</option><option>green</option><option>blue</option></select></label>
+    <fieldset>
+      <legend>Seat</legend>
+      <label><input type="radio" name="seat" value="front" checked> front</label>
+      <label><input type="radio" name="seat" value="back"> back</label>
+    </fieldset>
+    <button type="submit">Send</button>
+    <p role="status"></p>
+  </form>
+
+  <h2 id="prices">Prices</h2>
+  <table>
+    <caption>Ticket prices</caption>
+    <tr><th>Seat</th><th>Day</th><th>Night</th></tr>
+    <tr><th>front</th><td>10</td><td>14</td></tr>
+    <tr><th>back</th><td>6</td><td>9</td></tr>
+  </table>
+
+  <h2>Help</h2>
+  <div role="dialog" aria-label="Help">
+    <label>Question <input type="text"></label>
+    <button type="button">Close help</button>
+  </div>
+  <img alt="A map of the hall" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">
+</main>
+<footer><a href="#main">Back to top</a></footer>
+<script>
+  // One list a capture: the address names it (`?run=own`), and the server appends, so a reload loses nothing.
+  const run = new URLSearchParams(location.search).get("run") || "unnamed";
+  const load = Math.random().toString(36).slice(2, 8);
+  let n = 0;
+  addEventListener("keydown", (event) => {
+    const { key, code, location: place, repeat, ctrlKey, shiftKey, altKey, metaKey } = event;
+    navigator.sendBeacon(`/keys?run=${encodeURIComponent(run)}`, JSON.stringify(
+      { load, n: n++, key, code, location: place, repeat, ctrlKey, shiftKey, altKey, metaKey }));
+  }, true);
+  const disclosure = document.querySelector("[aria-controls=more]");
+  disclosure.addEventListener("click", () => {
+    const open = disclosure.getAttribute("aria-expanded") !== "true";
+    disclosure.setAttribute("aria-expanded", String(open));
+    document.getElementById("more").hidden = !open;
+  });
+  document.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    document.querySelector("[role=status]").textContent = "Booking sent";
+  });
+</script>
+</html>
