@@ -197,6 +197,8 @@ test("6: pointer events, and the ones the browser makes after a scroll with no m
   const over = of(found, "pointer").filter((entry) => entry.type === "pointerover").map((entry) => [entry.node?.id, entry.afterScroll ?? false]);
   assert.deepEqual(over, [["one", false], ["three", true]]);
   assert.ok(of(found, "pointer").every((entry) => entry.isTrusted));
+  const types = new Set(of(found, "pointer").map((entry) => entry.type));
+  assert.ok(types.has("pointermove") && types.has("pointerout"), [...types].join(" "));
 });
 
 test("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", { skip: SKIP }, async () => {

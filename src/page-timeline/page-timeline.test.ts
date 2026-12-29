@@ -4,6 +4,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join as join_ } from "node:path";
 import { rs } from "@rstest/core";
 import { bounded } from "./bounds.ts";
 import type { Open } from "./devtools.ts";
@@ -237,4 +239,19 @@ test("a browser that never answers holds the start and the end of a capture for 
     }
     assert.match(marks[0]!.error!, said, silent);
   }
+});
+
+test("a node's parts are cut in the record, and a lost trace with no clock reading gives no time", async () => {
+  const long = "x".repeat(200);
+  const change = at("LayoutInvalidationTracking", 2_400_000, 0, { nodeName: `DIV id='${long}'`, nodeId: 1, reason: "Added to layout", stackTrace: [{ url: "u", lineNumber: 1, columnNumber: 1 }] });
+  const found = await recorded(fakeBrowser({ events: [change] }));
+  assert.equal(found.entries[0]!.node?.id?.length, 80);
+  const unread = await recorded(fakeBrowser({ events: [change], lost: true, fails: "Performance.getMetrics" }));
+  assert.equal(unread.dropped.lostFromEpochMs, null);
+});
+
+test("the server reads the field with the request and logs the one line after a capture", () => {
+  const server = readFileSync(join_(import.meta.dirname, "..", "server.ts"), "utf8");
+  assert.match(server, /\.\.\.pageTimelineOptionFor\(parsed\)/);
+  assert.match(server, /const timeline = pageTimelineLogLine\(result\.diagnostics\);\s+if \(timeline\) log\(`  \$\{timeline\}`\);/);
 });
