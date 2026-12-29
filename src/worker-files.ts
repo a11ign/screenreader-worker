@@ -33,6 +33,10 @@ export const WORKER_FILES = [
   "screen-reader-backend.ts",
   // A11-1122: which speech answers a key; `own-nvda/session.ts` imports it.
   "page-speech.ts",
+  // A11-1133: a key with no answer stays open to one until the next key; `own-nvda/session.ts` imports it.
+  "own-nvda/late-answer.ts",
+  // A11-1133: the press waits over the phrase log; `capture-probes.ts` imports it.
+  "press-answer.ts",
   "own-nvda/session.ts",
   // A11-1126: our NVDA's paced capture, for measuring; `capture-core.ts`, `server.ts`, `page-clock-session.ts` and `tab-walk.ts` import it.
   "own-nvda/pace.ts",

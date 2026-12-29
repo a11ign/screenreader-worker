@@ -20,6 +20,11 @@ const world = rs.hoisted(() => {
     /** The first read of speech after the Enter throws. */
     readFails: false,
     pressed: false,
+    /** What the check before silence answers (A11-1133): why NVDA has not caught up, or `null`. */
+    unsettled: null as string | null,
+    /** Words that take the press's "" just after the check before silence has read the log again. */
+    answersAfterCheck: "",
+    checked: false,
   };
   const readAfterPress = () => {
     if (!(state.readFails && state.pressed)) return;
@@ -32,13 +37,19 @@ const world = rs.hoisted(() => {
     press: async () => undefined,
     perform: async (command: string) => { state.log.push(command === "link" ? "About, link" : "Shop, heading, level 1"); },
     lastSpokenPhrase: async () => state.log.at(-1) ?? "",
-    spokenPhraseLog: async () => { readAfterPress(); return [...state.log]; },
+    spokenPhraseLog: async () => {
+      readAfterPress();
+      const read = [...state.log];
+      if (state.checked && state.answersAfterCheck) state.log[state.log.length - 1] = state.answersAfterCheck;
+      return read;
+    },
     pressSpeech: {
       mark: async () => 0,
       since: async () => { readAfterPress(); return { phrases: [...state.said], keySentAtMs: null }; },
       revision: async () => ({ speech: state.said.length, bufferChanges: 0 }),
       marker: async () => state.answersMarker,
       listen: async () => undefined,
+      unsettled: async () => { state.checked = true; return state.unsettled; },
     },
   };
   return { state, nvda };
@@ -119,7 +130,8 @@ beforeAll(async () => {
 });
 afterAll(() => { server.close(); });
 beforeEach(() => {
-  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0, readFails: false, pressed: false });
+  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0, readFails: false, pressed: false,
+    unsettled: null, answersAfterCheck: "", checked: false });
   forBackend(undefined);
 });
 
@@ -232,6 +244,21 @@ describe("the followed link", () => {
     expect(result).toMatchObject({ announced: "", navigated: false });
     expect(result).not.toHaveProperty("error");
     expect(failed).toBeUndefined();
+  });
+
+  test("an answer that could not be settled is null with its reason, never \"\" (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.unsettled = "a document was still loading";
+    const why = "not measured: a document was still loading";
+    notMeasured(await follow(), why, why);
+  });
+
+  test("an answer that comes after the wait, before the Tab, is the link's (A11-1133)", async () => {
+    asked(false);
+    world.state.said = [""];
+    world.state.answersAfterCheck = "Loading page";
+    expect((await follow()).result).toMatchObject({ announced: "Loading page" });
   });
 
   test("at the guard, `announced` is null with a reason, never \"\", and the probe failed", async () => {

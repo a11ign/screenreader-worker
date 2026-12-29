@@ -1,0 +1,39 @@
+{
+  "job": "fj-20261229T193857Z-1f8a19",
+  "step": 511,
+  "key": "enter",
+  "endedBy": "event",
+  "windowMs": 1000,
+  "endingEvent": {
+    "name": "gainFocus",
+    "ms": 568
+  },
+  "utterances": [
+    {
+      "phrase": "Loading page",
+      "ms": 531,
+      "trigger": "unknown",
+      "inScript": false
+    },
+    {
+      "phrase": "Loading complete",
+      "ms": 533,
+      "trigger": "unknown",
+      "inScript": false
+    }
+  ],
+  "late": [
+    {
+      "phrase": "192.168.1.108, document",
+      "ms": 616,
+      "trigger": "unknown",
+      "inScript": false
+    },
+    {
+      "phrase": "heading, level 1, This 192.168.1.108 page can’t be found",
+      "ms": 619,
+      "trigger": "unknown",
+      "inScript": false
+    }
+  ]
+}

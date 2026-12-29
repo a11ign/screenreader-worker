@@ -24,7 +24,7 @@ import {
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame, heldInModal, recordNotRunInModal, sealedModalReason, type ModalHold,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving, SWEPT_CHANNELS,
-  onlyControlState, pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
+  pageSpeechAfter, isUnresolvedDocumentTitle, submittedVerdict,
   mayPressToClose, disclosureRestore, alreadyClosedAgain, leftOpenBeforeWalk,
   openVerdict, openRecord, notPressed, namesButton, formWalkEnd, type FormWalkTracker, isTheOpener, type OpenRecord, probeSequencePlan,
   preWalkDeadlines,
@@ -43,6 +43,7 @@ import { restAfterScroll, restsFromNow, type RestTally } from "./press-rest.ts";
 import { pacedWait } from "./own-nvda/pace.ts";
 import { pressWaitRequest, restsBeforePress } from "./screen-reader-backend.ts";
 import { startPressWait } from "./end-of-speech.ts";
+import { checkSilence, heardByFixedWait, waitForAnnouncement as waitForLog, PRESS_WAIT, type PressLog } from "./press-answer.ts";
 import { watchPageAfterPress } from "./page-after-press.ts";
 import {
   guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
@@ -337,22 +338,6 @@ const FOCUS_CONTEXT_STOPS = 8;
 const FOCUS_REVEAL_STOPS = 8;
 
 const TYPED_PROBE_TEXT = "123456";
-
-// After activating a control, how long to KEEP WAITING for an announcement that has not arrived yet.
-//
-// This was a flat `sleep(1200)` and it silently dropped evidence. Measured on
-// disclosure-state-silent/good over 20 captures: 19 recorded the state change, 1 recorded nothing --
-// so 1 in 20 captures of a CORRECTLY implemented disclosure looked exactly like the broken variant.
-// That is worse than noise; it deletes the finding, and it would teach a judge that a good page is bad.
-//
-// Generous on purpose. An empty delta is a legitimate result -- it is precisely what the bad variant
-// must produce -- so this deadline has to exceed the slowest honest announcement, or "silent" and
-// "we stopped listening" become the same observation.
-const STATE_WAIT_MS = 5_000;
-
-// Once something HAS been announced, how long to wait for the rest of it. Announcements arrive in
-// parts, and cutting after the first would truncate multi-phrase live regions.
-const STATE_QUIET_MS = 600;
 
 const ACT_TIMEOUT_MS = 5_000; // activating a control (Enter)
 
@@ -1158,7 +1143,7 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
  * Two structural types out of eight, and `postSubmit` carries 3.3.1 and 4.1.3.
  *
  * **THE UNIT IS A FIVE-SECOND WAIT, NOT A MILLISECOND.** Dividing the attributed time by activations that
- * produced a record gives 4,451 / 4,588 / 8,845 ms each, against `STATE_WAIT_MS` of 5,000: *"how long to
+ * produced a record gives 4,451 / 4,588 / 8,845 ms each, against `PRESS_WAIT.waitMs` of 5,000: *"how long to
  * KEEP WAITING for an announcement that has not arrived yet"*. The cost is that wait, paid in full by
  * every control that announces nothing. So a budget buys a COUNT OF WAITS, and a reader who expects it to
  * buy proportional coverage will be surprised how few controls it covers.
@@ -4400,7 +4385,7 @@ async function reportFocusedControl() {
   // An empty phrase is still possible for a beat, so this polls rather than assuming -- with a
   // deadline, because a control that announces nothing must remain an observable outcome rather than
   // becoming a hang.
-  const deadline = Date.now() + STATE_WAIT_MS;
+  const deadline = Date.now() + PRESS_WAIT.waitMs;
   for (;;) {
     const phrase = ((await withTimeout(nvda.lastSpokenPhrase(), QUERY_TIMEOUT_MS, "reportFocus")) || "").trim();
     if (phrase || Date.now() >= deadline) return phrase;
@@ -4413,93 +4398,15 @@ async function reportFocusedControl() {
 // by a focus move or document re-announce that overwrites lastSpokenPhrase, so we
 // keep the spokenPhraseLog delta. An empty delta means the action conveyed
 // nothing to the screen reader.
-/**
- * Wait for the announcement an activation produced, rather than guessing how long it takes.
- *
- * Poll until the spoken log grows, then keep polling until it goes quiet, then stop. Fast when the
- * page announces promptly -- which is almost always -- and patient when it does not.
- *
- * The asymmetry is deliberate and is the whole point: a page that announces nothing must still be
- * allowed to announce nothing. So this returns an empty delta only after STATE_WAIT_MS of genuine
- * silence, never because a fixed sleep expired first.
- *
- */
-/**
- * @param {number} before
- * @param {string} kind
- * @returns {Promise<string[]>} the full spoken log, for the caller to slice from `before`
- */
-async function waitForAnnouncement(before: number, kind: string): Promise<string[]> {
-  const deadline = Date.now() + STATE_WAIT_MS;
-  let log = [];
-  while (Date.now() < deadline) {
-    log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || [];
-    if (log.length > before) break;
-    await sleep(STATE_POLL_MS);
-  }
-  if (log.length <= before) return log; // genuinely silent -- the finding, not a failure
-  // Something was said; let the rest of it arrive before reading the delta.
-  let settled = log.length;
-  const quietBy = () => Date.now() + STATE_QUIET_MS;
-  for (let quiet = quietBy(); Date.now() < quiet && Date.now() < deadline;) {
-    await sleep(STATE_POLL_MS);
-    log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || [];
-    if (log.length > settled) { settled = log.length; quiet = quietBy(); }
-  }
-  return log;
-}
+/** The phrase log as the press waits read it (`press-answer.ts`). */
+const phraseLog = (kind: string, interaction?: Untyped): PressLog => ({
+  read: async () => (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || [],
+  sleep,
+  ...(interaction ? { note: (line: string) => { interaction.sweepLog.push(line); } } : {}),
+});
 
-/**
- * Wait again when everything heard so far is the control's OWN state.
- *
- * A BUTTON announces nothing of its own, so the first phrase after activating one IS the page's answer and
- * `filter-status-silent` has always been reliable. A checkbox says "checked" first — which satisfies
- * "something was said" and starts `waitForAnnouncement`'s quiet window — and `aria-live="polite"` means
- * *speak when idle*, so a live region waits for the very silence that ends it.
- *
- * MEASURED, AND IT IS NOT ENOUGH. Six repeats of one unchanged page put the region in the delta 2 times in
- * 6 before this existed and 2 times in 6 after. The announcement is intermittent AT NVDA; no wait catches
- * what was never spoken. Kept because the reasoning is sound and it costs one quiet window on a silent
- * toggle, and INSTRUMENTED because a remedy that cannot report itself is one this project has shipped
- * inert three times — `refreshBrowseBuffer` sat dead through three green runs for want of exactly this.
- *
- * @param {string[]} log @param {number} before @param {string} kind @param {any} interaction
- * @returns {Promise<string[]>} the log, extended if a second wait heard anything
- */
-async function waitPastControlState(log: string[], before: number, kind: string, interaction: Untyped): Promise<string[]> {
-  if (!onlyControlState(log.slice(before))) return log;
-  const second = await waitForAnnouncement(log.length, kind);
-  interaction.sweepLog.push(`${kind} SECOND-WAIT-AFTER-OWN-STATE caught=${second.length > log.length}`);
-  return second.length > log.length ? second : log;
-}
-
-/**
- * Wait again when a submit's delta reads as NVDA's "unknown" placeholder for a document whose title
- * has not resolved yet (#1105) — a condition, not a longer sleep, so a submit that stays on the page
- * pays nothing extra.
- *
- * MEASURED ACROSS 32 REPEAT CAPTURES OF THE FOUR POPULATIONS THIS RACE WAS SEEN ON: 11/32 (34.4%)
- * recorded `"unknown"` where a sibling capture of the identical page recorded the real title, and
- * `baselineWaitedMs` does not cleanly separate the two outcomes either way — `claim`'s unknown captures
- * all sat at the ~300ms floor while its clean ones waited longer, but `booking` showed the opposite, one
- * unknown capture outwaiting four of its own clean siblings. So a longer wait is not proven to resolve
- * every case, which is why this is paired with `afterUnresolved` below rather than trusted alone: this
- * catches what a second `waitForAnnouncement` naturally catches without costing more than the one retry
- * `waitPastControlState` already uses for the same shape of race, and whatever it does not catch is
- * still marked rather than mistaken for an announcement.
- *
- * @param {string[]} log @param {number} before
- * @param {{ kind: string, control: string, interaction: any }} ctx
- * @returns {Promise<string[]>} the log, extended if a second wait resolved the title
- */
-async function waitPastUnresolvedTitle(log: string[], before: number, { kind, control, interaction }: { kind: string; control: string; interaction: Untyped; }): Promise<string[]> {
-  if (!isUnresolvedDocumentTitle(pageSpeechAfter(control, log.slice(before)))) return log;
-  const second = await waitForAnnouncement(log.length, kind);
-  const resolved = second.length > log.length
-    && !isUnresolvedDocumentTitle(pageSpeechAfter(control, second.slice(before)));
-  interaction.sweepLog.push(`${kind} SECOND-WAIT-AFTER-UNRESOLVED-TITLE resolved=${resolved}`);
-  return resolved ? second : log;
-}
+/** The full spoken log, once it has grown past `before` and gone quiet. */
+const waitForAnnouncement = (before: number, kind: string): Promise<string[]> => waitForLog(phraseLog(kind), before);
 
 /**
  * `after`, and whether it is still NVDA's unresolved-title placeholder once the retry above has run.
@@ -4577,7 +4484,9 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
     interaction.lastPressUnmeasured = false;
     pressWait = await startPressWait({ request: pressWaitRequest(), speech: nvda.pressSpeech, watchPage: watchPageAfterPress, sleep });
     const submittedAfter = await pressCountingSubmits(kind);
-    const { phrases, unmeasured } = await pressWait.end(async () => (await heardByFixedWait(before, { kind, control: phrase, interaction })).slice(before));
+    const ended = await pressWait.end(async () =>
+      (await heardByFixedWait(phraseLog(kind, interaction), before, { kind, control: phrase })).slice(before));
+    const { phrases, unmeasured } = await silenceChecked(ended, before, kind);
     // A11-1049: at the guard nothing is recorded, so it is never read as silence. Counted all the same, for #1363's question.
     if (unmeasured) {
       await submittedAfter();
@@ -4629,28 +4538,15 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
   }
 }
 
-/** Today's wait: the first words, then quiet, and a second look for the two answers that are not the page's yet. */
-async function heardByFixedWait(before: number, { kind, control, interaction }: { kind: string; control: string; interaction: Untyped; }): Promise<string[]> {
-  let log = await waitForAnnouncement(before, kind);
-  // A CONTROL THAT ANNOUNCES ITS OWN STATE STARTS THE SETTLE CLOCK, and a polite live region loses the
-  // race to it. MEASURED 2026-09-01, six repeats of one unchanged page: the region reached the delta
-  // 2 times in 6, and `gate:stability` reported `VARIES formChanges counts 1,1,1,1,1,1` -- the count
-  // never moved, only the CONTENT, which is precisely the rot a count-based check cannot see.
-  //
-  // The mechanism is exact rather than suspected. `waitForAnnouncement` waits for the first phrase and
-  // then for quiet; a BUTTON announces nothing of its own, so the first phrase IS the live region and
-  // `filter-status-silent` has always been reliable. A checkbox says "checked" first, which satisfies
-  // "something was said" and starts the quiet window -- and `aria-live="polite"` means *speak when
-  // idle*, so the region deliberately waits for the silence that ends that window.
-  //
-  // So when everything heard so far is the control's OWN state, nothing has been heard FROM THE PAGE
-  // yet and the wait is not finished. Asking again is a condition, not a longer sleep: a page that
-  // truly says nothing pays one more quiet window and still reports the empty delta that IS the
-  // finding.
-  log = await waitPastControlState(log, before, kind, interaction);
-  // #1105: same shape as the control-state wait above, for NVDA's own "not yet" placeholder on a
-  // submit that navigated -- see `waitPastUnresolvedTitle`'s comment for the measured rate.
-  return waitPastUnresolvedTitle(log, before, { kind, control, interaction });
+/** What the fixed wait heard since `before`, and why it may not be read as silence, where it heard nothing (A11-1133). */
+async function silenceChecked(heard: { phrases: string[]; unmeasured: string | null }, before: number, kind: string) {
+  if (heard.unmeasured) return heard;
+  const speech = nvda.pressSpeech;
+  return checkSilence({
+    phrases: heard.phrases,
+    unsettled: speech && (() => withTimeout(speech.unsettled(), NAV_TIMEOUT_MS, kind)),
+    reread: async () => (await phraseLog(kind).read()).slice(before),
+  });
 }
 
 /**
@@ -6073,6 +5969,12 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
 /** What the link's press gave: its words, or why it was not measured. `null`: the press, or a read after it, threw. */
 type LinkPress = { after?: string | undefined; unmeasured?: string } | null;
 
+/** A press still "" takes what the log holds now, written into its entry: the last look before the next key. */
+async function answeredBeforeTab(activation: LinkPress, control: string, pressedFrom: number): Promise<void> {
+  if (activation?.after !== "") return;
+  activation.after = pageSpeechAfter(control, (await phraseLog("routeChange").read()).slice(pressedFrom));
+}
+
 /** A press that was not measured is `null` with why, never `""`, which is a page that said nothing (A11-1105). */
 function announcedByRoute(activation: LinkPress, interaction: Record<string, Untyped>): { announced: string } | { announced: null; error: string; navigated: undefined } {
   if (activation?.after !== undefined) return { announced: activation.after };
@@ -6125,9 +6027,12 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     // A11-1122: so does the live-text log. Without this a page whose link replaces it never shows that it was talking.
     await markLiveText(diag);
 
+    const pressedFrom = (await phraseLog("routeChange").read()).length;
     // A11-973: a link that replaced the page is followed by a Tab only once NVDA has the new document.
     const activation = await withNewDocument(() => activateAndCaptureDelta(control, interaction, "route"),
       { nvda, documentOrigin: () => readDocumentOrigin().catch(() => null), diag });
+    // A11-1133: the Tab below is the next key, and until then the link's Enter can still be answered.
+    await answeredBeforeTab(activation, control, pressedFrom);
     // FIRST, before anything moves the caret. This reading is where focus went as a RESULT of the
     // activation, and every other measurement below rewinds to the top of the document to take its own —
     // `firstHeadingFromTop` and `reportedTitle` both anchor. Taken afterwards it recorded the first link on

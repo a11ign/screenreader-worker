@@ -617,14 +617,11 @@ describe("the silence before an activation", () => {
 });
 
 describe("what an activation after that silence logs and records", () => {
-  test("a first phrase that comes later than guidepup reads for is not logged, and stays in the record", async () => {
-    const at = (ms: number) => [{ ...gesture, t: 1_000 }, scriptDone, { ...speech(["too late"], "event"), t: 1_000 + ms },
-      nvdaEvent("stateChange"), settled];
-    const late = await activating([answered], at(501), {});
-    expect(await late.session.spokenPhraseLog()).toEqual([""]);
-    expect(late.record.steps[0]!.utterances).toMatchObject([{ phrase: "too late", ms: 501 }]);
-    const inTime = await activating([answered], at(500), {});
-    expect(await inTime.session.spokenPhraseLog()).toEqual(["too late"]);
+  test("a first phrase that comes later than guidepup reads for is the Enter's all the same (A11-1133)", async () => {
+    const at = [{ ...gesture, t: 1_000 }, scriptDone, { ...speech(["later"], "event"), t: 1_531 }, nvdaEvent("stateChange"), settled];
+    const late = await activating([answered], at, {});
+    expect(await late.session.spokenPhraseLog()).toEqual(["later"]);
+    expect(late.record.steps[0]!.utterances).toMatchObject([{ phrase: "later", ms: 531 }]);
   });
 
   test("Enter as a key, and Tab, send no Control and log a late first phrase", async () => {
@@ -1065,12 +1062,12 @@ describe("what stays a key's answer on a page that speaks (A11-1122)", () => {
     expect(await session.spokenPhraseLog()).toEqual(["too short", "too short", "too short"]);
   });
 
-  test("the limit on a late first phrase after act() is on the phrase chosen, not on the first said", async () => {
+  test("after act() the phrase chosen is the answer however late, not the page's live text said first", async () => {
     const { addon, session } = await readingPage(logOf(CHANGING));
     addon.reply = (key) => key === "control" ? [gesture, scriptDone]
       : [gesture, scriptDone, nvdaEvent("gainFocus"), announced(REGION), { ...focused("menu, expanded"), t: 10_000 }, settled];
     await session.act();
-    expect(await session.lastSpokenPhrase()).toBe("");
+    expect(await session.lastSpokenPhrase()).toBe("menu, expanded");
   });
 
 });

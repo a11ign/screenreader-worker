@@ -45,6 +45,8 @@ export interface PressSpeech {
   marker(): Promise<boolean>;
   /** Read what arrives for this long. */
   listen(ms: number): Promise<void>;
+  /** Why silence cannot be recorded yet (A11-1133): a marker not answered, a queue not empty, a document loading. `null` once settled. */
+  unsettled(): Promise<string | null>;
 }
 
 export interface ScreenReaderSession {

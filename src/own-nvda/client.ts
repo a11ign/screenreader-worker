@@ -5,6 +5,7 @@
  * It takes over the connection `lifecycle.ts` got the `hello` on. Events are kept in order until they are taken, so
  * speech that arrives after a step has ended is still there, with its cause, for the next one to set aside.
  */
+import { setImmediate as yieldToIo } from "node:timers/promises";
 import type { AddonChannel } from "./lifecycle.ts";
 
 export const PROTOCOL_VERSION = 2;
@@ -131,7 +132,11 @@ export class AddonClient {
 
   /** The next event, `null` when none came within `timeoutMs`. Rejects once the connection is gone and all were taken. */
   async next(timeoutMs: number): Promise<StreamEvent | null> {
-    if (!this.events.length && !this.failure && timeoutMs > 0) await this.arrival(timeoutMs);
+    if (!this.events.length && !this.failure && timeoutMs > 0) {
+      await this.arrival(timeoutMs);
+      // A timer that fired first, on a process held up, leaves the add-on's lines unread in the socket (A11-1133): read them.
+      if (!this.events.length) await yieldToIo();
+    }
     const event = this.events.shift();
     if (event) return event;
     if (this.failure) throw this.failure;
