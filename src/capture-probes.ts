@@ -5528,7 +5528,7 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
  *
  * @param {{ interaction: any, deadline: number, diag: Diag }} ctx
  */
-async function probeTypedFeedback({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
+export async function probeTypedFeedback({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("typedFeedback", fields);
   let landing: Landing | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
@@ -5627,7 +5627,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
  *
  * @param {{ interaction: any, deadline: number, diag: Diag }} ctx
  */
-async function probeArrowNavigation({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
+export async function probeArrowNavigation({ interaction, deadline, diag }: { interaction: Untyped; deadline: number; diag: Diag; }) {
   const mark = (fields: Record<string, unknown>) => diag.mark("arrowNavigation", fields);
   let landing: Landing | undefined; // unset for a probe the deadline skipped: it left nothing to prove
   try {
