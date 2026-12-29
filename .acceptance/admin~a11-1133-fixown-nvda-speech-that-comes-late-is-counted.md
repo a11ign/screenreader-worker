@@ -4,6 +4,6 @@ the seconds and the box time. The first command reads the box's records, which a
 Acceptance:
 
 ```bash
-node scripts/late-answers.ts ~/.local/share/a11ign/fleet-records/a11-1133/proof
+node scripts/late-answers.ts ~/.local/share/a11ign/fleet-records/a11-1133/proof | grep -x none
 pnpm exec rstest run src/press-answer.test.ts src/own-nvda/late-answer.test.ts
 ```

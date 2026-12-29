@@ -85,7 +85,8 @@ Three one-pass jobs of 18100 and 18182: `fj-20261229T222111Z-10b5aa`, `fj-202612
 | 18100 | 155.0 and 150.9 s | 160.0 and 151.7 s | 157.1, 151.7 and 151.0 s |
 | 18182 | 235.9 and 244.8 s | 234.1 and 237.4 s | 235.3, 234.0 and 232.5 s |
 
-No capture is over its page's slower capture on 0.39.9, the release before this change on the same box.
+No capture is over its page's slower capture on 0.39.9, the last release timed on this box before this change. 0.39.12
+also holds what else merged after 0.39.9.
 
 **The one-box smoke** (A11-707), after the six, frozen, 18100 and 18114: `fj-20261229T222145Z-19d06c`, both done, no
 `reportFocus timed out`, no `NVDA read ""`, `a11ign-gate-report` against `fj-20261229T182110Z-3a6528`: `CORRECTNESS: ok`.
