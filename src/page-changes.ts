@@ -68,7 +68,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   /** element -> { at, holder, beside, putAt }: \`holder\` is the parent an element was put into, so a slot that replaces its
    *  children is known; \`putAt\` is when it came into the page, kept through its later changes. */
   const changed = new Map();
-  /** One batch's changes of text length in one place: \`{ key, element, at, parts: [{ anchor, inclusive, by }] }\`. */
+  /** One batch's changes of text length in one place: \`{ key, element, at, parts: [{ anchor, by }] }\`. */
   let moves = [];
   const ignoredMoves = new WeakSet();
   const ignored = new WeakSet();
@@ -123,8 +123,8 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     return false;
   };
   /**
-   * Each text put in or taken out, with where: \`anchor\` is a node in the page, and \`inclusive\` says the change stood just before
-   * it. What was put in and taken out again within the batch is neither.
+   * Each text put in or taken out, with where: \`anchor\` is a node in the page. A removal right before the line needs no more:
+   * its neighbour is then a change at the line. What was put in and taken out again within the batch is neither.
    */
   const lengthParts = (records) => {
     const fresh = newNodes(records);
@@ -134,12 +134,14 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       const came = putIn.get(node);
       putIn.delete(node);
       if (came) came.by = 0;
-      else if (record.nextSibling) parts.push({ key: record.target, element: record.target, anchor: record.nextSibling, inclusive: true, by: -textLength(node) });
-      else parts.push({ key: record.target, element: record.target, anchor: record.previousSibling ?? record.target, inclusive: false, by: -textLength(node) });
+      else {
+        const anchor = record.nextSibling ?? record.previousSibling ?? record.target;
+        parts.push({ key: record.target, element: record.target, anchor, by: -textLength(node) });
+      }
     };
     const putNode = (record, node) => {
       const shown = node.nodeType !== 1 || (node.isConnected && rendered(node));
-      const part = { key: record.target, element: record.target, anchor: node, inclusive: false, by: shown ? textLength(node) : 0 };
+      const part = { key: record.target, element: record.target, anchor: node, by: shown ? textLength(node) : 0 };
       parts.push(part);
       putIn.set(node, part);
     };
@@ -151,7 +153,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
         for (const node of record.addedNodes) putNode(record, node);
       } else if (record.target.nodeType === 3) {
         const by = lengthOf(record.target.data) - lengthOf(record.oldValue);
-        parts.push({ key: record.target, element: record.target.parentNode, anchor: record.target, inclusive: false, by });
+        parts.push({ key: record.target, element: record.target.parentNode, anchor: record.target, by });
       }
     }
     return parts;
@@ -178,7 +180,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       const by = field.value.length - (before ?? field.value.length);
       if (!by || field.type === "hidden" || ignoredMoves.has(field) || !read(field)) continue;
       changedAt = activityAt = at;
-      moves.push({ key: field, element: field, at, field: true, parts: [{ anchor: field, inclusive: false, by }] });
+      moves.push({ key: field, element: field, at, field: true, parts: [{ anchor: field, by }] });
     }
   };
 
@@ -322,7 +324,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     const last = lines.reduce((a, b) => (order(b, a, owners) > 0 ? b : a));
     return {
       between: (element) => order(element, first, owners) >= 0 && order(element, last, owners) <= 0,
-      before: (node, inclusive) => order(node, first, owners) < (inclusive ? 1 : 0),
+      before: (node) => order(node, first, owners) < 0,
     };
   };
 
@@ -350,9 +352,9 @@ export const PAGE_CHANGES_INSTALL = `(() => {
   /** The changes that made what stands before the line longer or shorter; with no line found, above its height. */
   const movesPlace = (rect, lines) => {
     const above = (node) => elementOf(node).getBoundingClientRect().bottom <= rect.top / devicePixelRatio;
-    const isBefore = ({ anchor, inclusive }, element) => {
+    const isBefore = ({ anchor }, element) => {
       const node = anchor.isConnected ? anchor : element;
-      return lines ? lines.before(node, inclusive) : above(node);
+      return lines ? lines.before(node) : above(node);
     };
     return moves.filter(({ element, parts }) => element.isConnected
       && parts.filter((part) => isBefore(part, element)).reduce((sum, part) => sum + part.by, 0) !== 0);

@@ -228,6 +228,11 @@ test("only text before the line that gets longer or shorter moves NVDA's place",
     // What leaves and what is left the same, or is not read, moves nothing.
     assert.equal(await near(`{ const probe = document.createElement("b"); probe.textContent = "measure"; bar.append(probe); probe.remove(); }`), false, "put in and taken out again");
     assert.equal(await near(`bar.querySelector("i").remove()`), false, "what was not drawn is taken out");
+    const bold = `const b = document.createElement("b"); b.textContent = "x";`;
+    assert.equal(await near(`{ ${bold} bar.append(b); main.append(b); }`), false, "put in above and moved below in one task");
+    await near(`bar.insertAdjacentHTML("beforeend", "<u>12:00</u>")`);
+    const rebuilt = `{ const u = document.createElement("u"); bar.querySelector("u").replaceWith(u); u.textContent = "12:01"; }`;
+    assert.equal(await near(rebuilt), false, "rebuilt at the same length, its text set once it is in");
     assert.equal(await near(`bar.lastChild.data = "x=123456"`), false, "a comment");
     assert.equal(await near(`bar.querySelector("em").append("more")`), false, "hidden from a screen reader");
     // What does move it, however the page goes about it.
