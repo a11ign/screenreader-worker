@@ -26,6 +26,8 @@ export type FocusDescriptor = {
   tag: string | null; type: string | null; role: string | null; editable: boolean;
   /** WHICH element it is, and where (A11-981): the same while one element of one document stays put; `null` for none. */
   identity?: string | null;
+  /** The document's active element is a frame (A11-1112), whether or not the page can see into it. */
+  inFrame?: boolean;
   /** WHICH element it is, wherever it now stands (A11-1080): `null` for none. */
   element?: string | null;
   /** How many `focusin` events the document has had since its first read. */
@@ -78,9 +80,11 @@ export type FocusVerdict = "types" | "clear" | "unknown";
 export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
   let el = document.activeElement;
   let crossOrigin = false;
+  let inFrame = false;
   for (let guard = 0; el && guard < 50; guard += 1) {
     if (el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
     if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+      inFrame = true;
       const inner = el.contentDocument;
       if (!inner) { crossOrigin = true; break; }
       if (!inner.activeElement || inner.activeElement === inner.body) { el = null; break; }
@@ -117,7 +121,7 @@ export const FOCUS_DESCRIPTOR_EXPRESSION = `(() => {
     }
   } catch (e) { identity = null; }
   return {
-    hasFocus: document.hasFocus(), crossOrigin, tag,
+    hasFocus: document.hasFocus(), crossOrigin, inFrame, tag,
     type: el && el.getAttribute ? (el.getAttribute("type") || "").toLowerCase() : null,
     role: el && el.getAttribute ? (el.getAttribute("role") || "").toLowerCase() : null,
     editable: Boolean(el && el.isContentEditable),

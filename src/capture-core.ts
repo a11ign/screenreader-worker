@@ -314,6 +314,8 @@ export async function captureWithNvda(url: string, opts: {
     pressEnd?: "signals";
     /** A11-1049, for measuring only: listen on after a press's wait, and count what came, in ms. */
     pressEndCheckMs?: number;
+    /** A11-1112, for measuring only: the way back to browse mode leaves the focus in a frame and toggles there. */
+    browseModeWayBack?: "toggle";
 } & OwnNvdaWaits = {}): Promise<Capture> {
   const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
   const captureStartedAtMs = Date.now();
@@ -649,6 +651,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     formState: opts.formState,
     probeElementsList: !!opts.probeElementsList,
     probeOrder: opts.probeOrder === "focus-first" ? "focus-first" : undefined,
+    browseModeWayBack: opts.browseModeWayBack,
     task: opts.task,
   });
 
