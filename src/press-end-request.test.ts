@@ -93,6 +93,7 @@ rs.mock("./browser-session.ts", () => ({
   currentPageUrl: async () => "http://127.0.0.1/page",
   documentTitle: async () => "Shop",
   keepDialogWatchLog: async () => undefined,
+  readLiveTextSnapshot: async () => null,
   installSubmitEventLog: async () => ({ installed: false }),
   collectSubmitEventLog: async () => ({ count: 0 }),
   focusedElementIdentity: async () => ({ inPage: true, identity: null, pageAnswered: true }),

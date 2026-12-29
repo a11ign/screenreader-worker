@@ -30,6 +30,9 @@ A key's answer is the speech that belongs to that key, and no key waits for the 
 - Enter, Space, NVDA+F7, Escape, typed characters and plain keys in focus mode can be answered by a live region. Live
   text is taken from them only when its region changed at least twice after the last such call had ended and before this
   one's first key. Where the page cannot be asked, nothing is taken from them.
+- An Escape pressed again with nothing between is judged with the press before it, as one `type()` call is. The dialog
+  probe presses Escape twice with about 50 ms between, so the second press had no time in which to see the page writing.
+  Found on the boxes: `fj-20261229T183835Z-0f5e87`, 18164 pass 1, `dialogEscape.announced` "feeds the worl".
 - The wait before `act()` ends when a round heard only live text.
 
 guidepup's reading is not changed. Its walk now says that it failed.
@@ -63,6 +66,39 @@ text. In the second capture NVDA said "link" (a focus event) 1 ms before "Loadin
 and "link" is then removed as the control's own state. This rule does not change that, so three captures of this channel
 can still differ.
 
+## The proof on the boxes, 2026-12-29
+
+Worker 0.39.6 and add-on build 52333225670 on a11y-worker-11, 14 and 16, three captures a page, not frozen, with the
+request of `fj-20261229T132119Z-0d25f6` and only the reader changed. The generated page is `endless.html`, served from
+the agents host. Smoke first: `fj-20261229T182110Z-3a6528` (18100, 18114, the generated page), gate report
+`CORRECTNESS: ok` against `fj-20261229T165532Z-355f17`. 72 minutes of box time.
+
+| Page | Our reader, `fj-20261229T183835Z-0f5e87` | guidepup, `fj-20261229T183839Z-354450` |
+|---|---|---|
+| 18164 | 3 done: typed, 7 controls operated, no `failed` | 3 done: typed, 7 controls operated, no `failed` |
+| generated | 3 done: typed, 4 controls operated, the three equal | 3 done: typed, 4 controls operated, no `failed` |
+| 18527 | 2 done, 1 `page-never-answered`; one of the 2 lost its key probes to a renderer crash | 3 done; 2 lost probes to a renderer crash |
+| 18663 | 3 done, `typed: false` in all: there is no edit field to reach | 3 done, the same |
+
+None of guidepup's captures failed a walk, so none says `failed` and there is no failed channel to make a unit from. The
+tests of `walk-errors.test.ts` and of the comparison carry that line.
+
+Where our reader's three captures of a page differ:
+
+- **18164, Escape: our rule was wrong, and is changed here.** Pass 1 recorded `dialogEscape.announced` "feeds the worl",
+  the others "". The second of the probe's two Escapes had no time before it in which to see the page writing (the rule
+  above). **No box has run the change yet.**
+- **18164, route change (the page's own content).** Pass 3 recorded `routeChange.announced` and `formChanges[0].after`
+  as "Research saves lives. Research feeds the world. Research helps animals. …", the others "Loading page". The Enter
+  replaced the document, so there was no log left to ask and nothing is taken away.
+- **18164, read-through.** Passes 2 and 3 have one line "blank" between the carousel's story link and its "Previous
+  slide" button; pass 1 has none. It stands in the page's rotating slideshow; not traced further.
+- **18663:** only `baselineWaitedMs`, a time.
+- **18527:** only the probes that did not run. The renderer crashes, which is the page's and not ours.
+
+No capture had a `liveText` mark on 18164: the route probe's link replaces the document, and the mark was read after
+it. It is now read before the press as well.
+
 ## Not yet shown
 
-Everything here is shown with a real Chromium and a made-up NVDA, and from the records above. No box has run it.
+The change to the second Escape, on a box.

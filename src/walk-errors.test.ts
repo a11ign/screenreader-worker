@@ -217,6 +217,16 @@ test("a page whose live regions changed is marked, and one with no change is not
   assert.equal(diag.entries.filter((e) => e.event === "liveText").length, 1);
 });
 
+test("the route probe marks the page's live text before its link can replace the document", async () => {
+  world.reset();
+  world.state.changes = 4;
+  const diag = createDiagnostics();
+  await probeRouteChange({ interaction: { sweepLog: [] }, deadline: Date.now() + 300_000, diag });
+  const events = diag.entries.map((e) => e.event);
+  assert.equal(events.filter((event) => event === "liveText").length, 1);
+  assert.ok(events.indexOf("liveText") > events.indexOf("routeChange"), "after the link is named, before it is pressed");
+});
+
 test("a failed probe with no reason of its own is not observed because of that failure", () => {
   const observed: Record<string, unknown> = {};
   recordProbeFailures({ observed: observed as never, interaction: {}, pressFailed: undefined, walkFailed: { step: "the Tab walk", message: "timed out" },
