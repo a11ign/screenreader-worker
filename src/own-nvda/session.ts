@@ -15,7 +15,8 @@
  *   queue, at most `escapeMs`, so the next key does not overtake that answer (A11-973).
  *
  * BEFORE AN ACTIVATION (`act()`, A11-1012) NVDA is brought to silence as guidepup does before every key: Control alone,
- * then `cancel` (at most `cancelMs`), then `cancelSettleMs`, again while anything was spoken. It is no step: it adds
+ * then `cancel` (at most `cancelMs`), then `cancelSettleMs`, again while anything but the page's live text was spoken
+ * (A11-1122: a page whose text never rests is never silent). It is no step: it adds
  * nothing to the phrase log, and what is heard meanwhile is late. guidepup never gives up; this presses the key after
  * `stopReadingMs`, which is past the 5 s the worker gives an Enter on a page that is not held.
  *
@@ -23,7 +24,8 @@
  * the rule and its sources are in `page-caught-up.ts`. `press`, `act` and `type` (once a call) all pass through `step()`'s
  * one question. The wait is no part of the step's own times.
  *
- * WHAT IS LOGGED is what guidepup logs: one phrase per key, the first utterance of its step, and "" for a silent one.
+ * WHAT IS LOGGED is one phrase per key, and "" for a silent one: the utterance that answers the key (`page-speech.ts`,
+ * A11-1122), which on a still page is the step's first. A page that speaks by itself does not answer.
  * For `act()` that utterance counts only within `firstSpeechMs` of the key, which is where guidepup's reading ends.
  * Every utterance, with its cause and time, goes to the capture's diagnostics; one that arrives after its step ended
  * is listed there as late and is in no step's phrase.
@@ -42,7 +44,8 @@ import { BUFFER_READY_BUDGET_MS } from "../capture-pure.ts";
 import type { FocusAnswer } from "../document-focus.ts";
 import { errorText } from "../error-text.ts";
 import { CatchUp, type CatchUpBounds, type CatchUpRecord, type CaughtUp, type Question, type NearAnswer } from "../page-caught-up.ts";
-import type { PageChanges } from "../page-changes.ts";
+import { PAGE_ANSWER_MS, type PageChanges } from "../page-changes.ts";
+import { answerKindOf, answerOf, causedByLiveRegion, isLiveText, liveKeys, neverLive, type AnswerKind, type LiveTextSnapshot, type PageRead, type Stretch } from "../page-speech.ts";
 import type { RouteDocumentEnd, RouteDocumentMark } from "../route-document.ts";
 import type { Command, PressSpeech, ReadingMode, ScreenReaderSession } from "../screen-reader-session.ts";
 import { AddonClient, type StreamEvent } from "./client.ts";
@@ -175,8 +178,12 @@ export interface OwnNvdaRecord {
   catchUp?: CatchUpRecord;
 }
 
-/** `page` is the watch the waits before the keys ask (A11-1091): without one, no key waits. */
-export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null };
+/**
+ * `page` is the watch the waits before the keys ask (A11-1091): without one, no key waits. `liveText` reads the page's
+ * live-text log (A11-1122): without it, only an utterance's cause says it was the page's own.
+ */
+export type CaptureOptions = { stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null; liveText?: ReadLiveText | null };
+export type ReadLiveText = () => Promise<LiveTextSnapshot | null>;
 
 export interface OwnSession extends ScreenReaderSession {
   /** Forget the previous capture's record and take this one's pause. The phrase log is cleared by the worker's own reset. */
@@ -205,12 +212,6 @@ function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, ended
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
     ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}) };
 }
-
-/**
- * Keys whose answer NVDA speaks inside its own script: the title and the current line (A11-1046). What an event handler
- * says meanwhile carries the same key as its cause (a browser's notice did), so only the script's own speech answers.
- */
-const ANSWERED_IN_SCRIPT: readonly string[] = ["nvda+t", "nvda+uparrow"];
 
 const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
 
@@ -250,6 +251,9 @@ class Session {
   private bufferChangedAt: number | null = null;
   private bufferChangesAtKey = 0;
   private page: PageChanges | null = null;
+  private liveText: ReadLiveText | null = null;
+  /** When the last call that could change the page ended (A11-1122). */
+  private changedPageAt = 0;
   private catchUp: CatchUp | null = null;
   private readonly catchUpBounds: Partial<CatchUpBounds>;
   private failure: (Error & { code: string }) | null = null;
@@ -326,9 +330,11 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null }: CaptureOptions = {}): void {
+  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null, liveText = null }: CaptureOptions = {}): void {
     this.endCapture();
     this.page = page;
+    this.liveText = liveText;
+    this.changedPageAt = 0;
     this.catchUp = page && new CatchUp(this.catchUpBounds);
     this.bufferChangedAt = null;
     this.bufferChangesAtKey = this.bufferChanges;
@@ -350,6 +356,7 @@ class Session {
   endCapture(): void {
     this.page?.close();
     this.page = null;
+    this.liveText = null;
   }
 
   fault(): Error | null {
@@ -385,15 +392,37 @@ class Session {
     let spoke = true;
     this.takeArrived(); // what is already here is no part of the first round
     while (spoke && Date.now() - startedAt < this.bounds.stopReadingMs) {
-      const speechBefore = this.speechHeard;
+      const heardBefore = this.late.length;
       const cancelled = this.cancelsHeard;
       await this.pressControl();
       rounds += 1;
       if (this.cancelsHeard > cancelled) cancels += 1;
       await this.until(() => false, this.bounds.cancelSettleMs);
-      spoke = this.speechHeard > speechBefore;
+      spoke = await this.anyButLiveText(this.late.slice(heardBefore));
     }
     return { rounds, cancels, ms: Date.now() - startedAt, gaveUp: spoke };
+  }
+
+  /** Was anything said that the page did not say by itself (A11-1122)? No step is under way, so all speech is `late`. */
+  private async anyButLiveText(heard: readonly Utterance[]): Promise<boolean> {
+    const rest = heard.filter((utterance) => !causedByLiveRegion(utterance));
+    if (rest.length === 0 || rest.some(neverLive)) return rest.length > 0;
+    const page = await this.readLiveText();
+    const texts = page ? liveKeys(page.snapshot) : new Set<string>();
+    return rest.some((utterance) => !isLiveText(utterance, texts));
+  }
+
+  /** The page's live-text log, `null` when there is none or the page does not answer in time (an open dialog can keep it). */
+  private async readLiveText(): Promise<PageRead | null> {
+    if (!this.liveText) return null;
+    const askedAtMs = Date.now();
+    const limit = new AbortController();
+    const snapshot = await Promise.race([
+      this.liveText().catch(() => null),
+      sleep(PAGE_ANSWER_MS, null, { signal: limit.signal }).catch(() => null),
+    ]);
+    limit.abort();
+    return snapshot && { snapshot, askedAtMs, answeredAtMs: Date.now() };
   }
 
   /** Control alone, and NVDA's `cancel` for it, which does not come when speech was already cancelled. */
@@ -418,8 +447,10 @@ class Session {
       // The record names no character: what was typed is the author's, and a field may hold a secret.
       // The page is asked once a call, before the first character.
       let asked = await this.awaitCaughtUp(true);
+      // Judged as a whole, from before its first character: a field's message after "1" is not the page talking by "3".
+      const stretch = { afterMs: this.changedPageAt, beforeMs: Date.now() };
       for (const character of text) {
-        await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed", asked });
+        await this.step(characterKey(character), () => this.kindOf(characterKey(character)), { recordAs: "typed", asked, stretch });
         asked = NOT_ASKED;
       }
       this.pausedUntil = Date.now() + this.stepPauseMs;
@@ -744,7 +775,7 @@ class Session {
   }
 
   private async step(key: string, kindNow: () => Kind,
-    { recordAs = key, preparation, asked }: { recordAs?: string; preparation?: Preparation; asked?: Asked } = {}): Promise<void> {
+    { recordAs = key, preparation, asked, stretch }: { recordAs?: string; preparation?: Preparation; asked?: Asked; stretch?: Stretch } = {}): Promise<void> {
     this.takeArrived(); // what is already here belongs to earlier steps, and says which mode this key meets
     // `act()` and `type()` have asked already.
     const { caughtUp, question, heldMs } = asked ?? await this.awaitCaughtUp(["activation", "field"].includes(kindNow()));
@@ -770,11 +801,13 @@ class Session {
       this.steps.push(record);
       this.stepIds.push(step.id);
     }
-    this.log.push(this.logged(step));
+    const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
+    this.log.push(await this.logged(step, key, answers, stretch ?? { afterMs: this.changedPageAt, beforeMs: step.sentAtEpochMs }));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
     }
+    if (answers !== "script") this.changedPageAt = Date.now();
   }
 
   /** The one place a key waits for the page near it, and NVDA's buffer, to have caught up (`page-caught-up.ts`). */
@@ -821,9 +854,9 @@ class Session {
     if (!done) await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no scriptDone for ${key} in ${this.bounds.scriptMs} ms`);
   }
 
-  /** The step's phrase in the log: its first utterance, which after `act()` must have come within guidepup's reading. */
-  private logged({ key, utterances, preparation }: Step): string {
-    const first = ANSWERED_IN_SCRIPT.includes(key.toLowerCase()) ? utterances.find(({ inScript }) => inScript) : utterances[0];
+  /** The step's phrase in the log: what answers its key, which after `act()` must have come within guidepup's reading. */
+  private async logged({ utterances, preparation }: Step, key: string, kind: AnswerKind, stretch: Stretch): Promise<string> {
+    const first = await answerOf({ utterances, key, kind, stretch, read: () => this.readLiveText() });
     if (!first || (preparation && first.ms > this.bounds.firstSpeechMs)) return "";
     return first.phrase;
   }

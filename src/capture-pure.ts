@@ -1087,6 +1087,24 @@ export function notObserved(why: string) {
   return { asked: false, why };
 }
 
+/** An error of OURS that stopped a probe's work (A11-1122): what was being done, and what was thrown. */
+export type ProbeFailure = { step: string; message: string };
+
+/**
+ * A channel whose probe an error of ours stopped. `failed` is the one thing a consumer reads, so "we could not" is never
+ * read as "the page had none". With nothing done it was never asked; with part of the work done it is incomplete.
+ */
+export function failedObservation<O extends object>(observation: O | undefined, failed: ProbeFailure, done: boolean) {
+  return done
+    ? { ...observation, asked: true, complete: false, failed }
+    : { ...notObserved(`${failed.step} failed: ${failed.message}`), failed };
+}
+
+/** What a walk's mark keeps of the direction that ended on an error: how many steps it had taken, and the message. */
+export function walkError(outcome: { stop?: string; steps?: number; error?: string } | undefined | null) {
+  return outcome?.stop === "error" ? { step: outcome.steps ?? 0, message: outcome.error ?? "no message" } : undefined;
+}
+
 /**
  * WHICH probes needing DOM FOCUS were asked for — stated once, as data.
  *
@@ -1888,14 +1906,18 @@ export function activationDeadline(captureDeadline: number, now: number = Date.n
  *
  * @param {{ budgetMs: number, spentMs: number, allowed: number, skipped: number }} counts
  */
-export function activationBudgetMark({ budgetMs, spentMs, allowed, skipped }: { budgetMs: number; spentMs: number; allowed: number; skipped: number; }) {
+export function activationBudgetMark({ budgetMs, spentMs, allowed, skipped, notReached = 0, notReachedWhy }: {
+  budgetMs: number; spentMs: number; allowed: number; skipped: number; notReached?: number; notReachedWhy?: string | undefined;
+}) {
   return {
     budgetMs, spentMs, allowed, skipped,
     // NAMED, not inferred from `skipped > 0` at each reader. A budget that ran out having activated
     // everything there was is not exhausted -- there was simply nothing left to skip.
     exhausted: skipped > 0,
     // The denominator, so a reader never has to add the two and hope they are the whole population.
-    fields: allowed + skipped,
+    fields: allowed + skipped + notReached,
+    // A11-1122: never offered at all, so no budget refused them.
+    ...(notReached > 0 ? { notReached, notReachedWhy } : {}),
   };
 }
 

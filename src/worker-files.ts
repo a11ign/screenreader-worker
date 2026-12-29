@@ -31,6 +31,8 @@ export const WORKER_FILES = [
   // A11-814: OUR NVDA behind the same interface, and the per-capture choice between the two. `capture-setup.ts` and
   // `server.ts` import them, so the guest runs them. Guidepup-free.
   "screen-reader-backend.ts",
+  // A11-1122: which speech answers a key; `own-nvda/session.ts` imports it.
+  "page-speech.ts",
   "own-nvda/session.ts",
   "own-nvda/client.ts",
   "own-nvda/keys.ts",

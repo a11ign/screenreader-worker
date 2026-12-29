@@ -20,7 +20,7 @@
 import { actBoundMs, typeBoundMs } from "./page-clock-session.ts";
 import {
   crossCheckStructure, dedupeKey, elementsListRowName, MIN_CONTROL_NAME_LEN, probeKindFor,
-  sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, recordWhatWasAsked,
+  sweepStepFromSpeech, focusWalkTruncated, sweepObservation, notObserved, failedObservation, walkError, type ProbeFailure, recordWhatWasAsked,
   focusInFrameOf, focusRestoreDecision, focusRestoredRecord, heldInFrame, heldInModal, recordNotRunInModal, sealedModalReason, type ModalHold,
   focusRevealVerdict, focusEventVerdict, censusGrowth, focusResetOutcome, titleSourceVerdict,
   activationBudgetMark, activationLeftTheSite, markLeftSite, notRunAfterLeaving, SWEPT_CHANNELS,
@@ -35,9 +35,9 @@ import {
   currentPageUrl, mediaCensus, formInputCensus, structuralCensus, domCensus, truncatedAnnouncements,
   restoreTopDocumentFocus,
   installFocusEventLog, collectFocusEventLog, resetFocusToDocumentStart, readOpenDialog, focusIsInsideOpenDialog, documentTitle,
-  msSinceScroll, installPageStateWatch, restorePageAsLoaded, installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDialogWatch, collectDialogWatch, keepDialogWatchLog,
+  msSinceScroll, installPageStateWatch, restorePageAsLoaded, installSubmitEventLog, collectSubmitEventLog, pageExtent, navigateExisting, installDocumentWatches, collectDialogWatch, keepDialogWatchLog,
   focusedElementIdentity, tabbableCount, tabStopCount, bringPageToFront, calmPage, waitForScrollToSettle,
-  installLiveTextLog, readLiveTexts, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
+  installLiveTextLog, readLiveTexts, readLiveTextSnapshot, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
 import { restAfterScroll, restsFromNow, type RestTally } from "./press-rest.ts";
 import { pressWaitRequest, restsBeforePress } from "./screen-reader-backend.ts";
@@ -121,7 +121,7 @@ type CapturedInteraction = { controls: string[], stateChanges: AnnouncedChange[]
  *
  * Named once because six sites write one — the eight-call-site lesson the browser preset records.
  */
-type Observation = { asked: boolean, complete?: boolean, why?: string, activated?: number, insideModal?: string, heldBy?: string,
+type Observation = { asked: boolean, complete?: boolean, why?: string, activated?: number, insideModal?: string, heldBy?: string, failed?: ProbeFailure,
             stop?: { prev: string, next: string } };
 
 /**
@@ -456,6 +456,12 @@ function recordDomOnlyEvidence(result: Record<string, Untyped>, { mediaRead, for
  * at the point they now run.
  */
 /** @param {Record<string, any> & { diag: Diag, deadline: number }} options */
+/** A11-1122: the page changed its live regions during the capture: how often, and how many texts its log dropped. */
+async function markLiveText(diag: Diag): Promise<void> {
+  const seen = await readLiveTextSnapshot(); // never throws: a mark about the page is no reason to fail a capture
+  if (seen && seen.changes > 0) diag.mark("liveText", { changes: seen.changes, dropped: seen.dropped });
+}
+
 export async function navigateByStructureThenAudit(options: Record<string, Untyped> & { diag: Diag; deadline: number; checkReadDocument: () => Promise<void>; }) {
   // Called after `capture-setup.ts`'s own `bringUpCaptureEnvironment` in the real capture flow, which
   // already resolved `nvda` -- but this is this file's ONE entry point from `capture-core.ts`, so it
@@ -479,6 +485,7 @@ export async function navigateByStructureThenAudit(options: Record<string, Untyp
       mediaCensus: Record<string, Untyped> | null; formInputCensus: Record<string, Untyped> | null;
       readAt: Record<"census" | "dom" | "media" | "formInputs", { readAt: { startedAtMs: number; tookMs: number; }; }>;
   } = await navigateByStructure(options).finally(closePageGuard);
+  await markLiveText(options.diag);
   const { census, dom, mediaCensus: mediaRead, formInputCensus: formsRead, readAt } = result;
   // BESIDE the tree census, never instead of it. The two answer different questions — what Chromium
   // EXPOSES versus what the markup CONTAINS — and it is their disagreement that is informative:
@@ -718,12 +725,13 @@ export function probePasses(ctx: Untyped): { runSweep: () => Promise<void>; runF
   const runFocus = async () => {
     if (site.ended()) { site.skipped.add("focus"); return; } // #1363: the focus pass would tab through the other site
     walk.leftOpen = swept && probeFocus ? leftOpenBeforeWalk(interaction.stateChanges) : undefined;
-    const { focusOrder, focusEvents, emptyReason, beganInside, leftPage, notWalked } = await probeFocusOrderWithEventLog({
+    const { focusOrder, focusEvents, emptyReason, beganInside, leftPage, notWalked, failed } = await probeFocusOrderWithEventLog({
       deadline, abandonsAtMs, diag, probeFocus, controlsOnPage: structure.formFields.length, leftOpen: walk.leftOpen,
       prepare: ctx.prepare ?? preparationFor(null),
     });
     results.focusOrder = focusOrder;
     walk.emptyReason = emptyReason;
+    walk.failed = failed;
     walk.beganInside = beganInside;
     walk.notWalked = notWalked;
     results.focusEvents = focusEvents;
@@ -763,12 +771,14 @@ type WalkRecord = {
   keysBlocked?: string | undefined;
   /** A11-943: why the Tab walk was not run: the reloaded page stayed empty, so no key probe runs on it either. */
   notWalked?: string | undefined;
+  /** A11-1122: a key of the Tab walk failed and it did not get round the page. */
+  failed?: ProbeFailure | undefined;
   /** A11-882: the sweeps came after that walk and were not run. */
   sweepsRefused?: boolean | undefined;
 };
 
 /** What the press step tells `observed`: what was open when it re-read the fields, and why it offered none. */
-type Pressed = { leftOpen?: string[]; notRun?: string };
+type Pressed = { leftOpen?: string[]; notRun?: string; failed?: ProbeFailure };
 
 /**
  * The press step (A11-808): LAST, after every reading, because a press changes the page. `formState` captures never run it.
@@ -795,7 +805,8 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
         event: "pressStartReload", owed: force, keysBlocked: Boolean(walk.keysBlocked),
         loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
       }),
-      walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended }),
+      walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended,
+        failed: (failure) => { pressed.failed = failure; } }),
       reread: (rereadBy) => {
         // Read before the re-read, as `walk.leftOpen` is read before the walk: what the presses had left open by then.
         pressed.leftOpen = leftOpenBeforeWalk(interaction.stateChanges);
@@ -932,19 +943,53 @@ function whyNoRouteChange(reloadFailed: string | null, deadline: number): string
 }
 
 /** A11-882: a key probe that was asked for and could not press must not read as asked and silent. */
-function recordKeysNotSent({ observed, walk, form, flags, entries = [] }: {
+function recordNotDone({ observed, walk, form, flags, entries = [], failures }: {
         observed: Record<string, Observation>; walk: WalkRecord; form: boolean;
+        failures: Omit<Parameters<typeof recordProbeFailures>[0], "observed">;
         flags: Record<string, boolean | undefined>;
         entries: Parameters<typeof recordLandingsNotMade>[1] | undefined;
     }) {
   recordLandingsNotMade(observed, entries);
   // A11-943: recorded as not walked, never as a walk that found no tab stop.
   if (walk.notWalked) observed.focusOrder = notObserved(walk.notWalked);
+  recordProbeFailures({ observed, ...failures });
   const why = walk.keysBlocked ?? walk.notWalked;
   if (!why) return;
   const asked = Object.keys(flags).filter((channel) => flags[channel]);
   for (const channel of [...asked, ...(form ? ["formChanges", "postSubmitFields"] : []), ...(walk.sweepsRefused ? SWEPT_CHANNELS : [])]) {
     observed[channel] = notObserved(why);
+  }
+}
+
+/** The channels of the presses, where an error of ours can leave work undone (A11-1122). */
+type PressChannel = "stateChanges" | "formChanges" | "postSubmitFields";
+
+/** Keep the first error that stopped a press channel's work, for `observed`. */
+function noteFailure(interaction: Record<string, Untyped>, channel: PressChannel, failure: ProbeFailure | undefined) {
+  if (failure) (interaction.failures ??= {})[channel] ??= failure;
+}
+
+/**
+ * Say in `observed` that our own error stopped the presses' work. `stateChanges` has an entry only then. A press walk
+ * that failed leaves the form channels undone too, where `probeForms` asked for them.
+ */
+export function recordProbeFailures({ observed, interaction, pressFailed, walkFailed, walkedStops = 0, formsAsked, postSubmitFields }: {
+  observed: Record<string, Observation>; interaction: Record<string, Untyped>; pressFailed: ProbeFailure | undefined;
+  walkFailed?: ProbeFailure | undefined; walkedStops?: number;
+  formsAsked: boolean; postSubmitFields: string[];
+}) {
+  if (pressFailed) {
+    noteFailure(interaction, "stateChanges", pressFailed);
+    if (formsAsked) for (const channel of ["formChanges", "postSubmitFields"] as const) noteFailure(interaction, channel, pressFailed);
+  }
+  // With no change recorded there was no submit to re-read after, and that is our error's doing too.
+  if (!interaction.formChanges?.length) noteFailure(interaction, "postSubmitFields", interaction.failures?.formChanges);
+  if (walkFailed) observed.focusOrder = failedObservation(observed.focusOrder, walkFailed, walkedStops > 0);
+  const done: Record<PressChannel, number | undefined> = {
+    stateChanges: interaction.stateChanges?.length, formChanges: interaction.formChanges?.length, postSubmitFields: postSubmitFields.length,
+  };
+  for (const [channel, failure] of Object.entries(interaction.failures ?? {}) as [PressChannel, ProbeFailure][]) {
+    observed[channel] = failedObservation(observed[channel], failure, Boolean(done[channel]));
   }
 }
 
@@ -959,7 +1004,7 @@ function recordRouteNotRun({ observed, probeNavigation, routeChange, site, why }
 function walkStartReloadSeams(diag: Diag, prepare: () => Promise<unknown>): WalkStartReloadSeams {
   return {
     tabbableCount, currentPageUrl, navigate: navigateExisting, settle: () => waitForPageToSettle(diag), prepare, calm: calmPage,
-    installFocusListener: installFocusEventLog, installDialogWatch, installPageWatch: installPageStateWatch, refreshBuffer: () => refreshBrowseBuffer(diag), sleep, now: Date.now,
+    installFocusListener: installFocusEventLog, installDialogWatch: installDocumentWatches, installPageWatch: installPageStateWatch, refreshBuffer: () => refreshBrowseBuffer(diag), sleep, now: Date.now,
   };
 }
 
@@ -977,24 +1022,30 @@ function restsMark(): (() => { rests: RestTally }) | undefined {
  * The form fields, walked once more from the document's end so that each can be pressed where the cursor stands on it.
  * Answers why the walk ended early, or `null`.
  */
-async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended }: {
+export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended, failed, walk = collectByType }: {
         offer: (phrase: string) => Promise<unknown>; stopsAt: number; plan: SweepStepPlan | undefined;
-        diag: Diag; trips: Trips; ended: () => boolean;
+        diag: Diag; trips: Trips; ended: () => boolean; failed: (failure: ProbeFailure) => void; walk?: typeof collectByType;
     }) {
   const K = nvda.keyboardCommands;
   const observed: Record<string, Observation> = {}; // the walk's own: it is no channel of the capture
   try {
     await restoreTopDocumentFocus(); // the Tab walk and the probes after it can leave focus inside a frame or a dialog
     if (!(await establishBrowseMode(diag))) return NO_KEYBOARD;
-    await collectByType({ prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, {
+    await walk({ prev: K.moveToPreviousFormField, next: K.moveToNextFormField }, {
       label: "press", walkAs: "formField", markAs: "pressWalk", markAlso: restsMark(), onItem: offer, deadline: stopsAt, diag, trips, ended, observed,
       ...(plan?.fromCensus ? { maxSteps: plan.caps.formField } : {}),
     });
+    if (observed.press?.failed) {
+      failed(observed.press.failed);
+      return `the press walk failed: ${observed.press.failed.message}`;
+    }
     const stop = observed.press?.stop;
-    return [stop?.prev, stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why))) ?? null;
+    const cut = [stop?.prev, stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why)));
+    return cut ? `the press walk ended early: ${cut}` : null;
   } catch (e) {
     diag.mark("pressWalkFailed", { error: errMsg(e) });
-    return "error";
+    failed({ step: "the press walk", message: errMsg(e) });
+    return `the press walk failed: ${errMsg(e)}`;
   }
 }
 
@@ -1132,7 +1183,7 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
 export function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
         formState: unknown; probeForms: boolean | undefined; deadline: number;
         interaction: Record<string, Untyped>; task: string | undefined; pageUrl?: string | null;
-    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; skipUnoffered: (phrases: readonly string[]) => void; markInto: (diag: Diag) => void; } {
+    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; skipUnoffered: (phrases: readonly string[], why: string) => void; markInto: (diag: Diag) => void; } {
   // A11-763: under a step plan the budget is a COUNT, not a clock reading, so two passes of one page offer the same fields.
   let cap = (null as number | null);
   let stopsAt = (null as number | null);
@@ -1140,6 +1191,8 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
   let spentMs = 0;
   let allowed = 0;
   let skipped = 0;
+  let notReached = 0;
+  let notReachedWhy: string | undefined;
   const considered = new Set<string>();
   // ON THE FIRST FIELD, not when this function is built: `budgetMs` on the mark is the time the presses had.
   const start = () => {
@@ -1151,9 +1204,10 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
   return {
     capActivations: (plan) => { cap = plan.activations; },
     // A11-808: the fields a press walk that was refused or cut short never reached. Said, never silent.
-    skipUnoffered: (phrases) => {
+    skipUnoffered: (phrases, why) => {
       start();
-      skipped += phrases.filter((phrase) => !considered.has(dedupeKey(phrase))).length;
+      notReached += phrases.filter((phrase) => !considered.has(dedupeKey(phrase))).length;
+      notReachedWhy ??= why;
     },
     onFormField: (phrase: string) => {
       // A CONFIGURED form REPLACES the opportunistic probe rather than running beside it, so there is no
@@ -1183,7 +1237,7 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
     markInto: (diag: Diag) => {
       if (stopsAt === null) return;
       diag.mark("activationBudget", { ...activationBudgetMark({
-        budgetMs: Math.max(0, stopsAt - startedAt), spentMs, allowed, skipped }), ...(cap !== null ? { cap } : {}) });
+        budgetMs: Math.max(0, stopsAt - startedAt), spentMs, allowed, skipped, notReached, notReachedWhy }), ...(cap !== null ? { cap } : {}) });
     },
   };
 }
@@ -1353,10 +1407,10 @@ async function navigateByStructure({ deadline, abandonsAtMs, diag, checkReadDocu
     postSubmitLeftOpen: pressed.leftOpen, pressNotRun: pressed.notRun,
   });
   recordRouteNotRun({ observed, probeNavigation, routeChange, site, why: routeNotRun });
-  recordKeysNotSent({ observed, walk,
+  recordNotDone({ observed, walk,
     // The two channels about a form: a configured one is not filled, and unswept fields are none to press.
     form: Boolean(formState) || Boolean(probeForms && walk.sweepsRefused),
-    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping, focusContext: probeFocusContext_, focusReveal: probeFocusReveal }, entries: diag.entries });
+    flags: { dialogEscape: probeDialog, arrowNavigation: probeArrows, typedFeedback: probeTyping, focusContext: probeFocusContext_, focusReveal: probeFocusReveal }, entries: diag.entries, failures: { interaction, pressFailed: pressed.failed, walkFailed: walk.failed, walkedStops: results.focusOrder.length, formsAsked: Boolean(probeForms), postSubmitFields } });
   if (interaction.leftSite) markTheExcursion({ observed, leftSite: interaction.leftSite, diag, skipped: site.skipped });
   markReadInModal({ observed, sealed, walkBeganInside: walk.beganInside, diag,
     flags: { probeForms, formState, probeFocus, probeDialog, probeArrows, probeTyping, probeNavigation, probeElementsList } });
@@ -1525,6 +1579,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
   if (sealedModalName(diag.entries ?? []) !== null) return; // A11-819: it presses controls; `markReadInModal` says why
   if (probeForms) diag.mark("formProbe", { activated: interaction.formChanges.length });
   passTypedLatch.entries = null;
+  passErrors.length = 0;
   passModeMemory.browseOn = null;
   const opening = formState.open
     ? await openBeforeFilling(formState.open, { interaction, deadline, diag })
@@ -1538,6 +1593,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
   }
   const heard = changesCounted(interaction);
   await probeConfiguredForm({ formState, interaction, deadline, diag, open });
+  noteConfiguredFailure(interaction, diag);
   // #1363: the configured submit can leave the site too, and then there is no form here to re-read.
   await recordIfLeftTheSite({ phrase: formState.submit, interaction, from: pageUrl, phase: "configuredForm", heard });
   if (interaction.leftSite) return;
@@ -1647,7 +1703,8 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
     // for, and `docs/screenreader-coverage.md` says not to use it as dataset evidence yet.
     if (probeTables) {
       const modal = await stayInSealedModal("tableCells", diag);
-      structure.tableCells = await probeTableCells({ deadline, diag });
+      const table = await probeTableCells({ deadline, diag });
+      structure.tableCells = table.cells;
       // `complete: false` AND IT IS TRUE, which is why this reverted after a moment's cleverness.
       //
       // The table probe walks a grid with Ctrl+Alt+Arrow and has no "no next heading" to exhaust, so my
@@ -1656,7 +1713,8 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
       // channel it never can: measured over 18 captures of one unchanged page across three workers, the
       // cell count read 4, 2, 4, 4, 1, 4, 4. A probe whose output varies with timing cannot support an
       // absence claim on ANY capture, so `false` is the honest permanent answer rather than a placeholder.
-      observed.tableCells = heldInModal({ asked: true, complete: false, stop: { prev: "n/a", next: "n/a" } }, modal);
+      const walked = heldInModal({ asked: true, complete: false, stop: { prev: "n/a", next: "n/a" } }, modal);
+      observed.tableCells = table.failed ? failedObservation(walked, table.failed, table.cells.length > 0) : walked;
     } else {
       // THE 100% CASE. `tableCells` is empty on 6,095 of 6,467 corpus captures and on NOT ONE of them can
       // the tool say the page has no table -- `probeTables` is opt-in, so the emptiness is about the
@@ -1665,6 +1723,10 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
     }
   } catch (e) {
     diag.mark("structural", { error: errMsg(e) });
+    // A11-1122: every sweep this kept from recording itself says so, or it would read as one never asked for.
+    for (const channel of SWEPT_CHANNELS.filter((swept) => !(swept in observed) && (probeTables || swept !== "tableCells"))) {
+      observed[channel] = failedObservation(undefined, { step: "the structural sweeps", message: errMsg(e) }, false);
+    }
   } finally {
     // After the sweeps, so `overrun` is complete: the types that still reached the clock under the plan, which the gate report counts.
     diag.mark("sweepStepPlan", { fromCensus: plan.fromCensus, census, demand: plan.demand, caps: plan.caps, activations: plan.activations,
@@ -1726,15 +1788,18 @@ async function rescanFormFieldsAfterSubmit({ interaction, deadline, diag, trips,
       // caught and recorded in sweepLog, which nothing reads, so `validationErrorIsSilent` spent
       // that whole corpus on the fallback its own comment calls useless and 6 cases could not
       // discriminate. Guarded now by verify.corpus.test.ts, which fails on any sweepLog ERROR.
+      const reread: Record<string, Observation> = {}; // the re-read's own: only its error goes to the channel
       postSubmitFields = await collectByType(
         { prev: K.moveToPreviousFormField, next: K.moveToNextFormField },
-        { label: "postSubmit", onItem: null, deadline, diag, trips, restart: anchor });
+        { label: "postSubmit", onItem: null, deadline, diag, trips, restart: anchor, observed: reread });
+      noteFailure(interaction, "postSubmitFields", reread.postSubmit?.failed);
     } catch (e) {
       // Also marked, not only logged. A probe that crashes must be visible in the evidence a
       // check can see -- sweepLog is a local record and was, on its own, indistinguishable from
       // a page that simply had nothing to announce.
       interaction.sweepLog.push(`postSubmit ERROR ${errMsg(e)}`);
       diag.mark("postSubmitFailed", { error: errMsg(e) });
+      noteFailure(interaction, "postSubmitFields", { step: "the re-read after the submit", message: errMsg(e) });
     }
   }
   return postSubmitFields;
@@ -1843,15 +1908,15 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
 }
 
 /** A11-810: what the walk from the top knows of the page's first element of the type, on the `sweep` mark. */
-type Head = { head: "read" | "notFirst" | "unknown", headStop?: string };
+type Head = { head: "read" | "notFirst" | "unknown", headStop?: string, headError?: { step: number, message: string } };
 
 /** One quick-navigation step, and whether it heard an element. A one-step walk ends `budget` whether it heard one or only NVDA echoing the key. */
-async function oneStep(cmd: object, ctx: SweepContext, io: SweepIo): Promise<{ heard: boolean, stop: string }> {
+async function oneStep(cmd: object, ctx: SweepContext, io: SweepIo): Promise<{ heard: boolean, stop: string, error?: string }> {
   let heard = false;
   const onHeard = (phrase: string, rows: number) => { heard = true; return ctx.onHeard?.(phrase, rows) ?? false; };
   const onUnheard = () => { heard = false; ctx.onUnheard?.(); }; // A11-1080: a row taken back was not heard
-  const { stop } = await sweepInDirection(cmd, { ...ctx, maxSteps: 1, onHeard, onUnheard }, io);
-  return { heard, stop: !heard && stop === "budget" ? "echo" : stop };
+  const { stop, error } = (await sweepInDirection(cmd, { ...ctx, maxSteps: 1, onHeard, onUnheard }, io)) as { stop: string, error?: string };
+  return { heard, stop: !heard && stop === "budget" ? "echo" : stop, ...(error ? { error } : {}) };
 }
 
 /**
@@ -1866,11 +1931,15 @@ async function readFirstElement(commands: { prev: object, next: object }, ctx: S
     return await stepUnrecorded(commands.next, io) === null ? "ready" : "stop";
   } };
   const off = await oneStep(commands.next, { ...ctx, out: [], seenKeys: new Set(), onItem: null, onHeard: undefined, place: toTop }, io);
-  if (!off.heard) return { head: "unknown", headStop: off.stop };
+  if (!off.heard) return unknownHead(off);
   const back = await oneStep(commands.prev, { ...ctx, place: toOff }, io);
   if (back.heard) return { head: "read" };
-  return back.stop === "exhausted" ? { head: "notFirst" } : { head: "unknown", headStop: back.stop };
+  return back.stop === "exhausted" ? { head: "notFirst" } : unknownHead(back);
 }
+
+/** The two steps could not say, and why when one of them failed (A11-1122). */
+const unknownHead = ({ stop, error }: { stop: string, error?: string }): Head =>
+  ({ head: "unknown", headStop: stop, ...(error ? { headError: { step: 0, message: error } } : {}) });
 
 const placeField = (place: PlaceTally, keys: KeysCancelled | null) =>
   ((keys?.count ?? 0) > 0 || place.regained + place.steps > 0 || place.lost ? { place } : {});
@@ -1973,6 +2042,7 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   let prevStop: string | undefined;
   // A place lost by a key outside a recorded walk (the tail step, the first element): the forward walk ends on it.
   let lostUnrecorded = false;
+  const swallowed: string[] = [];
   const anchorWaits: BufferQuietWait[] = [];
   const { session, pressEnd } = seams.endAnchor ?? LIVE_END_ANCHOR;
   const type = ctx.walkAs ?? ctx.label;
@@ -2016,7 +2086,7 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
     anchorTop: () => spendTrip(ctx.trips, "performMs", () => anchorToTop(sweepHold.shouldHold)),
     escape: () => spendTrip(ctx.trips, "performMs", async () => { await sweepHold.pressUnlessHeld(pressEscape); }),
     tailStep: () => spendTrip(ctx.trips, "performMs", async () => {
-      const stop = await stepUnrecorded(commands.prev, sweepIo, rules.tailStep());
+      const stop = await stepUnrecorded(commands.prev, sweepIo, rules.tailStep(), swallowed);
       lostUnrecorded ||= stop === "placeLost";
     }),
     activates: Boolean(ctx.onItem), census: ctx.census,
@@ -2030,7 +2100,7 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   const walked = await seams.walk(ctx.trips, walks);
   // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
   const meeting: MeetingResult | undefined = watch?.settle(out);
-  return { out, walked, meeting, first, anchorWaits, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
+  return { out, walked, meeting, first, anchorWaits, swallowed, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
 }
 
 // Collect every element of one type, sweeping both directions (Guidepup has no
@@ -2097,6 +2167,8 @@ export async function collectByType(commands: { prev: object; next: object; }, c
     // observation -- and telling a phantom from a real element needs to know whether the sweep ran
     // out of elements, went silent, or hit the step cap.
     prevStop: prevOutcome?.stop, nextStop: nextOutcome?.stop,
+    // A11-1122: what the error was, on a direction that ended on one, and what a step outside the walk swallowed.
+    ...errorFields(prevOutcome, nextOutcome, kept.swallowed),
     // A11-710: this sweep stopped at the deadline the Tab walk's reserve moved earlier, so it is incomplete BECAUSE of the reserve.
     cutByReserve: cutByReserve(ctx.reservedMs, ctx.deadline, ctx.budgetEnd, prevOutcome?.stop, nextOutcome?.stop),
     // A11-724: this sweep stopped at its own share of the sweep budget, so the types after it still had their time.
@@ -2137,13 +2209,13 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   //
   // `focusInFrame` (#953) rides on the same record: where focus sat when this sweep started, from the census
   // read above. HERE for the same reason as that read -- every sweep reaches the page through this function.
-  recordObserved(ctx, { prevOutcome, nextOutcome, scopeAt, modal: sweepIo.modal, keysCancelled });
+  recordObserved(ctx, { prevOutcome, nextOutcome, scopeAt, modal: sweepIo.modal, keysCancelled, found: out.length });
   return out;
 }
 
 /** What `observed` says of one sweep: how both directions ended, and each thing that makes it not the page's whole evidence. */
-function recordObserved(ctx: Pick<SweepContext, "observed" | "observedAs" | "label">, { prevOutcome, nextOutcome, scopeAt, modal, keysCancelled }: {
-  prevOutcome: WalkEnd; nextOutcome: WalkEnd; scopeAt: Untyped; modal?: ModalHold | null | undefined; keysCancelled: KeysCancelled | null;
+function recordObserved(ctx: Pick<SweepContext, "observed" | "observedAs" | "label">, { prevOutcome, nextOutcome, scopeAt, modal, keysCancelled, found }: {
+  prevOutcome: WalkEnd; nextOutcome: WalkEnd; scopeAt: Untyped; modal?: ModalHold | null | undefined; keysCancelled: KeysCancelled | null; found: number;
 }): void {
   if (!ctx.observed) return;
   const channel = ctx.observedAs ?? ctx.label;
@@ -2152,7 +2224,20 @@ function recordObserved(ctx: Pick<SweepContext, "observed" | "observedAs" | "lab
   // cleanly NVDA ran out -- marked incomplete, naming what held it. After a restore this is the backstop.
   const held = heldInModal(heldInFrame(swept, focusInFrameOf(scopeAt)), modal);
   // A11-915: a key cancelled after its step was read leaves a row that cannot be trusted, also when it was the last step.
-  ctx.observed[channel] = keysCancelled?.late ? { ...held, complete: false } : held;
+  const observation = keysCancelled?.late ? { ...held, complete: false } : held;
+  const failed = sweepFailure(channel, prevOutcome, nextOutcome);
+  ctx.observed[channel] = failed ? failedObservation(observation, failed, found > 0) : observation;
+}
+
+/** The first direction that ended on an error, as `observed` says it (A11-1122). */
+function sweepFailure(channel: string, prevOutcome: WalkEnd, nextOutcome: WalkEnd): ProbeFailure | undefined {
+  const [direction, error] = walkError(prevOutcome) ? ["backward", walkError(prevOutcome)] : ["forward", walkError(nextOutcome)];
+  return error && { step: `the ${channel} walk, ${direction}, after ${error.step} steps`, message: error.message };
+}
+
+function errorFields(prevOutcome: WalkEnd, nextOutcome: WalkEnd, swallowed: string[]) {
+  const [prevError, nextError] = [walkError(prevOutcome), walkError(nextOutcome)];
+  return { ...(prevError ? { prevError } : {}), ...(nextError ? { nextError } : {}), ...(swallowed.length ? { swallowed } : {}) };
 }
 
 // ---- A11-702: a capture never types into the page ---------------------------------------------------------
@@ -2690,7 +2775,7 @@ async function pressEscape() {
  * is guarded as a recorded step's is (A11-915). A cancelled key is sent again only from where `place` puts the cursor, once
  * (A11-918); `placeLost` when it is cancelled again.
  */
-async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule): Promise<"placeLost" | "refused" | null> {
+async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule, swallowed?: string[]): Promise<"placeLost" | "refused" | null> {
   if (await keyRefused(io, "tailStep")) return "refused";
   let positioned = false;
   let lost = false;
@@ -2703,7 +2788,7 @@ async function stepUnrecorded(command: object, io: SweepIo, place?: PlaceRule): 
     if (verdict === "ready") place.tally.regained += 1;
     return readAgainUnlistened(io, "tailStep", verdict);
   };
-  const send = () => io.perform(command, "tailStep").catch(() => undefined);
+  const send = () => io.perform(command, "tailStep").catch((e) => { swallowed?.push(errMsg(e)); });
   const pressed = await pressKey(io, send, again, Boolean(io.consumeMoved?.()));
   await waitForSpeechQuiet("tailStepSettle");
   if (lost) return "placeLost";
@@ -2780,7 +2865,7 @@ async function reinstallPageListeners(diag: Diag) {
   if (diag.entries.some((entry) => (entry as { event?: string }).event === "focusEventListenerEarlyInstall")) {
     diag.mark("focusEventListenerEarlyInstall", await installFocusEventLog());
   }
-  diag.mark("dialogWatchInstall", await installDialogWatch());
+  diag.mark("dialogWatchInstall", await installDocumentWatches());
 }
 
 /**
@@ -3391,14 +3476,14 @@ async function speechDelta(step: () => Promise<unknown>, label: string) {
  * @param {() => Promise<unknown>} step
  * @param {{ out: string[], deadline: number, label: string, trace: string[] }} ctx
  */
-async function walkTable(step: () => Promise<unknown>, { out, deadline, label, trace }: { out: string[]; deadline: number; label: string; trace: string[]; }) {
+async function walkTable(step: () => Promise<unknown>, { out, deadline, label, trace, errors }: { out: string[]; deadline: number; label: string; trace: string[]; errors: TableError[]; }) {
   let misses = 0;
   for (let i = 0; i < MAX_TABLE_STEPS; i += 1) {
     if (Date.now() > deadline) break;
     let phrase;
     try {
       phrase = await speechDelta(step, label);
-    } catch (e) { trace.push(`${label} threw ${errMsg(e)}`); break; }
+    } catch (e) { trace.push(`${label} threw ${errMsg(e)}`); errors.push({ walk: label, step: i, message: errMsg(e) }); break; }
     trace.push(`${label}[${i}] ${phrase.slice(0, 60) || "(silence)"}`);
     // Only NVDA's own boundary wording ends the walk.
     if (TABLE_BOUNDARY.test(phrase)) break;
@@ -3427,30 +3512,40 @@ async function walkTable(step: () => Promise<unknown>, { out, deadline, label, t
 // document after the structural sweeps -- "next table" from there finds nothing on a page
 // whose only table is above. Cheaper than a ~3s anchorToTop.
 /** @param {{ deadline: number, diag: Diag }} ctx */
-async function probeTableCells({ deadline, diag }: { deadline: number; diag: Diag; }) {
+async function probeTableCells({ deadline, diag }: { deadline: number; diag: Diag; }): Promise<{ cells: string[]; failed?: ProbeFailure }> {
   const K = nvda.keyboardCommands;
   const cells = [];
   const trace: string[] = [];
   let note = null;
+  const errors: TableError[] = [];
+  // Whether the walk has no cell to show: an error on the way in then left the work undone, one after it did not.
+  let inside = false;
   try {
-    const entry = await enterFirstTable(K);
+    const entry = await enterFirstTable(K, errors);
     if (!entry) note = "no table on the page";
     else {
       cells.push(entry);
-      const first = await enterFirstCell(K, { trace });
+      const first = await enterFirstCell(K, { trace, errors });
       if (!first) note = "table found but no navigable cell";
       else {
+        inside = true;
         cells.push(first);
-        await walkTable(() => nvda.perform(K.moveToNextColumn), { out: cells, deadline, label: "col", trace });
-        await walkTable(() => nvda.perform(K.moveToNextRow), { out: cells, deadline, label: "row", trace });
+        await walkTable(() => nvda.perform(K.moveToNextColumn), { out: cells, deadline, label: "col", trace, errors });
+        await walkTable(() => nvda.perform(K.moveToNextRow), { out: cells, deadline, label: "row", trace, errors });
       }
     }
   } catch (e) {
     note = errMsg(e);
+    errors.push({ walk: "table", step: 0, message: errMsg(e) });
   }
-  diag.mark("tableCells", { found: cells.length, note, trace });
-  return cells;
+  const [error] = errors;
+  diag.mark("tableCells", { found: cells.length, note, trace, ...(error ? { error: { step: error.step, message: error.message } } : {}) });
+  // A walk that stopped on an error left cells unread; an error on the way in counts only where no cell was reached.
+  const stopped = errors.find(({ walk }) => inside ? walk === "col" || walk === "row" : true);
+  return { cells, ...(stopped ? { failed: { step: `the table walk (${stopped.walk})`, message: stopped.message } } : {}) };
 }
+
+type TableError = { walk: string; step: number; message: string };
 
 // Get the caret INTO the grid.
 //
@@ -3466,24 +3561,27 @@ async function probeTableCells({ deadline, diag }: { deadline: number; diag: Dia
 const MAX_CELL_PRIMES = 3;
 
 /** @param {Record<string, any>} K @param {{ trace: string[] }} ctx */
-async function enterFirstCell(K: Record<string, Untyped>, { trace }: { trace: string[]; }) {
+async function enterFirstCell(K: Record<string, Untyped>, { trace, errors }: { trace: string[]; errors: TableError[]; }) {
   for (let i = 0; i < MAX_CELL_PRIMES; i += 1) {
-    const phrase = await speechDelta(() => nvda.perform(K.moveToNextRow), "prime").catch(() => "");
+    const phrase = await speechDelta(() => nvda.perform(K.moveToNextRow), "prime")
+      .catch((e) => { errors.push({ walk: "prime", step: i, message: errMsg(e) }); return ""; });
     trace.push(`prime[${i}] ${phrase.slice(0, 60) || "(silence)"}`);
     // A boundary message is not a cell. Returning one made the first "cell" in the evidence a
     // message about there being no cell.
     if (phrase && !TABLE_BOUNDARY.test(phrase)) return phrase;
-    await withTimeout(nvda.press("ArrowDown"), NAV_TIMEOUT_MS, "prime").catch(() => undefined);
+    await withTimeout(nvda.press("ArrowDown"), NAV_TIMEOUT_MS, "prime")
+      .catch((e) => { errors.push({ walk: "prime", step: i, message: errMsg(e) }); });
   }
   return "";
 }
 
 // Land on a table in either direction; "" when the page has none.
 /** @param {Record<string, any>} K */
-async function enterFirstTable(K: Record<string, Untyped>) {
-  for (const cmd of [K.moveToNextTable, K.moveToPreviousTable]) {
-    await withTimeout(nvda.perform(cmd), NAV_TIMEOUT_MS, "table").catch(() => undefined);
-    const phrase = ((await withTimeout(nvda.lastSpokenPhrase(), QUERY_TIMEOUT_MS, "table").catch(() => "")) || "").trim();
+async function enterFirstTable(K: Record<string, Untyped>, errors: TableError[]) {
+  for (const [step, cmd] of [K.moveToNextTable, K.moveToPreviousTable].entries()) {
+    const failed = (e: unknown) => { errors.push({ walk: "table", step, message: errMsg(e) }); return ""; };
+    await withTimeout(nvda.perform(cmd), NAV_TIMEOUT_MS, "table").catch(failed);
+    const phrase = ((await withTimeout(nvda.lastSpokenPhrase(), QUERY_TIMEOUT_MS, "table").catch(failed)) || "").trim();
     if (phrase && !/\bno (next|previous) table\b/i.test(phrase)) return phrase;
   }
   return "";
@@ -3569,7 +3667,7 @@ function probeSequence(requested: string | undefined): ("sweep" | "focus")[] {
  *           leftOpen: string[] | undefined }} ctx
  */
 async function probeFocusOrderWithEventLog({ deadline, abandonsAtMs, diag, controlsOnPage, probeFocus, leftOpen, prepare }: { deadline: number; abandonsAtMs?: number | undefined; diag: Diag; controlsOnPage: number; probeFocus: boolean; leftOpen: string[] | undefined; prepare: () => Promise<unknown>; }) {
-  const noWalk = { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined, leftPage: false, notWalked: undefined };
+  const noWalk = { focusOrder: [], focusEvents: null, emptyReason: undefined, beganInside: undefined, leftPage: false, notWalked: undefined, failed: undefined };
   if (!probeFocus) return noWalk;
   // A11-762: a page the probes before the walk changed is loaded again, so the walk starts from the page as it loaded.
   const walkStartReload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), walkStartReloadSeams(diag, prepare));
@@ -3578,12 +3676,12 @@ async function probeFocusOrderWithEventLog({ deadline, abandonsAtMs, diag, contr
   if (walkStartReload.stayedEmpty) return { ...noWalk, notWalked: walkStartReload.error ?? undefined };
   const install = await installFocusEventLog();
   try {
-    const { stops: focusOrder, emptyReason, beganInside, leftPage } = await probeFocusOrder({
+    const { stops: focusOrder, emptyReason, beganInside, leftPage, failed } = await probeFocusOrder({
       deadline, abandonsAtMs, diag, controlsOnPage, walkStartReload,
       // A panel a probe left open is closed by the reload, so the walk did not cover it.
       leftOpen: walkStartReload.reloaded ? undefined : leftOpen,
     });
-    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason, beganInside, leftPage, notWalked: undefined };
+    return { focusOrder, focusEvents: await finishFocusEventLog({ diag, install }), emptyReason, beganInside, leftPage, notWalked: undefined, failed };
   } catch (error) {
     // The probe threw. Its own caller decides whether that fails the capture; this must still tear the
     // listener down and report what it saw before rethrowing, for the identical reason `captureWithNvda`'s
@@ -3682,9 +3780,9 @@ function focusEventLogMark(install: Parameters<typeof focusEventLogInstallFields
 }
 
 /** One Tab, then what NVDA said and where focus sits, folded into the walk by `nextWalkStep`. */
-async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll: ScrollSettleTally) {
+async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll: ScrollSettleTally, swallowed: string[]) {
   stopIfAbandoned(state);
-  await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch(() => undefined);
+  await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "tab").catch((e) => { swallowed.push(errMsg(e)); });
   // A11-667: NVDA is asked only once the page has stopped scrolling the focused control into view, so
   // `off screen` is not a race.
   recordScrollSettle(scroll, await waitForScrollToSettle());
@@ -3708,10 +3806,10 @@ async function pressTabAndObserve(state: ReturnType<typeof newWalkState>, scroll
  * The FIRST Tab is asserted to land inside the page. When it does not, the window may simply not be in front:
  * bring it forward, reset once more and Tab again before calling the page's start unreachable.
  */
-async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
+async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally, swallowed: string[]) {
   const lastIdentity = (state: ReturnType<typeof newWalkState>) => state.identities[state.identities.length - 1] ?? null;
   return runTabWalk({
-    press: (state) => pressTabAndObserve(state, scroll),
+    press: (state) => pressTabAndObserve(state, scroll, swallowed),
     now: Date.now,
     startAtDocument: async () => {
       const reset = await resetFocusToDocumentStart();
@@ -3726,7 +3824,7 @@ async function walkTabOrder(limitAt: number, scroll: ScrollSettleTally) {
       // A retry the walk gave up on while the window came forward must not move focus in a browser that may be the next capture's.
       stopIfAbandoned(state);
       await refocusStop(lastIdentity(state));
-      return pressTabAndObserve(state, scroll);
+      return pressTabAndObserve(state, scroll, swallowed);
     },
   }, limitAt);
 }
@@ -3798,8 +3896,9 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   // A11-710: the page's tab-stop count at the walk's start, so two passes that differ in length can be told apart by cause:
   // a different count is page state, an equal count with different lengths is the walk.
   const tabbableAtStart = await tabbableCount();
+  const swallowed: string[] = []; // A11-1122: Tab presses that failed, which the walk goes on past
   const walkOrFault = async () => {
-    try { return await walkTabOrder(limitAt, scrollSettle); } catch (error) {
+    try { return await walkTabOrder(limitAt, scrollSettle, swallowed); } catch (error) {
       diag.mark("focusWalkFault", { code: (error as { code?: string }).code ?? null, tabbableAtStart, walkMs: Date.now() - walkStartedAt, walkedUrl });
       throw error;
     }
@@ -3854,6 +3953,7 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
     scrollSettle,
     startedFrom, startedFromUnread, ...unreadFields, startedFromAtWalk, heldAtWalk, focusReset, dialogAtStart,
     // A11-710: what decided the end and what the walk started from, so two passes that differ name their own cause.
+    ...(swallowed.length ? { swallowed } : {}),
     lastPhrase: walk.lastPhrase, tabbableAtStart, walkStartReload, walkMs, msPerStop: stops.length ? Math.round(walkMs / stops.length) : null,
     ...(leftPage ? { leftPageFocus: leftPage.focus, tabbableAfter: leftPage.tabbableAfter, leftPageRecovered: leftPage.recovered, leftPageEarly: leftPage.early } : {}),
     ...(leftOpen ? { leftOpen } : {}),
@@ -3863,7 +3963,9 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   // on the focus mode and DOM focus this walk leaves behind: its first Escape pays NVDA's toll to leave focus
   // mode, and an anchor here would dismiss the dialog that probe exists to observe (its header: "ORDER IS
   // LOAD-BEARING"). `crossCheckAgainstElementsList` sets browse mode itself before it opens the list.
-  return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page" };
+  // A walk that failed keys ran and did not get round the page is not a reading of its tab order.
+  const failed: ProbeFailure | undefined = stop !== "cycled" && swallowed.length ? { step: "the Tab walk", message: swallowed[0]! } : undefined;
+  return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page", failed };
 }
 
 /**
@@ -4512,6 +4614,9 @@ export async function activateAndCaptureDelta(phrase: string, interaction: Recor
     return entry;
   } catch (e) {
     interaction.sweepLog.push(`${kind} ERROR ${errMsg(e)}`);
+    interaction.activationError = errMsg(e);
+    // The link's press is the route-change probe's own; every other one is a form channel left unmeasured.
+    if (kind !== "route") noteFailure(interaction, "formChanges", { step: `the ${kind} press`, message: errMsg(e) });
     // Null, distinctly from an entry whose `after` is empty: "we could not measure" and "the page said
     // nothing" are opposite findings on the criteria this feeds, and returning undefined for both is how
     // that distinction gets lost at the next call site.
@@ -4868,7 +4973,7 @@ async function fillFormState({ formState, interaction, deadline, diag }: {
 async function advanceToNextField(label: string): Promise<string> {
   const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label).catch(() => [])) || []).length;
   await withTimeout(nvda.perform(nvda.keyboardCommands.moveToNextFormField), NAV_TIMEOUT_MS, label)
-    .catch(() => undefined);
+    .catch((e) => { passErrors.push({ step: `the ${label} walk`, message: errMsg(e) }); });
   const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label).catch(() => [])) || [];
   return log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean).join(" ");
 }
@@ -4904,6 +5009,14 @@ function nextMatchFor(announced: string, wanted: ({ field: string; within?: stri
     return null;
   }
   return null;
+}
+
+/** A11-1122: a configured pass that submitted nothing after one of its own keys failed did not do its work. */
+function noteConfiguredFailure(interaction: Record<string, Untyped>, diag: Diag): void {
+  const [failure] = passErrors;
+  if (!failure) return;
+  diag.mark("configuredFormError", { ...failure, errors: passErrors.length });
+  if (!interaction.formFill?.submitted) noteFailure(interaction, "formChanges", failure);
 }
 
 /** Opening left the page's site, so there is no form here to fill or submit. */
@@ -4955,6 +5068,8 @@ export async function anchorForConfiguredPass(
 
 /** The typed-key latch of the configured pass in flight: reset when `runConfiguredForm` starts. */
 const passTypedLatch: TypedLatch = { entries: null };
+/** The steps of the configured pass in flight whose key failed: reset when `runConfiguredForm` starts. */
+const passErrors: ProbeFailure[] = [];
 /** Where the configured pass in flight knows NVDA is in browse mode: reset when it starts, and after each activation. */
 const passModeMemory: ModeMemory = { browseOn: null };
 
@@ -5195,15 +5310,20 @@ function liveFillSeams(label: string, diag: Diag): FillSeams {
 }
 
 async function sendFillKeys(fill: { action: string; text?: string; option?: string; to?: boolean; }, label: string, diag: Diag): Promise<void> {
+  // A11-1122: a fill goes on past a key that failed, and says so. Never the text in a message: it may be a secret.
+  const failed = (e: unknown) => {
+    const text = String(fill.text ?? fill.option ?? "");
+    passErrors.push({ step: `the ${label} fill`, message: text ? errMsg(e).replaceAll(text, "the text") : errMsg(e) });
+  };
   if (fill.action === "type") {
     // Select-all first, because a field may carry a value already — a browser-restored entry, or one
     // this run typed in an earlier state. Appending to it would submit something the config does not
     // describe, and an EMPTY value is the whole point of an error state: "clear this field" is how a
     // validation error is produced, and it cannot be expressed by typing nothing into a full field.
-    await withTimeout(nvda.press("Control+a"), NAV_TIMEOUT_MS, label).catch(() => undefined);
-    await withTimeout(nvda.press("Delete"), NAV_TIMEOUT_MS, label).catch(() => undefined);
+    await withTimeout(nvda.press("Control+a"), NAV_TIMEOUT_MS, label).catch(failed);
+    await withTimeout(nvda.press("Delete"), NAV_TIMEOUT_MS, label).catch(failed);
     if (fill.text !== "") {
-      await withTimeout(nvda.type(String(fill.text)), typeBoundMs(String(fill.text), NAV_TIMEOUT_MS), label).catch(() => undefined);
+      await withTimeout(nvda.type(String(fill.text)), typeBoundMs(String(fill.text), NAV_TIMEOUT_MS), label).catch(failed);
     }
   } else if (fill.action === "toggle") {
     // Space toggles a checkbox and selects a radio. The config says which STATE it wants, and the
@@ -5215,8 +5335,8 @@ async function sendFillKeys(fill: { action: string; text?: string; option?: stri
     // Typing the option's first characters is how a combo box is driven from the keyboard, and it is
     // what a keyboard user does. Arrowing blindly would depend on the option ORDER, which is a fact
     // about the page rather than about the config.
-    await withTimeout(nvda.type(String(fill.option)), typeBoundMs(String(fill.option), NAV_TIMEOUT_MS), label).catch(() => undefined);
-    await withTimeout(nvda.press("Enter"), actBoundMs(NAV_TIMEOUT_MS), label).catch(() => undefined);
+    await withTimeout(nvda.type(String(fill.option)), typeBoundMs(String(fill.option), NAV_TIMEOUT_MS), label).catch(failed);
+    await withTimeout(nvda.press("Enter"), actBoundMs(NAV_TIMEOUT_MS), label).catch(failed);
   }
 }
 
@@ -5260,7 +5380,15 @@ const KEY_NOT_PRESSED_WHY = "focus stayed in a field, so the probe pressed no ke
 /** The probes that mark themselves under their channel's name. The sweeps and the walk record how they ended. */
 const PROBE_CHANNELS = ["dialogEscape", "arrowNavigation", "typedFeedback", "focusContext", "focusReveal", "routeChange"];
 
-type ProbeMark = { event?: string; skipped?: unknown; error?: unknown; why?: unknown };
+type ProbeMark = { event?: string; skipped?: unknown; error?: unknown; why?: unknown; failed?: unknown };
+
+/**
+ * The `failed` of a probe's mark (A11-1122), when a key of ours failed and left the question unasked. A MARK and not a
+ * throw: the probe's flow, its keys and what it returns stand, and `observed` says the channel is not the page's answer.
+ */
+function failedBy(channel: string, message: string | undefined, leftUndone: boolean = true): { failed?: ProbeFailure } {
+  return message !== undefined && leftUndone ? { failed: { step: `the ${channel} probe`, message } } : {};
+}
 
 /** Why this probe's mark says the page was never asked, or `undefined` when it was. */
 function whyNotAsked({ skipped, error, why }: ProbeMark): string | undefined {
@@ -5278,13 +5406,18 @@ function whyNotAsked({ skipped, error, why }: ProbeMark): string | undefined {
 export function recordLandingsNotMade(observed: Record<string, Observation>, entries: readonly ProbeMark[]) {
   const last = new Map(entries.map((entry) => [entry.event, entry]));
   for (const channel of PROBE_CHANNELS) {
-    const why = whyNotAsked(last.get(channel) ?? {});
-    if (why) observed[channel] = notObserved(why);
+    const mark = last.get(channel) ?? {};
+    const why = whyNotAsked(mark);
+    // A probe that threw, or whose own key failed, did not do its work: an error of ours, not the page's answer.
+    const failed = (mark.failed as ProbeFailure | undefined)
+      ?? (mark.error === undefined ? undefined : { step: `the ${channel} probe`, message: String(mark.error) });
+    if (failed) observed[channel] = { ...notObserved(why ?? `${failed.step} failed: ${failed.message}`), failed };
+    else if (why) observed[channel] = notObserved(why);
   }
 }
 
 /** What a landing leaves for the probe's exit: the control it reached, and the document it toggled focus mode on. */
-export type Landing = { field: string | null; toggledOn?: { origin: number | null } };
+export type Landing = { field: string | null; toggledOn?: { origin: number | null }; error?: string };
 
 /**
  * Quick-navigate to a control of the given kind and put NVDA into focus mode on it.
@@ -5319,20 +5452,24 @@ export async function landOnControl({ to, label, interaction, diag, io = LIVE_BR
     return KEY_NOT_PRESSED;
   }
   const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || []).length;
-  await withTimeout(nvda.perform(to), NAV_TIMEOUT_MS, label).catch(() => undefined);
+  const swallowed: string[] = [];
+  const failed = (e: unknown) => { swallowed.push(errMsg(e)); };
+  await withTimeout(nvda.perform(to), NAV_TIMEOUT_MS, label).catch(failed);
   const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || [];
   const landed = log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean).join(" ");
   if (!landed) {
-    diag.mark(label + "Landing", { landed: null, why: "no control of this kind on the page" });
+    // A11-1122: a key that failed found nothing, which says nothing about the page. The caller reads `landing.error`.
+    if (swallowed.length && landing) landing.error = swallowed[0];
+    diag.mark(label + "Landing", { landed: null, ...(swallowed.length ? { error: swallowed[0] } : { why: "no control of this kind on the page" }) });
     return null;
   }
   // Into focus mode, so the keys that follow reach the APPLICATION rather than NVDA's browse-mode scripts.
   const origin = (await io.readDocumentOrigin?.().catch(() => null)) ?? null;
   await withTimeout(nvda.perform(K.toggleBetweenBrowseAndFocusMode), NAV_TIMEOUT_MS, label)
-    .then(() => { if (landing) landing.toggledOn = { origin }; }, () => undefined);
+    .then(() => { if (landing) landing.toggledOn = { origin }; }, failed);
   const focused = await reportFocusedControlWithRetry(interaction);
   if (landing) landing.field = focused || landed;
-  diag.mark(label + "Landing", { landed: landed.slice(0, 80), focused });
+  diag.mark(label + "Landing", { landed: landed.slice(0, 80), focused, ...(swallowed.length ? { swallowed } : {}) });
   return focused;
 }
 
@@ -5415,8 +5552,10 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
     let control = "";
     let titleAfter = titleBefore;
     let stops = 0;
+    const swallowed: string[] = [];
+    const reached = new Set<string>();
     for (; stops < FOCUS_CONTEXT_STOPS; stops += 1) {
-      await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusContext").catch(() => undefined);
+      await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusContext").catch((e) => { swallowed.push(errMsg(e)); });
       // Retry for the reason its sibling in `probeFocusReveal` does: this is a loop of up to eight pure
       // reads, `reportFocusedControl` throws on a timeout at a measured 1 in 20, and a throw abandons the
       // whole walk rather than one stop. Found 2026-09-05 by review of the reveal probe, which had the
@@ -5424,6 +5563,7 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
       const focused = await reportFocusedControlWithRetry(interaction);
       if (!focused) break;
       control = focused;
+      reached.add(focused);
       titleAfter = await currentTitle(diag);
       // Stop at the FIRST change. Carrying on would report the last control rather than the one that
       // moved the user, and the evidence has to name which control did it.
@@ -5433,10 +5573,12 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
       // NOTHING FOCUSABLE is not "the context did not change" — nothing was focused, so the question was
       // never asked. Nulls, for the reason every absence in this file is a null rather than an empty
       // string: an empty title reads as a title that stayed the same, which is the conformant answer.
-      mark({ focused: false, why: "nothing focusable on this page", startedFrom, focusReset });
+      mark({ focused: false, why: "nothing focusable on this page", startedFrom, focusReset, ...failedBy("focusContext", swallowed[0]) });
       return { focused: false, control: "", titleBefore: null, titleAfter: null };
     }
-    mark({ focused: true, control, stops, titleBefore, titleAfter, startedFrom, focusReset });
+    // Every read the same, with keys that failed: no Tab is shown to have moved focus (A11-1122).
+    mark({ focused: true, control, stops, titleBefore, titleAfter, startedFrom, focusReset, ...(swallowed.length ? { swallowed } : {}),
+      ...failedBy("focusContext", swallowed[0], reached.size < 2 && titleBefore === titleAfter) });
     return { focused: true, control, titleBefore, titleAfter };
   } catch (e) {
     // A probe that threw and a page that changed nothing are opposite findings, and this file has paid a
@@ -5486,7 +5628,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // Not asked, so no evidence: `typed: false` would say the page had no field to type into.
     if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
     if (!focusBefore) {
-      mark({ typed: false, why: "no edit field on this page" });
+      mark({ typed: false, why: "no edit field on this page", ...failedBy("typedFeedback", landing.error) });
       // NULL, not "", for the titles: this probe never ran, and an empty string would read as a title
       // that did not change -- which is the conformant answer to a question nobody asked.
       return { typed: false, focusBefore: "", echoed: "", announced: "", titleBefore: null, titleAfter: null };
@@ -5514,8 +5656,11 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     // matters more here than anywhere else: NVDA echoes six characters first, so the page's own
     // announcement is necessarily behind them in the queue.
     let titleAfter = "";
+    let typeError: string | undefined;
     const log = await typeInWindow(TYPED_PROBE_TEXT, {
-      type: () => withTimeout(nvda.type(TYPED_PROBE_TEXT), typeBoundMs(TYPED_PROBE_TEXT, NAV_TIMEOUT_MS), "typing").catch(() => undefined),
+      type: () => withTimeout(nvda.type(TYPED_PROBE_TEXT), typeBoundMs(TYPED_PROBE_TEXT, NAV_TIMEOUT_MS), "typing")
+        // Never the typed text in a message: a field may hold a secret.
+        .catch((e) => { typeError = errMsg(e).replaceAll(TYPED_PROBE_TEXT, "the text"); }),
       // The title AFTER the speech has settled, or it races the page's own announcement and returns the OLD title on
       // a page that did change context -- reporting conformance for the failure.
       heard: async () => {
@@ -5532,7 +5677,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     const echoed = spoken.filter((phrase: string) => sent.has(phrase));
     const announced = spoken.filter((phrase: string) => !sent.has(phrase)).join(" | ");
     mark({ typed: true, echoed: echoed.length, announced: announced.slice(0, 120), focusBefore,
-      titleBefore, titleAfter });
+      titleBefore, titleAfter, ...(typeError ? { swallowed: [typeError] } : {}), ...failedBy("typedFeedback", typeError, spoken.length === 0) });
     return { typed: true, focusBefore, echoed: echoed.join(" "), announced, titleBefore, titleAfter };
   } catch (e) {
     // RECORDED, never dropped. A probe that threw and a page that said nothing while being typed into are
@@ -5580,10 +5725,11 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
       to: nvda.keyboardCommands.moveToNextRadioButton, label: "arrowNav", interaction, diag, landing,
     });
     if (focusBefore === KEY_NOT_PRESSED) { mark({ skipped: KEY_NOT_PRESSED_WHY }); return null; }
-    if (!focusBefore) { mark({ landed: false, why: "no radio button on this page" }); return null; }
+    if (!focusBefore) { mark({ landed: false, why: "no radio button on this page", ...failedBy("arrowNavigation", landing.error) }); return null; }
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "arrowNav")) || []).length;
+    const swallowed: string[] = [];
     for (const key of ["Down", "Right"]) {
-      await withTimeout(nvda.press(key), NAV_TIMEOUT_MS, "arrowNav").catch(() => undefined);
+      await withTimeout(nvda.press(key), NAV_TIMEOUT_MS, "arrowNav").catch((e) => { swallowed.push(errMsg(e)); });
     }
     // Settled rather than read immediately. This one HAPPENED to work reading the log straight away --
     // arrow navigation echoes at once -- and happening to work is not the same as being right. A silent
@@ -5592,7 +5738,9 @@ async function probeArrowNavigation({ interaction, deadline, diag }: { interacti
     const announced = log.slice(before).map((x: unknown) => String(x).trim())
       .filter(Boolean).join(" | ");
     const focusAfter = await reportFocusedControlWithRetry(interaction);
-    mark({ focusBefore, announced: announced.slice(0, 120), focusAfter });
+    // Silence after a key that failed is not the widget's silence (A11-1122).
+    mark({ focusBefore, announced: announced.slice(0, 120), focusAfter, ...(swallowed.length ? { swallowed } : {}),
+      ...failedBy("arrowNavigation", swallowed[0], !announced) });
     return { focusBefore, announced, focusAfter };
   } catch (e) {
     // RECORDED, never dropped. A probe that threw and a widget whose arrows do nothing are different
@@ -5659,13 +5807,16 @@ async function probeDialogEscape({ interaction, deadline, diag }: { interaction:
     //
     // So the first press pays NVDA's toll and the second reaches the application. A page that responds to
     // neither has genuinely ignored Escape.
-    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(() => undefined);
-    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(() => undefined);
+    const swallowed: string[] = [];
+    const failed = (e: unknown) => { swallowed.push(errMsg(e)); };
+    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(failed);
+    await withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "dialogEscape").catch(failed);
     const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "dialogEscape")) || [];
     const announced = log.slice(before).map((x: unknown) => String(x).trim())
       .filter(Boolean).join(" | ");
     const focusAfter = await reportFocusedControlWithRetry(interaction);
-    mark({ focusBefore, announced: announced.slice(0, 120), focusAfter });
+    mark({ focusBefore, announced: announced.slice(0, 120), focusAfter, ...(swallowed.length ? { swallowed } : {}),
+      ...failedBy("dialogEscape", swallowed[0], !announced) });
     return { focusBefore, announced, focusAfter };
   } catch (e) {
     // RECORDED, never dropped. A probe that threw and a page where Escape did nothing are different
@@ -5714,7 +5865,7 @@ type WalkIo = { press: () => Promise<unknown>, census: () => Promise<unknown>,
  * @type {WalkIo}
  */
 const LIVE_WALK_IO: WalkIo = {
-  press: () => withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusReveal").catch(() => undefined),
+  press: () => withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusReveal"),
   census: () => structuralCensus(),
   reportFocus: (interaction) => reportFocusedControlWithRetry(interaction),
   now: () => Date.now(),
@@ -5744,7 +5895,7 @@ const LIVE_WALK_IO: WalkIo = {
  * @param {{ interaction: Record<string, any>, deadline: number, io?: WalkIo }} ctx
  * @returns {Promise<{onFocus: unknown, control: unknown, revealedAt: number, tabs: number}>}
  */
-export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }: { interaction: Record<string, Untyped>; deadline: number; io?: WalkIo; }): Promise<{ onFocus: unknown; control: unknown; revealedAt: number; tabs: number; }> {
+export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }: { interaction: Record<string, Untyped>; deadline: number; io?: WalkIo; }): Promise<{ onFocus: unknown; control: unknown; revealedAt: number; tabs: number; error?: string; stayed?: boolean; }> {
     // WALK THE TAB ORDER, do not press Tab once — `probeFocusContext` twenty lines up learned this the
   // same way: "the first version pressed once and every one of its 28 corpus cases came back BLIND ...
   // the FIRST focusable thing on a page is almost never the control you mean." `page()` gives every
@@ -5754,13 +5905,15 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
   let control = null;
   let revealedAt = -1;
   let tabs = 0;
+  let error: string | undefined;
+  const reached = new Set<unknown>();
   for (let stop = 0; stop < FOCUS_REVEAL_STOPS; stop += 1) {
     if (io.now() > deadline) break;
     // #1506: THE CONTROL READ, immediately before the Tab it controls for. Content that appears between `before`
     // and here arrived with no focus change at this stop, so only what grows AFTER this read is credited to focus.
     // One CDP read per stop, no keystrokes.
     control = await io.census();
-    await io.press();
+    await io.press().catch((e) => { error ??= errMsg(e); });
     tabs += 1;
     // WITH RETRY, like every other focus read that decides something. `reportFocusedControl` throws on
     // a timeout at a measured 1 in 20, and this call is inside a loop of up to eight, so the compound
@@ -5768,14 +5921,17 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
     // lose one stop, it propagates to the outer catch and abandons the WHOLE probe as `{error}` on a
     // page where a later stop might have revealed the panel. The next line already uses the retry
     // wrapper; two reads in one loop disagreeing about it is the defect, not the choice.
-    if (!await io.reportFocus(interaction)) break;
+    const focused = await io.reportFocus(interaction);
+    if (!focused) break;
+    reached.add(focused);
     onFocus = await io.census();
     const grew = censusGrowth(control, onFocus);
     // Stop at the FIRST control that reveals something: the evidence has to name which one did it, and
     // walking on would report the last control rather than the one that mattered.
     if (grew && grew.length > 0) { revealedAt = stop; break; }
   }
-  return { onFocus, control, revealedAt, tabs };
+  // `stayed`: keys failed and no read shows that a Tab moved focus.
+  return { onFocus, control, revealedAt, tabs, ...(error ? { error } : {}), ...(error && reached.size < 2 ? { stayed: true } : {}) };
 }
 
 /**
@@ -5841,13 +5997,14 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // inversion cost all 18 of the 1.4.13 cases -- the delta was zero by construction, because the panel
     // was already open before this probe took its first census. `docs/capture-probe-incidents.md`.
     const before = await structuralCensus();
-    const { onFocus, control, revealedAt, tabs } = await walkToReveal({ interaction, deadline });
+    const { onFocus, control, revealedAt, tabs, error, stayed } = await walkToReveal({ interaction, deadline });
+    const escapeErrors: string[] = [];
     // A11-903: no Tab at all means the deadline stopped the walk before it asked anything.
     if (tabs === 0) { mark({ skipped: "deadline", startedFrom, focusReset }); return null; }
     if (!onFocus) {
       // NOTHING FOCUSABLE is not "nothing appeared" — the question was never asked. Kept apart for the
       // same reason every absence in this file is, and `tabs` says which of the two it was.
-      mark({ asked: true, revealed: null, tabs, startedFrom, focusReset, why: "nothing focusable on this page" });
+      mark({ asked: true, revealed: null, tabs, startedFrom, focusReset, why: "nothing focusable on this page", ...failedBy("focusReveal", error) });
       return { asked: true, revealed: null, why: "nothing focusable on this page" };
     }
     // THE FIRST ESCAPE IS THE TOLL, AND THE BASELINE READ GOES BETWEEN THE TWO.
@@ -5860,7 +6017,8 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // both in browse mode and leaves the second Escape, the one the page actually sees, as the only thing
     // between them. The 2026-09-05 measurement is in `docs/capture-probe-incidents.md`.
     // A11-724: held back while the modal the capture began in is still open, so this probe cannot close it (check B's banner).
-    const pressEscape = () => escape.pressUnlessHeld(() => withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal").catch(() => undefined));
+    const pressEscape = () => escape.pressUnlessHeld(() => withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal")
+      .catch((e) => { escapeErrors.push(errMsg(e)); }));
     await pressEscape();
     const focusBefore = await reportFocusedControlWithRetry(interaction);
     await pressEscape();
@@ -5883,7 +6041,11 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // Escape has left focus mode, is not decidable from the boolean -- the strings are the evidence, they
     // cost nothing, and one capture then answers it. What `false` on both variants of every 1.4.13 case
     // did to the signal is measured in `docs/capture-probe-incidents.md`.
-    mark({ ...verdict, tabs, revealedAt, focusBefore, focusAfter, startedFrom, focusReset });
+    // Something appeared and a key that was to dismiss it failed: whether it can be dismissed was not asked.
+    // An earlier Tab's error says nothing about whether what appeared can be dismissed: only an Escape's does.
+    const swallowed = error ? [error, ...escapeErrors] : escapeErrors;
+    mark({ ...verdict, tabs, revealedAt, focusBefore, focusAfter, startedFrom, focusReset, ...(swallowed.length ? { swallowed } : {}),
+      ...failedBy("focusReveal", revealedAt >= 0 ? escapeErrors[0] : error, revealedAt >= 0 || Boolean(stayed)) });
     return verdict;
   } catch (e) {
     // RECORDED, never dropped -- a probe that threw and a page that revealed nothing are different
@@ -5910,6 +6072,14 @@ function announcedByRoute(activation: { after?: string | undefined; unmeasured?:
   return { announced: null, error: activation?.unmeasured ?? "not measured: the press did not complete", navigated: undefined };
 }
 
+/** `null`: the press itself threw, so what the link did was not measured (A11-1122). The record stands; `failed` says it. */
+function linkFailures(activation: object | null, interaction: Record<string, Untyped>, linkError: string | undefined) {
+  return {
+    ...failedBy("routeChange", activation ? undefined : String(interaction.activationError ?? "the link was not pressed")),
+    ...(linkError ? { swallowed: [linkError] } : {}),
+  };
+}
+
 /** @param {{ interaction: Record<string, any>, deadline: number, diag: Diag }} ctx */
 export async function probeRouteChange({ interaction, deadline, diag }: { interaction: Record<string, Untyped>; deadline: number; diag: Diag; }) {
   if (sealedModalName(diag.entries ?? []) !== null) return null; // A11-819: it activates a link; `markReadInModal` says why
@@ -5926,13 +6096,14 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     // `sweepInDirection` records why: silence is unambiguous evidence of not moving, while an unchanged
     // phrase is ambiguous between "did not move" and "moved to something announced the same way".
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "routeChange")) || []).length;
+    let linkError: string | undefined;
     await withTimeout(nvda.perform(nvda.keyboardCommands.moveToNextLink), NAV_TIMEOUT_MS, "routeChange")
-      .catch(() => undefined);
+      .catch((e) => { linkError = errMsg(e); });
     const log = (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "routeChange")) || [];
     const control = log.slice(before).map((x: unknown) => String(x).trim()).filter(Boolean).join(" | ");
     const reachedNothing = noLinkReached(control);
     if (reachedNothing) {
-      mark({ found: false, reason: reachedNothing });
+      mark({ found: false, reason: reachedNothing, ...failedBy("routeChange", linkError) });
       interaction.sweepLog.push(`routeChange ${reachedNothing}`);
       return { control: null, titleBefore, titleAfter: titleBefore, headingBefore, headingAfter: headingBefore, nextFocusAfter: null, announced: "", navigated: false };
     }
@@ -5995,6 +6166,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
       viewChanged: headingBefore !== headingAfter,
       announcedChars: result.announced?.length ?? null,
       ...("error" in result ? { unmeasured: result.error } : {}),
+      ...linkFailures(activation, interaction, linkError),
       ...(focusAfter.unmeasured ? { nextFocusAfterUnmeasured: focusAfter.unmeasured } : {}),
     });
     return result;

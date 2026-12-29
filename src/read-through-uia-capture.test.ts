@@ -66,6 +66,8 @@ rs.mock("./browser-session.ts", () => ({
   endCaptureUrls: () => undefined, lastResolvedPageUrl: () => null, installFocusEventLog: async () => undefined, tabbableCount: async () => 1,
   currentPageUrl: async () => "http://127.0.0.1/", readOpenDialog: async () => ({ open: false, name: null }),
   installDialogWatch: async () => ({ installed: false, targetMatch: null }),
+  readLiveTextSnapshot: async () => null,
+  installDocumentWatches: async () => ({ installed: false, targetMatch: null }),
   collectDialogWatch: async () => ({ entries: [], targetMatch: "matched" }),
   openPageSession: () => ({ evaluate: async () => ({ hasFocus: true, crossOrigin: false, tag: "button", type: null, role: null, editable: false }), close: () => undefined }),
 }));

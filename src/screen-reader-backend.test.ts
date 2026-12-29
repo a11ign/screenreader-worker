@@ -1,6 +1,6 @@
 // The per-capture choice between guidepup and our NVDA (A11-814, step 6).
 import { describe, expect, rs, test } from "@rstest/core";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
@@ -62,10 +62,17 @@ describe("what the screen reader says of a capture", () => {
     const session = sessionWith(null);
     forBackend("guidepup", 500);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false, page: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 500, pressAtOnce: false, page: null, liveText: null });
     forBackend(undefined);
     readingWith(session);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null, liveText: null });
+  });
+
+  test("our session is given the way to read the page's live text (A11-1122)", () => {
+    const session = sessionWith(null);
+    const liveText = rs.fn(async () => null);
+    readingWith(session, undefined, liveText);
+    expect(session.beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ liveText }));
   });
 
   test("our session is given a page watch to wait with, unless the request said ownCatchUp: false (A11-1091)", () => {
@@ -74,10 +81,10 @@ describe("what the screen reader says of a capture", () => {
     const watchPage = rs.fn(() => page);
     forBackend(undefined);
     readingWith(session, watchPage);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page, liveText: null });
     forBackend(undefined, 0, false, { catchUp: false });
     readingWith(session, watchPage);
-    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null });
+    expect(session.beginCapture).toHaveBeenLastCalledWith({ stepPauseMs: 0, pressAtOnce: false, page: null, liveText: null });
     expect(watchPage).toHaveBeenCalledTimes(1);
     forBackend(undefined); // the next capture's waits are on again
     readingWith(session, watchPage);
@@ -111,4 +118,9 @@ describe("what the screen reader says of a capture", () => {
     await expect(runOnScreenReader(async () => { throw new Error("its own"); }, marks)).rejects.toThrow("its own");
     expect(marks.mark).not.toHaveBeenCalled();
   });
+});
+
+// The wiring no unit test reaches: `ensureGuidepup` needs a screen reader to run.
+test("the capture hands our reader the way to read the page's live text (A11-1122)", () => {
+  expect(readFileSync(new URL("./capture-setup.ts", import.meta.url), "utf8")).toContain("readingWith(own, watchPageChanges, readLiveTextSnapshot);");
 });

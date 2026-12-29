@@ -135,9 +135,11 @@ test("a probe that stopped on the deadline or threw is recorded as not asked, by
     { event: "focusOrder", error: "the walk records its own stop" },
   ]);
   const late = { asked: false, why: "the capture ran out of time before the probe could ask the page" };
-  const threw = (error: string) => ({ asked: false, why: `the probe threw before it could answer: ${error}` });
+  // A11-1122: a probe that threw carries `failed`, which tells a consumer it was our error.
+  const threw = (channel: string, message: string) => ({ asked: false, why: `the probe threw before it could answer: ${message}`,
+    failed: { step: `the ${channel} probe`, message } });
   assert.deepEqual(observed, {
-    dialogEscape: late, arrowNavigation: threw("arrowNav timed out"), focusReveal: late, routeChange: threw("socket closed"),
+    dialogEscape: late, arrowNavigation: threw("arrowNavigation", "arrowNav timed out"), focusReveal: late, routeChange: threw("routeChange", "socket closed"),
     typedFeedback: asked(), focusOrder: asked(),
   });
 });

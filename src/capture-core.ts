@@ -55,7 +55,7 @@ import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } f
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
-import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDialogWatch, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
+import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDocumentWatches, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl } from "./browser-session.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
@@ -591,7 +591,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // `installFocusEventListenerBeforeFirstFocus`'s own comment for why here, specifically.
   await installFocusEventListenerBeforeFirstFocus(opts, diag);
   // A11-743: on every capture, not only with `probeFocus`: a dialog that opens during a sweep changes what the sweep reads too.
-  diag.mark("dialogWatchInstall", await installDialogWatch());
+  diag.mark("dialogWatchInstall", await installDocumentWatches());
   // Anchor AFTER the gate. waitForDocument asks NVDA to report the document title, which
   // leaves that title as `lastSpokenPhrase` -- and the read-through deliberately reads the
   // current line in place before its first move, so it captured the TITLE instead of the
@@ -608,7 +608,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // A11-943: a key that reloaded the page took the two listeners just installed with it.
   if ((await refreshBrowseBuffer(diag))?.documentReplaced) {
     await installFocusEventListenerBeforeFirstFocus(opts, diag);
-    diag.mark("dialogWatchInstall", await installDialogWatch());
+    diag.mark("dialogWatchInstall", await installDocumentWatches());
   }
   // A11-969: our NVDA reads once the page's buffer is quiet, so the first line is from the page as it is then.
   const waited = await markBufferQuiet(diag);

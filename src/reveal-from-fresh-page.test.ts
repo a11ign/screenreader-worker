@@ -55,6 +55,8 @@ rs.mock("./browser-session.ts", () => ({
   calmPage: async () => ({ error: null }),
   installFocusEventLog: async () => ({ installed: true }),
   installDialogWatch: async () => ({ installed: true }),
+  readLiveTextSnapshot: async () => null,
+  installDocumentWatches: async () => ({ installed: true }),
   collectDialogWatch: async () => ({ entries: [], frames: null }),
 }));
 

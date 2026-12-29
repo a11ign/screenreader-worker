@@ -205,6 +205,8 @@ rs.mock("./browser-session.ts", () => {
     pageExtent: async () => null,
     navigateExisting: () => world.load(),
     installDialogWatch: async () => ({ installed: true }),
+    readLiveTextSnapshot: async () => null,
+    installDocumentWatches: async () => ({ installed: true }),
     focusedElementIdentity: async () => ({ inPage: !world.state.inToolbar, identity: `stop ${world.state.focus}`, pageAnswered: true }),
     tabbableCount: async () => {
       // An empty page is polled to its limit: the clock is moved on rather than waited for.
@@ -332,6 +334,11 @@ test("nothing to press: no key after the readings, no reload, and the fields are
   assert.equal(result.marks("pressWalk").length, 0);
 });
 
+const budgetCounts = (mark: unknown) => {
+  const { skipped, notReached, exhausted } = mark as { skipped: number; notReached: number; exhausted: boolean };
+  return { skipped, notReached, exhausted };
+};
+
 test("a probe that types forces the reload before the presses; a page the probes left alone is not loaded again", async () => {
   const typed = await capture({}, { probeTyping: true });
   assert.equal(typed.marks("pressStartReload")[0]!.forced, true);
@@ -345,7 +352,7 @@ test("a probe that types forces the reload before the presses; a page the probes
 test("a forced reload that fails: nothing is pressed, every field is skipped, and `observed` says why", async () => {
   const result = await capture({ submit: true, navigationFails: true }, { probeTyping: true });
   assert.equal(result.acts, 0);
-  assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, 2);
+  assert.deepEqual(budgetCounts(result.marks("activationBudget")[0]), { skipped: 0, notReached: 2, exhausted: false });
   for (const channel of ["formChanges", "postSubmitFields"] as const) {
     assert.equal(result.observed[channel]!.asked, false);
     assert.match(result.observed[channel]!.why!, /could not be loaded again before pressing: navigation timed out/);
@@ -359,7 +366,8 @@ test("time gone before the press step: nothing is pressed, every field is skippe
     const result = await capture({ submit: true }, {}, (event) => { if (event === "focusOrder") Date.now = () => clock() + 600_000; });
     assert.equal(result.acts, 0);
     assert.ok(result.structure.links.includes("Home, link"), "the readings were taken");
-    assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, result.structure.formFields.length);
+    assert.deepEqual(budgetCounts(result.marks("activationBudget")[0]), { skipped: 0, notReached: result.structure.formFields.length, exhausted: false });
+    assert.match((result.marks("activationBudget")[0] as unknown as { notReachedWhy?: string }).notReachedWhy ?? "", /time/);
     assert.match(result.observed.formChanges!.why!, /ran out of time/);
     assert.equal(result.observed.postSubmitFields!.asked, false);
   } finally {
@@ -379,7 +387,7 @@ test("a press walk NVDA answers nothing in is recovered once, and then counts th
   const result = await capture({ submit: true, goesMute: true }, {}, (event) => { if (event === "focusOrder") world.state.mute = true; });
   assert.equal(result.acts, 0);
   assert.deepEqual(result.marks("pressWalk")[0]!.silentRecovery, { tried: true, recovered: false });
-  assert.equal((result.marks("activationBudget")[0] as { skipped: number }).skipped, result.structure.formFields.length);
+  assert.deepEqual(budgetCounts(result.marks("activationBudget")[0]), { skipped: 0, notReached: result.structure.formFields.length, exhausted: false });
 });
 
 test("dialogs logged before the press step's reload are still in the capture's `dialogEvents`, and the load is not reported twice", async () => {

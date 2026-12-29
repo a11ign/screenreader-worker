@@ -62,6 +62,8 @@ rs.mock("./browser-session.ts", () => ({
   currentPageUrl: async () => "http://127.0.0.1/",
   readOpenDialog: async () => null,
   installDialogWatch: async () => ({ installed: false, targetMatch: "matched" }),
+  readLiveTextSnapshot: async () => null,
+  installDocumentWatches: async () => ({ installed: false, targetMatch: "matched" }),
   collectDialogWatch: async () => ({ entries: [], targetMatch: "matched" }),
 }));
 

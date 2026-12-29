@@ -805,3 +805,179 @@ describe("the page watch over a capture (A11-1091)", () => {
     expect(await codeOf(session.start())).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
   });
 });
+
+// A11-1122: a page that speaks by itself. Its speech carries the key's id on a script's key, or the event's name.
+const REGION = "powers economie";
+const script = (phrase: string): Reply => speech([phrase]);
+const beside = (phrase: string): Reply => speech([phrase], "key", false);
+const announced = (phrase: string, cause: "liveRegionChange" | "unknown" = "liveRegionChange"): Reply =>
+  ({ ...speech([phrase], "unknown", false), trigger: cause === "unknown" ? { kind: "unknown" } : { kind: "event", name: cause } });
+const focused = (phrase: string): Reply => ({ ...speech([phrase], "event", false), trigger: { kind: "event", name: "gainFocus" } });
+// Spoken before `scriptDone`, so that a script's key and a waiting one both hear it in their step.
+const answers = (...said: Reply[]): Reply[] => [gesture, ...said, scriptDone, nvdaEvent("gainFocus"), nvdaEvent("typedCharacter"), settled];
+
+/** A region that has changed by itself: twice before the key that asks, and nothing since. */
+const CHANGING = { texts: [REGION], agesMs: [30, 60] };
+const logOf = (...regions: { texts: string[]; agesMs: number[] }[]) =>
+  async () => ({ texts: regions.flatMap((region) => region.texts), regions, changes: 9, dropped: 0 });
+
+/** A session that knows NVDA's mode: in focus mode, a typed character's answer comes from the page's events. */
+async function readingPage(liveText: (() => Promise<unknown>) | null, ...said: Reply[]) {
+  const { addon, session } = await started(() => answers(...said));
+  addon.mode = "focus";
+  await session.documentFocus!.mode();
+  session.beginCapture({ liveText: liveText as never });
+  return { addon, session };
+}
+
+describe("the page's own speech is not a key's answer (A11-1122)", () => {
+  test("a script's key answers with its own script's speech, not the page's that came first", async () => {
+    const { session } = await readingPage(logOf(CHANGING), beside(REGION), script("Search, edit, focused"));
+    await session.perform(session.keyboardCommands.reportCurrentFocus!);
+    await session.press("h");
+    expect(await session.spokenPhraseLog()).toEqual(["Search, edit, focused", "Search, edit, focused"]);
+  });
+
+  test("a script's key takes its own script's speech over other speech outside the script that is no live text", async () => {
+    const { session } = await readingPage(logOf(CHANGING), beside("said outside the script"), script("Heading, level 1"));
+    await session.perform(session.keyboardCommands.reportCurrentFocus!);
+    expect(await session.lastSpokenPhrase()).toBe("Heading, level 1");
+  });
+
+  test("a script's key whose script said nothing takes the first speech that is not live text", async () => {
+    const { session } = await readingPage(logOf(CHANGING), beside(REGION), beside("said outside the script"));
+    await session.press("h");
+    expect(await session.spokenPhraseLog()).toEqual(["said outside the script"]);
+  });
+
+  test.each(["liveRegionChange", "unknown"] as const)("a Tab, an Escape and a typed character pass over live text of cause %s", async (cause) => {
+    const tab = await readingPage(logOf(CHANGING), announced(REGION, cause), focused("Name, edit"));
+    await tab.session.press("Tab");
+    const escape = await readingPage(logOf(CHANGING), announced(REGION, cause), announced("dialog closed", "unknown"));
+    await escape.session.press("Escape");
+    const typed = await readingPage(logOf(CHANGING), announced(REGION, cause), announced("1", "unknown"));
+    await typed.session.type("1");
+    expect([await tab.session.lastSpokenPhrase(), await escape.session.lastSpokenPhrase(), await typed.session.lastSpokenPhrase()])
+      .toEqual(["Name, edit", "dialog closed", "1"]);
+  });
+
+  test("with only live text, a Tab is silent, and so is an Enter on a region that changes by itself", async () => {
+    const { session } = await readingPage(logOf(CHANGING), announced(REGION));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 80)); // the region's two changes fall after the Tab ended
+    await session.press("Enter");
+    expect(await session.spokenPhraseLog()).toEqual(["", ""]);
+  });
+
+  test.each(["Enter", "Escape", "type"] as const)("on a still page a status message that answers %s is kept", async (key) => {
+    const still = { texts: ["3 results"], agesMs: [] };
+    const { session } = await readingPage(logOf(still), announced("3 results"));
+    await (key === "type" ? session.type("1") : session.press(key));
+    expect(await session.spokenPhraseLog()).toEqual(["3 results"]);
+  });
+
+});
+
+describe("what stays a key's answer on a page that speaks (A11-1122)", () => {
+  test("a slow answer from the page does not turn a late answer to the earlier key into the page talking", async () => {
+    let slow = false;
+    const { addon, session } = await readingPage(async () => {
+      if (!slow) return { texts: [], regions: [], changes: 0, dropped: 0 };
+      await new Promise((done) => setTimeout(done, 200));
+      // Two changes the page saw as it answered: both after this key was sent.
+      return { texts: ["3 results"], regions: [{ texts: ["3 results"], agesMs: [150, 140] }], changes: 2, dropped: 0 };
+    }, announced("3 results"));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 250)); // so a change taken for 200 ms older than it is still falls after the Tab
+    slow = true;
+    addon.reply = () => answers(announced("3 results"));
+    await session.press("Enter");
+    expect(await session.lastSpokenPhrase()).toBe("3 results");
+  });
+
+  test("a status message is kept when its region changed once since the last key that could change the page", async () => {
+    let ages: number[] = [];
+    const { addon, session } = await readingPage(async () => ({ texts: ["3 results"], regions: [{ texts: ["3 results"], agesMs: ages }], changes: 3, dropped: 0 }),
+      announced("3 results"));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 80));
+    ages = [30, 5_000]; // one since the Tab ended; the other was before it
+    addon.reply = () => answers(announced("3 results"));
+    await session.press("Enter");
+    expect(await session.lastSpokenPhrase()).toBe("3 results");
+  });
+
+  test.each([["cannot be asked", async (): Promise<null> => null], ["fails", async (): Promise<never> => { throw new Error("socket closed"); }], ["has no log", null]] as const)(
+    "where the page %s, nothing is taken from a key a live region can answer", async (_why, read) => {
+      const { session } = await readingPage(read, announced(REGION));
+      await session.press("Enter");
+      await session.press("Tab"); // and a Tab goes by the cause alone
+      expect(await session.spokenPhraseLog()).toEqual([REGION, ""]);
+    });
+
+  test("a focus announcement in the words of a live text is kept, and a typed 1 is not 'Price 113'", async () => {
+    const tab = await readingPage(logOf(CHANGING), focused(REGION));
+    await tab.session.press("Tab");
+    const typed = await readingPage(logOf({ texts: ["Price 113"], agesMs: [30, 60] }), announced("1", "unknown"));
+    await typed.session.type("1");
+    expect([await tab.session.lastSpokenPhrase(), await typed.session.lastSpokenPhrase()]).toEqual([REGION, "1"]);
+  });
+
+  test("a typed text is judged as a whole: the field's message after its first character is no page talking by the last", async () => {
+    // The field's own message changed twice just after the first character, as a field that validates does.
+    let firstKeyAt = 0;
+    const { addon, session } = await readingPage(async () => ({
+      texts: ["too short"], regions: [{ texts: ["too short"], agesMs: [Date.now() - firstKeyAt - 1, Date.now() - firstKeyAt - 2] }], changes: 2, dropped: 0,
+    }));
+    addon.reply = () => {
+      firstKeyAt ||= Date.now();
+      return [...answers(announced("too short")).slice(0, -1), { ...settled, afterMs: 20 }];
+    };
+    await session.type("123");
+    expect(await session.spokenPhraseLog()).toEqual(["too short", "too short", "too short"]);
+  });
+
+  test("the limit on a late first phrase after act() is on the phrase chosen, not on the first said", async () => {
+    const { addon, session } = await readingPage(logOf(CHANGING));
+    addon.reply = (key) => key === "control" ? [gesture, scriptDone]
+      : [gesture, scriptDone, nvdaEvent("gainFocus"), announced(REGION), { ...focused("menu, expanded"), t: 10_000 }, settled];
+    await session.act();
+    expect(await session.lastSpokenPhrase()).toBe("");
+  });
+
+});
+
+describe("which region and which cause make speech the page's own (A11-1122)", () => {
+  test("a status message is kept when only another region changes by itself", async () => {
+    const { session } = await readingPage(logOf(CHANGING, { texts: ["3 results"], agesMs: [] }), announced("3 results"));
+    await session.press("Enter");
+    expect(await session.lastSpokenPhrase()).toBe("3 results");
+  });
+
+  test("a Tab passes over a live text of unknown cause even where its region has been still", async () => {
+    const { session } = await readingPage(logOf({ texts: [REGION], agesMs: [] }), announced(REGION, "unknown"), focused("Name, edit"));
+    await session.press("Tab");
+    expect(await session.lastSpokenPhrase()).toBe("Name, edit");
+  });
+
+  test("a focus announcement holds act() back although a live region has its words", async () => {
+    const { addon, session } = await readingPage(logOf(CHANGING));
+    addon.reply = (key) => key === "control" ? [gesture, scriptDone, { ...focused(REGION), afterMs: 1 }] : answers(focused("button"));
+    await session.act();
+    expect(session.record().steps.map((step) => step.preparation!.gaveUp)).toEqual([true]);
+  });
+
+});
+
+describe("a silencing act() on a page that speaks (A11-1122)", () => {
+  test("an act() on a page that never rests goes out within its bound, and a page's other speech still holds it back", async () => {
+    const { addon, session } = await readingPage(logOf(CHANGING));
+    addon.reply = (key) => key === "control" ? [gesture, scriptDone, { ...announced(REGION, "unknown"), afterMs: 1 }] : answers(focused("button, pressed"));
+    await session.act();
+    addon.reply = (key) => key === "control" ? [gesture, scriptDone, { ...announced("Loading page", "unknown"), afterMs: 1 }] : answers(focused("button"));
+    await session.act();
+    const [first, second] = session.record().steps.map((step) => step.preparation!);
+    expect([first!.gaveUp, first!.rounds]).toEqual([false, 1]);
+    expect([second!.gaveUp, second!.rounds > 1]).toEqual([true, true]);
+  });
+});

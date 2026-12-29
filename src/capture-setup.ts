@@ -69,6 +69,7 @@ import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
 import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { watchPageChanges } from "./page-changes.ts";
+import { readLiveTextSnapshot } from "./browser-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -146,7 +147,7 @@ async function selectScreenReader(wanted: ScreenReaderBackend, diag: Diag) {
   const own = wanted === "own" ? ownNvda : null;
   // A11-985: a held page's clock moves with the inputs, for either backend. With no hold this is the session itself.
   nvda = withPageClock(own ?? guidepupNvda, heldMoves);
-  readingWith(own, watchPageChanges);
+  readingWith(own, watchPageChanges, readLiveTextSnapshot);
 }
 
 const NVDA_SPEECH_BUDGET_MS = 10_000; // how long a fresh NVDA gets to SPEAK before silence is a fault
