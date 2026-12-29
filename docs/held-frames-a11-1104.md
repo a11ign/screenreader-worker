@@ -58,7 +58,7 @@ a transcript and a Tab walk.
 | 18166 | not void, 479 s | not void, 318 s |
 | 18173 | not void, 317 s | not void, 187 s |
 
-**13 of 14 page and reader pairs are read; 18121 is not, with either.** 18166 with guidepup fits the 720 s hard timeout.
+**12 of 14 page and reader pairs are read; 18121 is not, with either.** 18166 with guidepup fits the 720 s hard timeout.
 Jobs: `fj-20261229T050048Z-125e6e` (guidepup), `fj-20261229T050052Z-32ac57` (ours), second tries
 `fj-20261229T052842Z-116276` and `fj-20261229T052854Z-2c1295`. The boxes were put back on the manifest
 (06:15:43Z drift record) and our NVDA taken off.
@@ -75,7 +75,7 @@ Linux with no NVDA by clicking the page's buttons under the hold:
 
 1. **The zero-delay run never ended.** The page spins on `performance.now()`, so the standing clock crept forward, new
    frame callbacks fell due inside that run, and every later move waited behind it (`why: "silent"`, no page time moved).
-   **Fixed:** the run takes only the zero-delay timers that wait when it starts
+   **Fixed:** the run takes only what is due when it starts
    (`src/held-timers-cdp-frames.test.ts`, "a timer that is due again each time the clock creeps"). This fix is **not**
    in 0.38.0 and has not run on a box.
 2. **Frame callbacks pile up while the clock stands. Not fixed.** After one click the page asks for about 380 animation

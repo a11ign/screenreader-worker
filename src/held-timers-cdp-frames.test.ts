@@ -144,3 +144,11 @@ test("a timer that is due again each time the clock creeps does not keep an inpu
     assert.deepEqual(verdictOf(await end()), COUNTS);
   });
 });
+
+test("a timer the clock crept past still runs before a zero delay asked for after it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("spinning-timer.html", async ({ page }) => {
+    await page.evaluate("window.order = []; setTimeout(() => order.push('earlier'), 10); for (let i = 0; i < 50000; i++) performance.now(); void setTimeout(() => order.push('zero'), 0)");
+    await until("both", 5_000, async () => (await page.evaluate("order.length")) === 2).catch(() => {});
+    assert.equal(await page.evaluate("order.join()"), "earlier,zero");
+  });
+});
