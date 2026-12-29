@@ -247,6 +247,9 @@ test("typed text that failed is named in no message", async () => {
 test("a link press that failed says what failed", async () => {
   const result = await capture(["act"], { probeNavigation: true });
   keptTheError(result.failed("routeChange"), "routeChange");
+  // A11-1105: through guidepup's own adapter, the record says it was not measured too.
+  const record = result.interaction.routeChange as { announced: unknown; error: string };
+  assert.deepEqual([record.announced, record.error], [null, "not measured: the walk timed out"]);
 });
 
 test("a configured form with nothing failing marks no error", async () => {

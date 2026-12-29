@@ -9,7 +9,7 @@ standInTimers.useStandInClockForEachTest();
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
-import { probeDisclosure, probeRouteChange } from "./capture-probes.ts";
+import { probeDisclosure, probeRouteChange, recordLandingsNotMade } from "./capture-probes.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 
 const fake = rs.hoisted(() => {
@@ -59,8 +59,11 @@ function prepare(enterMs: number) {
 async function followLink(enterMs: number) {
   prepare(enterMs);
   const interaction = { sweepLog: [] as string[], formChanges: [] as unknown[] };
-  const result = await probeRouteChange({ interaction, deadline: Date.now() + 60_000, diag: createDiagnostics() });
-  return { result, sweepLog: interaction.sweepLog };
+  const diag = createDiagnostics();
+  const result = await probeRouteChange({ interaction, deadline: Date.now() + 60_000, diag });
+  const observed: Parameters<typeof recordLandingsNotMade>[0] = {};
+  recordLandingsNotMade(observed, diag.entries);
+  return { result, observed, sweepLog: interaction.sweepLog };
 }
 
 async function pressDisclosure(enterMs: number) {
@@ -84,9 +87,16 @@ describe("the Enter that follows a link", () => {
     expect(sweepLog).toContain("route ERROR route timed out after 16000ms");
   });
 
-  test("on a free page keeps 5 s and records what it recorded", async () => {
-    const { result, sweepLog } = await followLink(5_001);
-    expect(result).toMatchObject({ announced: "" });
+  // A11-1105: it is not a page that said nothing, and what was read around the press stays.
+  test("on a free page keeps 5 s, and a time-out is recorded as not measured", async () => {
+    const { result, observed, sweepLog } = await followLink(5_001);
+    expect(result).toMatchObject({
+      control: "link, Read more", announced: null, error: "not measured: route timed out after 5000ms",
+      titleBefore: "a page", titleAfter: "a page", headingBefore: "News, heading", headingAfter: "News, heading",
+      nextFocusAfter: "Menu, button, focused, expanded",
+    });
+    expect((result as { navigated?: boolean }).navigated).toBeUndefined();
+    expect(observed.routeChange).toMatchObject({ failed: { step: "the routeChange probe", message: "route timed out after 5000ms" } });
     expect(sweepLog).toContain("route ERROR route timed out after 5000ms");
   });
 });
