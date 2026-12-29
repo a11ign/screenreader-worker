@@ -62,11 +62,15 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
   record.handle(opened(7));
   let t = 0;
   const moves: string[] = [];
+  const watches: string[] = [];
   const clock = createPageClock({
     record, now: () => t, sleep: async () => {}, flush: async () => {},
     evaluate: async (expression, contextId) => {
       const asked = /advance\((\d+), (\d+), (\w+)\)/.exec(expression);
-      if (!asked) return undefined;
+      if (!asked) {
+        if (expression.includes("watch(")) watches.push(`${contextId} ${/watch\((\w+)\)/.exec(expression)![1]}`);
+        return undefined;
+      }
       const [ms, forInput] = [Number(asked[1]), asked[3] === "true"];
       const { ceiling = false, movedMs = ms, silent, takesMs = 10, replaced } = answer(ms);
       t += takesMs;
@@ -87,7 +91,7 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
     await clock.startWatching();
   };
   const input = (activation = false) => record.handle(report(7, { kind: "input", activation }));
-  return { clock, record, moves, open, input, finish: () => clock.finish(record.documents()) };
+  return { clock, record, moves, watches, open, input, finish: () => clock.finish(record.documents()) };
 }
 
 test("what the clock moved and the inputs add up, and each input is worth the same", async () => {
@@ -369,4 +373,16 @@ test("a document whose scripts cannot run is set forward at once, and its CSS an
   `, { finish: () => { finished += 1; } });
   assert.deepEqual(await advance(1_000).then((r) => [r.ceiling, r.movedMs]), [false, 1_000]);
   assert.equal(finished, 1);
+});
+
+test("a load starts a watch only where none runs; a preparation starts it again (A11-1104)", async () => {
+  const held = clockOver();
+  await held.open();
+  assert.deepEqual(held.watches, ["7 true"]);
+  held.record.handle(opened(8, "/reloaded"));
+  held.record.handle({ method: "Runtime.executionContextDestroyed", params: { executionContextId: 7 } });
+  held.record.handle(report(8, { kind: "loaded" }));
+  await held.clock.settle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(held.watches, ["7 true", "8 false"]);
 });
