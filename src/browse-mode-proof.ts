@@ -3,111 +3,142 @@
  *
  * `anchorToTop`'s Escape does not leave a focus mode turned on with NVDA+Space, and the page's focus read says nothing
  * about NVDA's mode. So the dialog, arrow and typing probes ask NVDA, over seams so it is tested without NVDA: our own
- * NVDA says its mode, and guidepup's is heard answering NVDA+F5 with "Refreshed", which it does in browse mode only.
+ * NVDA says its mode, and guidepup's is asked with NVDA+Space and answers with its mode sound (`mode-sound.ts`).
  * A capture that cannot prove it fails before any further key.
+ *
+ * THE BROWSER NEVER TAKES GUIDEPUP'S QUESTION (A11-1117). NVDA+Space is a global command (`globalCommands.py`,
+ * `script_toggleVirtualBufferPassThrough`), so no key of it loads, scrolls or types into the page. Each press toggles
+ * the mode, so it is pressed until the browse mode sound is heard: the question is also the way out of focus mode.
  *
  * THERE IS ONE WAY BACK, FOR EVERY PROBE AND BOTH READERS (A11-1112). The page is brought to the front, the focus is put
  * back on the page's own document when a frame has it, and only then is focus mode left. NVDA's answer proves browse
  * mode only while the page says that no frame has the focus: a frame can have a buffer of its own, or none.
  */
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
-import { BUFFER_READY_BUDGET_MS } from "./capture-pure.ts";
+import type { ModeSounds } from "./mode-sound.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
-/**
- * NVDA's OWN signals for "the virtual buffer is still building" and "it finished".
- *
- * Read out of NVDA's source rather than inferred from behaviour (`source/virtualBuffers/__init__.py`):
- *
- *   def _loadProgress(self):
- *     # Translators: Reported while loading a document.
- *     ui.message(_("Loading document..."))
- *
- *   def _get_isReady(self):
- *     return bool(self.VBufHandle and not self.isLoading)
- *
- * and in `_loadBufferDone`, `ui.message(_("Refreshed"))` followed by `event_treeInterceptor_gainFocus()`.
- *
- * Two facts that change what a capture should do. The buffer is filled by a **daemon thread with no timeout**,
- * so on a large DOM `isLoading` simply stays true for as long as it takes — and NVDA says so out loud after one
- * second. A blank title during that window is not a broken page, it is "we asked too early", and this project's
- * own first rule is that those must never be the same observation. Reactivating Edge in that window, which is
- * what the code did, cannot help: the browser is fine and NVDA is busy.
- *
- * **These strings are translated.** The guests run English NVDA, so matching them is sound here and stated as a
- * limitation rather than pretended away; a non-English guest falls back to the budget, which is why the budget
- * still exists.
- */
-export const NVDA_LOADING_RE = /loading document/i;
-export const NVDA_REFRESHED_RE = /\brefreshed\b/i;
+/** The last guard on the wait for one mode sound; the sound itself ends it. */
+export const MODE_SOUND_MS = 3_000;
 
-/** How long NVDA+F5 waits for the first phrase of its answer. NVDA says "Loading document..." after one second. */
-export const REFRESH_ANSWER_MS = 3_000;
-/** One wait for the end of a load that was announced. */
-export const LOAD_LISTEN_MS = 5_000;
+/** NVDA+Space is pressed at most this often in one ask: a silent first press, then focus mode, then browse mode. */
+const MAX_PRESSES = 3;
+/** With a buffer a press that says nothing is followed by one that sounds, because it flips the mode. */
+const SILENT_PRESSES_FOR_NO_ANSWER = 2;
 
 /** How many times NVDA is asked, at most, in one restore. */
 const MAX_ASKS = 3;
 
-/**
- * guidepup logs what is heard DURING one of its actions, and by default only the first phrase within 500 ms. Both
- * actions below log every phrase instead: an answer behind a live region, or a slow one, is still heard.
- */
-export const hearingFor = (ms: number) => ({ capture: true, captureOptions: { initialTimeout: ms } });
-
-export type RefreshSeams = {
-  /** NVDA+F5, hearing its answer. In focus mode NVDA has no script for it, so the browser gets F5. */
-  refresh: () => Promise<{ documentReplaced: boolean | null } | void>;
-  /** Press nothing and log what is said meanwhile. */
-  listen: () => Promise<unknown>;
-  spokenLog: () => Promise<string[]>;
+export type ModeSoundSeams = {
+  /** NVDA+Space, sent without waiting for NVDA to stop speaking or to start. */
+  press: () => Promise<unknown>;
+  sounds: ModeSounds;
+  /** The page's count of focus events, `null` when it did not say. */
+  focusEvents: () => Promise<number | null>;
   now: () => number;
 };
 
-/** Ask a screen reader that cannot say its mode: "Refreshed" in the speech that is new since NVDA+F5. */
-export async function askByRefresh(seams: RefreshSeams): Promise<ReadingMode | null> {
-  const before = (await seams.spokenLog()).length;
-  const startedAt = seams.now();
-  const sent = await seams.refresh();
-  // The browser took the key and loaded the page again (A11-1112): nothing was answered about the document now there.
-  if (sent && sent.documentReplaced === true) return null;
-  for (;;) {
-    const heard = (await seams.spokenLog()).slice(before).join(" | ");
-    if (NVDA_REFRESHED_RE.test(heard)) return "browse";
-    if (!NVDA_LOADING_RE.test(heard) || seams.now() - startedAt >= BUFFER_READY_BUDGET_MS) return "focus";
-    await seams.listen();
+/** `silent`: NVDA answered nothing. `not-sent`: the key never left, so NVDA was asked nothing. */
+type SoundOutcome = ReadingMode | "silent" | "not-sent";
+
+/** One ask: what each sent press was answered with (`null` when the limit passed), and whether the page saw a focus. */
+export type SoundAsk = {
+  outcome: SoundOutcome;
+  presses: number;
+  sounds: ({ mode: ReadingMode; afterMs: number } | null)[];
+  focusMoved: boolean | null;
+  error?: string;
+};
+
+async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved">> {
+  const sounds: SoundAsk["sounds"] = [];
+  let silentInARow = 0;
+  let lastHeard: ReadingMode | null = null;
+  const noAnswer = () => silentInARow >= SILENT_PRESSES_FOR_NO_ANSWER;
+  while (sounds.length < MAX_PRESSES && !noAnswer() && lastHeard !== "browse") {
+    const since = seams.sounds.count();
+    const pressedAt = seams.now();
+    try {
+      await seams.press();
+    } catch (error) {
+      if (faultCode(error)) throw error;
+      return { outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error) };
+    }
+    const heard = await seams.sounds.next(since, MODE_SOUND_MS);
+    sounds.push(heard && { mode: heard.mode, afterMs: heard.atMs - pressedAt });
+    silentInARow = heard ? 0 : silentInARow + 1;
+    lastHeard = heard?.mode ?? lastHeard;
   }
+  return { outcome: (noAnswer() ? null : lastHeard) ?? "silent", presses: sounds.length, sounds };
+}
+
+export async function askByModeSound(seams: ModeSoundSeams): Promise<SoundAsk> {
+  const before = await seams.focusEvents().catch(() => null);
+  const asked = await pressUntilBrowse(seams);
+  const after = await seams.focusEvents().catch(() => null);
+  return { ...asked, focusMoved: before === null || after === null ? null : after !== before };
+}
+
+/** guidepup's question as the proof asks it, with what each ask heard. */
+export function modeSoundQuestion(seams: ModeSoundSeams) {
+  const asks: SoundAsk[] = [];
+  return {
+    asks,
+    /** `null` when NVDA answered nothing. Throws when the key could not be sent. */
+    async ask(): Promise<ReadingMode | null> {
+      const asked = await askByModeSound(seams);
+      asks.push(asked);
+      if (asked.outcome === "not-sent") throw new Error(asked.error);
+      return asked.outcome === "silent" ? null : asked.outcome;
+    },
+    /** NVDA played its focus mode sound after the last answer: a page that took the focus back into a field. */
+    focusSoundSinceAnswer: (): boolean => asks.at(-1)?.outcome === "browse" && seams.sounds.last()?.mode === "focus",
+  };
+}
+
+export type ModeSoundQuestion = ReturnType<typeof modeSoundQuestion>;
+
+/** Why guidepup's browse mode was not proven. `answer-outdated`: a frame or a field took the focus after a browse answer. */
+export type NotProvenReason = "focus-mode" | "no-buffer" | "not-asked" | "answer-outdated";
+
+function whyNotProven(question: ModeSoundQuestion): NotProvenReason {
+  const outcome = question.asks.at(-1)?.outcome;
+  if (outcome === "not-sent") return "not-asked";
+  if (outcome === "silent") return "no-buffer";
+  return outcome === "focus" || question.focusSoundSinceAnswer() ? "focus-mode" : "answer-outdated";
 }
 
 /**
  * `held` is `false` only when the document says it does not hold the keyboard; `inFrame`, when a frame is its active
- * element; `inField`, when a key sent now would be typed into the page.
+ * element.
  */
-export type PageFocus = { held: boolean; inFrame: boolean; inField: boolean };
+export type PageFocus = { held: boolean; inFrame: boolean };
 
 /** A step of the way back, and the mode NVDA gave at the next ask; `null` when it gave none, or was not asked again. */
-export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "leaveField" | "toggle"; mode: ReadingMode | null };
+export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "toggle"; mode: ReadingMode | null };
 
 export type BrowseModeProofSeams = {
   /** NVDA's mode, or `null` when it cannot be told. */
   ask: () => Promise<ReadingMode | null>;
-  provenBy: "readingMode" | "refreshed";
+  provenBy: "readingMode" | "modeSound";
+  /** Set for `modeSound`: the question `ask` puts, with what it heard. */
+  question?: ModeSoundQuestion | undefined;
   /** NVDA+Space: the probe's own toggle into focus mode, undone. */
   toggle: () => Promise<unknown>;
   /** `performance.timeOrigin`, which differs once the document is replaced; `null` when it cannot be read. */
   readDocumentOrigin: () => Promise<number | null>;
-  /** The remedy between two asks when NVDA says focus mode. */
+  /** The remedy between two asks when our NVDA says focus mode. */
   leaveFocusMode: () => Promise<unknown>;
   /** Where the focus is, as the page says it; `null` when it did not say. */
   readPage: () => Promise<PageFocus | null>;
   bringToFront: () => Promise<unknown>;
-  /** Put the focus back on the page's own document, out of a frame or a field. It presses no key. */
+  /** Put the focus back on the page's own document, out of a frame. It presses no key. */
   focusDocument: () => Promise<unknown>;
-  /** Rebuild the buffer where the ask did not. */
+  /** Rebuild the buffer of a reused window. */
   rebuild: () => Promise<unknown>;
   anchor: () => Promise<unknown>;
   /** Throws the fault of another cause of no answer (a mute screen reader, another window), which a retry can cure. */
-  refuseOtherCause: () => Promise<unknown>;
+  refuseOtherCause: (reason?: NotProvenReason) => Promise<unknown>;
   /** The focus read after the anchor. True when it found focus not clear and ran the check that takes it out. */
   clearedAField: () => Promise<boolean>;
   mark: (event: string, fields: Record<string, unknown>) => void;
@@ -129,9 +160,12 @@ function unlessFault<T>(fallback: T) {
   };
 }
 
-/** NVDA+Space again, except where it could turn focus mode ON: a new document already starts in browse mode. */
+/**
+ * NVDA+Space again, except where it could turn focus mode ON: a new document already starts in browse mode. Guidepup's
+ * question presses NVDA+Space until browse mode is heard, so it undoes the toggle itself.
+ */
 async function undoToggle(toggledOn: ProbeExit["toggledOn"], seams: BrowseModeProofSeams): Promise<boolean> {
-  if (!toggledOn) return false;
+  if (!toggledOn || seams.provenBy !== "readingMode") return false;
   const now = await seams.readDocumentOrigin().catch(() => null);
   if (toggledOn.origin !== null && now !== null && now !== toggledOn.origin) return false;
   return seams.toggle().then(() => true, unlessFault(false));
@@ -181,41 +215,29 @@ function asker(seams: BrowseModeProofSeams) {
   const record = wayBackRecord();
   // NVDA+Space for a missing mode is pressed once: a second press could undo the first.
   let toggledForNoMode = false;
-  let unanswered = false;
-
-  /**
-   * Guidepup's question is a key the browser takes where NVDA has no buffer or is in focus mode, so the page is reached
-   * before it. A page that was loaded again for it can focus its field at every load: that field is left, or each question
-   * would load the page once more.
-   */
-  async function reachPageForTheKey() {
-    const { page } = await reachPage(seams, record);
-    if (!unanswered || !page?.inField || page.inFrame) return;
-    await seams.focusDocument().catch(unlessFault(undefined));
-    record.took("leaveField");
-  }
 
   /** `undefined` for an ask that failed, which says nothing about NVDA's mode. */
   async function ask() {
-    if (seams.provenBy === "refreshed") await reachPageForTheKey();
+    // A frame can have a buffer of its own, so it is left before NVDA is asked (A11-1112).
+    if (seams.provenBy === "modeSound") await reachPage(seams, record);
     state.asks += 1;
     const answer = await seams.ask().catch(unlessFault(undefined));
-    unanswered = answer === null;
     state.mode = answer ?? null;
     record.answer(state.mode);
     return answer;
   }
 
+  /** Guidepup's question is its own remedy: only the page is reached again for it. */
   async function remedy(answer: ReadingMode | null | undefined) {
     const { page, moved } = await reachPage(seams, record);
-    if (moved) return;
+    if (moved || seams.provenBy !== "readingMode") return;
     if (answer === "focus") {
       await seams.leaveFocusMode().catch(unlessFault(undefined));
       record.took("toggle");
       return;
     }
-    // Our NVDA says `null` where the focus has no buffer, and NVDA+Space makes it find one. Guidepup's `null` is no answer.
-    if (answer !== null || seams.provenBy !== "readingMode" || !page || toggledForNoMode) return;
+    // Our NVDA says `null` where the focus has no buffer, and NVDA+Space makes it find one.
+    if (answer !== null || !page || toggledForNoMode) return;
     toggledForNoMode = true;
     await seams.toggle().catch(unlessFault(undefined));
     record.took("toggle");
@@ -245,25 +267,28 @@ async function anchorInBrowseMode(nvda: ReturnType<typeof asker>, seams: BrowseM
   await seams.anchor();
   const field = await seams.clearedAField();
   const frame = await leftFrame(await readPage(seams), seams, nvda.record);
-  if (!field && !frame) return true;
+  const focusSound = seams.question?.focusSoundSinceAnswer() === true;
+  if (!field && !frame && !focusSound) return true;
   // Out of asks means the last answer predates the field or the frame.
   if (nvda.state.asks >= MAX_ASKS || !(await nvda.untilBrowse())) return false;
   await seams.anchor();
-  return !(await readPage(seams))?.inFrame;
+  return !(await readPage(seams))?.inFrame && seams.question?.focusSoundSinceAnswer() !== true;
 }
 
 const MODE_WORDS: Record<ReadingMode, string> = { browse: "browse mode", focus: "focus mode" };
 
-function notProvenMessage(exit: ProbeExit, asks: number, mode: ReadingMode | null): string {
+function notProvenMessage(exit: ProbeExit, { asks, mode }: { asks: number; mode: ReadingMode | null }, reason?: NotProvenReason): string {
   const where = exit.field ? `on "${exit.field}"` : "on no field";
   // A "browse" answer that a field focused since has outdated is not a mode NVDA is known to be in.
   const state = mode === "focus" ? `is in ${MODE_WORDS.focus}` : "is not known to be in browse mode";
-  return `after the ${exit.probe} probe ${where}, NVDA ${state} after ${asks} checks`;
+  const why = reason ? ` (${reason})` : "";
+  return `after the ${exit.probe} probe ${where}, NVDA ${state} after ${asks} checks${why}`;
 }
 
 /**
  * Leave the probe in browse mode, proven by NVDA, with the cursor at the top. Marks `<label>BrowseRestored` with what
- * was proven, the way back's steps and its time, and throws `browse-mode-not-proven` when nothing was.
+ * was proven, the way back's steps and its time, and throws `browse-mode-not-proven` when nothing was. guidepup's mark
+ * also holds what each ask heard, and why nothing was proven.
  */
 export async function proveBrowseMode(label: string, exit: ProbeExit, seams: BrowseModeProofSeams): Promise<void> {
   const startedAt = Date.now();
@@ -272,11 +297,14 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   if (toggled) nvda.record.took("undoToggle");
   const proven = await anchorInBrowseMode(nvda, seams);
   const { asks, mode } = nvda.state;
+  const { question } = seams;
+  const reason = proven || !question ? undefined : whyNotProven(question);
   seams.mark(`${label}BrowseRestored`, {
     via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? seams.provenBy : null,
     wayBack: nvda.record.steps, ms: Date.now() - startedAt,
+    ...(question && { asked: question.asks }), ...(reason && { reason }),
   });
   if (proven) return;
-  await seams.refuseOtherCause();
-  throw captureFault(FAULT.BROWSE_MODE_NOT_PROVEN, notProvenMessage(exit, asks, mode));
+  await seams.refuseOtherCause(reason);
+  throw captureFault(FAULT.BROWSE_MODE_NOT_PROVEN, notProvenMessage(exit, nvda.state, reason));
 }

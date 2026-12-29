@@ -57,7 +57,7 @@ import { MAX_REPRESSES, quickNavPresser, type KeyListener, type KeysCancelled, t
 import { proveAtEdge, proveOnTheWay, stepBack, type KnownPath, type Proof } from "./sweep-place.ts";
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
-import { askByRefresh, hearingFor, LOAD_LISTEN_MS, proveBrowseMode, REFRESH_ANSWER_MS, type BrowseModeProofSeams, type PageFocus, type ProbeExit, type RefreshSeams } from "./browse-mode-proof.ts";
+import { modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type ModeSoundSeams, type PageFocus, type ProbeExit } from "./browse-mode-proof.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -74,12 +74,11 @@ import {
   // IMPORT where no screen reader exists, so importing it here statically crashed every consumer of this
   // file on any other host. `capture-setup.ts` already owns the one lazy-loaded binding; `nvda` is a live
   // `export let`, so it reflects whatever `ensureGuidepup()` fills in there.
-  nvda, ensureGuidepup, refuseForeignWindow, waitForPageToSettle,
+  nvda, ensureGuidepup, modeSounds, refuseForeignWindow, waitForPageToSettle,
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
-import { pressRefreshKey } from "./browse-buffer-refresh.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { BEFORE_FIRST_SWEEP, refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
@@ -4701,9 +4700,7 @@ async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => P
 
 async function readPageFocus(): Promise<PageFocus | null> {
   const focus = await readFocusDescriptor();
-  return focus && {
-    held: focus.hasFocus !== false, inFrame: focus.inFrame === true, inField: focusTypesIntoPage(focus) === "types",
-  };
+  return focus && { held: focus.hasFocus !== false, inFrame: focus.inFrame === true };
 }
 
 /** One page read says whether the keyboard left the page's own document; a page that did not answer is not taken to have. */
@@ -4712,54 +4709,39 @@ async function offTheDocument(): Promise<boolean> {
   return page !== null && (!page.held || page.inFrame);
 }
 
-/**
- * The ask's own NVDA+F5, only where the page holds the keyboard, as `refreshBrowseBuffer`'s (A11-943). Not pressed, nothing
- * is heard, the ask answers "focus", and the proof brings the page to the front.
- */
-async function askRefreshKey(diag: Diag, press: () => Promise<unknown>) {
-  const { pressed, why, documentReplaced } = await pressRefreshKey({
-    holdsKeyboard: async () => (await readFocusDescriptor().catch(() => null))?.hasFocus !== false,
-    bringToFront: bringPageToFront,
-    documentOrigin: () => readDocumentOrigin().catch(() => null),
-    press,
-  });
-  if (!pressed || documentReplaced) diag.mark("browseRefreshAsk", { pressed, why, documentReplaced });
-  if (documentReplaced) await waitForPageToSettle(diag);
-  return { documentReplaced };
-}
-
-/** guidepup's side of the ask: NVDA+F5, and listening on while a load it announced goes on. */
-export function liveRefreshSeams(label: string, diag: Diag, perform: (command: Untyped, options: Record<string, unknown>) => Promise<unknown>): RefreshSeams {
+/** guidepup's side of the ask: NVDA+Space, without its wait for silence, which a page that keeps talking never ends. */
+export function liveModeSoundSeams(perform: (command: Untyped, options: Record<string, unknown>) => Promise<unknown>): ModeSoundSeams {
   return {
-    refresh: () => askRefreshKey(diag, () => perform(nvda.keyboardCommands.refreshBrowseDocument, hearingFor(REFRESH_ANSWER_MS))),
-    // A command with no key: guidepup presses nothing and logs what is said while it waits.
-    listen: () => perform({ keyCode: [] }, hearingFor(LOAD_LISTEN_MS)),
-    spokenLog: async () => ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, label)) || []).map(String),
+    press: () => perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode, { capture: false }),
+    sounds: modeSounds,
+    focusEvents: async () => (await readFocusDescriptor())?.focusEvents ?? null,
     now: () => Date.now(),
   };
 }
 
-/** The proof against the live NVDA and page. `nvda.readingMode` is our own NVDA's; guidepup is heard answering NVDA+F5. */
+/** The proof against the live NVDA and page. `nvda.readingMode` is our own NVDA's; guidepup's answers NVDA+Space with a sound. */
 function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<boolean>): BrowseModeProofSeams {
   const perform = (command: Untyped, options?: Record<string, unknown>) =>
     withTimeout(nvda.perform(command, options), NAV_TIMEOUT_MS, label);
   const toggle = () => perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode);
   const asked = nvda.readingMode;
+  const question = asked ? undefined : modeSoundQuestion(liveModeSoundSeams(perform));
   return {
-    provenBy: asked ? "readingMode" : "refreshed",
-    ask: asked ? () => asked.current() : () => askByRefresh(liveRefreshSeams(label, diag, perform)),
+    provenBy: asked ? "readingMode" : "modeSound",
+    question,
+    ask: question ? question.ask : () => asked!.current(),
     toggle,
     readDocumentOrigin,
     leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,
     readPage: readPageFocus,
     bringToFront: bringPageToFront,
     focusDocument: restoreTopDocumentFocus,
-    // Guidepup's ask IS the rebuild.
-    rebuild: async () => { if (asked) await refreshBrowseBuffer(diag); },
+    rebuild: () => refreshBrowseBuffer(diag),
     anchor: () => anchorToTop(holdEscape),
-    refuseOtherCause: async () => {
+    refuseOtherCause: async (reason) => {
       await refuseForeignWindow(diag);
-      if (!(await reportedTitle(diag))) {
+      // A key that could not be sent leaves guidepup's queue held, so no title could be heard either (A11-1117).
+      if (reason !== "not-asked" && !(await reportedTitle(diag))) {
         throw captureFault(FAULT.SCREEN_READER_MUTE, `NVDA said nothing when asked for the title after the ${label} restore`);
       }
     },

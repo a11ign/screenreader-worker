@@ -27,6 +27,8 @@ const world = rs.hoisted(() => {
     focus: "button" as Focus,
     /** NVDA's focus mode: on while the capture begins with focus in a field. */
     focusMode: false,
+    /** A11-1117: the mode sounds NVDA played. */
+    heard: [] as ("browse" | "focus")[],
     log: [] as string[],
     /** NVDA's own Elements List window: the Escape that closes it never reaches the page. */
     elementsList: false,
@@ -74,7 +76,10 @@ const world = rs.hoisted(() => {
     perform: async (command: string) => {
       state.keys.push({ key: command, dialog: state.dialog, reachedPage: false, inside: state.inside });
       state.elementsList ||= command === "browseModeElementsList";
-      if (command === "toggleBetweenBrowseAndFocusMode") state.focusMode = !state.focusMode;
+      if (command === "toggleBetweenBrowseAndFocusMode") {
+        state.focusMode = !state.focusMode;
+        state.heard.push(state.focusMode ? "focus" : "browse");
+      }
       // A11-913: NVDA answers NVDA+F5 in browse mode only.
       const heard = command === "refreshBrowseDocument" && !state.focusMode ? "Refreshed" : state.echo ? "h" : "no next item";
       state.log.push(command === "browseModeElementsList" ? "Elements list" : heard);
@@ -83,11 +88,14 @@ const world = rs.hoisted(() => {
     lastSpokenPhrase: async () => "Accept, button",
     spokenPhraseLog: async () => [...state.log],
   };
-  return { state, nvda };
+  const sound = (index: number) => (state.heard[index] ? { mode: state.heard[index]!, atMs: 0 } : null);
+  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1) };
+  return { state, nvda, modeSounds };
 });
 
 rs.mock("./capture-setup.ts", () => ({
   nvda: world.nvda,
+  modeSounds: world.modeSounds,
   ensureGuidepup: async () => undefined,
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
@@ -191,7 +199,7 @@ const PRESSING = ["Escape", "Enter", "Space"];
 async function capture(world_: Partial<typeof world.state> = {}, opts: Record<string, unknown> = EVERY_PROBE) {
   Object.assign(world.state, {
     dialog: true, sealed: true, inside: false, focus: "body", entryFails: false, reentryFails: false, pageUnreadable: false, echo: false,
-    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], elementsList: false, pageTitle: null, landed: null, content: null, transcript: ["A page", "Accept, button"], ...world_,
+    headings: 0, emptyWalk: false, tabStops: 1, keyReloads: false, steps: [], log: [], keys: [], heard: [], elementsList: false, pageTitle: null, landed: null, content: null, transcript: ["A page", "Accept, button"], ...world_,
   });
   world.state.focusMode = world.state.focus === "field";
   const marks: Mark[] = [];

@@ -50,6 +50,8 @@ export const WORKER_FILES = [
   "browse-buffer-refresh.ts",
   // A11-913: NVDA's proof of browse mode after a probe; `capture-probes.ts` and `capture-setup.ts` import it.
   "browse-mode-proof.ts",
+  // A11-1117: guidepup's NVDA's mode sounds; `capture-setup.ts` imports it.
+  "mode-sound.ts",
   // A11-997: whether NVDA+F5 is pressed again before the first sweep; `capture-probes.ts` imports it.
   "refresh-before-sweeps.ts",
   "capture-pure.ts",

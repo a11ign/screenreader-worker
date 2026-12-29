@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { pressRefreshKey, type RefreshKeySeams } from "./browse-buffer-refresh.ts";
+import { heardRefreshed, pressRefreshKey, type RefreshKeySeams } from "./browse-buffer-refresh.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
 type Script = {
@@ -65,4 +65,24 @@ test("a backend that cannot say its mode presses when the page holds the keyboar
   const { s, calls } = seams({});
   assert.equal((await pressRefreshKey(s)).pressed, true);
   assert.deepEqual(calls, ["key"]);
+});
+
+test("an old \"Refreshed\" in the log is not an answer to this NVDA+F5", async () => {
+  const heard = await heardRefreshed({
+    refresh: async () => undefined, listen: async () => undefined, spokenLog: async () => ["Refreshed"], now: () => 0,
+  });
+  assert.equal(heard, false);
+});
+
+test("an announced load is listened to until NVDA says Refreshed; silence is not listened to", async () => {
+  const log: string[] = [];
+  let listened = 0;
+  const ask = (first: string) => heardRefreshed({
+    refresh: async () => { log.push(first); }, spokenLog: async () => [...log], now: () => 0,
+    listen: async () => { listened += 1; log.push(listened === 2 ? "Refreshed" : ""); },
+  });
+  assert.equal(await ask("Loading document..."), true);
+  assert.equal(listened, 2);
+  assert.equal(await ask(""), false);
+  assert.equal(listened, 2);
 });

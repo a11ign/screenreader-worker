@@ -11,7 +11,7 @@
  * graph a DAG: `capture-probes.ts` depends on this file, this file depends on neither of the other two.
  */
 import { activateVerified, focusExistingBrowserWindow } from "./window-focus.ts";
-import { askByRefresh, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, REFRESH_ANSWER_MS } from "./browse-mode-proof.ts";
+import { hearGuidepupModeSounds, type ModeSounds } from "./mode-sound.ts";
 import { execFile, spawn } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -54,7 +54,9 @@ import {
   currentPageUrl, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
   closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
 } from "./browser-session.ts";
-import { pressRefreshKey } from "./browse-buffer-refresh.ts";
+import {
+  heardRefreshed, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, pressRefreshKey, REFRESH_ANSWER_MS,
+} from "./browse-buffer-refresh.ts";
 import { DEBUG_LEVEL, listsNvda, markNvdaStartStages, NVDA_LIST_ARGS, timed, untilNvdaGone } from "./start-timing.ts";
 import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
@@ -111,6 +113,8 @@ type BrowserPreset = { id: string, name: string, image: string, windowTitle: str
  */
 export let nvda: ScreenReaderSession;
 let guidepupNvda: ScreenReaderSession;
+/** The mode sounds guidepup's NVDA plays (A11-1117), set with `nvda`. */
+export let modeSounds: ModeSounds;
 let ownNvda: OwnSession | null = null;
 let backend: ScreenReaderBackend = "guidepup";
 let windowsActivate: (applicationPath: string, applicationWindowTitle: string) => Promise<void>;
@@ -121,6 +125,8 @@ export async function ensureGuidepup() {
   if (guidepupNvda) return;
   const guidepup = await import("@guidepup/guidepup");
   ({ windowsActivate, windowsQuit } = guidepup);
+  // Before `guidepupNvda`, so that a guidepup whose sounds cannot be heard starts no NVDA, on this call or the next.
+  modeSounds = await hearGuidepupModeSounds();
   guidepupNvda = guidepupSession(guidepup.nvda);
   if (backend === "guidepup") nvda = guidepupNvda;
 }
@@ -886,14 +892,13 @@ async function pressAndHearAnswer(diag: Diag): Promise<{ ready: true | null; ref
   const listen = () => (backend === "own" ? sleep(BUFFER_POLL_MS)
     // A command with no key of its own: what is said while it waits is logged.
     : hear({ keyCode: [] }, LOAD_LISTEN_MS).catch((error: unknown) => diag.mark("browseRefreshListenFailed", { error: errMsg(error) })));
-  const mode = await askByRefresh({
+  const refreshed = await heardRefreshed({
     refresh: () => hear(nvda.keyboardCommands.refreshBrowseDocument, REFRESH_ANSWER_MS),
     listen,
     spokenLog: async () => ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "bufferLog")) || []).map(String),
     now: () => Date.now(),
   });
   await waitForSpeechQuiet("browseRefreshSettle");
-  const refreshed = mode === "browse";
   return { ready: refreshed || null, refreshed };
 }
 
