@@ -123,4 +123,45 @@ The restore figure is the median of the restores' `ms`.
   no edit field, so NVDA's cursor stayed, and the sync focused the button under it.
 
 The ticket's Decisions say that the question is then changed, not the page excepted: see the section on not pressing
-above, which no box has run yet.
+above, proven on the boxes below.
+
+## On the boxes, not pressing in browse mode (2026-12-29, worker 0.39.2)
+
+Worker code `464e38088c703c08`, NVDA 2026.3.2, guidepup.
+
+**Smoke, one box** (A11-707): frozen 18100 and 18114 on `a11y-worker-14`, `fj-20261229T123538Z-36d9cf`. Both done, and
+`a11ign-gate-report` against `fj-20261224T112912Z-1ac520` ends `CORRECTNESS: ok` with `withStructure 2`.
+
+**Proof** (the ticket's Decision): two captures each of `tab-bar.html`, `live-region.html`, 18164, 18182, 18100 and
+18110 on `a11y-worker-11`, `-14` and `-16`, `fj-20261229T125508Z-0b22ba`. All 12 done.
+
+- Its 30 restores hold 36 asks: 24 pressed nothing, 12 pressed once, each after a focus sound, and heard `browseMode.wav`.
+  No ask pressed in browse mode and none was `modeUntold`.
+- No restore has a `reason`, and `focusMoved` and `scrolled` are false at every ask.
+- **`tab-bar.html`:** the typing probe starts on the document, as on 0.38.3.
+- **Units:** every transcript, structure list and interaction field of 18100, 18110, 18182 and `tab-bar.html` is among
+  0.38.3's from guidepup (wait times left out). 0.38.3 has no guidepup capture of 18164 or the live page.
+
+| guidepup, median | 0.38.3 restore | 0.39.2 restore | 0.38.3 capture | 0.39.2 capture |
+|---|---|---|---|---|
+| 18100 | 5.1 s | 3.5 s | 311 s | 309 s |
+| 18110 | 8.4 s | 6.1 s | 330 s | 326 s |
+| 18182 | 5.6 s | 3.1 s | 470 s | 468 s |
+| `tab-bar.html` | 5.8 s | 4.2 s | 149 s | 147 s |
+
+0.38.3 has six captures of each page but three of `tab-bar.html`, 0.39.2 two.
+
+### 18164: the press walk ended on an error twice in eight
+
+Six more captures of 18164 (`fj-20261229T132119Z-0d25f6`, `-132125Z-028bf9`) make eight on 0.39.2. All end, and every
+restore is proven. In two (`0b22ba` on `a11y-worker-16`, `0d25f6` on `a11y-worker-11`) the press walk's walk back ended
+`error` (`pressWalk` mark), after 3 trips with no field and after 5 with two. Neither has any `stateChanges`; in the first,
+`activationBudget` counts all 12 fields as skipped.
+
+- The walk follows a new load of the page (`pressStartReload`), not a restore, and no mode question is asked between them.
+  The route probe read the page's heading after it in both, so NVDA had a buffer.
+- The three guidepup captures of 18164 on 0.39.1 had no such error. Eight and three captures of a page that keeps talking
+  cannot say whether the rate differs. The cause is not traced, and the mark does not say what the error was.
+
+The eight also differ among themselves in what the live region cuts into: two lost characters of the typing echo, and in
+one of the proof's two, a transcript line is cut short.
