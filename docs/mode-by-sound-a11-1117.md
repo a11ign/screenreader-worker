@@ -57,13 +57,46 @@ Decisions (2026-12-29): the probe's record is complete before the question, and 
 The keys after the question (the anchor, and the NVDA+F5 of a reused window) still wait for NVDA's silence, as before.
 Whether they end on a page that keeps talking is for the boxes to show.
 
-## Not yet seen on a box: step 2
+## On the boxes (2026-12-29, worker 0.39.1)
 
-No NVDA ran this change. Step 2 shows that the sounds arrive, and:
+Worker code `47baca78801050be`, NVDA 2026.3.2, `a11y-worker-11`, `-14` and `-16`. Jobs `fj-20261229T090153Z-295611`,
+`-091025Z-26fe7a`, `-091856Z-1c28f1`, `-091901Z-0c8ed5` (ours), `-091920Z-1d5e0c`, `-091932Z-2bcca1` (ours).
+Three captures a reader of 18164, 18182, `frame.html`, `tab-bar.html`, 18100, 18101, 18110 and a page whose live region
+changes every 700 ms. All 48 ended. None of their 192 restore marks has a `reason`, no NVDA+F5 was pressed and nothing
+was `not-asked`.
 
-- 18164, 18182, `frame.html`, `tab-bar.html`, three captures a reader, and the still pages against 0.38.3;
-- where an ask says `focusMoved` or `scrolled`, that the units after it are those of 0.38.3. If a unit differs because of
-  it, the question is changed, not the page excepted;
-- a page NVDA never stops reading: 18164 three times, and a small generated page with a live region that changes all the
-  time. `not-asked` there, even once, means an earlier guidepup action's wait for silence is still in the way, and that
-  action is then sent without the wait too.
+The "before" side is 0.38.3: A11-1050's jobs `fj-20261229T072219Z-2f825b`, `-074121Z-0f93c1` (guidepup), `-072224Z-2caf7c`
+and `-072236Z-3b7a61` (ours), and for `tab-bar.html`, the live page, 18100, 18110 and 18182 also
+`-103335Z-0731af`, `-103339Z-3de9d6`, `-103352Z-2dc2f7`, `-103504Z-2d6401`, `-103519Z-127ceb`, `-103531Z-250c50`.
+
+- **The live page could fail.** On 0.38.3 guidepup lost it three times of three ("NVDA said nothing when asked for the
+  title after the dialogEscape restore"). On 0.39.1 all three ended proven.
+- **Still pages (18100, 18101, 18110):** every transcript, structure list and interaction field of 0.39.1 is among
+  0.38.3's, wait times left out. `a11ign-gate-report` against 0.38.3: `CORRECTNESS: ok`, 18 captures a side.
+
+| guidepup, median of three captures | 0.38.3 restore | 0.39.1 restore | 0.38.3 capture | 0.39.1 capture |
+|---|---|---|---|---|
+| 18100 | 5.1 s | 3.9 s | 311 s | 313 s |
+| 18101 | 4.9 s | 3.9 s | 343 s | 340 s |
+| 18110 | 8.4 s | 6.7 s | 329 s | 326 s |
+
+The restore figure is the median of the restores' `ms`.
+
+- **18182** names its frame's document with its address in every 0.39.1 capture. 0.38.3 did so in two of its six, so
+  that is the page's own.
+- **18164** ends in all six captures. 0.38.3 has no guidepup capture of it to compare with. Against our reader on 0.38.3 it
+  has as many transcript lines (101), focus stops (71) and links (70).
+
+### The focus sync changes a unit
+
+`focusMoved` was true at an ask on 18100, 18110, 18164, `tab-bar.html` and the live page, and `scrolled` never was.
+
+- On 18164 it was true at two asks (the dialog restore's, and the second after typing), `scrolled` false. The typing
+  probe after the first still started in the Search field and typed, as our reader did on 0.38.3.
+- On 18100 and 18110 the units are those of 0.38.3.
+- **On `tab-bar.html` a unit differs.** After the dialog restore the typing probe finds the keyboard on "Show a map,
+  button" in all three captures. On 0.38.3 it was on the document in all three (`typedFeedback.focusBefore`). The page has
+  no edit field, so NVDA's cursor stayed, and the sync focused the button under it.
+
+The ticket's Decisions say that the question is then changed, not the page excepted. What it is changed to is not yet
+decided.
