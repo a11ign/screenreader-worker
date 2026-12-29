@@ -631,6 +631,22 @@ test("the browse-mode ask is NVDA+Space sent without guidepup's wait for speech,
   assert.equal(world.state.refreshes, 0);
 });
 
+test("the question waits for the action that holds guidepup's queue, and is sent when that ends", async () => {
+  const sent: unknown[] = [];
+  let end = () => {};
+  let holder: { action: string; ended: Promise<void> } | null = { action: "press Escape", ended: new Promise<void>((resolve) => { end = resolve; }) };
+  Object.assign(world.nvda, { queueHolder: () => holder });
+  try {
+    const pressed = liveModeSoundSeams(async (command) => { sent.push(command); }).press();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual(sent, [], "not queued behind the held action");
+    holder = null;
+    end();
+    await pressed;
+    assert.equal(sent.length, 1);
+  } finally { Object.assign(world.nvda, { queueHolder: undefined }); }
+});
+
 // --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------
 
 const RELOAD: WalkStartReload = { atLoad: 3, atWalk: 3, afterReload: null, reloaded: false, error: null };

@@ -15,6 +15,7 @@
  * mode only while the page says that no frame has the focus: a frame can have a buffer of its own, or none.
  */
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
+import { QueueHeldError } from "./guidepup-session.ts";
 import type { ModeSounds } from "./mode-sound.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
@@ -29,28 +30,36 @@ const SILENT_PRESSES_FOR_NO_ANSWER = 2;
 /** How many times NVDA is asked, at most, in one restore. */
 const MAX_ASKS = 3;
 
+/** `null` where the page did not say. */
+export type PageSigns = { focusEvents: number | null; scroll: string | null };
+
 export type ModeSoundSeams = {
   /** NVDA+Space, sent without waiting for NVDA to stop speaking or to start. */
   press: () => Promise<unknown>;
   sounds: ModeSounds;
-  /** The page's count of focus events, `null` when it did not say. */
-  focusEvents: () => Promise<number | null>;
+  /** What NVDA's focus sync can change on the page: its count of focus events and its scroll position. */
+  page: () => Promise<PageSigns>;
   now: () => number;
 };
 
 /** `silent`: NVDA answered nothing. `not-sent`: the key never left, so NVDA was asked nothing. */
 type SoundOutcome = ReadingMode | "silent" | "not-sent";
 
-/** One ask: what each sent press was answered with (`null` when the limit passed), and whether the page saw a focus. */
+/**
+ * One ask: what each sent press was answered with (`null` when the limit passed), and whether the page saw a focus event
+ * or moved its scroll. `heldBy` names the guidepup action a key that was not sent waited for.
+ */
 export type SoundAsk = {
   outcome: SoundOutcome;
   presses: number;
   sounds: ({ mode: ReadingMode; afterMs: number } | null)[];
   focusMoved: boolean | null;
+  scrolled: boolean | null;
   error?: string;
+  heldBy?: string;
 };
 
-async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved">> {
+async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "focusMoved" | "scrolled">> {
   const sounds: SoundAsk["sounds"] = [];
   let silentInARow = 0;
   let lastHeard: ReadingMode | null = null;
@@ -62,7 +71,10 @@ async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "
       await seams.press();
     } catch (error) {
       if (faultCode(error)) throw error;
-      return { outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error) };
+      return {
+        outcome: "not-sent", presses: sounds.length, sounds, error: String((error as Error).message ?? error),
+        ...(error instanceof QueueHeldError && { heldBy: error.action }),
+      };
     }
     const heard = await seams.sounds.next(since, MODE_SOUND_MS);
     sounds.push(heard && { mode: heard.mode, afterMs: heard.atMs - pressedAt });
@@ -72,11 +84,15 @@ async function pressUntilBrowse(seams: ModeSoundSeams): Promise<Omit<SoundAsk, "
   return { outcome: (noAnswer() ? null : lastHeard) ?? "silent", presses: sounds.length, sounds };
 }
 
+const changed = <T>(before: T | null, after: T | null): boolean | null =>
+  before === null || after === null ? null : before !== after;
+
 export async function askByModeSound(seams: ModeSoundSeams): Promise<SoundAsk> {
-  const before = await seams.focusEvents().catch(() => null);
+  const unread: PageSigns = { focusEvents: null, scroll: null };
+  const before = await seams.page().catch(() => unread);
   const asked = await pressUntilBrowse(seams);
-  const after = await seams.focusEvents().catch(() => null);
-  return { ...asked, focusMoved: before === null || after === null ? null : after !== before };
+  const after = await seams.page().catch(() => unread);
+  return { ...asked, focusMoved: changed(before.focusEvents, after.focusEvents), scrolled: changed(before.scroll, after.scroll) };
 }
 
 /** guidepup's question as the proof asks it, with what each ask heard. */
@@ -277,8 +293,13 @@ async function anchorInBrowseMode(nvda: ReturnType<typeof asker>, seams: BrowseM
 
 const MODE_WORDS: Record<ReadingMode, string> = { browse: "browse mode", focus: "focus mode" };
 
-function notProvenMessage(exit: ProbeExit, { asks, mode }: { asks: number; mode: ReadingMode | null }, reason?: NotProvenReason): string {
+type Failure = { asks: number; mode: ReadingMode | null; reason?: NotProvenReason | undefined; notSent?: SoundAsk | undefined };
+
+function notProvenMessage(exit: ProbeExit, { asks, mode, reason, notSent }: Failure): string {
   const where = exit.field ? `on "${exit.field}"` : "on no field";
+  if (reason === "not-asked") {
+    return `after the ${exit.probe} probe ${where}, NVDA was not asked for its mode (not-asked): ${notSent?.error}`;
+  }
   // A "browse" answer that a field focused since has outdated is not a mode NVDA is known to be in.
   const state = mode === "focus" ? `is in ${MODE_WORDS.focus}` : "is not known to be in browse mode";
   const why = reason ? ` (${reason})` : "";
@@ -306,5 +327,5 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   });
   if (proven) return;
   await seams.refuseOtherCause(reason);
-  throw captureFault(FAULT.BROWSE_MODE_NOT_PROVEN, notProvenMessage(exit, nvda.state, reason));
+  throw captureFault(FAULT.BROWSE_MODE_NOT_PROVEN, notProvenMessage(exit, { ...nvda.state, reason, notSent: question?.asks.at(-1) }));
 }

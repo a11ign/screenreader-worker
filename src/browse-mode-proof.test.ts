@@ -8,6 +8,7 @@ import test from "node:test";
 import { askByModeSound, modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type ModeSoundSeams, type ProbeExit, type SoundAsk } from "./browse-mode-proof.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { createNvdaModeModel } from "./fixtures/nvda-mode-model.ts";
+import { QueueHeldError } from "./guidepup-session.ts";
 import type { ModeSounds } from "./mode-sound.ts";
 
 type World = {
@@ -39,6 +40,8 @@ function soundsOf(heard: readonly ("browse" | "focus")[]): ModeSounds {
 
 type Backend = "modeSound" | "readingMode";
 
+const still = async () => ({ focusEvents: 0, scroll: "0,0" });
+
 function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
   const nvda = createNvdaModeModel();
   const world: World = {
@@ -50,12 +53,12 @@ function fake(over: Partial<World> = {}, backend: Backend = "modeSound") {
   let focusInField = false;
   if (world.noBuffer) nvda.focusMoved(null);
   const toggle = async () => {
-    if (world.queueHeld) throw new Error("browseMode timed out");
+    if (world.queueHeld) throw new QueueHeldError("press Escape");
     sent.push("NVDA+Space");
     if (!world.stuck && !(world.noBuffer && nvda.buffer() === null)) nvda.toggle();
   };
   const question = backend === "modeSound"
-    ? modeSoundQuestion({ press: toggle, sounds: soundsOf(nvda.heard), focusEvents: async () => 0, now: () => 0 })
+    ? modeSoundQuestion({ press: toggle, sounds: soundsOf(nvda.heard), page: still, now: () => 0 })
     : undefined;
   const seams: BrowseModeProofSeams = {
     provenBy: backend,
@@ -153,7 +156,7 @@ function scripted(answers: ("browse" | "focus" | null)[]) {
   let presses = 0;
   const seams: ModeSoundSeams = {
     press: async () => { const answer = answers[presses++]; if (answer) heard.push(answer); },
-    sounds: soundsOf(heard), focusEvents: async () => 0, now: () => 0,
+    sounds: soundsOf(heard), page: still, now: () => 0,
   };
   return { seams, presses: () => presses };
 }
@@ -186,7 +189,7 @@ test("a press that fails with a fault is the capture's own, not a key that was n
   const run = fake();
   const question = modeSoundQuestion({
     press: async () => { throw captureFault(FAULT.OWN_NVDA_SOCKET_CLOSED, "closed"); },
-    sounds: soundsOf([]), focusEvents: async () => 0, now: () => 0,
+    sounds: soundsOf([]), page: still, now: () => 0,
   });
   run.seams.ask = question.ask;
   await assert.rejects(proveBrowseMode("typing", exit, run.seams), { code: "own-nvda-socket-closed" });
@@ -227,7 +230,7 @@ function focusComesBack() {
   const heard: ("browse" | "focus")[] = [];
   const run = fake();
   const question = modeSoundQuestion({
-    press: async () => { heard.push("focus"); }, sounds: soundsOf(heard), focusEvents: async () => 0, now: () => 0,
+    press: async () => { heard.push("focus"); }, sounds: soundsOf(heard), page: still, now: () => 0,
   });
   Object.assign(run.seams, { question, ask: question.ask });
   return { run, heard };
@@ -243,13 +246,14 @@ test("focus mode that comes back each time is focus-mode, and nothing was anchor
   assert.equal(run.sent.includes("anchor"), false);
 });
 
-test("a key that could not be sent is not-asked, not an answer of NVDA's", async () => {
+test("a key that could not be sent is not-asked, naming what held the queue, not an answer of NVDA's", async () => {
   const run = fake({ queueHeld: true });
   assert.deepEqual(await failure(run), {
-    message: "after the dialog probe on no field, NVDA is not known to be in browse mode after 3 checks (not-asked)",
+    message: "after the dialog probe on no field, NVDA was not asked for its mode (not-asked): " +
+      "guidepup's queue was still held by press Escape",
     reason: "not-asked", told: "not-asked",
   });
-  assert.equal((run.marks[0]![1].asked as SoundAsk[])[0]!.error, "browseMode timed out");
+  assert.equal((run.marks[0]![1].asked as SoundAsk[])[0]!.heldBy, "press Escape");
 });
 
 test("a focus mode sound after the answer makes it void, and NVDA is asked again", async () => {
@@ -298,20 +302,24 @@ test("a browse answer outdated by a field, with no ask left, says so", async () 
   assert.equal((await failure(run)).reason, "answer-outdated");
 });
 
-test("each ask records whether the page saw a focus event", async () => {
-  const seen = [4, 5, 5, 5];
-  const seams: ModeSoundSeams = { press: async () => undefined, sounds: soundsOf([]), focusEvents: async () => seen.shift()!, now: () => 0 };
-  assert.equal((await askByModeSound(seams)).focusMoved, true);
-  assert.equal((await askByModeSound(seams)).focusMoved, false);
-  assert.equal((await askByModeSound({ ...seams, focusEvents: async () => null })).focusMoved, null);
-  const unreadFirst: (number | null)[] = [null, 5];
-  assert.equal((await askByModeSound({ ...seams, focusEvents: async () => unreadFirst.shift()! })).focusMoved, null);
+test("each ask records whether the page saw a focus event or scrolled", async () => {
+  const signs = (focusEvents: number | null, scroll: string | null) => ({ focusEvents, scroll });
+  const moved = async (before: ReturnType<typeof signs>, after: ReturnType<typeof signs>) => {
+    const reads = [before, after];
+    const seams: ModeSoundSeams = { press: async () => undefined, sounds: soundsOf([]), page: async () => reads.shift()!, now: () => 0 };
+    const asked = await askByModeSound(seams);
+    return [asked.focusMoved, asked.scrolled];
+  };
+  assert.deepEqual(await moved(signs(4, "0,0"), signs(5, "0,0")), [true, false]);
+  assert.deepEqual(await moved(signs(5, "0,0"), signs(5, "0,900")), [false, true]);
+  assert.deepEqual(await moved(signs(5, "0,0"), signs(null, null)), [null, null]);
+  assert.deepEqual(await moved(signs(null, null), signs(5, "0,0")), [null, null]);
 });
 
 test("each sound is recorded with how long after its press it came", async () => {
   const now = 100;
   const sounds: ModeSounds = { count: () => 0, last: () => null, next: async () => ({ mode: "browse", atMs: now + 40 }) };
-  const asked = await askByModeSound({ press: async () => undefined, sounds, focusEvents: async () => 0, now: () => now });
+  const asked = await askByModeSound({ press: async () => undefined, sounds, page: still, now: () => now });
   assert.deepEqual(asked.sounds, [{ mode: "browse", afterMs: 40 }]);
 });
 

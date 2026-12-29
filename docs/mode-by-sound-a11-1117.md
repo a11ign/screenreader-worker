@@ -28,6 +28,9 @@ So the question must not be a key the browser can take, and must not wait for si
   them on the socket guidepup reads. No NVDA setting changes, so no transcript and no settings digest does.
 - The key is sent with `{ capture: false }`: no Control, no wait for silence, no wait for speech.
 
+Before each press, an earlier guidepup action that has not ended is waited for, for as long as a key is given
+(`NAV_TIMEOUT_MS`): its own promise is the signal. A key sent behind it would go out whenever it ends.
+
 It is pressed until `browseMode.wav` is heard: at most three times, and not after two silent presses in a row. One sound
 is waited for 3 s.
 
@@ -35,24 +38,32 @@ is waited for 3 s.
 |---|---|
 | `focus-mode` | the last ask heard `focusMode.wav` and no `browseMode.wav`, or it came after the answer |
 | `no-buffer` | two silent presses, and NVDA still says the window's title |
-| `not-asked` | the key could not be sent; an earlier guidepup action still held the queue |
+| `not-asked` | the key could not be sent. The message and the mark (`heldBy`) name the guidepup action that still held the queue. NVDA was asked nothing |
 | `answer-outdated` | NVDA answered browse mode, then a frame or a field took the focus and no ask was left |
 
 Two silent presses with no title stay `screen-reader-mute`. The mark's `asked` holds, for each ask, the presses, what each
-was answered with and after how long (`null`: the 3 s passed), and whether the page's `focusEvents` count moved.
+was answered with and after how long (`null`: the 3 s passed), and whether the page's `focusEvents` count (`focusMoved`)
+or its window's scroll position (`scrolled`) moved.
 
 ## A known effect on the page
 
 A press into focus mode by hand runs NVDA's `_focusLastFocusableObject` (`browseMode.py`,
 `_set_disableAutoPassThrough`), which focuses the control under NVDA's cursor if it does not have the focus. An ask that
 starts in browse mode makes that press. No key reaches the page, but a focus event can: the page can scroll or act on it.
-The check after the anchor takes out a field focused this way, not a link or a button. The mark's `focusMoved` says
-whether the page saw a focus event during an ask.
+The check after the anchor takes out a field focused this way, not a link or a button. It is accepted by the ticket's
+Decisions (2026-12-29): the probe's record is complete before the question, and the anchor to the top follows it.
+`scrolled` reads the window only, not a scrolling box inside the page.
 
 The keys after the question (the anchor, and the NVDA+F5 of a reused window) still wait for NVDA's silence, as before.
 Whether they end on a page that keeps talking is for the boxes to show.
 
-## Not yet seen on a box
+## Not yet seen on a box: step 2
 
-No NVDA ran this change. That the sounds arrive, and the proof on 18164, 18182, `frame.html`, `tab-bar.html` and the still
-pages, are step 2.
+No NVDA ran this change. Step 2 shows that the sounds arrive, and:
+
+- 18164, 18182, `frame.html`, `tab-bar.html`, three captures a reader, and the still pages against 0.38.3;
+- where an ask says `focusMoved` or `scrolled`, that the units after it are those of 0.38.3. If a unit differs because of
+  it, the question is changed, not the page excepted;
+- a page NVDA never stops reading: 18164 three times, and a small generated page with a live region that changes all the
+  time. `not-asked` there, even once, means an earlier guidepup action's wait for silence is still in the way, and that
+  action is then sent without the wait too.

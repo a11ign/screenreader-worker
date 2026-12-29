@@ -473,6 +473,6 @@ test("two silent presses and no title are screen-reader-mute; a key that could n
   try {
     await assert.rejects(restore(), { code: "screen-reader-mute" });
     Object.assign(world.state, { silent: false, queueHeld: true });
-    await assert.rejects(restore(), { code: "browse-mode-not-proven", message: /\(not-asked\)$/ });
+    await assert.rejects(restore(), { code: "browse-mode-not-proven", message: /\(not-asked\): the queue is held$/ });
   } finally { Object.assign(world.state, { title: "A page", silent: false, queueHeld: false }); }
 });

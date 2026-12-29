@@ -61,6 +61,8 @@ export interface ScreenReaderSession {
   readonly pressSpeech?: PressSpeech;
   /** Wait for the document a key replaced the page with (A11-973). Absent where the backend cannot say, as guidepup cannot. */
   readonly routeDocument?: RouteDocumentControl;
+  /** The action its queue is on (A11-1117). Absent where the backend has no queue to be held, as ours has not. */
+  readonly queueHolder?: () => import("./guidepup-session.ts").QueueHolder | null;
   start(options?: Options): Promise<void>;
   stop(options?: Options): Promise<void>;
   press(key: string, options?: Options): Promise<unknown>;

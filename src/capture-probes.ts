@@ -58,6 +58,7 @@ import { proveAtEdge, proveOnTheWay, stepBack, type KnownPath, type Proof } from
 import { calmingIncomplete, newScrollSettleTally, recordScrollSettle, type ScrollSettleTally } from "./clean-capture.ts";
 import { readFocusOrUnread } from "./focus-read.ts";
 import { modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type ModeSoundSeams, type PageFocus, type ProbeExit } from "./browse-mode-proof.ts";
+import { untilQueueFree } from "./guidepup-session.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, type DocumentStart } from "./tab-walk.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
@@ -4709,12 +4710,21 @@ async function offTheDocument(): Promise<boolean> {
   return page !== null && (!page.held || page.inFrame);
 }
 
-/** guidepup's side of the ask: NVDA+Space, without its wait for silence, which a page that keeps talking never ends. */
+/**
+ * guidepup's side of the ask: NVDA+Space, without its wait for silence, which a page that keeps talking never ends. An
+ * earlier action that still waits for one is waited for first, so the key is never left queued behind it.
+ */
 export function liveModeSoundSeams(perform: (command: Untyped, options: Record<string, unknown>) => Promise<unknown>): ModeSoundSeams {
   return {
-    press: () => perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode, { capture: false }),
+    press: async () => {
+      await untilQueueFree(() => nvda.queueHolder?.() ?? null, NAV_TIMEOUT_MS);
+      await perform(nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode, { capture: false });
+    },
     sounds: modeSounds,
-    focusEvents: async () => (await readFocusDescriptor())?.focusEvents ?? null,
+    page: async () => ({
+      focusEvents: (await readFocusDescriptor())?.focusEvents ?? null,
+      scroll: ((await guardEvaluate('window.scrollX + "," + window.scrollY')) ?? null) as string | null,
+    }),
     now: () => Date.now(),
   };
 }
