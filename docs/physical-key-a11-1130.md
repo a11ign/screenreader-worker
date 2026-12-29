@@ -71,9 +71,10 @@ The first eleven rows are equal. The rest are these, and none is a scan code:
 - **`Unidentified`.** NVDA's own placeholder: when it takes the main key of a chord whose modifiers could act alone, it sends the
   unused key `VK_NONE` so the application sees that something was pressed (`keyboardHandler.py`,
   `KeyboardInputGesture.executeScript`). Seven under each reader, the same `key`, `code`, `location` and `repeat`. The modifier
-  flags differ because guidepup is holding the script key's modifiers, which ours never presses: the same exception, seen on a
-  second event. **A page can tell the readers apart here**, and a person's keyboard would be like guidepup's. Pressing those
-  modifiers is not in this ticket; it was filed as a finding of its own.
+  flags differ. **The limit, in plain words:** a person's own keyboard holds Ctrl+Alt while NVDA runs such a script, and our
+  reader presses no modifier for it, so a page that acts on `ctrlKey` or `altKey` of an `Unidentified` `keydown` can still
+  tell the readers apart. The ticket's Decisions accept this: these flags are listed and not counted, and pressing a script
+  chord's modifiers is filed only if a later comparison finds a page whose speech differs for it.
 
 ## Keys that did not reach the page
 
