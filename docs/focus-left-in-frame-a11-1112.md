@@ -31,13 +31,43 @@ Every restore was proven and no capture failed.
 | `tab-bar.html`, 3 captures | the same job | the same job |
 | 18182, 3 captures | `-045845Z-3b095a`, `-050836Z-0f7747`, `-050848Z-144728` | `-051317Z-002cd7`, `-051329Z-2f0f93`, `-051342Z-228eb8` |
 
-## Time on a page where the walk reaches the browser's tab bar
+## Time where the walk reaches the browser's tab bar
 
-`tab-bar.html`, guidepup, three captures. 0.37.4 (`fj-20261229T035046Z-00a672`) against 0.38.1:
+A probe that leaves the keyboard outside the page is now brought back and proven before the capture goes on. The ticket's
+Decision of 2026-12-29 accepts that time. It is read here from the traces of the captures above and of 0.37.4; no box was
+run for it. `tab-bar.html`, three captures, from the end of `focusContext` to the end of its restore:
 
-- The dialog restore is the same: one ask, `anchorToTop`, about 3.9 s.
-- From the end of `focusContext` to the end of its restore: 2.2 to 2.8 s before, 6.5 to 7.6 s after. Before, that probe
-  only anchored and the keyboard stayed outside the page. Now the page is brought to the front and browse mode proven.
+| Reader | 0.37.4 | 0.38.1 |
+|---|---|---|
+| guidepup | 2.2 to 2.8 s (`fj-20261229T035046Z-00a672`) | 6.5 to 7.6 s |
+| ours | not captured | 7.2 s |
+
+**Our reader, 7.2 s** (`ownNvdaRecord` has each key's time):
+
+- About 5.0 s is a fixed wait. The first mode question is asked with the focus in the tab bar, where NVDA has no mode, and
+  `settledMode` waits for one until `modeDocumentMs` (5000 ms) has passed: `src/own-nvda/session.ts:87`, waited at
+  `:460-471`. Between the key before the restore (`nvda+t`) and its first key (`escape`) lie 6.4 s.
+- About 1.4 s is the rest of that gap: bringing the page to the front, reading it, and the second question.
+- About 0.8 s is the anchor: Escape, whose window is 400 ms, Ctrl+Home and the wait for quiet speech.
+
+**The finding:** that 5 s wait should end on a signal, the focus event or the buffer's own state (filed through
+`found-on-path.json`; this change does not touch it).
+
+**guidepup, 6.5 to 7.6 s:** the trace holds no time for each of its keys, so the restore cannot be split from it. Before,
+the probe only anchored (Escape and Ctrl+Home, 2.2 to 2.8 s). The added 4 to 5 s are what the code adds there: bringing
+the page to the front and NVDA+F5 with the wait for what NVDA says. That split is read from the code, not from a trace.
+
+The dialog restore on the same page is the same as before: one ask, `anchorToTop`, about 3.9 s.
+
+The bound that stands, our reader taking less than guidepup on the same page, holds for whole captures on 0.38.1:
+
+| Page | Ours | guidepup |
+|---|---|---|
+| `tab-bar.html` | 71 to 74 s | 150 to 154 s |
+| `frame.html` | 93 s | 177 to 185 s |
+| 18182 | 238 to 243 s | 467 to 469 s |
+
+It does not hold for this one restore, where the fixed wait puts ours (7.2 s) level with guidepup (6.5 to 7.6 s).
 
 ## Why, in NVDA 2026.3.2's source
 
