@@ -13,7 +13,8 @@
  *  4. "off screen" is read live from the browser when NVDA is asked (`processAndLabelStates.py`, `OutputReason.QUERY`), so a
  *     page that scrolls after its load says it until it has stopped.
  *
- * THE RULE. The page first, which is one question a key: nothing changed, and the key is pressed. Something changed, and NVDA
+ * THE RULE. The page first, which is one question a key: nothing changed, and the key is pressed (an update of NVDA's buffer
+ * alone counts only where an element that may hold what the page cannot see is drawn). Something changed, and NVDA
  * says where the next key reads (`near`); nothing changed there, and the key is pressed. Something did: wait until nothing
  * changed there for `nearQuietMs`, NVDA has answered a marker, and a second `near` says the same place and text.
  * "There" for what the page puts in, and for an image still loading, is READING ORDER: between the current line and the next in
@@ -168,18 +169,20 @@ export class CatchUp {
 
   private async held(io: CatchUpIo, ceilingMs: number): Promise<CaughtUp | null> {
     const startedAt = io.now();
-    const page = await this.askPage(io, null);
-    this.question = { ms: Math.round(io.now() - startedAt), bufferChanged: io.changedSinceKey(), ...(page ? firstAnswer(page) : {}) };
+    const bufferChanged = io.changedSinceKey();
+    const page = await this.askPage(io, null, bufferChanged);
+    this.question = { ms: Math.round(io.now() - startedAt), bufferChanged, ...(page ? firstAnswer(page) : {}) };
     if (!page) return null;
     const loaded = page.origin !== this.origin;
     this.origin = page.origin;
     if (loaded) return this.afterLoad(io, ceilingMs);
-    return page.changed || io.changedSinceKey() ? this.nearTheLine(io, ceilingMs) : null;
+    // An update with nothing changed (our own key moving the focus) matters only where something can hide what changed.
+    return page.changed || (bufferChanged && page.opaque) ? this.nearTheLine(io, ceilingMs) : null;
   }
 
-  private async askPage(io: CatchUpIo, rect: PageRect | null): Promise<PageAnswer | null> {
+  private async askPage(io: CatchUpIo, rect: PageRect | null, anywhere = false): Promise<PageAnswer | null> {
     const startedAt = io.now();
-    const answer = await io.page.ask({ rect, recentMs: this.bounds.nearQuietMs });
+    const answer = await io.page.ask({ rect, recentMs: this.bounds.nearQuietMs, ...(anywhere ? { anywhere } : {}) });
     this.totals.askedMs += io.now() - startedAt;
     if (!answer) this.missedOne = true;
     if (answer?.byHeight) this.totals.byHeight += 1;

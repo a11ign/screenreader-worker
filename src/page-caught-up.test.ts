@@ -70,6 +70,13 @@ describe("near the line", () => {
     expect(log.slice(-3)).toEqual(["marker", "near", "page:near"]);
   });
 
+  test("an update of NVDA's buffer with nothing changed and nothing that can hide a change: NVDA is not asked", async () => {
+    const rule = await seen();
+    const { io, log } = world({ changedSinceKey: true });
+    expect(await rule.beforeKey(io)).toBeNull();
+    expect(log).toEqual(["page"]);
+  });
+
   test("an answer judged by height alone is counted", async () => {
     const rule = await seen();
     await rule.beforeKey(world({ page: (_at, { rect }) => ({ ...still, changed: true, stillForMs: 0, byHeight: rect !== null }) }).io);
@@ -118,7 +125,7 @@ describe("near the line: what the page cannot see, and what is not answered", ()
   test("a frame near the line, which the page cannot see into, is waited for by the buffer's quiet", async () => {
     const rule = await seen();
     const { io, now } = world({
-      page: (_at, { rect }) => ({ ...still, opaque: Boolean(rect) }),
+      page: (_at, { rect, anywhere }) => ({ ...still, opaque: Boolean(rect) || Boolean(anywhere) }),
       bufferAt: (at) => Math.min(at, 1_500),
       changedSinceKey: true,
     });
@@ -134,7 +141,7 @@ describe("near the line: what the page cannot see, and what is not answered", ()
 
   test("a buffer still updating at the ceiling is named as the missing signal", async () => {
     const rule = await seen();
-    const { io } = world({ page: (_at, { rect }) => ({ ...still, opaque: Boolean(rect) }), bufferAt: (at) => at, changedSinceKey: true });
+    const { io } = world({ page: (_at, { rect, anywhere }) => ({ ...still, opaque: Boolean(rect) || Boolean(anywhere) }), bufferAt: (at) => at, changedSinceKey: true });
     expect(await rule.beforeKey(io)).toMatchObject({ endedBy: "ceiling", missing: "buffer" });
   });
 

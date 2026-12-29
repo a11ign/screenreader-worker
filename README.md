@@ -80,7 +80,8 @@ fails with `own-nvda-build-outdated`. A modal that opened during the wait (`moda
 follows, unless focus types. The wait counts against the capture's `maxMs`. guidepup waits for nothing and has no such mark.
 
 **Before each key an `own` capture waits for the page to have caught up** (A11-1091,
-[the rule and its sources](docs/page-caught-up-a11-1091.md)). The page is asked what changed; where something changed near
+[the rule and its sources](docs/page-caught-up-a11-1091.md)). The page is asked what changed (NVDA's buffer updating with
+nothing changed counts only where a frame or a custom element that may hide a change is drawn); where something changed near
 what the key will read, the key waits until nothing has changed there for 300 ms and NVDA says the same place and text
 twice. "Near" is reading order for what comes into the page and for images still loading (between the current line and the
 next in the document, wherever it is drawn), and the two lines' rectangle for a change to what was there; `catchUp.byHeight`

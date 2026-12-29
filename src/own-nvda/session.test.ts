@@ -693,7 +693,7 @@ describe("a question nobody answers, and what the page cannot see (A11-1091)", (
   });
 
   test("a buffer update since the last key asks where the next one reads, and a frame there is waited for", async () => {
-    const { addon, session } = await reading((question) => ({ ...still, opaque: Boolean(question.rect) }));
+    const { addon, session } = await reading((question) => ({ ...still, opaque: Boolean(question.rect) || Boolean(question.anywhere) }));
     addon.reply = () => [gesture, scriptDone, buffer("ready"), bufferChange(), settled];
     await session.next();
     await session.readingMode!.current();
