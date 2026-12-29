@@ -2,7 +2,8 @@
 
 The plan has four steps: time each part and remove the worker's own waits (this one), measure and build the clean
 start, try the modes and keep the fastest proved clean, then the proof, the time and the gate. A box runs only a
-published release, so step 2 measured on step 1's (0.31.0) and its own build is not measured yet: that is step 3.
+published release, so step 2 measured on step 1's (0.31.0); its own build was measured in step 3. Each section below
+is the state when it was written, and the last one holds the latest figures.
 
 Step 1 changes nothing a capture reads, so `CAPTURE_PROTOCOL_VERSION` stays. Step 2 raises it.
 
@@ -295,7 +296,8 @@ any box: a trial puts it on with `own-nvda.yml -e` (control, `docs/fleet-jobs.md
 ## Step 4: the proof and the time, on 0.35.2 (2026-12-28)
 
 Trial `@a11ign/screenreader-worker@0.35.2`, our NVDA from add-on run `52179708849`, frozen pages, probes on. All jobs are
-`fj-20261228T…` and are named by the rest of their id.
+`fj-20261228T…` and are named by the rest of their id. This section is the state on 0.35.2: what it left open was taken
+later on 0.36.4, under [the figures for the production decision](#the-proof-and-the-figures-for-the-production-decision-2026-12-28-and-29-0364).
 
 ### One box smoke, and two things first seen on a box
 
@@ -395,19 +397,20 @@ says nothing. All 16 captures of ours had the right title. The worker makes its 
 restored.
 
 What is left to try is Edge's `UserFeedbackAllowed` policy (`SOFTWARE\Policies\Microsoft\Edge`), which turns Edge's
-feedback feature off. Its page does not mention the toolbar button, and it was not tried: it changes a box's setup.
+feedback feature off. Its page does not mention the toolbar button, and it was not tried on 0.35.2: it changes a box's setup.
+It was tried later and stops the notice (below).
 
 Our NVDA attributes the notice to the title key, with the same cause and source as the title. The add-on now says whether a
 key's script made each utterance (`inScript`, add-on run `52270420110`), and the worker takes the title and the current
 line only from those. guidepup gives no such signal, so **with guidepup nothing stops the notice being taken for the
-title**. Neither the add-on build nor this worker change has run on a box.
+title**. Neither the add-on build nor this worker change had run on a box then; both ran later with 0.36.4.
 
 It does not explain the long 18514 capture: all ten captures of that job pair record the notice before the first key.
 
-### Not done: the self-agreement gate
+### The self-agreement gate on 0.35.2 was cancelled
 
 The gate was run on 0.35.2 (`071318Z-0ce39e`) and cancelled when the notice fix was asked for: the gate that counts runs
-on the release with the fix, which does not exist yet. The pin does not move.
+on the release with the fix. It has since run on 0.36.4 and passed, under [the figures for the production decision](#the-proof-and-the-figures-for-the-production-decision-2026-12-28-and-29-0364).
 
 ### The boxes
 
@@ -428,9 +431,8 @@ prepare, calm. "Start and wait" is the time to the first read plus the time outs
 | 18514, ours | +16.6 s | +15.4 | +2.7 | -1.5 | nothing |
 | 18514, guidepup | +16.7 s | +17.2 | +0.3 | -0.8 | nothing |
 
-The last column is the `focusContext` load of the 0.35.2 captures, which the change does not make. **It is not timed on a
-box yet:** the change needs a release. Measured since on 0.36.4: that saving did not happen.
-The load was made on 18160 (the watch saw `dom` and `frames` change) and on 18506 (`tab-count`).
+The last column is the `focusContext` load of the 0.35.2 captures, which the change was expected not to make. Measured
+since on 0.36.4: that saving did not happen. The load was made on 18160 (the watch saw `dom` and `frames` change) and on 18506 (`tab-count`).
 
 ### Why a new profile's reload did not give the keyboard back
 
@@ -442,8 +444,9 @@ That load was then not used by `focusContext`, which loaded the page again: 3.1 
 **The change:** the window is brought to the front first and the page loaded after it, so the load is one nothing has
 focused and `focusContext` starts on it (`takeKeyboardBack`). Where the page does not hold the keyboard at the load's end,
 it is brought forward again and `focusContext` loads its own, as before. `CAPTURE_PROTOCOL_VERSION` is 64.
-**Unchecked on a box:** that `Page.bringToFront` before the load keeps the keyboard through it. If it does not, the
-captures read as on 0.35.2 and `keyboardReturn` followed by a reloading `contextStartReload` shows it.
+**Seen on a box since (0.36.4):** on 18100, 18106 and 18108 the page held the keyboard after `Page.bringToFront` and the
+load, and `focusContext` started on that load. Where it does not, `keyboardReturn` followed by a reloading
+`contextStartReload` shows it.
 
 ### What stays, with its cause and its seconds
 
