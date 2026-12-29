@@ -74,7 +74,9 @@ export function requestedOwnPace(value: unknown, backend: ScreenReaderBackend, f
   return { checkpoints: checkpoints.map(checkpointOf) };
 }
 
-const named = ({ event, type, nth }: { event: string; type?: string; nth: number }) => `${event}/${type ?? ""}/${nth}`;
+type MarkId = Pick<PaceCheckpoint, "event" | "type" | "nth">;
+const named = ({ event, type, nth }: MarkId) => `${event}/${type ?? ""}/${nth}`;
+const idOf = ({ event, type, nth }: MarkId): MarkId => ({ event, ...(type ? { type } : {}), nth });
 
 /** One capture's pace: told of each mark, asked before each key call. */
 export function createPace({ checkpoints }: OwnPace, clock: PaceClock = CLOCK) {
@@ -109,14 +111,16 @@ export function createPace({ checkpoints }: OwnPace, clock: PaceClock = CLOCK) {
     from = at < checkpoints.length - 1 ? at : null;
   }
 
-  /** How long the next key call is held, which counts it. */
-  function nextKeyHoldMs(): number {
+  /** How long until the next key call is due. */
+  function dueInMs(): number {
     const now = age();
     if (from === null || now === null) return 0;
     const { ageMs, spanMs, keys: expected } = checkpoints[from]!;
     const share = keys === 0 ? 0 : Math.min(keys / expected, 1);
-    keys += 1;
-    const holdMs = Math.max(0, Math.round(ageMs + share * spanMs - now));
+    return Math.max(0, Math.round(ageMs + share * spanMs - now));
+  }
+
+  function noted(holdMs: number): number {
     if (holdMs > 0) {
       holds += 1;
       heldMs += holdMs;
@@ -125,16 +129,28 @@ export function createPace({ checkpoints }: OwnPace, clock: PaceClock = CLOCK) {
     return holdMs;
   }
 
+  /** How long the next key call is held, which counts it. */
+  function nextKeyHoldMs(): number {
+    const holdMs = noted(dueInMs());
+    if (from !== null && loadedAt !== null) keys += 1;
+    return holdMs;
+  }
+
+  /** The hold of the next key call, taken ahead of it and without counting it; `null` when it is due now. */
+  function waitForNextKey(): Promise<unknown> | null {
+    const holdMs = noted(dueInMs());
+    return holdMs > 0 ? clock.sleep(holdMs) : null;
+  }
+
   /** The capture's `ownPace` mark. No page text. */
   const record = () => ({
-    checkpoints: checkpoints.flatMap(({ event, type, nth, ageMs }, at) =>
-      reached.has(at) ? [{ event, ...(type ? { type } : {}), nth, askedAgeMs: ageMs, ageMs: reached.get(at) }] : []),
-    missing: checkpoints.flatMap(({ event, type, nth }, at) =>
-      reached.has(at) ? [] : [{ event, ...(type ? { type } : {}), nth }]),
+    checkpoints: checkpoints.flatMap((checkpoint, at) =>
+      reached.has(at) ? [{ ...idOf(checkpoint), askedAgeMs: checkpoint.ageMs, ageMs: reached.get(at) }] : []),
+    missing: checkpoints.flatMap((checkpoint, at) => (reached.has(at) ? [] : [idOf(checkpoint)])),
     holds, heldMs, longestHoldMs,
   });
 
-  return { mark, nextKeyHoldMs, record, sleep: clock.sleep, heldMs: () => heldMs };
+  return { mark, nextKeyHoldMs, waitForNextKey, record, sleep: clock.sleep, heldMs: () => heldMs };
 }
 
 export type Pace = ReturnType<typeof createPace>;
@@ -142,6 +158,12 @@ export type Pace = ReturnType<typeof createPace>;
 /** The pace of the capture running now; the worker runs one at a time. */
 let running: Pace | null = null;
 export const runningPace = (): Pace | null => running;
+
+/**
+ * For a probe that checks the page and then presses at once: called BEFORE the check, so the pace's hold does not fall
+ * between the two. `null` with no pace, or when the key is due now, so nothing need be awaited.
+ */
+export const pacedWait = (): Promise<unknown> | null => running?.waitForNextKey() ?? null;
 
 /** All the holds of the running capture so far, for a limit that must not count them (the Tab walk's). */
 export const pacedHeldMs = (): number => running?.heldMs() ?? 0;

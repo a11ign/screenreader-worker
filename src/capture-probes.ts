@@ -40,6 +40,7 @@ import {
   installLiveTextLog, readLiveTexts, readLiveTextSnapshot, openPageSession, FOCUS_RESTORE_EXPRESSION, readLeftPageEvidence, refocusStop, enterSealedModal,
 } from "./browser-session.ts";
 import { restAfterScroll, restsFromNow, type RestTally } from "./press-rest.ts";
+import { pacedWait } from "./own-nvda/pace.ts";
 import { pressWaitRequest, restsBeforePress } from "./screen-reader-backend.ts";
 import { startPressWait } from "./end-of-speech.ts";
 import { watchPageAfterPress } from "./page-after-press.ts";
@@ -4304,6 +4305,7 @@ export type DisclosureIo = {
 
 const LIVE_DISCLOSURE_IO: DisclosureIo = {
   press: async (kind) => {
+    await pacedWait();
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, kind)) || []).length;
     await withTimeout(nvda.act(), actBoundMs(ACT_TIMEOUT_MS), kind); // Enter on the control under the cursor
     // Wait for what was announced, rather than 1.2s regardless. Same reasoning as the other activation
@@ -4531,6 +4533,7 @@ function pageSpeechAfterRetries({ phrase, log, before, kind, interaction }: { ph
  * @returns {Promise<() => Promise<boolean | undefined>>}
  */
 async function pressCountingSubmits(kind: string): Promise<() => Promise<boolean | undefined>> {
+  await pacedWait();
   const log = await installSubmitEventLog();
   await withTimeout(nvda.act(), actBoundMs(ACT_TIMEOUT_MS), kind); // Enter on the control under the cursor
   return async () => submittedVerdict({ installed: log.installed, ...(await collectSubmitEventLog()) });
@@ -5503,6 +5506,12 @@ async function currentTitle(diag: Diag) {
   return verdict.title;
 }
 
+/** The title a probe compares after its key. A paced capture (A11-1126) waits first, so it is read just before the key. */
+async function titleBeforeKey(diag: Diag): Promise<string> {
+  await pacedWait();
+  return currentTitle(diag);
+}
+
 /**
  * 3.2.1 On Focus — does merely FOCUSING a control change the page's context?
  *
@@ -5538,7 +5547,7 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
     // log, exactly as `probeFocusReveal` already does.
     const startedFrom = await reportFocusedControlWithRetry(interaction);
     const focusReset = focusResetOutcome(await resetFocusToDocumentStart());
-    const titleBefore = await currentTitle(diag);
+    const titleBefore = await titleBeforeKey(diag);
     // WALK THE TAB ORDER, do not press Tab once.
     //
     // The first version pressed once and every one of its 28 corpus cases came back BLIND. The reason is
@@ -5645,7 +5654,7 @@ async function probeTypedFeedback({ interaction, deadline, diag }: { interaction
     //
     // Read HERE rather than at the top of the probe, so it brackets the typing and nothing else: the
     // landing above navigates, and a title read before that would be measuring the navigation too.
-    const titleBefore = await currentTitle(diag);
+    const titleBefore = await titleBeforeKey(diag);
     const before = ((await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "typing")) || []).length;
     // WAIT FOR SPEECH TO SETTLE, do not read the log the instant `type` returns. The first version did,
     // and the consequence is the exact defect this file has a section about: a live region that DID
@@ -6090,7 +6099,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     const bare = await whyPageIsBare(firstLink, diag);
     if (bare) { mark({ skipped: bare }); return null; }
     await anchorToTop(startDialogHold("routeChange", diag).shouldHold);
-    const titleBefore = await currentTitle(diag);
+    const titleBefore = await titleBeforeKey(diag);
 
     // Quick-nav to the first link, and prove we MOVED by a log delta rather than by a changed phrase.
     // `sweepInDirection` records why: silence is unambiguous evidence of not moving, while an unchanged

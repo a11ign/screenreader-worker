@@ -147,3 +147,16 @@ test("without a pace: the same diagnostics, the same session, and an arrow, a qu
   assert.deepEqual(diag.entries.map((mark) => mark.event), ["pageSettled"]);
   await session.stop();
 });
+
+test("a wait taken ahead of a key holds as long as the key would, counts no key, and is nothing when the key is due", async () => {
+  const { pace, clock } = pacing(at("pageSettled", [1_000, 6_000, 2]), at("sweep", [0, 0, 0]));
+  assert.equal(pace.waitForNextKey(), null); // nothing to pace from yet
+  pace.mark("pageSettled", { waitedMs: 0 });
+  const from = clock.now();
+  await pace.waitForNextKey();
+  assert.equal(clock.now() - from, 1_000);
+  assert.equal(pace.waitForNextKey(), null);
+  assert.equal(pace.nextKeyHoldMs(), 0); // the key waited for, still the first
+  assert.equal(pace.nextKeyHoldMs(), 3_000);
+  assert.equal(pace.record().heldMs, 4_000);
+});

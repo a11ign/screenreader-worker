@@ -294,7 +294,7 @@ interface OwnNvdaWaits {
 export async function captureWithNvda(url: string, opts: CaptureRequest = {}): Promise<Capture> {
   // A11-1126: with `ownPace` every mark of this capture also tells the pace; without it `diag` is the one made here.
   return atOwnPace(opts.ownPace, createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined)),
-    async (diag) => await captureMarking(url, opts, diag));
+    async (diag) => await captureWithDiagnostics(url, opts, diag));
 }
 
 type CaptureRequest = {
@@ -327,7 +327,7 @@ type CaptureRequest = {
     ownPace?: OwnPace;
 } & OwnNvdaWaits;
 
-async function captureMarking(url: string, opts: CaptureRequest, diag: Diag): Promise<Capture> {
+async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: Diag): Promise<Capture> {
   const captureStartedAtMs = Date.now();
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
   // here rather than reaching a shell; and recorded on the result, because the browser is evidence — the

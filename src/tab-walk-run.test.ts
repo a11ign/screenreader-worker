@@ -383,3 +383,66 @@ test("what a paced capture holds a press's keys is not counted against the limit
   assert.deepEqual(await walkAtPace(false), ["cycled", "cycled"]);
   assert.deepEqual(await walkAtPace(true), ["running", FAULT.FOCUS_WALK_DEADLINE]);
 });
+
+test("a paced walk waits before it sets its start, presses at once after it, and stamps each press when it is sent (A11-1126)", async () => {
+  const checkpoint = (event: string) => ({ event, nth: 1, ageMs: 40_000, spanMs: 0, keys: 0 });
+  rs.useFakeTimers();
+  try {
+    const page = scriptedPage({ total: 3, msPerStep: 100 });
+    const events: [string, number][] = [];
+    let from = 0;
+    const walking = atOwnPace({ checkpoints: [checkpoint("pageSettled"), checkpoint("done")] }, createDiagnostics(), async (diag) => {
+      from = Date.now();
+      diag.mark("pageSettled", { waitedMs: 0 });
+      return await runTabWalk({
+        ...page.seams,
+        now: () => Date.now(),
+        startAtDocument: async () => { events.push(["start", Date.now() - from]); return page.seams.startAtDocument(); },
+        press: async (state) => {
+          const holdMs = runningPace()!.nextKeyHoldMs();
+          if (holdMs > 0) await runningPace()!.sleep(holdMs);
+          events.push(["sent", Date.now() - from]);
+          return page.seams.press(state);
+        },
+      }, NO_LIMIT);
+    });
+    await rs.advanceTimersByTimeAsync(60_000);
+    const walk = await walking;
+    assert.deepEqual(events.slice(0, 2), [["start", 40_000], ["sent", 40_000]]);
+    assert.equal(walk.pressTimes[0]! - from, 40_000);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("a paced walk's later press is stamped after its hold, and its retry waits before the focus is put back (A11-1126)", async () => {
+  rs.useFakeTimers();
+  try {
+    const page = scriptedPage({ total: 12, msPerStep: 100, leaveAt: 3, tabbableAfter: 9 });
+    const checkpoint = (event: string, keys: number) => ({ event, nth: 1, ageMs: 0, spanMs: 40_000, keys });
+    const holds: number[] = [];
+    let retriedAt = 0;
+    let from = 0;
+    const walking = atOwnPace({ checkpoints: [checkpoint("pageSettled", 4), checkpoint("done", 0)] }, createDiagnostics(), async (diag) => {
+      from = Date.now();
+      diag.mark("pageSettled", { waitedMs: 0 });
+      const press = async (state: WalkState) => {
+        const holdMs = runningPace()!.nextKeyHoldMs();
+        holds.push(holdMs);
+        if (holdMs > 0) await runningPace()!.sleep(holdMs);
+        return page.seams.press(state);
+      };
+      return await runTabWalk({
+        ...page.seams, press, now: () => Date.now(),
+        retryFromLastStop: async (state) => { retriedAt = Date.now() - from; return page.seams.retryFromLastStop(state); },
+      }, NO_LIMIT);
+    });
+    await rs.advanceTimersByTimeAsync(600_000);
+    const walk = await walking;
+    assert.deepEqual(holds.filter((ms) => ms > 0), [], "every hold was taken ahead of its press");
+    assert.deepEqual(walk.pressTimes.slice(0, 4).map((at) => at - from), [0, 10_000, 20_000, 30_000]);
+    assert.equal(retriedAt, 40_000);
+  } finally {
+    rs.useRealTimers();
+  }
+});
