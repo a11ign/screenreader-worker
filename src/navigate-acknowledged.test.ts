@@ -182,6 +182,13 @@ test("a crash heard before Page.navigate is sent is the page being left, not thi
   assert.ok(error instanceof NavigationLoadTimeout, String(error));
 });
 
+test("a message that only mentions the crash event, as a page's own address can, is not a crash", async () => {
+  const landed = { method: "Page.frameNavigated", params: { frame: { url: "http://127.0.0.1:1/Inspector.targetCrashed" } } };
+  const load = { method: "Page.loadEventFired" };
+  const { error } = await navigateAgainst({ reply: accepted, afterNavigate: [landed, load] });
+  assert.equal(error, undefined, String(error));
+});
+
 test("a connection that closes while the silent page is read is a lost browser, not a page that never answered", async () => {
   const { error, settledAfterMs } = await navigateAgainst({
     reply: accepted,
