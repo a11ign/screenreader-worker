@@ -8,5 +8,5 @@ CI's `browser-tests` job installs.
 Acceptance:
 
 ```bash
-pnpm exec tsc --noEmit && pnpm exec rstest run src/page-timeline/page-timeline.test.ts src/page-timeline/page-timeline-capture.test.ts src/page-timeline/page-timeline-chromium.test.ts src/page-timeline/page-timeline-open-chromium.test.ts
+pnpm exec tsc --noEmit && pnpm exec rstest run src/page-timeline/page-timeline.test.ts src/page-timeline/page-timeline-capture.test.ts src/page-timeline/page-timeline-request.test.ts src/page-timeline/page-timeline-chromium.test.ts src/page-timeline/page-timeline-open-chromium.test.ts
 ```
