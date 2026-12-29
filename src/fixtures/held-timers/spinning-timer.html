@@ -1,0 +1,6 @@
+<!doctype html>
+<title>spinning timer</title>
+<script>
+  // Each turn asks for the next and then reads the clock until it has crept past it (the spin guard).
+  const turn = () => { setTimeout(turn, 16); for (let i = 0; i < 20000; i++) performance.now(); };
+</script>

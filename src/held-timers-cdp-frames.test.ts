@@ -136,3 +136,11 @@ test("one long task of the page's own, 3 s of it, is paid without a ceiling", { 
     assert.deepEqual([...verdictOf(mark), mark.clock.movedMs], [...COUNTS, 4_000]);
   });
 });
+
+test("a timer that is due again each time the clock creeps does not keep an input's move from starting", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("spinning-timer.html", async ({ page, input, end }) => {
+    await page.evaluate("void setTimeout(turn, 0)");
+    await input();
+    assert.deepEqual(verdictOf(await end()), COUNTS);
+  });
+});

@@ -101,10 +101,12 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     await realTask();
     running = false;
   };
-  // What is due without the clock moving: a zero delay, also while the page loads.
+  // What is due without the clock moving: a zero delay, also while the page loads. Only those that wait when it starts,
+  // and nothing the clock crept past (a page that spins on it): a run that never ended would hold every move behind it.
   const pump = () => exclusively(async () => {
     pumping = false;
-    for (let timer; (timer = earliest(now));) await run(timer);
+    const zero = [...waiting.values()].filter((timer) => timer.delay === 0);
+    for (const timer of zero) if (waiting.has(timer.id)) await run(timer);
   });
   const add = (type, delay, handler, args, every) => {
     const id = nextId++;

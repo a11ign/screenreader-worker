@@ -38,3 +38,49 @@ all 30 starts.** One tree hash over all first loads and one over all reloads on 
 reloads** (starts 1–2 and 3–5), so the script exits 1 there. That is reported, not fixed here.
 
 18166 was not slow locally, so whether guidepup now reads it within the hard timeout is step 2's to show.
+
+## Step 2: the seven pages on the boxes (2026-12-29)
+
+Worker 0.38.0 (code `5f31903d26f3fc15`), on trial on `a11y-worker-6` to `-9` with our NVDA from run 52333225670, which
+that release needs. A11-1005's request bodies, 50 steps, `holdTimers` on. One-box smoke first
+(`fj-20261229T044113Z-103c96`, pages 18100 and 18114: both `done`, `a11ign-gate-report` `CORRECTNESS: ok`).
+
+Each cell: the mark's `void`, then the seconds from the capture's start to its `done` mark. Every capture was `done`, had
+a transcript and a Tab walk.
+
+| page | guidepup | our NVDA |
+|---|---|---|
+| 18109 | not void, 332 s | **void `keptChanging`**, then not void, 206 s |
+| 18112 | not void, 381 s | not void, 256 s |
+| 18116 | not void, 419 s | not void, 272 s |
+| 18121 | **void `ceiling`, twice** | **void `ceiling`, twice** |
+| 18139 `/home.html` | not void, 398 s | not void, 278 s |
+| 18166 | not void, 479 s | not void, 318 s |
+| 18173 | not void, 317 s | not void, 187 s |
+
+**13 of 14 page and reader pairs are read; 18121 is not, with either.** 18166 with guidepup fits the 720 s hard timeout.
+Jobs: `fj-20261229T050048Z-125e6e` (guidepup), `fj-20261229T050052Z-32ac57` (ours), second tries
+`fj-20261229T052842Z-116276` and `fj-20261229T052854Z-2c1295`. The boxes were put back on the manifest
+(06:15:43Z drift record) and our NVDA taken off.
+
+### 18109 with our NVDA
+
+The first load had 1,442 unprompted changes (a carousel's `inert` and `aria-hidden`), over the limit of 1,000. The second
+try had 231 and was not void. The count is not always the same there; nothing was changed for it.
+
+### 18121
+
+The Tab walk is read; the moves after a button has been pressed are not paid. Two things, found in headless Chromium on
+Linux with no NVDA by clicking the page's buttons under the hold:
+
+1. **The zero-delay run never ended.** The page spins on `performance.now()`, so the standing clock crept forward, new
+   frame callbacks fell due inside that run, and every later move waited behind it (`why: "silent"`, no page time moved).
+   **Fixed:** the run takes only the zero-delay timers that wait when it starts
+   (`src/held-timers-cdp-frames.test.ts`, "a timer that is due again each time the clock creeps"). This fix is **not**
+   in 0.38.0 and has not run on a box.
+2. **Frame callbacks pile up while the clock stands. Not fixed.** After one click the page asks for about 380 animation
+   frames per frame (1 before), from tasks of its own that the hold does not control (a profiler's `onRender`, then
+   `requestAnimationFrame`, then `scheduler.postTask`). A browser runs them at every frame. The held clock runs them
+   only in a move, so they wait: over 200,000 within 20 s, and the next move cannot run them inside its ceiling. With
+   fix 1 the same page's moves answer and are `slow`. So 18121 stays void. Holding such a page needs another rule for
+   frame callbacks asked for while the clock stands, which changes what A11-985 holds still.
