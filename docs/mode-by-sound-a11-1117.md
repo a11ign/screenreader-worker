@@ -153,6 +153,13 @@ Worker code `464e38088c703c08`, NVDA 2026.3.2, guidepup.
 
 ### 18164: the press walk ended on an error twice in eight
 
+**This is not a failure of the proof.** The Decision passes it on four conditions: no ask presses in browse mode, every
+restore is proven, `focusMoved` is false throughout, and the units equal 0.38.3's where 0.38.3 could read the page.
+"Stop at the first failure" is about those. The capture with the error meets the first three, and the fourth does not
+apply to 18164: guidepup on 0.38.3 could not read it (`browse-mode-not-proven`, both captures of
+`fj-20261229T072219Z-2f825b`). The error was found after all 12 proof captures had ended. The six below are not part of
+the proof: they were taken to see how often the error comes.
+
 Six more captures of 18164 (`fj-20261229T132119Z-0d25f6`, `-132125Z-028bf9`) make eight on 0.39.2. All end, and every
 restore is proven. In two (`0b22ba` on `a11y-worker-16`, `0d25f6` on `a11y-worker-11`) the press walk's walk back ended
 `error` (`pressWalk` mark), after 3 trips with no field and after 5 with two. Neither has any `stateChanges`; in the first,
