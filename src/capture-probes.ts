@@ -4851,7 +4851,7 @@ function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<bo
   return {
     provenBy: asked ? "readingMode" : "modeSound",
     question,
-    ask: question ? question.ask : () => asked!.current(),
+    ask: question ? question.ask : (expected) => asked!.current(expected),
     toggle,
     readDocumentOrigin,
     leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,

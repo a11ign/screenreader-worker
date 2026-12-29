@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { BUFFER_READY_BUDGET_MS } from "./capture-pure.ts";
 import { heardRefreshed, pressRefreshKey, type RefreshKeySeams } from "./browse-buffer-refresh.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
@@ -99,4 +100,35 @@ test("a load still announced when the page budget is spent is not listened to ag
     now: () => (at++ === 0 ? 0 : BUFFER_READY_BUDGET_MS),
   });
   assert.deepEqual([heard, listened], [false, 0]);
+});
+
+const failing = (answers: (ReadingMode | null | Error)[]) => {
+  const run = seams({});
+  run.s.readingMode = async () => {
+    const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return run;
+};
+
+test("an ask that failed brings the page to the front once more, and a second failure is why no key was pressed", async () => {
+  const { s, calls } = failing([new Error("no document in 5000 ms: NVDA found no focus object")]);
+  const result = await pressRefreshKey(s);
+  assert.deepEqual(calls, ["front"]);
+  assert.deepEqual([result.pressed, result.why], [false, "no document in 5000 ms: NVDA found no focus object"]);
+});
+
+test("an ask that failed and then found the mode gets the key", async () => {
+  const { s, calls } = failing([new Error("no document in time"), "browse"]);
+  assert.equal((await pressRefreshKey(s)).pressed, true);
+  assert.deepEqual(calls, ["front", "key"]);
+});
+
+test("a fault from the mode question is the capture's own", async () => {
+  for (const answers of [[captureFault(FAULT.OWN_NVDA_FROZEN, "frozen")], [null, captureFault(FAULT.OWN_NVDA_FROZEN, "frozen")]]) {
+    const { s, calls } = failing([...answers]);
+    await assert.rejects(pressRefreshKey(s), { code: FAULT.OWN_NVDA_FROZEN });
+    assert.equal(calls.includes("key"), false);
+  }
 });

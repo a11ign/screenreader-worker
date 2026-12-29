@@ -6,7 +6,9 @@
  * before the key, and check after it whether the document was replaced, which also covers a screen reader that cannot say
  * its mode (guidepup). Over seams, so it is tested without NVDA or a browser.
  */
+import { faultCode } from "./capture-faults.ts";
 import { BUFFER_READY_BUDGET_MS } from "./capture-pure.ts";
+import { errorText } from "./error-text.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
 /**
@@ -89,13 +91,25 @@ export type RefreshKeyResult<T> =
 const NO_DOCUMENT_MODE = "NVDA is in no browse-mode or focus-mode document, so the browser would take the key and reload the page";
 const NO_PAGE_KEYBOARD = "the page does not hold the keyboard, so the browser would take the key and reload the page";
 
+/** An ask that failed found no mode, and says why. A fault is the capture's own. */
+async function askMode(readingMode: () => Promise<ReadingMode | null>): Promise<{ mode: ReadingMode | null; failed?: string }> {
+  try {
+    return { mode: await readingMode() };
+  } catch (error) {
+    if (faultCode(error)) throw error;
+    return { mode: null, failed: errorText(error) };
+  }
+}
+
 /** Why the key must not be pressed, after bringing the page to the front where that could help; `null` when it may. */
 async function whyNotPress({ holdsKeyboard, bringToFront, readingMode }: RefreshKeySeams<unknown>): Promise<string | null> {
   if (!(await holdsKeyboard())) await bringToFront();
-  if (readingMode && (await readingMode()) === null) {
+  if (readingMode && (await askMode(readingMode)).mode === null) {
     await bringToFront();
+    const { mode, failed } = await askMode(readingMode);
+    if (failed) return failed;
     // Focus on the browser's own controls has no document either: that is the page not holding the keyboard (A11-1013).
-    if ((await readingMode()) === null) return (await holdsKeyboard()) ? NO_DOCUMENT_MODE : NO_PAGE_KEYBOARD;
+    if (mode === null) return (await holdsKeyboard()) ? NO_DOCUMENT_MODE : NO_PAGE_KEYBOARD;
   }
   return (await holdsKeyboard()) ? null : NO_PAGE_KEYBOARD;
 }

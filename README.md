@@ -39,7 +39,8 @@ add-on (A11-814, on trial beside guidepup). The capture's `environment.screenRea
 The evidence lists keep their shape, one phrase per key; every utterance, with its cause and time, is in the
 `ownNvdaRecord` diagnostics mark. Before each read-through an `own` capture asks NVDA which mode it is in, toggles back to browse mode
 with `NVDA+space` up to three times, and marks what it found as `readMode`; NVDA that stays in focus mode fails with
-`own-nvda-focus-mode`. It needs a build of our NVDA whose add-on sends `mode`; an older one fails with
+`own-nvda-focus-mode`. The wait for a mode ends on what NVDA says it has, not on a time, and one that fails is the
+`reason` of `readMode` ([docs/own-nvda-waits-a11-1116.md](docs/own-nvda-waits-a11-1116.md)). It needs a build of our NVDA whose add-on sends `mode`; an older one fails with
 `own-nvda-build-outdated`. `ownStepPauseMs`, a whole number from 0 to 1000 and `0` when absent, makes our session wait
 that long after each key
 (typed text counts as one); it is a 400 without `"own"`.

@@ -15,8 +15,11 @@
  * THERE IS ONE WAY BACK, FOR EVERY PROBE AND BOTH READERS (A11-1112). The page is brought to the front, the focus is put
  * back on the page's own document when a frame has it, and only then is focus mode left. NVDA's answer proves browse
  * mode only while the page says that no frame has the focus: a frame can have a buffer of its own, or none.
+ * The page is reached before NVDA is asked at all, and NVDA is told whether the page is there to be waited for
+ * (A11-1116).
  */
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
+import { errorText } from "./error-text.ts";
 import { QueueHeldError } from "./guidepup-session.ts";
 import type { ModeSounds } from "./mode-sound.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
@@ -161,8 +164,11 @@ export type PageFocus = { held: boolean; inFrame: boolean };
 export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "toggle"; mode: ReadingMode | null };
 
 export type BrowseModeProofSeams = {
-  /** NVDA's mode, or `null` when it cannot be told. */
-  ask: () => Promise<ReadingMode | null>;
+  /**
+   * NVDA's mode, or `null` when it cannot be told. `pageExpected`: the page answered, and holds the keyboard or was
+   * just brought to the front.
+   */
+  ask: (expected: { pageExpected: boolean }) => Promise<ReadingMode | null>;
   /** A `modeSound` proof that pressed nothing is marked `lastModeSound`. */
   provenBy: "readingMode" | "modeSound";
   /** Set for `modeSound`: the question `ask` puts, with what it heard. */
@@ -257,15 +263,22 @@ async function reachPage(seams: BrowseModeProofSeams, record: WayBack) {
 function asker(seams: BrowseModeProofSeams) {
   const state = { asks: 0, mode: null as ReadingMode | null };
   const record = wayBackRecord();
+  /** Why each ask that failed did. guidepup's are in what each ask heard. */
+  const askFailures: string[] = [];
   // NVDA+Space for a missing mode is pressed once: a second press could undo the first.
   let toggledForNoMode = false;
 
   /** `undefined` for an ask that failed, which says nothing about NVDA's mode. */
   async function ask() {
-    // A frame can have a buffer of its own, so it is left before NVDA is asked (A11-1112).
-    if (seams.provenBy === "modeSound") await reachPage(seams, record);
+    // A frame can have a buffer of its own, so it is left before NVDA is asked (A11-1112), and NVDA has none to give
+    // while the keyboard is outside the page (A11-1116).
+    const { page } = await reachPage(seams, record);
     state.asks += 1;
-    const answer = await seams.ask().catch(unlessFault(undefined));
+    const answer = await seams.ask({ pageExpected: page !== null }).catch((error: unknown) => {
+      if (faultCode(error)) throw error;
+      askFailures.push(errorText(error));
+      return undefined;
+    });
     state.mode = answer ?? null;
     record.answer(state.mode);
     return answer;
@@ -290,6 +303,7 @@ function asker(seams: BrowseModeProofSeams) {
   return {
     state,
     record,
+    askFailures,
     async untilBrowse(): Promise<boolean> {
       while (state.asks < MAX_ASKS) {
         const answer = await ask();
@@ -354,7 +368,8 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   seams.mark(`${label}BrowseRestored`, {
     via: toggled ? "toggle" : "anchorToTop", asks, mode, provenBy: proven ? proofSource(seams) : null,
     wayBack: nvda.record.steps, ms: Date.now() - startedAt,
-    ...(question && { asked: question.asks }), ...(reason && { reason }),
+    ...(question ? { asked: question.asks } : nvda.askFailures.length > 0 && { askFailures: nvda.askFailures }),
+    ...(reason && { reason }),
   });
   if (proven) return;
   await seams.refuseOtherCause(reason);

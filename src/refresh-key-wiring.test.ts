@@ -7,14 +7,14 @@ import { join } from "node:path";
 import { createDiagnostics } from "./capture-pure.ts";
 import { markWindowNavigatedByLogin, refreshBrowseBuffer, startScreenReader } from "./capture-setup.ts";
 
-const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [] as string[], keyFails: false }));
+const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [] as string[], keyFails: false, told: [] as unknown[] }));
 
 rs.mock("@guidepup/guidepup", () => ({ nvda: { keyboardCommands: {} }, windowsActivate: async () => undefined, windowsQuit: async () => undefined }));
 rs.mock("./own-nvda/session.ts", () => ({
   ownNvdaSession: () => ({
     start: async () => {}, stop: async () => {}, beginCapture: () => {}, endCapture: () => {},
     keyboardCommands: { refreshBrowseDocument: {} },
-    readingMode: { current: async () => world.mode, leaveFocusMode: async () => {} },
+    readingMode: { current: async (told: unknown) => { world.told.push(told); return world.mode; }, leaveFocusMode: async () => {} },
     perform: async () => { if (world.keyFails) throw new Error("no NVDA"); world.keys += 1; world.log.push(...world.answers.splice(0, 1)); },
     spokenPhraseLog: async () => { const heard = [...world.log]; if (world.keys) world.log.push(...world.answers.splice(0, 1)); return heard; },
     getSettings: async () => null,
@@ -39,7 +39,7 @@ afterAll(() => {
   rs.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { Object.assign(world, { mode: "browse", origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [], keyFails: false }); });
+beforeEach(() => { Object.assign(world, { mode: "browse", origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [], keyFails: false, told: [] }); });
 
 const refresh = async () => {
   const diag = createDiagnostics();
@@ -52,6 +52,7 @@ test("NVDA in no document mode: no NVDA+F5, and the mark is not one that reads a
   world.mode = null;
   const { marks } = await refresh();
   expect(world.keys).toBe(0);
+  expect(world.told).toEqual([{ pageExpected: true }, { pageExpected: true }]);
   expect(marks).toEqual([expect.objectContaining({ event: "browseBufferRefreshSkipped", pressed: false, documentReplaced: false, refreshed: false })]);
 });
 

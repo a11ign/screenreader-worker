@@ -2,14 +2,14 @@
 // The add-on is a fake: these prove the worker's half of protocol 2, not what NVDA says.
 import { describe, expect, test } from "@rstest/core";
 import { faultCode, FAULT } from "../capture-faults.ts";
-import { bufferChange, buffer, FakeAddon, gesture, nearAnswer, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
+import { bufferChange, buffer, FakeAddon, focusRetaken, gesture, nearAnswer, nvdaEvent, says, scriptDone, settled, sound, speech, type Reply } from "./fake-addon.ts";
 import type { PageAnswer, PageChanges, PageQuestion } from "../page-changes.ts";
 import { ownNvdaSession, type OwnSession, type StepBounds } from "./session.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, tabMs: 120, activationMs: 120, fieldMs: 60, pageMs: 200, pingMs: 60,
   modeQuietMs: 40, modeSettleMs: 200, modeDocumentMs: 150,
-  cancelMs: 20, cancelSettleMs: 10, stopReadingMs: 200 };
+  cancelSettleMs: 10, stopReadingMs: 200 };
 
 async function started(reply?: FakeAddon["reply"], bounds: Partial<StepBounds> = BOUNDS) {
   const addon = new FakeAddon();
@@ -379,21 +379,132 @@ describe("asked which mode it is in", () => {
     expect(await session.readingMode!.current()).toBe("browse");
   });
 
-  test("waits for a document where there is none yet, and says `null` when none turns up", async () => {
-    const { addon, session } = await started(() => [gesture, { ...scriptDone, mode: null }, { ...buffer("ready"), mode: "browse", afterMs: 90 }]);
-    await session.press("h");
-    expect(await session.readingMode!.current()).toBe("browse");
-    addon.reply = () => [gesture, { ...scriptDone, mode: null }];
-    await session.press("h");
-    const before = Date.now();
-    expect(await session.readingMode!.current()).toBeNull();
-    expect(Date.now() - before).toBeGreaterThanOrEqual(140);
-  });
-
   test("an add-on that sends no mode fails as an old build", async () => {
     const { addon, session } = await started();
     addon.sendsMode = false;
     expect(await codeOf(session.press("h"))).toBe(FAULT.OWN_NVDA_BUILD_OUTDATED);
+  });
+});
+
+/** A limit far above a test's own time: an answer that needed it would be the error it is. */
+const LONG: Partial<StepBounds> = { ...BOUNDS, modeDocumentMs: 4_000, refocusMs: 4_000 };
+const ownFocus: Reply[] = [nvdaEvent("gainFocus"), settled];
+const outside: Reply[] = [focusRetaken(false, "a private title", "TAB"), ...ownFocus];
+const inDocument: Reply[] = [focusRetaken(true, "a private title", "DOCUMENT"), ...ownFocus];
+const busy: Reply = { ...focusRetaken(true), source: { how: "focus", role: "DOCUMENT", states: ["BUSY"], name: "" } };
+const ready = (afterMs: number): Reply => ({ ...buffer("ready"), mode: "browse", afterMs });
+const later = (afterMs: number): Reply[] => [{ ...nvdaEvent("gainFocus"), afterMs }, ready(afterMs), { ...settled, afterMs }];
+
+/** NVDA with no mode, answering each `focus` question with what `focus` gives for it. */
+async function noMode(focus: FakeAddon["focus"], bounds: Partial<StepBounds> = LONG) {
+  const { addon, session } = await started(undefined, bounds);
+  addon.mode = null;
+  addon.focus = focus;
+  const ask = (pageExpected = false) => session.readingMode!.current({ pageExpected });
+  return { addon, session, ask };
+}
+
+const reasonOf = (run: Promise<unknown>) => run.then((mode) => `answered ${String(mode)}`, (error: Error) => error.message);
+
+describe("asked which mode where NVDA has none (A11-1116)", () => {
+  test("a focus outside any document, with no page expected, is `null` at once", async () => {
+    const { addon, ask } = await noMode(() => outside);
+    expect(await ask()).toBeNull();
+    expect(addon.focusAsked).toBe(1);
+  });
+
+  test("outside with the page expected, a focus event that comes late is waited for", async () => {
+    const { addon, ask } = await noMode(() => [...outside, ...later(100)]);
+    expect(await ask(true)).toBe("browse");
+    expect(addon.focusAsked).toBe(1);
+  });
+
+  test("one that never comes ends at the limit, with a reason that holds no page text, and the session goes on", async () => {
+    const { addon, session, ask } = await noMode(() => outside, BOUNDS);
+    expect(await reasonOf(ask(true))).toBe("no document in 150 ms: NVDA's focus is on a TAB outside any document");
+    expect(addon.focusAsked).toBe(1); // the question's own `gainFocus` asks nothing again
+    addon.reply = () => says(["next"]);
+    await session.press("h");
+    expect(session.fault()).toBeNull();
+  });
+
+  test("a second `gainFocus` before the pong is news, and the question is asked again", async () => {
+    const { addon, ask } = await noMode((question) => (question === 1
+      ? [...outside, nvdaEvent("gainFocus")] : [...inDocument.slice(0, 2), ready(0), settled]));
+    expect(await ask(true)).toBe("browse");
+    expect(addon.focusAsked).toBe(2);
+  });
+
+  test("in a document whose `gainFocus` ran, no buffer is `null` at once, page expected or not", async () => {
+    const { addon, ask } = await noMode(() => inDocument);
+    expect(await ask()).toBeNull();
+    expect(await ask(true)).toBeNull();
+    expect(addon.focusAsked).toBe(2);
+  });
+
+  test("a `BUSY` document gets no buffer yet, and is waited for", async () => {
+    const { ask } = await noMode(() => [busy, ...ownFocus, ready(100), { ...settled, afterMs: 100 }]);
+    expect(await ask()).toBe("browse");
+  });
+
+  test("a `BUSY` document that stays so ends at the limit with its reason", async () => {
+    const { ask } = await noMode(() => [busy, ...ownFocus], BOUNDS);
+    expect(await reasonOf(ask())).toBe("no document in 150 ms: NVDA's focus is on a busy DOCUMENT");
+  });
+
+  test("a `gainFocus` that never comes ends at the limit with its reason", async () => {
+    const { ask } = await noMode(() => [focusRetaken(true, "", "DOCUMENT")], BOUNDS);
+    expect(await reasonOf(ask())).toBe("no gainFocus in 150 ms for the DOCUMENT it was asked to take");
+  });
+
+  test("a buffer the add-on reports loading only with `settled` is seen, and waited for", async () => {
+    const { ask } = await noMode(() => [...inDocument.slice(0, 2), { ...buffer("loading"), mode: null, afterMs: 30 },
+      { ...settled, afterMs: 30 }, ready(120)]);
+    expect(await ask()).toBe("browse");
+  });
+
+  test("a buffer still loading at the limit is an error that says so", async () => {
+    const { addon, ask } = await noMode(() => inDocument, BOUNDS);
+    addon.send({ ...buffer("loading"), mode: null });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await reasonOf(ask())).toBe("no mode in 150 ms: NVDA's document is still loading");
+    expect(addon.focusAsked).toBe(0);
+  });
+
+  test("with no focus object at all, a document that turns up is waited for", async () => {
+    const { addon, ask } = await noMode(() => [focusRetaken(false, null), ...later(100)]);
+    expect(await ask()).toBe("browse");
+    expect(addon.focusAsked).toBe(1);
+  });
+
+  test("no focus object and nothing after it ends at the limit with its reason", async () => {
+    const { ask } = await noMode(() => [focusRetaken(false, null)], BOUNDS);
+    expect(await reasonOf(ask())).toBe("no document in 150 ms: NVDA found no focus object");
+  });
+});
+
+describe("the focus taken again (A11-1116)", () => {
+  const takeAgain = async (focus: Reply[]) => {
+    const { session } = await noMode(() => focus);
+    const startedAt = Date.now();
+    const answer = await session.documentFocus!.takeAgain();
+    return { answer, took: Date.now() - startedAt };
+  };
+
+  test("in the page with no mode, ends on the `gainFocus`", async () => {
+    const { answer, took } = await takeAgain([focusRetaken(true, "app", "APPLICATION"), ...ownFocus]);
+    expect(answer).toMatchObject({ inDocument: true, mode: null });
+    expect(took).toBeLessThan(2_000); // the limit is 4,000
+  });
+
+  test("outside the page, a mode is still waited for", async () => {
+    const { answer } = await takeAgain([...outside, ready(100)]);
+    expect(answer.mode).toBe("browse");
+  });
+
+  test("a `BUSY` document's mode is still waited for", async () => {
+    const { answer } = await takeAgain([busy, ...ownFocus, ready(100)]);
+    expect(answer.mode).toBe("browse");
   });
 });
 
@@ -426,7 +537,7 @@ async function activating(controls: Reply[][], entered: Reply[] = says(["Loading
 const answered: Reply[] = [gesture, cancel, scriptDone, settled];
 const unanswered: Reply[] = [gesture, scriptDone, settled];
 const spoken: Reply[] = [gesture, cancel, scriptDone, { ...speech(["still talking"], "event"), afterMs: 5 }, settled];
-const WAITS: Partial<StepBounds> = { ...BOUNDS, cancelMs: 150, cancelSettleMs: 80 };
+const WAITS: Partial<StepBounds> = { ...BOUNDS, cancelSettleMs: 80 };
 
 describe("the silence before an activation", () => {
   test("Control, its cancel, the settle, then Enter: no step and no entry in the log", async () => {
@@ -438,15 +549,9 @@ describe("the silence before an activation", () => {
     expect(took).toBeGreaterThanOrEqual(75);
   });
 
-  test("a cancel that follows scriptDone is waited for, and the settle comes after it", async () => {
-    const { preparation, took } = await activating([[gesture, scriptDone, { ...cancel, afterMs: 60 }]], says(["a"]), WAITS);
+  test("a cancel that NVDA queued before the pong is counted (A11-1116)", async () => {
+    const { preparation } = await activating([[gesture, scriptDone, cancel, settled]], says(["a"]), WAITS);
     expect(preparation).toMatchObject({ rounds: 1, cancels: 1 });
-    expect(took).toBeGreaterThanOrEqual(135);
-  });
-
-  test("a cancel that has come is not waited for again", async () => {
-    const { took } = await activating([answered], says(["a"]), { ...BOUNDS, cancelMs: 500, cancelSettleMs: 20 });
-    expect(took).toBeLessThan(400);
   });
 
   test("speech from before the preparation makes no second round", async () => {
@@ -470,10 +575,10 @@ describe("the silence before an activation", () => {
     expect(sentAt[3]! - sentAt[2]!).toBeGreaterThanOrEqual(140);
   });
 
-  test("with no cancel, the whole wait for one passes before the settle", async () => {
-    const { preparation, took } = await activating([unanswered], says(["a"]), WAITS);
+  test("a Control with no cancel ends at the pong, with no time waited for one (A11-1116)", async () => {
+    const { preparation } = await activating([unanswered], says(["a"]), { ...BOUNDS, cancelSettleMs: 10, pingMs: 5_000 });
     expect(preparation).toMatchObject({ rounds: 1, cancels: 0 });
-    expect(took).toBeGreaterThanOrEqual(225);
+    expect(preparation.ms).toBeLessThan(900); // the old wait for a `cancel` was 1,000
   });
 
   test("speech during a round makes another, and is late, in no step", async () => {

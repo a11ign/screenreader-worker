@@ -15,7 +15,7 @@
  *   queue, at most `escapeMs`, so the next key does not overtake that answer (A11-973).
  *
  * BEFORE AN ACTIVATION (`act()`, A11-1012) NVDA is brought to silence as guidepup does before every key: Control alone,
- * then `cancel` (at most `cancelMs`), then `cancelSettleMs`, again while anything but the page's live text was spoken
+ * then `cancel` or the answer to a ping, which is behind any `cancel` there will be (A11-1116), then `cancelSettleMs`, again while anything but the page's live text was spoken
  * (A11-1122: a page whose text never rests is never silent). It is no step: it adds
  * nothing to the phrase log, and what is heard meanwhile is late. guidepup never gives up; this presses the key after
  * `stopReadingMs`, which is past the 5 s the worker gives an Enter on a page that is not held.
@@ -36,6 +36,10 @@
  * THE MODE is what the add-on says NVDA is in (`mode` on `scriptDone`, `buffer` and `pong`, A11-903), never the sound
  * NVDA plays for it: that is silent when the mode matches the last one NVDA reported. A waiting step asks again when it
  * has ended, since the browser's events can change the mode after the key's script.
+ *
+ * A WAIT ENDS ON WHAT NVDA SAYS, and its time limit only ends a wait that failed (A11-1116). Where the mode is asked
+ * (`settledMode`) and NVDA has none, the add-on's `focus` question says where Windows has the focus. The bounds that are
+ * instead a time listened for are marked so at `STEP_BOUNDS`; `docs/own-nvda-waits-a11-1116.md` lists them all.
  *
  * A FAULT (the socket gone, a key that was never pressed, no `scriptDone`, a frozen main thread, events lost) ends the
  * session: every later call fails with it, and the capture fails on it (`fault()`), however its own calls caught it.
@@ -68,12 +72,14 @@ export const STEP_BOUNDS = {
    */
   tabMs: 1_000,
   activationMs: 1_000,
-  /** From `scriptDone` of a browse-mode Escape: the latest focus seen to follow one came 328 ms after it (A11-973). */
+  /**
+   * From `scriptDone` of a browse-mode Escape: the latest focus seen to follow one came 328 ms after it (A11-973). A time
+   * listened for where no focus follows: nothing says that a page will not answer from a timer of its own.
+   */
   escapeMs: 400,
   /** From `scriptDone`, for a Tab or an activation that has heard nothing: the wait guidepup has for a first phrase. */
   firstSpeechMs: 500,
-  /** Before `act()`'s key: guidepup's waits for NVDA's `cancel` after Control, and after that (`NVDAClient.#stopReading`). */
-  cancelMs: 1_000,
+  /** Before `act()`'s key, after Control's `cancel`: a time listened for, as guidepup does (`NVDAClient.#stopReading`). */
   cancelSettleMs: 250,
   /** The most that preparation takes on a page that never stops talking. */
   stopReadingMs: 10_000,
@@ -90,12 +96,15 @@ export const STEP_BOUNDS = {
    */
   modeQuietMs: 500,
   modeSettleMs: 3_000,
-  /** How long a document that can say its mode is waited for. */
+  /** The limit on the wait for a document that can say its mode: reaching it is an error. */
   modeDocumentMs: 5_000,
   /** The wait for a quiet buffer before the read-through (A11-969). */
   bufferQuietMs: BUFFER_QUIET.quietMs,
   bufferCeilingMs: BUFFER_QUIET.ceilingMs,
-  /** After the focus is asked for again, how long its document's ready buffer is waited for (A11-973). */
+  /**
+   * After the focus is asked for again (A11-973), the limit on its `gainFocus` in a document. Outside one, how long a
+   * mode is waited for.
+   */
   refocusMs: 5_000,
   /** After a key replaced the page: the most its new document is waited for, and of that, for its load to complete. */
   routeCeilingMs: 5_000,
@@ -233,6 +242,21 @@ const CARRIES_MODE: readonly string[] = ["scriptDone", "buffer", "pong"];
 const NEWS: readonly string[] = ["speech", "event", "buffer"];
 const isNews = (event: StreamEvent) => NEWS.includes(event.type);
 
+/** How often NVDA has run a `gainFocus`, and reported a buffer that exists. */
+interface FocusNews {
+  gainFocuses: number;
+  buffers: number;
+}
+
+/**
+ * What the `focus` question came to: the mode, or `null` where there is none to wait for; a buffer to wait for; or what
+ * is missing, and why (the rest of the error's sentence), until there is news past `seen`.
+ */
+type Looked = { mode: ReadingMode | null } | "loading" | { missing: string; why: string; seen: FocusNews };
+
+/** Chromium's document gets no buffer while `BUSY`, where `loadChromiumVBufOnBusyState` is off (`chromium.py`). */
+const isBusy = (source: StreamEvent["source"]) => source?.states?.includes("BUSY") === true;
+
 /** The first event NVDA ran since the key that could end an activation; `events` keeps them in the order they ran. */
 function endingEventOf({ events }: Step): Step["endingEvent"] {
   const first = [...events].find(([name]) => ENDING_EVENTS.activation.includes(name));
@@ -261,6 +285,7 @@ class Session {
   private speechHeard = 0;
   private cancelsHeard = 0;
   private bufferChanges = 0;
+  private readonly focusNews: FocusNews = { gainFocuses: 0, buffers: 0 };
   /** When the focused document's buffer was last updated, and how many updates there had been at the last key. */
   private bufferChangedAt: number | null = null;
   private bufferChangesAtKey = 0;
@@ -452,7 +477,6 @@ class Session {
     const { client } = this.connected();
     const sent = { key: "control", id: ++this.nextId };
     const cancelled = this.cancelsHeard;
-    const cancelBy = Date.now() + this.bounds.cancelMs;
     this.pressing = sent;
     try {
       this.send(() => client.sendKey(sent.key, sent.id));
@@ -460,7 +484,8 @@ class Session {
     } finally {
       this.pressing = null;
     }
-    if (this.cancelsHeard === cancelled) await this.until((event) => event.type === "cancel", cancelBy - Date.now());
+    // NVDA cancels speech before the key's script runs, so a ping sent now is behind the `cancel`, if one is coming.
+    if (this.cancelsHeard === cancelled) await this.ping();
   }
 
   type(text: string): Promise<void> {
@@ -510,18 +535,77 @@ class Session {
     });
   }
 
-  settledMode(): Promise<ReadingMode | null> {
+  /**
+   * The mode once NVDA has caught up; `null` where its focus has no document. `pageExpected` says the page holds the
+   * keyboard or was just brought to the front, so a focus outside any document is one its focus event has yet to move.
+   * Throws, with the reason, when `modeDocumentMs` passes on a wait.
+   */
+  settledMode({ pageExpected = false }: { pageExpected?: boolean } = {}): Promise<ReadingMode | null> {
     return this.serially(async () => {
       this.takeArrived();
       const deadline = Date.now() + this.bounds.modeDocumentMs;
+      const failed = (missing: string, why: string) => new Error(`${missing} in ${this.bounds.modeDocumentMs} ms${why}`);
       for (;;) {
         if (this.buffer.state === "loading") await this.until(() => this.buffer.state !== "loading", this.bounds.pageMs);
         await this.quiet();
         await this.ping(); // answered behind everything already in NVDA's queue
-        if (this.mode !== null || Date.now() >= deadline) return this.mode;
-        await this.until(isNews, deadline - Date.now());
+        if (this.mode !== null) return this.mode;
+        const looked = this.buffer.state === "loading" ? "loading" : await this.lookForDocument(pageExpected, deadline);
+        if (looked === "loading") {
+          if (Date.now() >= deadline) throw failed("no mode", ": NVDA's document is still loading");
+          continue;
+        }
+        if ("mode" in looked) return looked.mode;
+        if (Date.now() >= deadline || !(await this.newsPast(looked.seen, deadline - Date.now()))) throw failed(looked.missing, looked.why);
       }
     });
+  }
+
+  /** Ask where Windows has the focus, and where it is in a document, wait for NVDA to have taken it. */
+  private async lookForDocument(pageExpected: boolean, deadline: number): Promise<Looked> {
+    const before = { ...this.focusNews };
+    const { source, inDocument } = await this.askFocus();
+    await this.ping(); // the question's own `gainFocus` is queued ahead of this pong, so it is not news
+    const seen = { gainFocuses: Math.min(this.focusNews.gainFocuses, before.gainFocuses + (source ? 1 : 0)), buffers: before.buffers };
+    if (!source) return { missing: "no document", why: ": NVDA found no focus object", seen };
+    const role = source.role ?? "object"; // never its name: that is the page's text (ADR 0047)
+    if (inDocument !== true) {
+      return pageExpected ? { missing: "no document", why: `: NVDA's focus is on a ${role} outside any document`, seen } : { mode: null };
+    }
+    if (!(await this.tookFocus(before.gainFocuses, deadline - Date.now()))) {
+      return { missing: "no gainFocus", why: ` for the ${role} it was asked to take`, seen };
+    }
+    if (this.mode !== null) return { mode: this.mode };
+    if (this.buffer.state === "loading") return "loading";
+    if (!isBusy(source)) return { mode: null };
+    return { missing: "no document", why: `: NVDA's focus is on a busy ${role}`, seen: { ...this.focusNews } };
+  }
+
+  /** The add-on asks Windows where the focus is, and queues that as a `gainFocus` where there is an object. */
+  private async askFocus(): Promise<StreamEvent> {
+    const { client } = this.connected();
+    const id = ++this.nextId;
+    this.send(() => client.sendFocus(id));
+    return await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
+      ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
+  }
+
+  /**
+   * A `gainFocus` past `before`, then the queue's `settled`, before which the add-on reports a buffer that changed, then
+   * a ping. `false` when no `gainFocus` came in `ms`.
+   */
+  private async tookFocus(before: number, ms: number): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    const ran = () => this.focusNews.gainFocuses > before;
+    if (!ran() && !(await this.until(ran, ms))) return false;
+    if (!this.queueEmpty) await this.until(() => this.queueEmpty, deadline - Date.now());
+    await this.ping();
+    return true;
+  }
+
+  private async newsPast(seen: FocusNews, ms: number): Promise<boolean> {
+    const news = () => this.focusNews.gainFocuses > seen.gainFocuses || this.focusNews.buffers > seen.buffers;
+    return news() || !!(await this.until(news, ms));
   }
 
   /**
@@ -563,14 +647,13 @@ class Session {
   takeFocusAgain(): Promise<FocusAnswer> {
     return this.serially(async () => {
       this.takeArrived();
-      const { client } = this.connected();
-      const id = ++this.nextId;
-      this.send(() => client.sendFocus(id));
-      const answer = await this.until((event) => event.type === "focusRetaken" && event.id === id, this.bounds.scriptMs)
-        ?? await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no answer to the focus question in ${this.bounds.scriptMs} ms`);
+      const before = this.focusNews.gainFocuses;
+      const answer = await this.askFocus();
       const { source } = answer;
-      // With no object the add-on queued no focus, so there is no document to wait for.
-      if (source) await this.until(() => this.mode !== null, this.bounds.refocusMs);
+      // With no object the add-on queued no focus, so there is no document to wait for. In a document that is not busy,
+      // NVDA's `gainFocus` settles whether it has a buffer; elsewhere only a mode says so.
+      if (source && answer.inDocument === true && !isBusy(source)) await this.tookFocus(before, this.bounds.refocusMs);
+      else if (source) await this.until(() => this.mode !== null, this.bounds.refocusMs);
       return {
         inDocument: answer.inDocument === true, mode: await this.loadedMode(),
         source: source ? { role: source.role ?? null, states: source.states ?? [], name: source.name ?? null } : null,
@@ -756,6 +839,7 @@ class Session {
     const step = this.current;
     if (step && !step.events.has(name)) step.events.set(name, Math.round(t - this.lastGestureAt));
     if (name === "documentLoadComplete") this.loads += 1;
+    if (name === "gainFocus") this.focusNews.gainFocuses += 1;
   }
 
   /** A mode the add-on could not read is kept for the record; an error for the key just sent is the key not pressed. */
@@ -778,6 +862,7 @@ class Session {
   }
 
   private bufferIs(event: StreamEvent): void {
+    if (event.state !== "none") this.focusNews.buffers += 1;
     this.outsideDocument = event.state === "none" && event.document === null;
     this.buffer = { state: event.state ?? "none", document: event.document ?? this.buffer.document };
   }
@@ -992,7 +1077,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
     documentFocus: { mode: () => session.documentMode(), takeAgain: () => session.takeFocusAgain() },
     routeDocument: { mark: () => session.documentMark(), waitForNew: (before) => session.newDocument(before) },
     readingMode: {
-      current: () => session.settledMode(),
+      current: (expected) => session.settledMode(expected),
       leaveFocusMode: async () => {
         await session.press(OWN_KEYBOARD_COMMANDS.toggleBetweenBrowseAndFocusMode!.key); // never reaches the page, as Escape can
         await session.press("Control+Home");
