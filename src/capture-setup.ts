@@ -823,7 +823,7 @@ export async function refreshBrowseBuffer(diag: Diag, again?: { where: string })
     const { pressed, why, documentReplaced, answer } = await pressRefreshKey({
       holdsKeyboard: pageHoldsKeyboard,
       bringToFront: bringPageToFront,
-      readingMode: readingMode && (() => withTimeout(readingMode.current(), refreshBoundMs(), "readingMode")),
+      readingMode: readingMode && (() => withTimeout(readingMode.current({ pageExpected: true }), refreshBoundMs(), "readingMode")),
       documentOrigin,
       press: (): Promise<{ ready: boolean | null; refreshed: boolean }> => (again ? pressAndHearAnswer(diag) : pressAndAwaitBuffer(diag)),
     });

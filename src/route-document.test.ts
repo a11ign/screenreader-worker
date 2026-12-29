@@ -9,7 +9,7 @@ import { ownNvdaSession, type StepBounds } from "./own-nvda/session.ts";
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, activationMs: 100, escapeMs: 150, firstSpeechMs: 40, tabMs: 60,
   pageMs: 200, pingMs: 60, routeCeilingMs: 400, routeCompleteMs: 100,
-  cancelMs: 20, cancelSettleMs: 10 };
+  cancelSettleMs: 10 };
 
 async function started(reply: FakeAddon["reply"]) {
   const addon = new FakeAddon();

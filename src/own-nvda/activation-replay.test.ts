@@ -28,7 +28,7 @@ const enter = ({ speech: said }: Answer): Reply[] => [{ ...gesture, t: PRESSED_A
 
 /** The worker's bound on an Enter, and the preparation's, both at a fifth: 18114 would else take 10 s. */
 const CALLER_MS = 1_000;
-const SCALED: Partial<StepBounds> = { cancelMs: 200, cancelSettleMs: 50, stopReadingMs: 2_000 };
+const SCALED: Partial<StepBounds> = { cancelSettleMs: 50, stopReadingMs: 2_000 };
 
 /** What the route probe records for `announced`: the Enter's phrase, or "" when the call outlasts the caller's bound. */
 async function announced(name: string, bounds: Partial<StepBounds> = SCALED) {

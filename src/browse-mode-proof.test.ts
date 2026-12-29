@@ -511,3 +511,42 @@ test("an ask that failed is not a missing mode: it is not toggled", async () => 
   assert.equal(run.marks[0]![1].mode, null);
   assert.equal(count(run.sent, "NVDA+Space"), 0);
 });
+
+// ---- A11-1116: the page is reached before NVDA is asked, and NVDA is told whether it is there to be waited for -------
+
+/** Our NVDA, with what each ask was told. */
+function askedOfOurs(over: Partial<World> = {}) {
+  const run = fake(over, "readingMode");
+  const expected: boolean[] = [];
+  const ask = run.seams.ask;
+  run.seams.ask = async (told) => { expected.push(told.pageExpected); return ask(told); };
+  return { ...run, expected };
+}
+
+test("our NVDA with the keyboard in the tab bar: the page is brought to the front, then one ask proves it", async () => {
+  const run = askedOfOurs({ keyboardLost: true });
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.deepEqual(run.sent, ["front", "current", "rebuild", "anchor"]);
+  assert.deepEqual(run.expected, [true]);
+  assert.equal("askFailures" in run.marks[0]![1], false);
+});
+
+test("our NVDA with the focus in a frame: the frame is left before the first ask", async () => {
+  const run = askedOfOurs({ inFrame: true });
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.deepEqual(run.sent.slice(0, 2), ["leaveFrame", "current"]);
+});
+
+test("a page that did not answer is not one NVDA is told to wait for", async () => {
+  const run = askedOfOurs();
+  run.seams.readPage = async () => null;
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.deepEqual(run.expected, [false]);
+});
+
+test("why each ask of our NVDA failed is in the mark", async () => {
+  const run = fake({}, "readingMode");
+  run.seams.ask = async () => { throw new Error("no document in 5000 ms: NVDA found no focus object"); };
+  await assert.rejects(proveBrowseMode("dialogEscape", dialog, run.seams), { code: "browse-mode-not-proven" });
+  assert.deepEqual(run.marks[0]![1].askFailures, Array(3).fill("no document in 5000 ms: NVDA found no focus object"));
+});

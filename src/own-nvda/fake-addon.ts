@@ -47,7 +47,7 @@ export class FakeAddon {
   /** An add-on from before `scriptSpeech` in its `hello`. */
   sendsScriptSpeech = true;
   /** What each `focus` question is answered with, the `focusRetaken` first. `focusAsked` counts the questions. */
-  focus: (question: number) => Reply[] = () => [focusRetaken(true)];
+  focus: (question: number) => Reply[] = () => [focusRetaken(true), nvdaEvent("gainFocus"), settled];
   focusAsked = 0;
   reply: (key: string) => Reply[] = () => says();
   /** An add-on from before `nearLine` in its `hello`. */
@@ -115,6 +115,7 @@ export class FakeAddon {
 
   private receive(message: Sent): void {
     if (message.type === "ping") {
+      // Behind what is already in NVDA's queue, as the real one is: immediates run in the order they were made.
       if (this.answersPings) setImmediate(() => this.send({ type: "pong", id: message.id }));
       return;
     }
@@ -125,7 +126,7 @@ export class FakeAddon {
     }
     if (message.type === "focus") {
       this.focusAsked += 1;
-      for (const event of this.focus(this.focusAsked)) this.later(event.type === "focusRetaken" ? { ...event, id: message.id } : event);
+      for (const event of this.focus(this.focusAsked)) this.later(event.type === "focusRetaken" ? { id: message.id, ...event } : event);
       return;
     }
     this.keys.push(message.key as string);

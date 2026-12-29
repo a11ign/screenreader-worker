@@ -5,24 +5,30 @@
  *
  * A backend that cannot say its mode (guidepup) gets no call and no key.
  */
+import { askMode } from "../browse-buffer-refresh.ts";
 import { captureFault, FAULT } from "../capture-faults.ts";
 import type { CaptureDiagnostics } from "../capture-pure.ts";
 import type { ScreenReaderSession } from "../screen-reader-session.ts";
 
 const TRIES = 3;
 
-/** Before each read-through. `null` (no document to have a mode) reads on: the wrong-window and mute checks name those. */
+/**
+ * Before each read-through. `null` (no document to have a mode, or none that turned up) reads on: the wrong-window and
+ * mute checks name those.
+ */
 export async function ensureBrowseMode({ readingMode }: ScreenReaderSession, diag: Pick<CaptureDiagnostics, "mark">): Promise<void> {
   if (!readingMode) return;
-  const found = await readingMode.current();
-  let mode = found;
+  const ask = () => askMode(() => readingMode.current({ pageExpected: true })); // the page is in front for a read
+  let asked = await ask();
+  const found = asked.mode;
   let tries = 0;
-  while (mode === "focus" && tries < TRIES) {
+  while (asked.mode === "focus" && tries < TRIES) {
     tries += 1;
     await readingMode.leaveFocusMode();
-    mode = await readingMode.current();
+    asked = await ask();
   }
-  diag.mark("readMode", { found, tries, mode });
+  const { mode, reason } = asked;
+  diag.mark("readMode", { found, tries, mode, ...(reason && { reason }) });
   if (mode === "focus") {
     throw captureFault(FAULT.OWN_NVDA_FOCUS_MODE, `NVDA stayed in focus mode after ${TRIES} toggles, so the page cannot be read line by line`);
   }

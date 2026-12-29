@@ -21,9 +21,10 @@ export type ReadingMode = "browse" | "focus";
 export interface ReadingModeControl {
   /**
    * The mode once the screen reader has caught up: nothing more heard from it, and the document not loading. `null`
-   * when no ready document with these modes turned up in time.
+   * where its focus has no document with these modes. `pageExpected` says the page holds the keyboard or was just
+   * brought to the front, so such a document is waited for. Throws, with the reason, when that wait fails.
    */
-  current(): Promise<ReadingMode | null>;
+  current(expected?: { pageExpected?: boolean }): Promise<ReadingMode | null>;
   /** Toggle from focus mode to browse mode, by a key the page never sees, and go to the top. Only `current` says it worked. */
   leaveFocusMode(): Promise<void>;
 }
