@@ -7,7 +7,7 @@ import { createDiagnostics } from "../capture-pure.ts";
 import { anchorWith } from "../capture-setup.ts";
 import { withPageClock } from "../page-clock-session.ts";
 import { FakeAddon, says } from "./fake-addon.ts";
-import { atOwnPace, createPace, pacedHeldMs, pacedWait, runningPace, type OwnPace, type PaceCheckpoint, type PaceClock } from "./pace.ts";
+import { atOwnPace, createPace, pacedHeldMs, pacedWait, requestedOwnPace, runningPace, type OwnPace, type PaceCheckpoint, type PaceClock } from "./pace.ts";
 import { ownNvdaSession } from "./session.ts";
 
 function standIn(startMs = 1_000_000) {
@@ -177,4 +177,8 @@ test("without a pace the wait before a probe's look is nothing: the anchor's key
   } finally {
     rs.useRealTimers();
   }
+});
+
+test("a checkpoint that is a word is refused as not an object", () => {
+  assert.throws(() => requestedOwnPace({ checkpoints: ["sweep"] }, "own"), /checkpoints\[0\] is not an object/);
 });

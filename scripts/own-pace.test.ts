@@ -56,6 +56,21 @@ test("a capture with fewer loads than the other broke off and makes no pace; one
   assert.throws(() => makePace(guidepup(), guidepup()), /ownNvdaRecord/);
 });
 
+test("marks in another order pair as the longest run both have", () => {
+  const marks = (...events: string[]) => captured([mark("pageSettled", 0, { waitedMs: 0 }), ...events.map((event, at) => mark(event, at + 1)),
+    mark("done", 9), mark("ownNvdaRecord", 9, { steps: [] })]);
+  assert.deepEqual(makePace(marks("c", "b", "a", "d"), marks("a", "b", "c", "d")).checkpoints.map((checkpoint) => checkpoint.event),
+    ["pageSettled", "c", "d", "done", "ownNvdaRecord"]);
+});
+
+test("a load with no wait of its own starts the page's age there; a capture that never finished makes no pace", () => {
+  const unwaited = (capture: KeptCapture) => ({ ...capture,
+    diagnostics: capture.diagnostics.map((entry) => (entry.event === "pageSettled" ? mark(entry.event, entry.atMs) : entry)) });
+  assert.equal(makePace(unwaited(guidepup()), ours()).checkpoints[1]!.ageMs, 8_000);
+  const unfinished = { ...ours(), diagnostics: ours().diagnostics.filter((entry) => entry.event !== "done") };
+  assert.throws(() => makePace(guidepup(), unfinished), /no `done` mark/);
+});
+
 test("run as a script it prints what the request's `ownPace` takes, from a job's record or a bare capture", () => {
   const dir = mkdtempSync(join(tmpdir(), "own-pace-"));
   try {
@@ -64,6 +79,8 @@ test("run as a script it prints what the request's `ownPace` takes, from a job's
     const out = execFileSync(process.execPath,
       [join(import.meta.dirname, "own-pace.ts"), join(dir, "g.json"), join(dir, "o.json"), "--until", "sweep"], { encoding: "utf8" });
     assert.deepEqual(requestedOwnPace(JSON.parse(out), "own"), makePace(guidepup(), ours(), "sweep"));
+    assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, "own-pace.ts"), join(dir, "g.json")], { stdio: "pipe" }),
+      /usage: node scripts\/own-pace\.ts/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

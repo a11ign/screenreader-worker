@@ -354,21 +354,24 @@ test("the retry's press is stamped too, so `step` counts every Tab the walk sent
   assert.equal(walk.pressTimes.length, page.events.filter((event) => event === "press").length);
 });
 
-test("what a paced capture holds a press's keys is not counted against the limit for one stop, which still ends a press that hangs", async () => {
-  const pace = { checkpoints: [{ event: "pageSettled", nth: 1, ageMs: 100_000, spanMs: 0, keys: 0 }, { event: "done", nth: 1, ageMs: 0, spanMs: 0, keys: 0 }] };
+test("what a paced capture holds a press's second key is not counted against the limit for one stop, which still ends a hung press", async () => {
+  // The first key's hold is taken ahead of the press; a later key of the same press is held inside its limit.
+  const checkpoint = (event: string) => ({ event, nth: 1, ageMs: 0, spanMs: 100_000, keys: 1 });
   const walkAtPace = async (hangs: boolean) => {
     rs.useFakeTimers();
     try {
-      const page = scriptedPage({ total: 3, msPerStep: 100 });
+      const page = scriptedPage({ total: 1, msPerStep: 100 });
       const press = async (state: WalkState) => {
         const running = runningPace()!;
-        const holdMs = running.nextKeyHoldMs();
-        await running.sleep(holdMs);
+        for (let key = 0; key < 2; key += 1) {
+          const holdMs = running.nextKeyHoldMs();
+          if (holdMs > 0) await running.sleep(holdMs);
+        }
         if (hangs) await new Promise(() => {});
         return page.seams.press(state);
       };
       let outcome: unknown = "running";
-      void atOwnPace(pace, createDiagnostics(), async (diag) => {
+      void atOwnPace({ checkpoints: [checkpoint("pageSettled"), checkpoint("done")] }, createDiagnostics(), async (diag) => {
         diag.mark("pageSettled", { waitedMs: 0 });
         return await runTabWalk({ ...page.seams, press }, NO_LIMIT);
       }).then((walk) => { outcome = walk.stop; }, (error: { code?: string }) => { outcome = error.code; });
@@ -380,7 +383,7 @@ test("what a paced capture holds a press's keys is not counted against the limit
       rs.useRealTimers();
     }
   };
-  assert.deepEqual(await walkAtPace(false), ["cycled", "cycled"]);
+  assert.deepEqual(await walkAtPace(false), ["stalled", "stalled"]);
   assert.deepEqual(await walkAtPace(true), ["running", FAULT.FOCUS_WALK_DEADLINE]);
 });
 

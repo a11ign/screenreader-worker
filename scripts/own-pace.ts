@@ -67,10 +67,10 @@ function keyCallTimes({ capturedAt, diagnostics }: KeptCapture): number[] {
 const loads = ({ diagnostics }: KeptCapture) => diagnostics.filter((mark) => mark.event === LOAD_MARK).length;
 
 /** The shared marks up to the last `until` one; all of them without `until`. */
-function upTo(pairs: [Named, Named][], until: string | undefined, captures: KeptCapture[]): [Named, Named][] {
+function upTo(pairs: [Named, Named][], until: string | undefined): [Named, Named][] {
   if (until === undefined) return pairs;
   const end = pairs.map(([ours]) => ours.event).lastIndexOf(until);
-  if (end < 0 || !captures.every((capture) => capture.diagnostics.some((mark) => mark.event === until))) {
+  if (end < 0) {
     throw new Error(`--until ${until}: both captures must have that part`);
   }
   return pairs.slice(0, end + 1);
@@ -81,7 +81,7 @@ export function makePace(guidepup: KeptCapture, ours: KeptCapture, until?: strin
   if (theirLoads !== ourLoads) {
     throw new Error(`guidepup's capture has ${theirLoads} load(s) and ours ${ourLoads}: the one with fewer broke off, or read something else`);
   }
-  const pairs = upTo(shared(namedMarks(ours), namedMarks(guidepup)), until, [guidepup, ours]);
+  const pairs = upTo(shared(namedMarks(ours), namedMarks(guidepup)), until);
   if (pairs.length === 0) throw new Error("the two captures share no mark after a load");
   const sent = keyCallTimes(ours);
   return {
