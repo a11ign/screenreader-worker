@@ -1,0 +1,8 @@
+<!doctype html>
+<title>on scroll</title>
+<div style="height: 3000px">tall</div>
+<div id="list"></div>
+<script>
+  const fill = () => { for (let i = 0; i < 1100; i++) document.getElementById("list").append(document.createElement("i")); };
+  addEventListener("scroll", fill, { once: true });
+</script>

@@ -62,11 +62,15 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
   record.handle(opened(7));
   let t = 0;
   const moves: string[] = [];
+  const watches: string[] = [];
   const clock = createPageClock({
     record, now: () => t, sleep: async () => {}, flush: async () => {},
     evaluate: async (expression, contextId) => {
       const asked = /advance\((\d+), (\d+), (\w+)\)/.exec(expression);
-      if (!asked) return undefined;
+      if (!asked) {
+        if (expression.includes("watch(")) watches.push(`${contextId} ${/watch\((\w+)\)/.exec(expression)![1]}`);
+        return undefined;
+      }
       const [ms, forInput] = [Number(asked[1]), asked[3] === "true"];
       const { ceiling = false, movedMs = ms, silent, takesMs = 10, replaced } = answer(ms);
       t += takesMs;
@@ -87,7 +91,7 @@ function clockOver(answer: (ms: number) => Answer = () => ({})) {
     await clock.startWatching();
   };
   const input = (activation = false) => record.handle(report(7, { kind: "input", activation }));
-  return { clock, record, moves, open, input, finish: () => clock.finish(record.documents()) };
+  return { clock, record, moves, watches, open, input, finish: () => clock.finish(record.documents()) };
 }
 
 test("what the clock moved and the inputs add up, and each input is worth the same", async () => {
@@ -200,7 +204,7 @@ test("a report of a move that is no positive number moves nothing", () => {
 });
 
 /** The prelude in a page whose frames and real timers never come: only what needs neither can end a move. */
-function frozenWindow() {
+function frozenWindow(before = "", globals: object = {}) {
   const reports: { kind: string; ms?: number; ran?: number }[] = [];
   const listeners: Record<string, (() => void)[]> = {};
   const page = createContext({ hidden: false, [HELD_BINDING]: (payload: string) => reports.push(JSON.parse(payload)) });
@@ -208,16 +212,22 @@ function frozenWindow() {
     globalThis.Document = class { get hidden() { return globalThis.hidden; } };
     globalThis.Event = class { get timeStamp() { return 0; } };
     globalThis.document = Object.assign(new Document(), { getAnimations: () => [] });
+    globalThis.EventTarget = class {
+      addEventListener(type, listener) { this.listener = listener; }
+      dispatchEvent() { this.listener(); }
+    };
     globalThis.MessageChannel = class {
-      constructor() { this.port1 = {}; this.port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }; }
+      constructor() { this.port1 = {}; this.port2 = { postMessage: () => later(() => this.port1.onmessage()) }; }
     };
   `, page);
   Object.assign(page, {
     performance: { now: () => 0, timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
     location: { origin: "http://p", pathname: "/" },
-    setTimeout: () => 0, requestAnimationFrame: () => 0, queueMicrotask,
+    setTimeout: () => 0, requestAnimationFrame: () => 0, later: setImmediate,
     addEventListener: (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); },
   });
+  Object.assign(page, globals);
+  runInContext(before, page);
   runInContext(pageClockSource("2026-01-01T00:00:00Z"), page);
   return {
     page,
@@ -234,7 +244,8 @@ test("a document hidden while a move waits for its frame ends that wait; a visib
   const page = frozenWindow();
   const ended: { ceiling: boolean; movedMs: number }[] = [];
   void page.advance(1_000).then((result) => { ended.push(result); });
-  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  // Each task of the stand-in's channel is a turn of the loop, and a move takes one for each slice.
+  const turn = async () => { for (let i = 0; i < 100; i++) await new Promise((resolve) => setImmediate(resolve)); };
   page.visibility(false);
   await turn();
   assert.equal(ended.length, 0, "no frame, and visible: still waiting");
@@ -328,4 +339,98 @@ test("the timersHeld mark says when it was made, on the clock its visibility tim
   await hold.writeMark({ targetsByType: () => ({}), mark: (_event, detail) => marks.push(detail) });
   assert.equal(marks[0].markedAtEpochMs, 7_000);
   assert.deepEqual((marks[0].documents as { visibility: unknown }[])[0].visibility, { count: 1, first: [{ hidden: true, atEpochMs: 7_000 }] });
+});
+
+test("each document is judged by its own unprompted changes, not by their sum (A11-1104)", async () => {
+  for (const [second, voided] of [[600, false], [1_001, true]] as const) {
+    const held = clockOver();
+    await held.open();
+    held.record.handle(report(7, change("unprompted", 600)));
+    held.record.handle(opened(8, "/again"));
+    held.record.handle(report(8, change("unprompted", second)));
+    const verdict = await held.finish();
+    assert.deepEqual([verdict.void, verdict.voidReasons], [voided, voided ? ["keptChanging"] : []], `${second}`);
+  }
+});
+
+test("a watch that starts again clears what was unprompted and keeps what answered an input (A11-1104)", () => {
+  const record = createHeldRecord();
+  record.handle(opened(1));
+  record.handle(report(1, change("unprompted", 30)));
+  record.handle(report(1, change("afterInput", 2)));
+  record.handle(report(1, { kind: "watching" }));
+  const [{ changes }] = record.documents();
+  assert.deepEqual(changes.unprompted, { count: 0, first: [] });
+  assert.equal(changes.afterInput.count, 2);
+});
+
+test("a document whose scripts cannot run is set forward at once, and its CSS animations are still settled (A11-1104)", async () => {
+  let finished = 0;
+  const { advance } = frozenWindow(`
+    EventTarget.prototype.dispatchEvent = () => {};
+    const animation = { playState: "running", effect: { getComputedTiming: () => ({ endTime: 500 }) }, finish: () => { finish(); } };
+    document.getAnimations = () => [animation];
+  `, { finish: () => { finished += 1; } });
+  assert.deepEqual(await advance(1_000).then((r) => [r.ceiling, r.movedMs]), [false, 1_000]);
+  assert.equal(finished, 1);
+});
+
+test("a load starts a watch only where none runs; a preparation starts it again (A11-1104)", async () => {
+  const held = clockOver();
+  await held.open();
+  assert.deepEqual(held.watches, ["7 true"]);
+  held.record.handle(opened(8, "/reloaded"));
+  held.record.handle({ method: "Runtime.executionContextDestroyed", params: { executionContextId: 7 } });
+  held.record.handle(report(8, { kind: "loaded" }));
+  await held.clock.settle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(held.watches, ["7 true", "8 false"]);
+});
+
+/** A visible page whose frames come only when the test hands them out, its tasks run by hand, on a real clock that goes on. */
+function unpaintedWindow() {
+  let t = 0;
+  const frames: (() => void)[] = [];
+  const tasks: (() => void)[] = [];
+  const held = frozenWindow("", {
+    performance: { now: () => (t += 30), timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
+    requestAnimationFrame: (callback: () => void) => { frames.push(callback); return frames.length; },
+    later: (task: () => void) => { tasks.push(task); },
+  });
+  /** Runs tasks, and what they queue, until none is left or `limit` have run. */
+  const run = async (limit = 1_000) => {
+    for (let i = 0; i < limit; i++) {
+      for (let j = 0; j < 20; j++) await null; // what the last task resolved
+      tasks.shift()?.();
+    }
+  };
+  return { ...held, frames, run };
+}
+
+test("a document that got no frame asks for no other until that one comes (A11-1104)", { timeout: 10_000 }, async () => {
+  const { advance, frames, run } = unpaintedWindow();
+  for (let move = 0; move < 2; move++) {
+    const moved = advance(1_000);
+    await run();
+    await moved;
+  }
+  assert.equal(frames.length, 1);
+  frames[0]();
+  void advance(1_000);
+  await run();
+  assert.equal(frames.length, 2, "it waits for frames again");
+});
+
+test("a frame that came is not taken for a missing one while its wait ends (A11-1104)", { timeout: 10_000 }, async () => {
+  const { advance, frames, run, visibility } = unpaintedWindow();
+  let ended = false;
+  void advance(100).then(() => { ended = true; });
+  await run(1);
+  assert.equal(frames.length, 1);
+  frames[0](); // the task that ends the wait is this window's 'setTimeout', which never runs it
+  await run();
+  assert.equal(ended, false);
+  visibility(true); // ends the wait, so that the move does not stay open
+  await run();
+  assert.equal(ended, true);
 });

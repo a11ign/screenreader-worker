@@ -1,10 +1,12 @@
 // A11-985: the session of a held capture makes the move each call's input is owed, for either backend.
 import { test } from "node:test";
+import { rs } from "@rstest/core";
 import assert from "node:assert/strict";
 
+import { NAV_TIMEOUT_MS, withTimeout } from "./capture-setup.ts";
 import { guidepupSession, type GuidepupNvda } from "./guidepup-session.ts";
 import { LONGEST_INPUT_MOVE_MS } from "./held-timers.ts";
-import { actBoundMs, typeBoundMs, withPageClock } from "./page-clock-session.ts";
+import { actBoundMs, HELD_KEY_CALL_BOUND_MS, typeBoundMs, withPageClock } from "./page-clock-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
 const MOVING = ["press", "perform", "type", "act", "next"] as const;
@@ -61,6 +63,31 @@ test("a typed text's bound grows with its length only while a page is held", () 
 
 test("an activation's bound grows by two of the longest input moves only while a page is held", () => {
   assert.equal(actBoundMs(5_000, () => null), 5_000);
-  assert.equal(LONGEST_INPUT_MOVE_MS, 2_500);
-  assert.equal(actBoundMs(5_000, movesInto([])), 10_000);
+  assert.equal(LONGEST_INPUT_MOVE_MS, 5_500);
+  assert.equal(actBoundMs(5_000, movesInto([])), 16_000);
+});
+
+test("a held page's key call outlasts a caller's shorter bound, and is still bounded; a free one is not given longer (A11-1104)", async () => {
+  const press = (takesMs: number) => ({ ...fake([]), press: () => new Promise((resolve) => setTimeout(resolve, takesMs, "pressed")) });
+  const bounded = (takesMs: number, held: boolean) => {
+    const moves = held ? movesInto([]) : () => null;
+    const session = withPageClock(press(takesMs) as unknown as ScreenReaderSession, moves);
+    return withTimeout(session.press("Tab"), 6_000, "tab").then(String, (error: Error) => error.message);
+  };
+  for (const [takesMs, held, expected] of [
+    [11_000, true, "pressed"],
+    [18_000, true, "tab timed out after 17000ms"],
+    [7_000, false, "tab timed out after 6000ms"],
+  ] as const) {
+    rs.useFakeTimers();
+    try {
+      const result = bounded(takesMs, held);
+      await rs.advanceTimersByTimeAsync(20_000);
+      assert.equal(await result, expected);
+    } finally { rs.useRealTimers(); }
+  }
+});
+
+test("a held key call's bound is a navigation's own and two of the longest input moves", () => {
+  assert.equal(HELD_KEY_CALL_BOUND_MS, NAV_TIMEOUT_MS + 2 * LONGEST_INPUT_MOVE_MS);
 });

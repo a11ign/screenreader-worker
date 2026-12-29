@@ -1,0 +1,24 @@
+<!doctype html>
+<title>unrendered</title>
+<body>
+<script type="text/plain" id="child">
+<!doctype html>
+<div id="box" style="width: 10px">x</div>
+<script>
+  // A ResizeObserver is told with a frame, so it counts the slices of a move that had one.
+  let widths = 0, seen = 0;
+  const box = document.getElementById("box");
+  new ResizeObserver(() => { seen += 1; parent.postMessage({ seen }, "*"); }).observe(box);
+  setInterval(() => { box.style.width = (20 + (widths++ % 2) * 20) + "px"; }, 100);
+<\/script>
+</script>
+<iframe id="frame"></iframe>
+<script>
+  window.seen = 0;
+  addEventListener("message", (event) => { seen = event.data.seen; });
+  const styles = { none: "display: none", below: "position: absolute; top: 9000px" };
+  const frame = document.getElementById("frame");
+  frame.style.cssText = styles[location.hash.slice(1)];
+  // A 'data:' document has an opaque origin, is in this process and runs scripts.
+  frame.src = "data:text/html," + encodeURIComponent(document.getElementById("child").textContent.replace("<\\/script>", "</scr" + "ipt>"));
+</script>

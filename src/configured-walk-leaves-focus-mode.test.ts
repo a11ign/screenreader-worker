@@ -223,7 +223,7 @@ test("the safety net: an exit toggle that does nothing stops the pass after one 
 
 const CHOSEN = [{ field: "Search the site", choose: "kites" }, { field: "Exact match", check: true }];
 
-for (const { page: kind, held, bound } of [{ page: "free", held: false, bound: 1000 }, { page: "held", held: true, bound: 6000 }]) {
+for (const { page: kind, held, bound } of [{ page: "free", held: false, bound: 1000 }, { page: "held", held: true, bound: 12_000 }]) {
   test(`${kind} page: a fill's Enter and Space are each given ${bound} ms, and a typed fill's keys 1000`, async () => {
     if (held) setHoldingTimers({ settle: async () => undefined, pay: async () => undefined });
     try {

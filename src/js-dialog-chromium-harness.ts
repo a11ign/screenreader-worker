@@ -144,15 +144,18 @@ export type Cdp = { evaluate: (expression: string) => Promise<Json>; send: (meth
 export type Target = { type: string; url: string; webSocketDebuggerUrl: string };
 export const targetsOf = async (port: number) => await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Target[];
 
-/** A socket on the first target `which` accepts: the page's, unless a test names a frame's (A11-867). */
-export async function connect(port: number, which: (target: Target) => boolean = (t) => t.type === "page"): Promise<Cdp> {
+/**
+ * A socket on the first target `which` accepts: the page's, unless a test names a frame's (A11-867). `onEvent` gets what
+ * the browser says of its own accord.
+ */
+export async function connect(port: number, which: (target: Target) => boolean = (t) => t.type === "page", onEvent: (message: Json) => void = () => {}): Promise<Cdp> {
   const socket = new WebSocket((await targetsOf(port)).find(which)!.webSocketDebuggerUrl);
   await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
   let id = 0;
   const waiting = new Map<number, (message: Json) => void>();
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data));
-    waiting.get(message.id)?.(message);
+    if (message.id === undefined) onEvent(message); else waiting.get(message.id)?.(message);
   });
   const send = (method: string, params: object = {}) => new Promise<Json>((resolve, reject) => {
     const mine = ++id;
