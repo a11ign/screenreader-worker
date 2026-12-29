@@ -483,4 +483,11 @@
  *
  * A bump: a v66 capture may hold a press that was not measured as a page that said nothing.
  */
-export const CAPTURE_PROTOCOL_VERSION = 67;
+/**
+ * 67 -> 68, A11-1133: our NVDA's phrase log takes for a key what NVDA said for it until the next key, however late, where
+ * it recorded "" once the key's step had closed, or after 500 ms for an Enter. An answer that could not be settled is
+ * recorded as not measured.
+ *
+ * A bump: a v67 capture by our NVDA may hold "" for a key that NVDA answered late.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 68;

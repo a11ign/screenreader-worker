@@ -124,6 +124,7 @@ function pressed(script: Script, { said = ["page words"], after = [] as string[]
     revision: () => io.heard(),
     marker: io.marker,
     listen: async (ms) => { seen.listened.push(ms); heard.push(...after); },
+    unsettled: async () => null,
   };
   const watchPage = async (): Promise<PageWatch> => { seen.watched += 1; return { read: io.page, close: async () => { seen.closed += 1; } }; };
   const start = () => startPressWait({

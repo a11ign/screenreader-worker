@@ -38,11 +38,12 @@ test("#1105 WIRING: activateAndCaptureDelta retries past an unresolved title bef
   assert.notEqual(at, -1, "activateAndCaptureDelta no longer exists under that name");
   const body = source.slice(at);
   const delta = body.slice(0, body.indexOf("\n}\n"));
-  const waitAt = source.indexOf("async function heardByFixedWait");
-  const wait = source.slice(waitAt, source.indexOf("\n}\n", waitAt));
-  assert.match(wait, /return waitPastUnresolvedTitle\(log, before, \{ kind, control, interaction \}\);/,
+  const waits = stripComments(readFileSync(resolve(import.meta.dirname, "press-answer.ts"), "utf8"));
+  const waitAt = waits.indexOf("function heardByFixedWait");
+  const wait = waits.slice(waitAt, waits.indexOf("\n}\n", waitAt));
+  assert.match(wait, /return waitPastUnresolvedTitle\(io, log, since, press\);/,
     "the delta no longer waits again for a title that has not resolved yet");
-  assert.match(delta, /await heardByFixedWait\(before, \{ kind, control: phrase, interaction \}\)/, "the delta no longer takes the fixed wait");
+  assert.match(delta, /await heardByFixedWait\(phraseLog\(kind, interaction\), before, \{ kind, control: phrase \}\)/, "the delta no longer takes the fixed wait");
   assert.match(delta,
     /const \{ after, afterUnresolved \} = pageSpeechAfterRetries\(\{ phrase, log, before: 0, kind, interaction \}\);/,
     "the delta no longer derives `after` and `afterUnresolved` together");
