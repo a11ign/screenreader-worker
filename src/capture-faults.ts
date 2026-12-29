@@ -68,8 +68,8 @@ export const FAULT = {
    */
   PAGE_NEVER_DREW: "page-never-drew",
   /**
-   * The page gave no reply at all after the load limit (A11-1120): the load event did not come, and the read of what the
-   * page holds went unanswered too. Nobody could ask it, unlike `page-never-drew`. In `RECOVERABLE`: the same page loads
+   * Nobody could ask the page (A11-1120), unlike `page-never-drew`: its renderer crashed while it loaded, or the load
+   * event did not come and the read of what the page holds went unanswered too. In `RECOVERABLE`: the same page loads
    * on most tries.
    */
   PAGE_NEVER_ANSWERED: "page-never-answered",

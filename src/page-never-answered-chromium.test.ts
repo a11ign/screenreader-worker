@@ -1,6 +1,6 @@
-// A11-1120: A PAGE THAT GIVES NO REPLY AFTER THE LOAD LIMIT, AGAINST A REAL CHROMIUM. No speech claim. An endless script stands in
-// for the silence: what the fleet's pages wait for is not this, and only the silence is shared. Skips, with its reason, where no
-// Chromium can start.
+// A11-1120: A PAGE THAT NEVER ANSWERS, AGAINST A REAL CHROMIUM. No speech claim. `Page.crash` from a second client stands in for
+// the CHECK the fleet's pages hit (docs/page-never-answered-a11-1120.md), and an endless script for any other silence. Skips,
+// with its reason, where no Chromium can start.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -20,8 +20,20 @@ const OPTIONS = { skip: SKIP, timeout: 60_000 };
 const page = (script: string) =>
   `<!doctype html><html lang=en><head><title>A page</title></head><body><h1>Heading</h1><script>${script}</script></body></html>`;
 
-async function load(html: string): Promise<unknown> {
-  const server = createServer((_req, res) => res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html));
+/** Ends the renderer of the tab being loaded, as a failed CHECK in it does. */
+async function crashTheTab() {
+  const targets = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
+  const socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+  await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
+  socket.send(JSON.stringify({ id: 1, method: "Page.crash" }));
+}
+
+/** `whenPictureAsked` runs once the page asks for `/held.png`, which is never answered. */
+async function load(html: string, whenPictureAsked: () => unknown = () => undefined): Promise<unknown> {
+  const server = createServer((req, res) => {
+    if (req.url === "/held.png") void whenPictureAsked();
+    else res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const browser = await launch("about:blank", PORT);
   try {
@@ -37,6 +49,14 @@ test("a page whose renderer gives no reply after the load limit never answered",
   const outcome = await load(page("for (;;) {}"));
   assert.equal(faultCode(outcome), FAULT.PAGE_NEVER_ANSWERED, String(outcome));
   assert.match(String(outcome), /its document was reached, and then its renderer gave no reply/);
+});
+
+test("a page whose renderer crashes while it loads is refused then, not at the load limit", OPTIONS, async () => {
+  const startedAt = Date.now();
+  const outcome = await load(`${page("")}<img src=/held.png alt="">`, crashTheTab);
+  assert.equal(faultCode(outcome), FAULT.PAGE_NEVER_ANSWERED, String(outcome));
+  assert.match(String(outcome), /its renderer crashed while it loaded/);
+  assert.ok(Date.now() - startedAt < LOAD_LIMIT_MS, "before the load limit");
 });
 
 test("the same page without the endless script loads", OPTIONS, async () => {

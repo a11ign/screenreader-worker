@@ -159,6 +159,28 @@ for (const [when, reply, said] of [
   });
 }
 
+const crash = { method: "Inspector.targetCrashed" };
+const crashNow = (socket: EventTarget) => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(crash) }));
+
+for (const [when, browser, endsAtMs] of [
+  ["right after the navigation is acknowledged", { reply: accepted, afterNavigate: [crash] }, 0],
+  ["while the server has not answered", { reply: null, whileWaiting: crashNow }, 1_000],
+  ["while the silent page is read", { reply: accepted, timeoutMs: 500, whileWaiting: crashNow }, 1_000],
+] as const) {
+  test(`a renderer that crashes ${when} ends the load at once (A11-1120)`, async () => {
+    const { error, settledAfterMs } = await navigateAgainst(browser as Browser);
+    assert.equal(faultCode(error), FAULT.PAGE_NEVER_ANSWERED, String(error));
+    assert.equal(error?.message, "the page never answered: its renderer crashed while it loaded");
+    assert.equal(settledAfterMs, endsAtMs);
+    assert.ok(isLocallyRecoverable(error));
+  });
+}
+
+test("a crash heard before Page.navigate is sent is the page being left, not this navigation's", async () => {
+  const { error } = await navigateAgainst({ reply: accepted, beforeEnabled: [crash], content: drawn });
+  assert.ok(error instanceof NavigationLoadTimeout, String(error));
+});
+
 test("a connection that closes while the silent page is read is a lost browser, not a page that never answered", async () => {
   const { error, settledAfterMs } = await navigateAgainst({
     reply: accepted,

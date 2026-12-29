@@ -542,13 +542,15 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
     });
     loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
     events.length = 0; // the redirect trail and the load that ends it are this navigation's only
+    // A11-1120: listening from here, so a crash is this navigation's and not the page being left.
+    const crashed = rejectsWhenCrashed(socket);
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
     waitForResult(socket, 2, timeoutMs).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
     const resolveUrl = () => {
       if (mine === navigations) captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
     };
     try {
-      const { loadedBy } = await Promise.race([loaded, closed]);
+      const { loadedBy } = await Promise.race([loaded, closed, crashed]);
       resolveUrl();
       return { loadedBy };
     } catch (error) {
@@ -559,7 +561,8 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
       resolveUrl();
       // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not.
-      const held = await Promise.race([evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE))), closed]);
+      const read = evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      const held = await Promise.race([read, closed, crashed]);
       // A11-1120: `held` is null for an error reply too, so silence is read from the messages. An unreadable answer rethrows the timeout.
       if (!replyTo(4)) throw neverAnswered(error, { navigateReplied: replyTo(2) !== undefined });
       const why = whyNeverDrew(readPageContentAnswer(held));
@@ -2690,6 +2693,22 @@ function rejectsWhenClosed(socket: WebSocket): Promise<never> {
   });
   closed.catch(() => undefined); // our own close, after the navigation, has nobody waiting
   return closed;
+}
+
+/**
+ * Never resolves: rejects when the browser says the tab's renderer crashed (A11-1120). The socket stays open and nothing sent
+ * to the page is answered after it, so without this the crash is waited for as a slow page.
+ */
+function rejectsWhenCrashed(socket: WebSocket): Promise<never> {
+  const crashed = new Promise<never>((_resolve, reject) => {
+    socket.addEventListener("message", (event) => {
+      if (!String(event.data).includes("Inspector.targetCrashed")) return;
+      if (JSON.parse(String(event.data)).method !== "Inspector.targetCrashed") return;
+      reject(captureFault(FAULT.PAGE_NEVER_ANSWERED, "the page never answered: its renderer crashed while it loaded"));
+    });
+  });
+  crashed.catch(() => undefined); // a crash after the navigation ended has nobody waiting
+  return crashed;
 }
 
 /** `Runtime.evaluate` of a by-value expression on an open socket, answering null when it fails (A11-726: a failed read keeps the load wait going). */
