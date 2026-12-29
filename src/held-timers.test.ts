@@ -498,3 +498,15 @@ test("each preparation that runs out gives its own reason, whatever ceiling came
   await held.open();
   assert.deepEqual([...(await held.finish()).voidReasons].sort(), ["ceiling", "framesPiledUp"]);
 });
+
+test("a preparation's ceiling does not stand for a later one's run-out (A11-1104)", { timeout: 10_000 }, async () => {
+  let answer: Answer = { ceiling: true };
+  const held = clockOver(() => answer);
+  held.record.handle(report(7, { kind: "frames", piled: true }));
+  await held.open();
+  held.record.handle(report(7, { kind: "frames", piled: false }));
+  answer = { takesMs: 400 };
+  held.record.handle(opened(8, "/again"));
+  await held.open();
+  assert.deepEqual([...(await held.finish()).voidReasons].sort(), ["ceiling", "framesPiledUp"]);
+});
