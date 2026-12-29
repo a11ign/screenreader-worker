@@ -125,9 +125,7 @@ export const PAGE_CHANGES_INSTALL = `(() => {
       net.set(element, { anchor, by: by + (net.get(element)?.by ?? 0) });
     }
     for (const [element, { anchor, by }] of net) {
-      // Never ignored as a whole: the body, as in \`ignore\`.
-      const whole = element === document.body || element === document.documentElement;
-      if (by !== 0) moved.set(element, { at: now(), anchor, holder: null, beside: whole });
+      if (by !== 0) moved.set(element, { at: now(), anchor, holder: null });
     }
   };
 
@@ -343,9 +341,10 @@ export const PAGE_CHANGES_INSTALL = `(() => {
     },
     ignore: () => {
       for (const [element, entry] of last.near) {
-        if (!entry.beside) ignored.add(element);
         // Never the whole page: a widget that keeps appending to the body must not hide a dialog put there later.
-        if (entry.holder && entry.holder !== document.body && entry.holder !== document.documentElement) ignoredHolders.add(entry.holder);
+        const whole = (el) => el === document.body || el === document.documentElement;
+        if (!entry.beside && !whole(element)) ignored.add(element);
+        if (entry.holder && !whole(entry.holder)) ignoredHolders.add(entry.holder);
         changed.delete(element);
         moved.delete(element);
       }
