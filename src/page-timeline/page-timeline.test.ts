@@ -253,5 +253,5 @@ test("a node's parts are cut in the record, and a lost trace with no clock readi
 test("the server reads the field with the request and logs the one line after a capture", () => {
   const server = readFileSync(join_(import.meta.dirname, "..", "server.ts"), "utf8");
   assert.match(server, /\.\.\.pageTimelineOptionFor\(parsed\)/);
-  assert.match(server, /const timeline = pageTimelineLogLine\(result\.diagnostics\);\s+if \(timeline\) log\(`  \$\{timeline\}`\);/);
+  assert.match(server, /const timeline = pageTimelineLogLine\(result\.diagnostics\);\s+if \(timeline\) log\(` {2}\$\{timeline\}`\);/);
 });
