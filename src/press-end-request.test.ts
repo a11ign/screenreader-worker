@@ -1,5 +1,7 @@
 // A11-1049: `pressEnd` and `pressEndCheckMs`, from the request to the capture, and what a press records with and without
 // them. The real request handler over HTTP, the real press probes over a stubbed screen reader and page watch.
+// First, so that the stand-in is there before anything below loads `node:timers/promises`.
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 import { afterAll, beforeAll, beforeEach, describe, expect, rs, test } from "@rstest/core";
 import type { AddressInfo } from "node:net";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
@@ -79,6 +81,8 @@ rs.mock("./capture-setup.ts", () => ({
   STATE_POLL_MS: 1,
   warmUpScreenReader: async () => ({ ok: false, error: "not warmed in a test" }),
 }));
+// A silent press waits out the fixed wait's whole limit (`PRESS_WAIT`): on the stand-in clock, never the real one.
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 // What a focus-riding probe owes on its way out is not under test here, and it needs a page.
 rs.mock("./browse-mode-proof.ts", () => ({ proveBrowseMode: async () => undefined, modeSoundQuestion: () => undefined }));
 rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
@@ -216,6 +220,8 @@ describe("a form press", () => {
     expect(world.state.closed).toBe(1);
   });
 });
+
+standInTimers.useStandInClockForEachTest();
 
 // `signals` is our NVDA's `pressEnd`; without it is what guidepup, and our NVDA by default, do.
 describe("the followed link", () => {
