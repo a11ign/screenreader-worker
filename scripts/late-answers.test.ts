@@ -61,10 +61,11 @@ test("run over a folder, it lists each answer lost and counts them by key", () =
     const made = capture([enter, { key: "tab", kind: "tab", sentAtEpochMs: 11_000, utterances: [said("About, link", 50)] }],
       [{ ...said("Loading page", 600), afterStep: 0 }]);
     writeFileSync(join(folder, "a.p1.json"), JSON.stringify({ capture: made })); // as a fetched job keeps it
+    writeFileSync(join(folder, "b.p1.json"), JSON.stringify(capture([enter, enter]))); // and as the worker answers it
     const script = fileURLToPath(new URL("./late-answers.ts", import.meta.url));
     const out = execFileSync(process.execPath, [script, folder], { encoding: "utf8" });
     expect(out).toContain('step 0 enter 600 ms live text none seen: "Loading page"');
-    expect(out).toContain("1 captures by our NVDA, 2 steps, 1 activations.");
+    expect(out).toContain("2 captures by our NVDA, 4 steps, 3 activations.");
     expect(out).toContain("enter | 1 | 0");
   } finally {
     rmSync(folder, { recursive: true, force: true });

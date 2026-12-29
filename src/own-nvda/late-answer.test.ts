@@ -130,6 +130,13 @@ describe("what else closes an open key, or does not answer it (A11-1133)", () =>
     expect(await late(addon, session, answer)).toEqual([""]);
   });
 
+  test("a status message that comes late on a page that changed once is the Enter's answer", async () => {
+    const { addon, session } = await started();
+    session.beginCapture({ liveText: async () => ({ texts: ["Saved"], regions: [{ texts: ["Saved"], agesMs: [1] }], changes: 1, dropped: 0 }) });
+    await session.press("Enter");
+    expect(await late(addon, session, speech(["Saved"], "unknown"))).toEqual(["Saved"]);
+  });
+
   test("live text that the page says by itself does not answer it, and the answer after it does", async () => {
     const { addon, session } = await started();
     const changing: LiveTextSnapshot = { texts: ["12:00"], regions: [{ texts: ["12:00"], agesMs: [2_000, 1_000] }], changes: 2, dropped: 0 };
