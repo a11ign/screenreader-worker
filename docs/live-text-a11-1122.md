@@ -30,7 +30,7 @@ A key's answer is the speech that belongs to that key, and no key waits for the 
 - Enter, Space, NVDA+F7, Escape, typed characters and plain keys in focus mode can be answered by a live region. Live
   text is taken from them only when its region changed at least twice after the last such call had ended and before this
   one's first key. Where the page cannot be asked, nothing is taken from them.
-- The same key pressed again with nothing between is judged with the press before it, as one `type()` call is. The dialog
+- An Escape pressed again with nothing between is judged with the press before it, as one `type()` call is. The dialog
   probe presses Escape twice with about 50 ms between, so the second press had no time in which to see the page writing.
   Found on the boxes: `fj-20261229T183835Z-0f5e87`, 18164 pass 1, `dialogEscape.announced` "feeds the worl".
 - The wait before `act()` ends when a round heard only live text.

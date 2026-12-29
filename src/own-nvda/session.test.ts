@@ -1075,7 +1075,7 @@ describe("what stays a key's answer on a page that speaks (A11-1122)", () => {
 
 });
 
-describe("the same key pressed again is one ask with the press before it (A11-1122)", () => {
+describe("an Escape pressed again is one ask with the press before it (A11-1122)", () => {
   /** A Tab, then a log whose region changed at these times, counted from `t0` just before the keys that follow. */
   async function pressedTwice(changedAt: (t0: number) => number[], ...between: string[]) {
     let times: number[] = [];
@@ -1106,6 +1106,19 @@ describe("the same key pressed again is one ask with the press before it (A11-11
   test.each(["h", "Enter"])("with %s between them the second Escape is judged by itself", async (key) => {
     const { session } = await pressedTwice((t0) => [t0 - 30, t0 - 60], key);
     expect(await session.lastSpokenPhrase()).toBe(REGION);
+  });
+
+  test("another key pressed twice is judged each time by itself", async () => {
+    let times: number[] = [];
+    const { addon, session } = await readingPage(async () =>
+      ({ texts: [REGION], regions: [{ texts: [REGION], agesMs: times.map((at) => Date.now() - at) }], changes: 9, dropped: 0 }), focused("Name, edit"));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 80));
+    times = [Date.now() - 30, Date.now() - 60];
+    addon.reply = () => answers(announced(REGION));
+    await session.press("Enter");
+    await session.press("Enter");
+    expect((await session.spokenPhraseLog()).slice(1)).toEqual(["", REGION]);
   });
 
   test("a new capture's first key is judged by itself", async () => {

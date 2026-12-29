@@ -293,8 +293,8 @@ class Session {
   private liveText: ReadLiveText | null = null;
   /** When the last call that could change the page ended (A11-1122). */
   private changedPageAt = 0;
-  /** The last step's key and stretch, where a live region could answer it: a second press of that key is judged by them. */
-  private pressedLast: { key: string; stretch: Stretch } | null = null;
+  /** The stretch of the last step where it was an Escape: an Escape right after it is judged by it. */
+  private escapeStretch: Stretch | null = null;
   private catchUp: CatchUp | null = null;
   private readonly catchUpBounds: Partial<CatchUpBounds>;
   private focusPlace: FocusPlace | null = null;
@@ -381,7 +381,7 @@ class Session {
     this.page = page;
     this.liveText = liveText;
     this.changedPageAt = 0;
-    this.pressedLast = null;
+    this.escapeStretch = null;
     this.catchUp = page && catchUp ? new CatchUp(this.catchUpBounds) : null;
     this.focusPlace = page && focusPlace !== "off" ? new FocusPlace(this.focusPlaceBounds) : null;
     this.tabSentAt = null;
@@ -914,7 +914,7 @@ class Session {
       this.stepIds.push(step.id);
     }
     const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
-    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, answers, stretch ?? step.sentAtEpochMs)));
+    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, stretch ?? step.sentAtEpochMs)));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
@@ -987,13 +987,14 @@ class Session {
   }
 
   /**
-   * When only the page could have changed itself before this key. The same key again with nothing between is one ask
-   * with the press before it, as one `type()` call is: the dialog probe's two Escapes leave no time between them.
+   * When only the page could have changed itself before this key. An Escape right after an Escape is one ask with it,
+   * as one `type()` call is: the dialog probe's two leave no time between them. No other key: a page may load between.
    */
-  private stretchOf(key: string, answers: AnswerKind, asked: Stretch | number): Stretch {
+  private stretchOf(key: string, asked: Stretch | number): Stretch {
+    const escape = key.toLowerCase() === "escape";
     const own = typeof asked === "number" ? { afterMs: this.changedPageAt, beforeMs: asked } : asked;
-    const stretch = typeof asked === "number" && this.pressedLast?.key === key ? this.pressedLast.stretch : own;
-    this.pressedLast = answers === "open" ? { key, stretch } : null;
+    const stretch = (escape && this.escapeStretch) || own;
+    this.escapeStretch = escape ? stretch : null;
     return stretch;
   }
 
