@@ -1,11 +1,13 @@
 // A11-1126: our NVDA's keys held to another capture's moments, on a stand-in clock. No NVDA, no browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { rs } from "@rstest/core";
 
 import { createDiagnostics } from "../capture-pure.ts";
+import { anchorWith } from "../capture-setup.ts";
 import { withPageClock } from "../page-clock-session.ts";
 import { FakeAddon, says } from "./fake-addon.ts";
-import { atOwnPace, createPace, pacedHeldMs, runningPace, type OwnPace, type PaceCheckpoint, type PaceClock } from "./pace.ts";
+import { atOwnPace, createPace, pacedHeldMs, pacedWait, runningPace, type OwnPace, type PaceCheckpoint, type PaceClock } from "./pace.ts";
 import { ownNvdaSession } from "./session.ts";
 
 function standIn(startMs = 1_000_000) {
@@ -159,4 +161,20 @@ test("a wait taken ahead of a key holds as long as the key would, counts no key,
   assert.equal(pace.nextKeyHoldMs(), 0); // the key waited for, still the first
   assert.equal(pace.nextKeyHoldMs(), 3_000);
   assert.equal(pace.record().heldMs, 4_000);
+});
+
+test("without a pace the wait before a probe's look is nothing: the anchor's keys go out at the same moment", async () => {
+  assert.equal(pacedWait(), null);
+  const sent: [string, number][] = [];
+  rs.useFakeTimers();
+  try {
+    const from = Date.now();
+    const anchoring = anchorWith({ press: async (key) => { sent.push([key, Date.now() - from]); }, settle: async () => undefined },
+      async () => false);
+    await anchoring; // no timer is advanced: a wait that slept would never end
+    assert.deepEqual(sent, [["Escape", 0], ["Control+Home", 0]]);
+    assert.equal(rs.getTimerCount(), 0);
+  } finally {
+    rs.useRealTimers();
+  }
 });
