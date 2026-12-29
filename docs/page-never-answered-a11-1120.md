@@ -49,6 +49,9 @@ What holds for every page is to say so at once and try a new browser.
 
 - `Inspector.targetCrashed` after `Page.navigate` ends the load at once, as `page-never-answered`.
 - No load event in 30 s and no reply in 5 s to the read of the page: the same code, saying whether the server had answered.
-- Both are tried once more (`src/worker-recovery.ts`). A reload inside a capture that ends so leaves the page empty.
+- A capture that fails with it is tried once more (`src/worker-recovery.ts`). The load after a sign-in is not: it ends as a
+  login failure, as before.
+- A reload inside a capture that ends so leaves the page empty, unless the server never replied: the old document is still
+  there, and the capture goes on with it.
 
 Not covered: a renderer that crashes after the load event. 0 of 82 loads that had their load event had died 6 s later.

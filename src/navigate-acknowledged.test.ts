@@ -155,6 +155,7 @@ for (const [when, reply, said] of [
     assert.equal(error?.message, `CDP: no Page.loadEventFired within 30000ms: the page never answered: ${said}`);
     assert.ok(error?.cause instanceof NavigationLoadTimeout, "the timeout it came from is kept");
     assert.ok(isLocallyRecoverable(error), "a new browser loads it again");
+    assert.equal((error as { documentKept?: boolean }).documentKept, reply ? undefined : true, "only an unreplied navigation left the old document");
     assert.equal(settledAfterMs, 35_000);
   });
 }

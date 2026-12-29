@@ -555,7 +555,7 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       return { loadedBy };
     } catch (error) {
       if (!(error instanceof NavigationLoadTimeout)) throw error;
-      // A11-879: a refused navigation is not a slow page. No reply to it at all can be: Chromium replies when the server does.
+      // A11-879: a refused navigation is not a slow page. A missing reply can be one: Chromium replies only when the server does.
       const replyTo = (id: number) => (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === id);
       const refusal = replyTo(2)?.error;
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
@@ -584,7 +584,9 @@ function neverAnswered(timeout: NavigationLoadTimeout, { navigateReplied }: { na
   const said = navigateReplied
     ? `its document was reached, and then its renderer gave no reply for ${PAGE_READ_TIMEOUT_MS / 1000} s`
     : "the server had not answered the request for it";
-  return captureFault(FAULT.PAGE_NEVER_ANSWERED, `${timeout.message}: the page never answered: ${said}`, { cause: timeout });
+  const fault = captureFault(FAULT.PAGE_NEVER_ANSWERED, `${timeout.message}: the page never answered: ${said}`, { cause: timeout });
+  // With no reply to `Page.navigate` nothing has replaced the document that was there; a reload can go on with it.
+  return navigateReplied ? fault : Object.assign(fault, { documentKept: true });
 }
 
 /** What the browser says is on the capture's page (A11-1076), or `null` when it cannot say. */

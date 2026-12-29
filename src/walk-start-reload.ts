@@ -65,8 +65,12 @@ export type WalkStartReloadSeams = {
   now: () => number;
 };
 
-/** A load that ends in one of these left no page behind it. */
 const NOT_THERE_TO_READ = new Set<string | null>([FAULT.PAGE_NEVER_DREW, FAULT.PAGE_NEVER_ANSWERED]);
+
+/** True when the failed load left no page behind it: one of those faults, on an error that does not say the document was kept. */
+function leftNoPage(error: unknown): boolean {
+  return NOT_THERE_TO_READ.has(faultCode(error)) && !(error as { documentKept?: boolean }).documentKept;
+}
 
 /** True when both counts were read and they differ. An unreadable count is not a difference: there is nothing to compare. */
 export function walkStartReloadNeeded({ atLoad, atWalk }: { atLoad: number | null; atWalk: number | null }): boolean {
@@ -158,7 +162,7 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
     prepareError = await reloadAndCalm(atLoad.url, seams);
   } catch (error) {
     // A11-1073 / A11-1120: the document was replaced by one that is not there to read, so the probes after this are not of the page.
-    const notThere = NOT_THERE_TO_READ.has(faultCode(error));
+    const notThere = leftNoPage(error);
     return reloadRecord({ ...counts, error: messageOf(error), ...(notThere ? { reloaded: true, stayedEmpty: true as const } : {}) });
   }
   const landed = await seams.currentPageUrl();
