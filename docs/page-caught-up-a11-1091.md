@@ -53,7 +53,7 @@ was updated since the last key, so a page whose text stands directly in `<body>`
 document's rectangle) pays nothing while it is still.
 
 On the generated still page, 60 lines read over many screens, the keys waited at no step but the first and NVDA was asked nothing after it
-(`src/page-caught-up-chromium.test.ts`, which prints the total time of its questions). On the boxes it costs more than the ticket allows: see below.
+(`src/page-caught-up-chromium.test.ts`, which prints the total time of its questions). What it costs on the boxes is below; the bound on it changed after the fourth pass (see there).
 
 ## What it does not see
 
@@ -221,19 +221,22 @@ add-on and body as before, one job a capture, six pairs on each still page.
 | 18180 | 130.4 | 156.7 | +20% | **3 link units missed by ours, 3 of 3** (`links/4` to `6`), with the rule off too |
 
 Median seconds, request to answer. The rule-off and guidepup captures of 18111, 18133 and 18141 are the third pass's. 18100
-and 18110 are within the bound, by less than the captures of one side differ among themselves on 18100 (134 to 141 s off).
+and 18110 were within the 3% the ticket then allowed, by less than the captures of one side differ among themselves on 18100
+(134 to 141 s off).
 
 **18180** types into an editor above its link list, which this release does not wait for: the reason for the rule above.
 With it on, 16 waits, 20.8 s in all, 4 of them ending on the bound.
 
-**18142 is not.** It has 23 waits, about 7 s in all: six after a load (3.3 to 3.9 s), and 17 near a line (1.8 s) where nothing
+**18142 was not.** It has 23 waits, about 7 s in all: six after a load (3.3 to 3.9 s), and 17 near a line (1.8 s) where nothing
 changed on the page, our own Tab had updated NVDA's buffer and `ps-list-carousel-g`, a custom element with no open shadow root,
-touches the lines. The questions are 3.0 to 3.3 s more. 3% of this page is 4.4 s, so without the near waits it would still be
-about 4% slower: the waits after a load or the questions have to get cheaper too.
+touches the lines. The questions are 3.0 to 3.3 s more.
+
+**The bound since this pass** (the ticket's Decision of 2026-12-29): the 3% limit on still pages is dropped and 18142 at +5.2% is
+accepted. With the rule on, our reader takes less than guidepup on the same page. Where this file has guidepup's time beside
+ours it does: 18111, 18133, 18141 and 18180 (the third pass's table; 18180 with the rule on, 156.7 s here against 264.5 s
+there). No pass here took guidepup on 18100, 18110 or 18142.
 
 ## What remains
 
-1. 18142 at most 3% slower: tell a custom element with no shadow root from one with a closed one (DevTools'
-   `DOM.describeNode` with `pierce` reports closed roots, a page script cannot), and count the quiet already passed in a wait
-   after a load.
-2. A box pass with the text-above rule: 18180 (no link passed over), and the time on the three still pages, 18109 and 18180.
+One box run on the released worker that holds the text-above rule: 18180 three captures (no link missed), and one capture each
+of 18100, 18109, 18111, 18133, 18141 and 18142, to see that nothing else moved.
