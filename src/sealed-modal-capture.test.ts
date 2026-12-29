@@ -89,7 +89,8 @@ const world = rs.hoisted(() => {
     spokenPhraseLog: async () => [...state.log],
   };
   const sound = (index: number) => (state.heard[index] ? { mode: state.heard[index]!, atMs: 0 } : null);
-  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1) };
+  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1),
+    reported: () => ({ mode: state.heard.at(-1) ?? "browse", ageMs: null }) };
   return { state, nvda, modeSounds };
 });
 

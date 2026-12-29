@@ -150,7 +150,8 @@ const world = rs.hoisted(() => {
     if (state.loadLandsElsewhere) state.url = "http://elsewhere.example/";
   };
   const sound = (index: number) => (state.heard[index] ? { mode: state.heard[index]!, atMs: 0 } : null);
-  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1) };
+  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1),
+    reported: () => ({ mode: state.heard.at(-1) ?? "browse", ageMs: null }) };
   return { URL, state, nvda, modeSounds, elements, tabbable, reset, load };
 });
 

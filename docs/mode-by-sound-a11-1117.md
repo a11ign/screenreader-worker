@@ -28,10 +28,28 @@ So the question must not be a key the browser can take, and must not wait for si
   them on the socket guidepup reads. No NVDA setting changes, so no transcript and no settings digest does.
 - The key is sent with `{ capture: false }`: no Control, no wait for silence, no wait for speech.
 
+## NVDA is not pressed when it has said browse mode
+
+The ticket's Decision of 2026-12-29, after the boxes showed the focus sync change a unit (below). The last mode sound of an
+NVDA is the mode it last reported, and `reportPassThrough.last` starts as browse mode. A press moves the focus only on the
+way into focus mode (`_set_disableAutoPassThrough`), so:
+
+| What is known | What is done |
+|---|---|
+| the last mode sound was browse mode, or there is none since this NVDA started and its connection has carried speech | nothing is pressed. `provenBy: "lastModeSound"`, and the ask's `lastModeSound.ageMs` (`null`: no sound since the start) |
+| the last mode sound was focus mode | NVDA+Space, until the browse sound |
+| neither: the connection was lost, or is a later one that has played no sound | NVDA+Space, and the ask is marked `modeUntold`: it can move the focus |
+
+A new document does not reset what NVDA reported last, so a focus sound can be out of date. The press then starts from
+browse mode: it says nothing, and the next one sounds.
+
+An ask that presses nothing does not learn that NVDA has no buffer (`no-buffer`). The Decision accepts that. The check
+after the anchor reads the page's focus, not NVDA's buffer, so it does not show it either.
+
 Before each press, an earlier guidepup action that has not ended is waited for, for as long as a key is given
 (`NAV_TIMEOUT_MS`): its own promise is the signal. A key sent behind it would go out whenever it ends.
 
-It is pressed until `browseMode.wav` is heard: at most three times, and not after two silent presses in a row. One sound
+A press is repeated until `browseMode.wav` is heard: at most three times, and not after two silent presses in a row. One sound
 is waited for 3 s.
 
 | `reason` in `<label>BrowseRestored` and in the message | Meaning |
@@ -98,5 +116,5 @@ The restore figure is the median of the restores' `ms`.
   button" in all three captures. On 0.38.3 it was on the document in all three (`typedFeedback.focusBefore`). The page has
   no edit field, so NVDA's cursor stayed, and the sync focused the button under it.
 
-The ticket's Decisions say that the question is then changed, not the page excepted. What it is changed to is not yet
-decided.
+The ticket's Decisions say that the question is then changed, not the page excepted: see the section on not pressing
+above, which no box has run yet.

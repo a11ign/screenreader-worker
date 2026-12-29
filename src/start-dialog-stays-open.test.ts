@@ -90,6 +90,7 @@ const world = rs.hoisted(() => {
     count: () => state.heard.length,
     next: async (since: number) => (state.heard[since] ? { mode: state.heard[since]!, atMs: 0 } : null),
     last: () => (state.heard.length ? { mode: state.heard.at(-1)!, atMs: 0 } : null),
+    reported: () => ({ mode: state.heard.at(-1) ?? "browse", ageMs: null }),
   };
   return { state, nvda, modeSounds };
 });
@@ -184,7 +185,7 @@ rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () =
 type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean; provenBy?: string | null; via?: string; settleWaits?: unknown; wayBack?: { step: string }[] };
 
 async function capture(start: { dialog: boolean; focus: "body" | "button" | "field" }, opts: Record<string, unknown> = {}) {
-  Object.assign(world.state, { framesLeft: 0, ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [], heard: [], toggleOptions: [] });
+  Object.assign(world.state, { framesLeft: 0, ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [], heard: start.focus === "field" ? ["focus"] : [], toggleOptions: [] });
   const sink: Mark[] = [];
   await captureWithNvda("http://127.0.0.1/", { probeFocus: true, diagnosticsSink: sink, ...opts });
   const sweepKeys = world.state.keys.filter((sent) => sent.key.startsWith("moveTo"));
@@ -361,7 +362,7 @@ const reset = () => Object.assign(world.state, { dialog: false, focus: "button",
 
 test("a probe whose browse mode NVDA does not prove fails the capture with that fault, before any further key (A11-913)", async () => {
   reset();
-  world.state.stuckInFocus = true;
+  Object.assign(world.state, { stuckInFocus: true, focusMode: true, heard: ["focus"] });
   try {
     const opts: Record<string, unknown> = { probeFocus: true, probeDialog: true, probeTyping: true };
     await assert.rejects(captureWithNvda("http://127.0.0.1/", opts), (error: Error & { code?: string }) => {
@@ -420,7 +421,8 @@ async function capturedInFrame(inFrame: boolean, opts: Record<string, unknown>) 
 test("a probe that only anchors proves browse mode when a frame has the focus, and leaves the frame first", async () => {
   const run = await capturedInFrame(true, { probeFocusContext: true });
   const mark = restoredAt(run, "focusContext");
-  assert.equal(mark.provenBy, "modeSound");
+  assert.equal(mark.provenBy, "lastModeSound");
+  assert.deepEqual(world.state.toggleOptions, [], "NVDA had said browse mode: not pressed");
   assert.deepEqual(stepsOf(mark), ["leaveFrame"]);
   assert.equal(world.state.framesLeft, 1);
 });
@@ -442,7 +444,7 @@ test("a probe that only anchors proves browse mode when the page does not hold t
   world.state.keyboardLost = true;
   try {
     const run = await capture({ dialog: false, focus: "button" }, { probeFocusContext: true });
-    assert.ok(run.marks.some((mark) => mark.event === "focusContextBrowseRestored" && mark.provenBy === "modeSound"));
+    assert.ok(run.marks.some((mark) => mark.event === "focusContextBrowseRestored" && mark.provenBy === "lastModeSound"));
   } finally { world.state.keyboardLost = false; }
 });
 
@@ -450,8 +452,9 @@ test("a probe that only anchors proves browse mode when the page does not hold t
 test("a page that focuses its field at every load is never loaded again, and no key waits for NVDA to stop speaking", async () => {
   world.state.pageHoldsField = true;
   try {
-    const run = await capture({ dialog: false, focus: "button" }, { probeDialog: true });
-    assert.equal(restoredAt(run, "dialogEscape").provenBy, "modeSound");
+    const run = await capture({ dialog: false, focus: "field" }, { probeDialog: true });
+    // The field focused again after the anchor is asked about again, and by then NVDA had said browse mode.
+    assert.equal(restoredAt(run, "dialogEscape").provenBy, "lastModeSound");
     assert.equal(run.keys.includes("refreshBrowseDocument"), false);
     assert.ok(world.state.toggleOptions.length > 0);
     assert.deepEqual(world.state.toggleOptions.filter((options) => (options as { capture?: boolean } | undefined)?.capture !== false), []);
@@ -461,14 +464,14 @@ test("a page that focuses its field at every load is never loaded again, and no 
 test("a probe that only anchors, and that NVDA does not prove, fails the capture naming that probe", async () => {
   Object.assign(world.state, { inFrame: true, stuckInFocus: true });
   try {
-    await assert.rejects(capture({ dialog: false, focus: "button" }, { probeFocusContext: true }),
+    await assert.rejects(capture({ dialog: false, focus: "field" }, { probeFocusContext: true }),
       { code: "browse-mode-not-proven", message: /^after the focusContext probe on no field, / });
   } finally { Object.assign(world.state, { inFrame: false, stuckInFocus: false }); }
 });
 
 // A11-1117: with no title NVDA is mute, unless it was never asked: a held queue lets no title be heard either.
 test("two silent presses and no title are screen-reader-mute; a key that could not be sent is not", async () => {
-  const restore = () => capture({ dialog: false, focus: "button" }, { probeDialog: true });
+  const restore = () => capture({ dialog: false, focus: "field" }, { probeDialog: true });
   Object.assign(world.state, { title: "", silent: true });
   try {
     await assert.rejects(restore(), { code: "screen-reader-mute" });
