@@ -175,10 +175,13 @@ workers and out-of-process frames. Each document's `hidden` is its last report; 
 `first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
 worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
 marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
-ceiling (`ceiling`: 10 s for the opening, 5 s for an input), or one document made over 1,000 unprompted changes
+ceiling (`ceiling`: 10 s for the opening, 5 s for an input), a move reached it in a document with over 1,000 frame
+callbacks waiting (`framesPiledUp` instead of `ceiling`: a page that asks for frames from tasks the hold does not
+control piles them up while the clock stands), or one document made over 1,000 unprompted changes
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
-were still due; `silent`: the page did not answer), `realMs` and `hidden`. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
+were still due; `silent`: the page did not answer), `realMs`, `hidden` and, only where the callbacks had piled up,
+`framesPiled`. Each document says `framesPiled` too, as it last reported. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 

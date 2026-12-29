@@ -84,3 +84,8 @@ Linux with no NVDA by clicking the page's buttons under the hold:
    only in a move, so they wait: over 200,000 within 20 s, and the next move cannot run them inside its ceiling. With
    fix 1 the same page's moves answer and are `slow`. So 18121 stays void. Holding such a page needs another rule for
    frame callbacks asked for while the clock stands, which changes what A11-985 holds still.
+
+The ticket's Decision of 2026-12-29 closes A11-1104 with 18121 void, leaves that rule to a ticket of its own, and
+until then has such a capture void as `framesPiledUp`, not `ceiling`: a move that reaches its ceiling in a document
+with over 1,000 frame callbacks waiting, when it starts or ends. Locally 18121 then voids as `framesPiledUp` only
+(headless Chromium, no NVDA). The boxes ran 0.38.0, which says `ceiling`.

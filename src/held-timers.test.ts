@@ -434,3 +434,34 @@ test("a frame that came is not taken for a missing one while its wait ends (A11-
   await run();
   assert.equal(ended, true);
 });
+
+test("a ceiling of a document whose frame callbacks piled up is its own void reason, and another's stays `ceiling` (A11-1104)", async () => {
+  for (const [piled, reasons] of [[[true], ["framesPiledUp"]], [[true, false], ["framesPiledUp", "ceiling"]], [[false], ["ceiling"]]] as const) {
+    const held = clockOver((ms) => ({ ceiling: ms === PER_INPUT_MS }));
+    await held.open();
+    for (const now of piled) {
+      held.record.handle(report(7, { kind: "frames", piled: now }));
+      held.input();
+      await held.clock.pay();
+    }
+    const verdict = await held.finish();
+    assert.deepEqual([[...verdict.voidReasons].sort(), verdict.void], [[...reasons].sort(), true], `${piled}`);
+    assert.equal(verdict.ceilings?.[0].framesPiled, piled[0] || undefined);
+  }
+});
+
+test("an opening that runs out with frame callbacks piled up says so, not `ceiling` (A11-1104)", async () => {
+  const held = clockOver(() => ({ takesMs: 400 }));
+  held.record.handle(report(7, { kind: "frames", piled: true }));
+  await held.open();
+  const verdict = await held.finish();
+  assert.deepEqual([verdict.voidReasons, held.record.documents()[0].wait], [["framesPiledUp"], "ceiling"]);
+});
+
+test("piled frame callbacks whose moves all end do not void a capture (A11-1104)", async () => {
+  const held = clockOver();
+  await held.open();
+  held.record.handle(report(7, { kind: "frames", piled: true }));
+  held.input();
+  assert.deepEqual((await held.finish()).voidReasons, []);
+});

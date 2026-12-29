@@ -153,3 +153,19 @@ test("what the clock crept past runs before a zero delay asked for after it, in 
     assert.equal(await page.evaluate("order.join()"), "first,second,zero");
   });
 });
+
+test("frame callbacks that pile up are the reason of their own, and cancelled ones are no pile", { skip: SKIP, timeout: 60_000 }, async () => {
+  const ask = (count: number, then = "") => `window.ids = Array.from({ length: ${count} }, () => requestAnimationFrame(() => { const at = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - at < 8); })); ${then}`;
+  const cases = [
+    [ask(1_001), ["framesPiledUp"]],
+    [ask(1_000), ["ceiling"]],
+    [ask(1_001, "cancelAnimationFrame(ids.pop()); clearTimeout(ids.pop());"), ["ceiling"]],
+  ] as const;
+  for (const [script, reasons] of cases) {
+    await held("input.html", async ({ page, input, end }) => {
+      await page.evaluate(script);
+      await input();
+      assert.deepEqual((await end()).voidReasons, reasons);
+    });
+  }
+});

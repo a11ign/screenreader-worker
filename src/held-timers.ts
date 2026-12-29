@@ -58,7 +58,7 @@ export function functionWithRealTimers(declaration: string): string {
 // ---- the record -------------------------------------------------------------------------------------------------
 
 export type HeldWait = "still" | "ceiling" | "notWaited";
-export type VoidReason = "ceiling" | "keptChanging";
+export type VoidReason = "ceiling" | "framesPiledUp" | "keptChanging";
 type Change = { msAfterHold: number; kind: string; element: string; text: boolean; attribute?: string };
 type Changes = { count: number; first: Change[] };
 type ParkedType = "intervals" | "chains" | "frameLoops" | "timeouts";
@@ -76,6 +76,8 @@ export type HeldDocument = {
   spunMs: number;
   /** As the page last reported it: one that does not answer cannot be asked. */
   hidden: boolean;
+  /** Its waiting frame callbacks are over `FRAMES_PILED_OVER`, as it last reported. */
+  framesPiled: boolean;
   /** Every report of it, the document's first one first, each at the time the WORKER got it: the page's clock is held. */
   visibility: { count: number; first: { hidden: boolean; atEpochMs: number }[] };
 };
@@ -90,10 +92,12 @@ export type Ceiling = {
   /** Real time the move took. */
   realMs: number;
   hidden: boolean;
+  /** Its frame callbacks had piled up: the capture's reason is then `framesPiledUp`, not `ceiling`. */
+  framesPiled?: true;
 };
 
 const emptyDocument = (origin: string, path: string, hidden: boolean, atEpochMs: number): HeldDocument => ({
-  origin, path, hidden, wait: "notWaited",
+  origin, path, hidden, wait: "notWaited", framesPiled: false,
   visibility: { count: 1, first: [{ hidden, atEpochMs }] },
   parked: { intervals: 0, chains: 0, frameLoops: 0, timeouts: 0, delays: [] },
   ranAfterInput: 0,
@@ -126,6 +130,7 @@ function note(record: HeldDocument, message: Untyped, { contextId, now, events }
     events?.input(message.activation === true);
   } else if (message.kind === "moved") noteMoved(record, message);
   else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
+  else if (message.kind === "frames") record.framesPiled = message.piled === true;
   else if (message.kind === "watching") record.changes.unprompted = { count: 0, first: [] };
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
@@ -195,6 +200,8 @@ type NoteCeiling = (ceiling: Ceiling) => void;
 async function moveDocument(seams: PageClockSeams, [contextId, document]: [number, HeldDocument], { ms, ceilingMs, input }: Move, noteCeiling: NoteCeiling) {
   const forInput = input !== null;
   const started = seams.now();
+  // Asked before and after: a move that runs part of a pile ends with less than the limit waiting.
+  const piledBefore = document.framesPiled;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const silent = new Promise<"silent">((resolve) => { timer = setTimeout(() => resolve("silent"), ceilingMs + REPLY_GRACE_MS); });
   const answer = await Promise.race([seams.evaluate(advanceExpression(ms, ceilingMs, forInput), contextId), silent]);
@@ -207,7 +214,10 @@ async function moveDocument(seams: PageClockSeams, [contextId, document]: [numbe
   const ceiling = answer === "silent" || Boolean(result?.ceiling);
   if (ceiling) {
     document.wait = "ceiling";
-    noteCeiling({ path: document.path, input, why: answer === "silent" ? "silent" : "slow", realMs: seams.now() - started, hidden: document.hidden });
+    noteCeiling({
+      path: document.path, input, why: answer === "silent" ? "silent" : "slow", realMs: seams.now() - started, hidden: document.hidden,
+      ...(piledBefore || document.framesPiled ? { framesPiled: true } : {}),
+    });
   }
   return { ceiling, movedMs: result?.movedMs ?? 0 };
 }
@@ -251,7 +261,10 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, ceiling
   const runOut = () => {
     if (ranOut) return;
     ranOut = true;
-    if (ceilings.length === 0) noteCeiling({ path: null, input: null, why: "slow", realMs: spentMs, hidden: seams.record.live().some(([, document]) => document.hidden) });
+    const some = (has: (document: HeldDocument) => boolean) => seams.record.live().some(([, document]) => has(document));
+    if (ceilings.length === 0) {
+      noteCeiling({ path: null, input: null, why: "slow", realMs: spentMs, hidden: some((d) => d.hidden), ...(some((d) => d.framesPiled) ? { framesPiled: true } : {}) });
+    }
   };
   return {
     /**
@@ -294,13 +307,17 @@ export function createPageClock(seams: PageClockSeams) {
   const totals = { beforeReadingMs: 0, movedMs: 0, inputs: 0 };
   let owed = 0;
   let ceilingReached = false;
+  let framesPiledUp = false;
   const { queued, idle } = createQueue();
   const ceilings: Ceiling[] = [];
-  const noteCeiling: NoteCeiling = (ceiling) => { if (ceilings.length < HELD_LIST_CAP) ceilings.push(ceiling); };
+  const noteCeiling: NoteCeiling = (ceiling) => {
+    if (ceiling.framesPiled) framesPiledUp = true;
+    else ceilingReached = true;
+    if (ceilings.length < HELD_LIST_CAP) ceilings.push(ceiling);
+  };
   const moveAll = async (move: Move, documents = seams.record.live()) => {
     const moved = await Promise.all(documents.map((entry) => moveDocument(seams, entry, move, noteCeiling)));
     const ceiling = moved.some((one) => one.ceiling);
-    ceilingReached ||= ceiling;
     return { ceiling, movedMs: ceiling ? Math.max(...moved.map((one) => one.movedMs)) : move.ms };
   };
   const pay = () => queued(async () => {
@@ -320,7 +337,7 @@ export function createPageClock(seams: PageClockSeams) {
     async startWatching() {
       for (const [contextId, document] of seams.record.live()) {
         await seams.evaluate(watchExpression(true), contextId);
-        document.wait = ceilingReached || opening.ranOut() ? "ceiling" : "still";
+        document.wait = ceilingReached || framesPiledUp || opening.ranOut() ? "ceiling" : "still";
       }
       opening.end();
     },
@@ -343,7 +360,8 @@ export function createPageClock(seams: PageClockSeams) {
         if (answer) { document.parked = answer.waiting; document.spunMs = answer.spunMs; }
       }
       const voidReasons: VoidReason[] = [];
-      if (ceilingReached || opening.ranOut()) voidReasons.push("ceiling");
+      if (ceilingReached || (opening.ranOut() && !framesPiledUp)) voidReasons.push("ceiling");
+      if (framesPiledUp) voidReasons.push("framesPiledUp");
       // Each document by itself: the worker's own loads of a page each add a record (A11-1104).
       if (documents.some((document) => document.changes.unprompted.count > UNPROMPTED_VOID_OVER)) voidReasons.push("keptChanging");
       return { clock: { perInputMs: PER_INPUT_MS, ...totals }, void: voidReasons.length > 0, voidReasons, ...(ceilings.length > 0 ? { ceilings } : {}) };
