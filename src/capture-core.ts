@@ -70,6 +70,7 @@ import {
   shutdownScreenReader, noteReaderChannelLost, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-setup.ts";
 import { documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
+import { atOwnPace, type OwnPace } from "./own-nvda/pace.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
@@ -290,7 +291,13 @@ interface OwnNvdaWaits {
  * so this list and that one are the same contract stated in two places, and the wire is the thing that
  * has to keep working across a deploy.
  */
-export async function captureWithNvda(url: string, opts: {
+export async function captureWithNvda(url: string, opts: CaptureRequest = {}): Promise<Capture> {
+  // A11-1126: with `ownPace` every mark of this capture also tells the pace; without it `diag` is the one made here.
+  return atOwnPace(opts.ownPace, createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined)),
+    async (diag) => await captureMarking(url, opts, diag));
+}
+
+type CaptureRequest = {
     task?: string; steps?: number; maxMs?: number; nav?: string; abandonsAtMs?: number;
     probeForms?: boolean; probeTables?: boolean; probeFocus?: boolean;
     probeNavigation?: boolean; probeElementsList?: boolean; probeOrder?: string;
@@ -316,8 +323,11 @@ export async function captureWithNvda(url: string, opts: {
     pressEnd?: "signals";
     /** A11-1049, for measuring only: listen on after a press's wait, and count what came, in ms. */
     pressEndCheckMs?: number;
-} & OwnNvdaWaits = {}): Promise<Capture> {
-  const diag = createDiagnostics((opts.diagnosticsSink as { event: string }[] | undefined));
+    /** A11-1126, for measuring only: the moments our NVDA's keys are held to (`own-nvda/pace.ts`). */
+    ownPace?: OwnPace;
+} & OwnNvdaWaits;
+
+async function captureMarking(url: string, opts: CaptureRequest, diag: Diag): Promise<Capture> {
   const captureStartedAtMs = Date.now();
   // Which browser this capture drives. Resolved from an allow-list, so an unknown name fails the request
   // here rather than reaching a shell; and recorded on the result, because the browser is evidence — the

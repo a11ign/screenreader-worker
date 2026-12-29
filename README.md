@@ -105,6 +105,19 @@ not established: `"record"` is there to measure it. `"record"` is for measuring 
 second to every NVDA+Tab, which counts against the key's own 6 s and the Tab walk's time, and every later stop is read
 that much later than with the field off.
 
+`ownPace` (A11-1126) **is for measuring only: production never waits this way, and a wait that production needs ends on a
+signal.** It holds our NVDA's keys to the moments of another reader's capture of the same page, to tell the page's time from
+the reader's fault. `{ "checkpoints": [{ "event", "type"?, "nth", "ageMs", "spanMs", "keys" }] }`: each checkpoint is a
+`diagnostics` mark both captures write (the `nth` of that `event` and `type`, from 1), `ageMs` the page's age there since its
+latest `pageSettled`, `spanMs` the other capture's time to the next checkpoint, and `keys` our key calls in that stretch.
+After a checkpoint, key call k (from 0) is not made before the page is `ageMs + min(k / keys, 1) * spanMs` old; a later key
+is made at once. Nothing is held before the first load, after the last checkpoint, after a load the pace does not name (until
+its next named mark), or once the capture has ended. The capture's `ownPace` mark records, for each checkpoint reached, the
+age asked and the age it had, the checkpoints that never came, and the holds. Holds count against the capture's own budgets,
+so a part a budget ended early says nothing; only the Tab walk's limit for one press leaves them out. It is a 400 without
+`"own"`, with `frozenPage.holdTimers`, or for any other shape (1 to 500 checkpoints, times to 720,000 ms, keys to 5,000).
+There is no default pace. `node scripts/own-pace.ts <guidepup capture> <our capture> [--until <event>]` makes one.
+
 With either backend, the `focusOrder` mark's `scrollSettle.places` holds, for each Tab, where the focused element stood
 once the scrolling had settled or been given up on, whether that is off screen, and which ancestors were scrolled.
 

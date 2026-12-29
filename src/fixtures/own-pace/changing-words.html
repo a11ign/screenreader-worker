@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Changing words</title></head>
+  <body>
+    <p id="words">early words</p>
+    <!-- A11-1126: late enough that a slow runner still reads the early words with keys that are not held. -->
+    <script>setTimeout(() => { document.getElementById("words").textContent = "later words"; }, 6000);</script>
+  </body>
+</html>

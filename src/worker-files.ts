@@ -34,6 +34,8 @@ export const WORKER_FILES = [
   // A11-1122: which speech answers a key; `own-nvda/session.ts` imports it.
   "page-speech.ts",
   "own-nvda/session.ts",
+  // A11-1126: our NVDA's paced capture, for measuring; `capture-core.ts`, `server.ts`, `page-clock-session.ts` and `tab-walk.ts` import it.
+  "own-nvda/pace.ts",
   "own-nvda/client.ts",
   "own-nvda/keys.ts",
   "own-nvda/reading-mode.ts",

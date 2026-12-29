@@ -6,6 +6,7 @@
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
 import { FAULT, captureFault } from "./capture-faults.ts";
+import { pacedHeldMs } from "./own-nvda/pace.ts";
 import {
   CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, FOCUS_CYCLE_CONFIRM, WORST_CASE_STARTUP_MS, focusOrderCycled,
 } from "./capture-pure.ts";
@@ -333,20 +334,32 @@ export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops:
 function withPressLimits(seams: WalkSeams, pressTimes: number[]): WalkSeams {
   const limited = (send: WalkSeams["press"]) => (state: WalkState) => {
     pressTimes.push(seams.now());
-    return answeredInTime(send(state), state, pressTimes.length);
+    const heldBefore = pacedHeldMs();
+    return answeredInTime(send(state), state, pressTimes.length, () => pacedHeldMs() - heldBefore);
   };
   return { ...seams, press: limited(seams.press), retryFromLastStop: limited(seams.retryFromLastStop) };
 }
 
-/** `press`, or the walk's fault once `STOP_LIMIT_MS` has passed without its answer. A press that rejects later is already handled by the race. */
-async function answeredInTime(press: Promise<WalkPress>, state: WalkState, pressNumber: number): Promise<WalkPress> {
+/**
+ * `press`, or the walk's fault once `STOP_LIMIT_MS` has passed without its answer. A press that rejects later is already handled
+ * by the race. What a paced capture held the press's keys (`heldMs`, A11-1126) is not counted.
+ */
+async function answeredInTime(press: Promise<WalkPress>, state: WalkState, pressNumber: number, heldMs: () => number): Promise<WalkPress> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let allowedMs = 0;
   const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
+    const expire = () => {
+      const more = heldMs() - allowedMs;
+      if (more > 0) {
+        allowedMs += more;
+        timer = setTimeout(expire, more);
+        return;
+      }
       state.abandoned = true;
       reject(captureFault(FAULT.FOCUS_WALK_DEADLINE,
         `Tab press ${pressNumber} of the walk did not answer in ${STOP_LIMIT_MS} ms, after ${state.stops.length} recorded stop(s)`));
-    }, STOP_LIMIT_MS);
+    };
+    timer = setTimeout(expire, STOP_LIMIT_MS);
   });
   try {
     return await Promise.race([press, limit]);

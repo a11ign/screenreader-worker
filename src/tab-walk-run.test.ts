@@ -10,6 +10,8 @@ import {
   type LeftPageEvidence, type WalkSeams, type WalkState,
 } from "./tab-walk.ts";
 import { FAULT } from "./capture-faults.ts";
+import { createDiagnostics } from "./capture-pure.ts";
+import { atOwnPace, runningPace } from "./own-nvda/pace.ts";
 
 const EDGE_BACK = "Back, button, focused, Press to go back (Alt plus Left arrow)";
 
@@ -350,4 +352,34 @@ test("the retry's press is stamped too, so `step` counts every Tab the walk sent
   const walk = await runTabWalk(page.seams, NO_LIMIT);
   assert.equal(page.calls.retry, 1);
   assert.equal(walk.pressTimes.length, page.events.filter((event) => event === "press").length);
+});
+
+test("what a paced capture holds a press's keys is not counted against the limit for one stop, which still ends a press that hangs", async () => {
+  const pace = { checkpoints: [{ event: "pageSettled", nth: 1, ageMs: 100_000, spanMs: 0, keys: 0 }, { event: "done", nth: 1, ageMs: 0, spanMs: 0, keys: 0 }] };
+  const walkAtPace = async (hangs: boolean) => {
+    rs.useFakeTimers();
+    try {
+      const page = scriptedPage({ total: 3, msPerStep: 100 });
+      const press = async (state: WalkState) => {
+        const running = runningPace()!;
+        const holdMs = running.nextKeyHoldMs();
+        await running.sleep(holdMs);
+        if (hangs) await new Promise(() => {});
+        return page.seams.press(state);
+      };
+      let outcome: unknown = "running";
+      void atOwnPace(pace, createDiagnostics(), async (diag) => {
+        diag.mark("pageSettled", { waitedMs: 0 });
+        return await runTabWalk({ ...page.seams, press }, NO_LIMIT);
+      }).then((walk) => { outcome = walk.stop; }, (error: { code?: string }) => { outcome = error.code; });
+      await rs.advanceTimersByTimeAsync(STOP_LIMIT_MS + 99_000);
+      const before = outcome;
+      await rs.advanceTimersByTimeAsync(2_000);
+      return [before, outcome];
+    } finally {
+      rs.useRealTimers();
+    }
+  };
+  assert.deepEqual(await walkAtPace(false), ["cycled", "cycled"]);
+  assert.deepEqual(await walkAtPace(true), ["running", FAULT.FOCUS_WALK_DEADLINE]);
 });
