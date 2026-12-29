@@ -58,6 +58,7 @@ run for it. `tab-bar.html`, three captures, from the end of `focusContext` to th
 
 **The finding:** that 5 s wait should end on a signal, the focus event or the buffer's own state (filed through
 `found-on-path.json`; this change does not touch it).
+**Fixed** by A11-1116: that restore takes 1.9 to 2.0 s ([the figures](own-nvda-waits-a11-1116.md#the-boxes)).
 
 **guidepup, 6.5 to 7.6 s:** the trace holds no time for each of its keys, so the restore cannot be split from it. Before,
 the probe only anchored (Escape and Ctrl+Home, 2.2 to 2.8 s). The added 4 to 5 s are what the code adds there: bringing
