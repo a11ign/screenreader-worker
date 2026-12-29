@@ -69,3 +69,5 @@ afterwards, and later keys wait behind it. guidepup's queue does the same.
 
 `probeRouteChange` writes a timed-out activation as `announced: ""`, for both readers. On 18114 that is what guidepup did, and
 the same rule may give the same timeout.
+
+Fixed since, in A11-1105: a timed-out activation is `announced: null` with the reason.

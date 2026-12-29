@@ -56,16 +56,17 @@ waits for the move the input is owed. The bound was written for the key alone.
 
 `actBoundMs` (`src/page-clock-session.ts`) adds two input moves at their longest (2 x 2,500 ms) while a page is held,
 so a held Enter has 10,000 ms. That goes for every activation
-(link, disclosure, submit, task button, toggle), and a configured fill's Enter and Space go from 6,000 to 11,000 ms. A free page keeps 5,000 ms, so production records what it recorded. A held Enter past
+(link, disclosure, submit, task button, toggle), and a configured fill's Enter and Space go from 6,000 to 11,000 ms. A free page keeps 5,000 ms. A held Enter past
 10 s is still a time-out: a new document's own opening may take up to 10.5 s, which the bound does not cover.
 
-## For the user to decide: what a time-out records
+## What a time-out records (decided 2026-12-29, built in A11-1105)
 
-`probeRouteChange` writes `announced: activation?.after ?? ""`, so a time-out and a silent page record the same value.
-The same function's error path already records `announced: null` with an `error`, because a failed measurement is not
-a silent page. **Recommended:** on a time-out record `announced: null` with the reason, and keep the title, the
-headings and `nextFocusAfter`, which were read. That changes what production records, so nothing here does it. A free
-page can time out too: one saved capture of the live www.cornell.edu did (2026-12-15).
+`probeRouteChange` wrote `announced: activation?.after ?? ""`, so a time-out and a silent page recorded the same value. A
+free page can time out too: one saved capture of the live www.cornell.edu did (2026-12-15).
+
+The user said yes on 2026-12-29 (A11-1105's Decisions). From capture protocol 67, for both readers, a press that timed
+out or threw records `announced: null` with `error: "not measured: <message>"` and `observed.routeChange.failed`. The
+titles, the headings and `nextFocusAfter` stay, `navigated` is left out, and a silent page is still `""`.
 
 ## Four held captures with the longer bound (step 2)
 

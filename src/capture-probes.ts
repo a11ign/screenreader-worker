@@ -6070,21 +6070,20 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
   }
 }
 
-/**
- * What the link's press announced. With the two-signal wait (A11-1049), a press that was not measured is `null` with why,
- * never `""`; without it, what there was before.
- */
-function announcedByRoute(activation: { after?: string | undefined; unmeasured?: string } | null): { announced: string } | { announced: null; error: string; navigated: undefined } {
+/** What the link's press gave: its words, or why it was not measured. `null`: the press, or a read after it, threw. */
+type LinkPress = { after?: string | undefined; unmeasured?: string } | null;
+
+/** A press that was not measured is `null` with why, never `""`, which is a page that said nothing (A11-1105). */
+function announcedByRoute(activation: LinkPress, interaction: Record<string, Untyped>): { announced: string } | { announced: null; error: string; navigated: undefined } {
   if (activation?.after !== undefined) return { announced: activation.after };
-  if (!pressWaitRequest().signals) return { announced: "" };
   // Nor is "did not navigate" known of it.
-  return { announced: null, error: activation?.unmeasured ?? "not measured: the press did not complete", navigated: undefined };
+  return { announced: null, error: activation?.unmeasured ?? `not measured: ${String(interaction.activationError)}`, navigated: undefined };
 }
 
-/** `null`: the press itself threw, so what the link did was not measured (A11-1122). The record stands; `failed` says it. */
-function linkFailures(activation: object | null, interaction: Record<string, Untyped>, linkError: string | undefined) {
+/** A press that was not measured, thrown or cut at the guard, did not do the probe's work (A11-1122, A11-1105). */
+function linkFailures(activation: LinkPress, interaction: Record<string, Untyped>, linkError: string | undefined) {
   return {
-    ...failedBy("routeChange", activation ? undefined : String(interaction.activationError ?? "the link was not pressed")),
+    ...failedBy("routeChange", activation ? activation.unmeasured : String(interaction.activationError)),
     ...(linkError ? { swallowed: [linkError] } : {}),
   };
 }
@@ -6167,7 +6166,7 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
       // comment for what a non-matching announcement can mean and why.
       navigated: routeChangeNavigated(activation?.after),
       // After `navigated`: an unmeasured press takes it away again.
-      ...announcedByRoute(activation),
+      ...announcedByRoute(activation, interaction),
     };
     mark({
       found: true,

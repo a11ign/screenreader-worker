@@ -17,17 +17,25 @@ const world = rs.hoisted(() => {
     answersMarker: true,
     watches: 0,
     closed: 0,
+    /** The first read of speech after the Enter throws. */
+    readFails: false,
+    pressed: false,
+  };
+  const readAfterPress = () => {
+    if (!(state.readFails && state.pressed)) return;
+    state.readFails = false;
+    throw new Error("the read timed out");
   };
   const nvda = {
     keyboardCommands: { moveToNextLink: "link", moveToNextHeading: "heading" },
-    act: async () => { state.log.push(state.said[0] ?? ""); },
+    act: async () => { state.pressed = true; state.log.push(state.said[0] ?? ""); },
     press: async () => undefined,
     perform: async (command: string) => { state.log.push(command === "link" ? "About, link" : "Shop, heading, level 1"); },
     lastSpokenPhrase: async () => state.log.at(-1) ?? "",
-    spokenPhraseLog: async () => [...state.log],
+    spokenPhraseLog: async () => { readAfterPress(); return [...state.log]; },
     pressSpeech: {
       mark: async () => 0,
-      since: async () => ({ phrases: [...state.said], keySentAtMs: null }),
+      since: async () => { readAfterPress(); return { phrases: [...state.said], keySentAtMs: null }; },
       revision: async () => ({ speech: state.said.length, bufferChanges: 0 }),
       marker: async () => state.answersMarker,
       listen: async () => undefined,
@@ -98,7 +106,7 @@ rs.mock("./browser-session.ts", () => ({
 }));
 
 import { server } from "./server.ts";
-import { activateAndCaptureDelta, probeRouteChange, recordIfLeftTheSite } from "./capture-probes.ts";
+import { activateAndCaptureDelta, probeRouteChange, recordIfLeftTheSite, recordLandingsNotMade } from "./capture-probes.ts";
 import { createDiagnostics, recordWhatWasAsked } from "./capture-pure.ts";
 import { mustLoadAfterPressing } from "./press-last.ts";
 import { forBackend } from "./screen-reader-backend.ts";
@@ -110,7 +118,7 @@ beforeAll(async () => {
 });
 afterAll(() => { server.close(); });
 beforeEach(() => {
-  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0 });
+  Object.assign(world.state, { asked: [], said: ["About, link", "Loading page"], log: [], answersMarker: true, watches: 0, closed: 0, readFails: false, pressed: false });
   forBackend(undefined);
 });
 
@@ -193,35 +201,61 @@ describe("a form press", () => {
   });
 });
 
+// `signals` is our NVDA's `pressEnd`; without it is what guidepup, and our NVDA by default, do.
 describe("the followed link", () => {
-  const follow = async () => await probeRouteChange({ interaction: interaction(), deadline: Date.now() + 60_000, diag: createDiagnostics() });
+  const follow = async () => {
+    const diag = createDiagnostics();
+    const result = await probeRouteChange({ interaction: interaction(), deadline: Date.now() + 60_000, diag });
+    const observed: Parameters<typeof recordLandingsNotMade>[0] = {};
+    recordLandingsNotMade(observed, diag.entries);
+    return { result, failed: (observed.routeChange as { failed?: unknown } | undefined)?.failed };
+  };
+  /** Not measured: `null` with why, no claim about navigating, what was read around the press kept, and `failed`. */
+  const notMeasured = ({ result, failed }: Awaited<ReturnType<typeof follow>>, message: string, error: string) => {
+    expect(result).toMatchObject({ control: "About, link", announced: null, error, titleBefore: "Shop", titleAfter: "Shop",
+      headingBefore: "Shop, heading, level 1", headingAfter: "Shop, heading, level 1" });
+    expect(result).toHaveProperty("nextFocusAfter", expect.any(String));
+    expect((result as { navigated?: boolean }).navigated).toBeUndefined();
+    expect(failed).toEqual({ step: "the routeChange probe", message });
+  };
 
   test("with the signals, `announced` holds the words that came after the control's own", async () => {
     asked(true);
-    expect(await follow()).toMatchObject({ announced: "Loading page" });
+    expect((await follow()).result).toMatchObject({ announced: "Loading page" });
   });
 
-  test("at the guard, `announced` is null with a reason, never \"\"", async () => {
+  test.each([true, false])("a press after which nothing was said is \"\", with no `error` and no `failed`, signals %s", async (signals) => {
+    asked(signals);
+    world.state.said = ["About, link"];
+    const { result, failed } = await follow();
+    expect(result).toMatchObject({ announced: "", navigated: false });
+    expect(result).not.toHaveProperty("error");
+    expect(failed).toBeUndefined();
+  });
+
+  test("at the guard, `announced` is null with a reason, never \"\", and the probe failed", async () => {
     asked(true);
     world.state.answersMarker = false;
-    const result = await follow();
-    expect(result).toMatchObject({ announced: null, error: "not measured: the guard was reached without the nvda signal" });
-    expect((result as { navigated?: boolean }).navigated).toBeUndefined();
+    const why = "not measured: the guard was reached without the nvda signal";
+    notMeasured(await follow(), why, why);
   });
 
-  test.each([[true, { announced: null, error: "not measured: the press did not complete" }], [false, { announced: "" }]])(
-    "a press that timed out, signals %s", async (signals, recorded) => {
-      asked(signals);
-      const act = world.nvda.act;
-      world.nvda.act = async () => { throw new Error("act timed out"); };
-      try {
-        const result = await follow();
-        expect(result).toMatchObject(recorded);
-        if (!signals) expect(result).not.toHaveProperty("error");
-      } finally {
-        world.nvda.act = act;
-      }
-    });
+  test.each([true, false])("a press that timed out is null with its own message, signals %s", async (signals) => {
+    asked(signals);
+    const act = world.nvda.act;
+    world.nvda.act = async () => { throw new Error("act timed out"); };
+    try {
+      notMeasured(await follow(), "act timed out", "not measured: act timed out");
+    } finally {
+      world.nvda.act = act;
+    }
+  });
+
+  test.each([true, false])("a read after the Enter that throws is null too, signals %s", async (signals) => {
+    asked(signals);
+    world.state.readFails = true;
+    notMeasured(await follow(), "the read timed out", "not measured: the read timed out");
+  });
 });
 
 describe("what follows a press that was not measured", () => {
