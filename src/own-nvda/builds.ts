@@ -32,6 +32,7 @@ export const BUILDS: readonly AddonBuild[] = [
   { run: 52179708849, commit: "7aa12806", fingerprint: "932666c8c8695913e1f42b77d6a64c8e0cad3d0eaf00b1533337e0248d20a24b", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi"] },
   { run: 52270420110, commit: "b7a64c71", fingerprint: "591e8fe082ed6bfb65cecca298522b6399bf3b9fda6d8006c0d5bc27c077bfc1", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech"] },
   { run: 52333225670, commit: "ff2fd97a", fingerprint: "713eb3b355fdbde94576092d5509e683d0505c143eef6b670d5dafbd84cc1589", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"] },
+  { run: 52580393905, commit: "32c2ed92", fingerprint: "2e0510018adc3c9d29cc712a553f099d3fb26065f9be649ce7cb1267d3703190", says: ["strings", "mode", "bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"] },
 ];
 
 export const lackedBy = (build: AddonBuild): Need[] => NEEDS.filter((need) => !build.says.includes(need));
