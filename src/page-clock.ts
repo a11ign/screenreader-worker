@@ -13,7 +13,7 @@ import { CALM_STYLE_ID } from "./clean-capture.ts";
 export const HELD_LIST_CAP = 20;
 /** A move runs this much page time, then waits for a real frame (hidden: one real task), so observers keep up. */
 export const SLICE_MS = 100;
-/** The longest wait for that frame: a window that does not paint has none. */
+/** The longest wait for that frame: a window that does not paint has none, and nor has a frame that is not rendered. */
 const FRAME_WAIT_MAX_MS = 100;
 /** A change this soon (real time) after a trusted input answers it. */
 const INPUT_ANSWER_MS = 1_000;
@@ -190,7 +190,7 @@ const INPUT_SOURCE = `  let keyDown = null, lastInput = -Infinity, focusing = 0,
 `;
 
 /** What changes after the wait. No page text: a kind, an element's name and whether text changed. */
-const CHANGES_SOURCE = `  let heldAt = null, movingForInput = false;
+const CHANGES_SOURCE = `  let heldAt = null, movingForInput = false, observer = null;
   const listed = { unprompted: 0, afterInput: 0 };
   const elementName = (node) => {
     const el = node.nodeType === 1 ? node : node.parentElement;
@@ -241,11 +241,24 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     }
   };
   // A hidden page has no frames, and the browser runs its timers about once a second: there, one real task is the wait.
-  let endFrame = () => {};
-  const realFrame = () => hidden() ? realTask() : new Promise((resolve) => {
-    endFrame = resolve;
-    real.requestAnimationFrame(() => real.setTimeout(resolve, 0));
-    real.setTimeout(resolve, ${FRAME_WAIT_MAX_MS});
+  // A frame Chromium does not render has none either and is not 'hidden' (A11-1104): found by a frame that did not come
+  // within the guard, and believed until the one asked for does. The guard counts tasks of a channel of its own, which
+  // Chromium does not throttle there as it does a timer.
+  let endFrame = () => {}, frameless = false, waited = () => {};
+  const guard = new MessageChannel();
+  guard.port1.onmessage = () => waited();
+  const realFrame = () => hidden() || frameless ? realTask() : new Promise((resolve) => {
+    const since = realNow();
+    let over = false, framed = false;
+    const done = () => { over = true; resolve(); };
+    endFrame = done;
+    real.requestAnimationFrame(() => { framed = true; frameless = false; real.setTimeout(done, 0); });
+    waited = () => {
+      if (over || framed) return;
+      if (realNow() - since < ${FRAME_WAIT_MAX_MS}) guard.port2.postMessage(0);
+      else { frameless = true; done(); }
+    };
+    guard.port2.postMessage(0);
   });
   addEventListener("visibilitychange", () => {
     // Hidden with a frame under way: that frame never comes.
@@ -259,6 +272,16 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       if (timer.type !== "frameLoops" && counts.delays.length < ${HELD_LIST_CAP}) counts.delays.push(timer.delay);
     }
     return { waiting: counts, spunMs: spun };
+  };
+  // A document whose scripts cannot run (a sandboxed frame without 'allow-scripts') can be asked, but none of its
+  // callbacks is ever called, so a move there would never answer (A11-1104). Dispatch is synchronous and touches no DOM.
+  const Target = EventTarget, Probe = Event, listen = EventTarget.prototype.addEventListener, dispatch = EventTarget.prototype.dispatchEvent;
+  const scriptsRun = () => {
+    let ran = false;
+    const target = new Target();
+    listen.call(target, "probe", () => { ran = true; });
+    dispatch.call(target, new Probe("probe"));
+    return ran;
   };
   const advance = (ms, ceilingMs, forInput) => exclusively(async () => {
     const from = now, end = from + ms, started = realNow();
@@ -275,6 +298,12 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       callbacks = 0;
     };
     try {
+      if (!scriptsRun()) {
+        now = end;
+        tell();
+        settleAnimations(); // CSS animates without scripts
+        return ended(false);
+      }
       for (let edge = Math.min(end, from + ${SLICE_MS}); ; edge = Math.min(end, edge + ${SLICE_MS})) {
         for (let timer; (timer = earliest(edge));) {
           if (realNow() - started > ceilingMs) return ended(true);
@@ -297,10 +326,16 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     real,
     advance,
     waiting: waitingNow,
-    watch: () => {
-      if (heldAt !== null) return;
+    // \`again\`: the preparation has ended, and what it caused is not the page's own doing (A11-1104).
+    watch: (again) => {
+      if (heldAt !== null && !again) return;
+      if (!observer) {
+        observer = new MutationObserver(onChanges);
+        observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      }
       heldAt = realNow();
-      new MutationObserver(onChanges).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      listed.unprompted = 0;
+      send({ kind: "watching" });
     },
   } });
   send({ kind: "document", origin: location.origin, path: location.pathname, hidden: hidden() });

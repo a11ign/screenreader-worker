@@ -71,7 +71,7 @@ async function pressDisclosure(enterMs: number) {
 }
 
 describe("the Enter that follows a link", () => {
-  test("on a held page has 10 s: an Enter of 5.7 s is read", async () => {
+  test("on a held page has 16 s: an Enter of 5.7 s is read", async () => {
     holdThePage();
     const { result, sweepLog } = await followLink(5_700);
     expect(result).toMatchObject({ announced: "Loading page" });
@@ -80,8 +80,8 @@ describe("the Enter that follows a link", () => {
 
   test("on a held page is still bounded", async () => {
     holdThePage();
-    const { sweepLog } = await followLink(10_001);
-    expect(sweepLog).toContain("route ERROR route timed out after 10000ms");
+    const { sweepLog } = await followLink(16_001);
+    expect(sweepLog).toContain("route ERROR route timed out after 16000ms");
   });
 
   test("on a free page keeps 5 s and records what it recorded", async () => {
@@ -92,7 +92,7 @@ describe("the Enter that follows a link", () => {
 });
 
 describe("the Enter that opens a disclosure", () => {
-  test("on a held page has 10 s, for the press that opens and the one that closes", async () => {
+  test("on a held page has 16 s, for the press that opens and the one that closes", async () => {
     holdThePage();
     const { sweepLog, stateChanges } = await pressDisclosure(5_700);
     expect(sweepLog.join("\n")).not.toContain("ERROR");

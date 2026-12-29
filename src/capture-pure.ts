@@ -1767,6 +1767,9 @@ export function preWalkDeadlines(
  */
 export const CAPTURE_HARD_TIMEOUT_DEFAULT_MS = 720_000;
 
+/** A quick-nav jump (next heading/landmark/field). Here, not in `capture-setup.ts`: a held page's bound reads it too. */
+export const NAV_TIMEOUT_MS = 6_000;
+
 /**
  * Worst observed time from request to NVDA being ready, which the budget does NOT include but the hard
  * timeout DOES. Measured at 44 s on a cold start that also restarted NVDA once; 50 s is that plus margin.
