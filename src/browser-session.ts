@@ -467,6 +467,9 @@ export function endCaptureUrls() {
  */
 const PAGE_ENABLE_TIMEOUT_MS = 5_000;
 
+/** How long a `Runtime.evaluate` on the navigation's own socket gets to be answered. */
+const PAGE_READ_TIMEOUT_MS = 5_000;
+
 /** Counts navigations and capture ends, so one that was abandoned cannot write into a later capture's state (A11-879). */
 let navigations = 0;
 
@@ -539,23 +542,29 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
     });
     loaded.catch(() => undefined); // surfaced by the await below; a send that throws first must not leave it unhandled
     events.length = 0; // the redirect trail and the load that ends it are this navigation's only
+    // A11-1120: listening from here, so a crash is this navigation's and not the page being left.
+    const crashed = rejectsWhenCrashed(socket);
     socket.send(JSON.stringify({ id: 2, method: "Page.navigate", params: { url } }));
     waitForResult(socket, 2, timeoutMs).then((r) => frameId(r?.frameId ?? null), () => frameId(null));
     const resolveUrl = () => {
       if (mine === navigations) captureUrls.resolved = resolvedNavigationUrl({ events, requested: url }).url;
     };
     try {
-      const { loadedBy } = await Promise.race([loaded, closed]);
+      const { loadedBy } = await Promise.race([loaded, closed, crashed]);
       resolveUrl();
       return { loadedBy };
     } catch (error) {
       if (!(error instanceof NavigationLoadTimeout)) throw error;
-      // A11-879: a refused navigation is not a slow page. No reply at all is: Chromium replies when the server does.
-      const refusal = (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === 2)?.error;
+      // A11-879: a refused navigation is not a slow page. A missing reply can be one: Chromium replies only when the server does.
+      const replyTo = (id: number) => (events as { id?: number; error?: { message?: string } }[]).find((e) => e.id === id);
+      const refusal = replyTo(2)?.error;
       if (refusal) throw new Error(`CDP: the browser refused Page.navigate: ${refusal.message}`, { cause: error });
       resolveUrl();
-      // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not. No answer rethrows the timeout.
-      const held = await evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      // A11-1073: a late picture leaves a page to read; HTML that has not arrived does not.
+      const read = evaluateOn(socket, 4, withRealTimers(pageContentExpression(RENDERED_SOURCE)));
+      const held = await Promise.race([read, closed, crashed]);
+      // A11-1120: `held` is null for an error reply too, so silence is read from the messages. An unreadable answer rethrows the timeout.
+      if (!replyTo(4)) throw neverAnswered(error, { navigateReplied: replyTo(2) !== undefined });
       const why = whyNeverDrew(readPageContentAnswer(held));
       if (why) throw captureFault(FAULT.PAGE_NEVER_DREW, `${error.message}: the page never drew, ${why}`, { cause: error });
       throw error;
@@ -568,6 +577,16 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
       void error;
     }
   }
+}
+
+/** A11-1120. Chromium holds a read while a navigation is pending, so the reply to `Page.navigate` says which silence this is. */
+function neverAnswered(timeout: NavigationLoadTimeout, { navigateReplied }: { navigateReplied: boolean }): Error {
+  const said = navigateReplied
+    ? `its document was reached, and then its renderer gave no reply for ${PAGE_READ_TIMEOUT_MS / 1000} s`
+    : "the server had not answered the request for it";
+  const fault = captureFault(FAULT.PAGE_NEVER_ANSWERED, `${timeout.message}: the page never answered: ${said}`, { cause: timeout });
+  // With no reply to `Page.navigate` nothing has replaced the document that was there; a reload can go on with it.
+  return navigateReplied ? fault : Object.assign(fault, { documentKept: true });
 }
 
 /** What the browser says is on the capture's page (A11-1076), or `null` when it cannot say. */
@@ -2678,9 +2697,25 @@ function rejectsWhenClosed(socket: WebSocket): Promise<never> {
   return closed;
 }
 
+/**
+ * Never resolves: rejects when the browser says the tab's renderer crashed (A11-1120). The socket stays open and nothing sent
+ * to the page is answered after it, so without this the crash is waited for as a slow page.
+ */
+function rejectsWhenCrashed(socket: WebSocket): Promise<never> {
+  const crashed = new Promise<never>((_resolve, reject) => {
+    socket.addEventListener("message", (event) => {
+      if (!String(event.data).includes("Inspector.targetCrashed")) return;
+      if (JSON.parse(String(event.data)).method !== "Inspector.targetCrashed") return;
+      reject(captureFault(FAULT.PAGE_NEVER_ANSWERED, "the page never answered: its renderer crashed while it loaded"));
+    });
+  });
+  crashed.catch(() => undefined); // a crash after the navigation ended has nobody waiting
+  return crashed;
+}
+
 /** `Runtime.evaluate` of a by-value expression on an open socket, answering null when it fails (A11-726: a failed read keeps the load wait going). */
 async function evaluateOn(socket: WebSocket, id: number, expression: string): Promise<Untyped> {
-  const reply = waitForResult(socket, id, 5_000);
+  const reply = waitForResult(socket, id, PAGE_READ_TIMEOUT_MS);
   socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
   try { return (await reply)?.result?.value ?? null; } catch { return null; }
 }

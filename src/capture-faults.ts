@@ -68,6 +68,12 @@ export const FAULT = {
    */
   PAGE_NEVER_DREW: "page-never-drew",
   /**
+   * Nobody could ask the page (A11-1120), unlike `page-never-drew`: its renderer crashed while it loaded, or the load
+   * event did not come and the read of what the page holds went unanswered too. In `RECOVERABLE`: the same page loads
+   * on most tries.
+   */
+  PAGE_NEVER_ANSWERED: "page-never-answered",
+  /**
    * NVDA read the page through UIA, so it read other lines and lists than a person's NVDA does (A11-1046, either backend).
    * In `RECOVERABLE`: it is a race at the start of NVDA and Edge, and the retry starts both again.
    */

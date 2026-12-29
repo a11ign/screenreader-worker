@@ -114,6 +114,9 @@ NVDA ([A11-1076](docs/page-not-read-a11-1076.md)):
   shows nothing at all.
 - `page-not-read`: the read-through held no line, or only the title, the address and `blank`, and the browser has content
   that was not heard. The `pageNotRead` mark says what was asked and decided.
+- `page-never-answered`: the page's renderer crashed while it loaded (known at once); or the load event did not come and
+  the page then gave no reply for 5 s to the question of what it holds. The message says which
+  ([A11-1120](docs/page-never-answered-a11-1120.md)).
 
 ## Holding a page still (`frozenPage.holdTimers`), for experiments
 
