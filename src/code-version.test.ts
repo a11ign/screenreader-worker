@@ -19,7 +19,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 
 import { WORKER_FILES } from "./worker-files.ts";
 
@@ -67,7 +67,9 @@ test("the hash covers every worker source file the guest runs", () => {
     if (seen.has(file)) continue;
     seen.add(file);
     const source = readFileSync(resolve(process.cwd(), "src", file), "utf8");
-    for (const [, imported] of source.matchAll(/from "\.\/([\w-]+\.ts)"/g)) {
+    // Into folders too (A11-1126): `own-nvda/` was never followed, so a file of it could deploy unhashed.
+    for (const [, specifier] of source.matchAll(/from "(\.\.?\/[\w./-]+\.ts)"/g)) {
+      const imported = posix.join(posix.dirname(file), specifier!);
       assert.ok(hashed.has(imported), `${file} imports ${imported} but it is not in the code-version hash`);
       queue.push(imported);
     }

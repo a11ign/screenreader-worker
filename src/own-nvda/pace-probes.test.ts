@@ -53,6 +53,7 @@ rs.mock("../browser-session.ts", () => ({
 }));
 
 import { createDiagnostics } from "../capture-pure.ts";
+import { escapeHoldFor } from "../pre-walk-dialog-state.ts";
 import { activateAndCaptureDelta, probeDisclosure, probeFocusContext, probeRouteChange } from "../capture-probes.ts";
 
 const interaction = () => ({ sweepLog: [] as string[], stateChanges: [] as unknown[], formChanges: [] as unknown[] });
@@ -72,6 +73,14 @@ test("the focus-context and route-change probes wait before the title they compa
     assert.equal(before("look title"), "wait", `${probe.name}: ${world.log.join(", ")}`);
     assert.equal(before("look dialog"), "wait", `${probe.name}: ${world.log.join(", ")}`);
   }
+});
+
+test("an Escape that a dialog can hold back waits before the look for the dialog", async () => {
+  world.log.length = 0;
+  const hold = escapeHoldFor([{ event: "dialogAtStart", open: true, name: "div" }],
+    { readOpen: async () => { world.log.push("look dialog"); return { open: false, name: null }; }, readFocus: "anyFocus" }, () => {});
+  await hold.pressUnlessHeld(async () => { world.log.push("key Escape"); });
+  assert.deepEqual(world.log, ["wait", "look dialog", "key Escape"]);
 });
 
 test("a press that counts the page before its Enter waits before the count", async () => {

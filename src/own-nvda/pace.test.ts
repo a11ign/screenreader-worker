@@ -111,6 +111,7 @@ test("a capture at a pace tells it each mark, records it at the end, and holds n
   assert.equal(runningPace(), null);
   assert.equal(pacedHeldMs(), 0);
   assert.deepEqual(diag.entries.map((mark) => mark.event), ["pageSettled", "ownPace"]);
+  assert.equal((diag.entries[0] as unknown as { waitedMs: number }).waitedMs, 0); // the mark keeps its own fields
   assert.equal((diag.entries[1] as unknown as { heldMs: number }).heldMs, 8_000);
 });
 
