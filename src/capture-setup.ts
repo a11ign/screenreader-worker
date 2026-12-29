@@ -61,7 +61,7 @@ import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import { heldMoves } from "./held-timers.ts";
-import { withPageClock } from "./page-clock-session.ts";
+import { withPageClock, type HeldCall } from "./page-clock-session.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
 import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
@@ -193,11 +193,14 @@ export const errMsg = errorText;
 
 // Reject if `promise` has not settled within `ms`, naming the step so a timeout
 // is self-describing in the diagnostics.
-export const withTimeout = (promise: Promise<Untyped>, ms: number, label: string) =>
-  Promise.race([
+// A held page's key call brings a longer bound of its own (`page-clock-session.ts`).
+export const withTimeout = (promise: HeldCall<Untyped>, ms: number, label: string) => {
+  const boundMs = Math.max(ms, promise.heldBoundMs ?? 0);
+  return Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${boundMs}ms`)), boundMs)),
   ]);
+};
 
 // --- Setup phases ---------------------------------------------------------
 

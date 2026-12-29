@@ -18,8 +18,8 @@ export const AFTER_SCROLL_MS = 1_000;
 export const PER_INPUT_MS = 1_000;
 /** The real-time ceiling of the opening's moves (the network waits between them are bounded apart), and of an input's. */
 export const OPENING_CEILING_MS = 10_000;
-export const INPUT_CEILING_MS = 2_000;
-/** Over this many unprompted changes a page did not come to rest, and its capture is void. */
+export const INPUT_CEILING_MS = 5_000;
+/** Over this many unprompted changes a document did not come to rest, and its capture is void. */
 export const UNPROMPTED_VOID_OVER = 1_000;
 /** A page that cannot even answer (a dialog, an endless loop) is given this much longer than its ceiling. */
 const REPLY_GRACE_MS = 500;
@@ -126,6 +126,7 @@ function note(record: HeldDocument, message: Untyped, { contextId, now, events }
     events?.input(message.activation === true);
   } else if (message.kind === "moved") noteMoved(record, message);
   else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
+  else if (message.kind === "watching") record.changes.unprompted = { count: 0, first: [] };
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
   else if (message.kind === "changed" && Array.isArray(message.first)) {
@@ -184,7 +185,7 @@ type Advanced = { ceiling: boolean; movedMs: number; waiting: Parked; spunMs: nu
 const advanceExpression = (ms: number, ceilingMs: number, forInput: boolean) =>
   `globalThis.${PAGE_KEY}?.advance(${ms}, ${ceilingMs}, ${forInput})`;
 const WAITING_EXPRESSION = `globalThis.${PAGE_KEY}?.waiting()`;
-const WATCH_EXPRESSION = `globalThis.${PAGE_KEY}?.watch()`;
+const watchExpression = (again: boolean) => `globalThis.${PAGE_KEY}?.watch(${again})`;
 
 /** 'input' is the number of the input the move pays, 'null' for an opening. */
 type Move = { ms: number; ceilingMs: number; input: number | null };
@@ -278,7 +279,7 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, ceiling
       const documents = seams.record.live().filter(([id]) => id === contextId);
       const moved = await moveAll({ ms: OPENING_MS, ceilingMs: OPENING_CEILING_MS, input: null }, documents);
       for (const [, document] of documents) if (!moved.ceiling) had.set(document, OPENING_MS);
-      await seams.evaluate(WATCH_EXPRESSION, contextId);
+      await seams.evaluate(watchExpression(false), contextId);
     }),
     end: () => { opened = true; },
     ranOut: () => ranOut,
@@ -315,10 +316,10 @@ export function createPageClock(seams: PageClockSeams) {
     openingMove: opening.move,
     pay,
     settle: idle,
-    /** The reading may begin: each document's change watch starts. */
+    /** The reading may begin: each document's change watch starts, or starts again. */
     async startWatching() {
       for (const [contextId, document] of seams.record.live()) {
-        await seams.evaluate(WATCH_EXPRESSION, contextId);
+        await seams.evaluate(watchExpression(true), contextId);
         document.wait = ceilingReached || opening.ranOut() ? "ceiling" : "still";
       }
       opening.end();
@@ -341,10 +342,10 @@ export function createPageClock(seams: PageClockSeams) {
         const answer = await seams.evaluate(WAITING_EXPRESSION, contextId) as Pick<Advanced, "waiting" | "spunMs"> | null | undefined;
         if (answer) { document.parked = answer.waiting; document.spunMs = answer.spunMs; }
       }
-      const unprompted = documents.reduce((sum, document) => sum + document.changes.unprompted.count, 0);
       const voidReasons: VoidReason[] = [];
       if (ceilingReached || opening.ranOut()) voidReasons.push("ceiling");
-      if (unprompted > UNPROMPTED_VOID_OVER) voidReasons.push("keptChanging");
+      // Each document by itself: the worker's own loads of a page each add a record (A11-1104).
+      if (documents.some((document) => document.changes.unprompted.count > UNPROMPTED_VOID_OVER)) voidReasons.push("keptChanging");
       return { clock: { perInputMs: PER_INPUT_MS, ...totals }, void: voidReasons.length > 0, voidReasons, ...(ceilings.length > 0 ? { ceilings } : {}) };
     },
   };

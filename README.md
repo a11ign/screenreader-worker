@@ -137,6 +137,14 @@ at the page's clock. A hidden page (a link that opens a new tab) has no frames, 
 instead; what the browser delivers only with a frame (`animationend`, frame-bound observers) waits there until the page
 is visible again, held or not.
 
+**Where a move cannot wait (A11-1104).** A frame Chromium does not render (`display: none`, far off screen in another
+origin) has no frames either, and its timers are slowed. A document that gets no frame within 100 ms waits for one real
+task at each later slice, and waits for frames again once the one it asked for arrives; the 100 ms are counted on the
+real clock through a `MessageChannel`, which is not slowed there. A document whose scripts cannot run (a sandboxed frame
+without `allow-scripts`) can be asked but never calls back: its clock is set forward and the move answers at once.
+A key call of a held capture is given at least 17 s (its own 6 s and two of the longest input moves), so a slow move
+does not cut it off.
+
 **An input** is one trusted key press (held keys and a modifier alone are none), or a trusted click, `input` or focus with
 no key down, whose events that arrive together are one. The page's own `focus()` and `autofocus` are none, nor is the
 same element focused again (a window coming back), and a key only NVDA sees is none. A click, `input`, Enter,
@@ -155,13 +163,15 @@ frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran o
 (`parked`: intervals, chains, frame loops, single timeouts, the first 20 delays); `movedMs`, `inputs`, `spunMs`;
 `ranAfterInput` (callbacks run in inputs' moves), both counted as a move goes, so a document replaced before its move ends keeps
 what it had (A11-1012); and the DOM changes after the preparation, `unprompted` apart from
-`afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). For the
+`afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). A document
+that loads after the first preparation is watched from its `load`; a later preparation starts its watch again and clears
+its `unprompted` changes, so what the preparation itself causes is not counted. For the
 capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
 workers and out-of-process frames. Each document's `hidden` is its last report; `visibility` (`count`, and the first 20 in
 `first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
 worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
 marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
-ceiling (`ceiling`: 10 s for the opening, 2 s for an input), or the page made over 1,000 unprompted changes
+ceiling (`ceiling`: 10 s for the opening, 5 s for an input), or one document made over 1,000 unprompted changes
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
 were still due; `silent`: the page did not answer), `realMs` and `hidden`. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.

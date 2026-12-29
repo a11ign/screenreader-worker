@@ -94,7 +94,7 @@ async function hiddenMoveOver(script: string) {
 const BUSY = "const busy = (ms) => { const from = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - from < ms); };";
 
 for (const [why, script] of [
-  ["silent", `{ ${BUSY} setTimeout(() => busy(4000), 50); }`],
+  ["silent", `{ ${BUSY} setTimeout(() => busy(7000), 50); }`],
   ["slow", `{ ${BUSY} (function chain() { setTimeout(() => { busy(20); chain(); }, 1); })(); }`],
 ]) {
   test(`a hidden page that is ${why} past the ceiling is still void, and the mark says why`, { skip: SKIP_FULL, timeout: 60_000 }, async () => {

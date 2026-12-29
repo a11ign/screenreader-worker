@@ -11,6 +11,16 @@ const MOVING_CALLS: readonly PropertyKey[] = ["press", "perform", "type", "act",
 
 type Call = (...args: unknown[]) => Promise<unknown>;
 
+/** The longest a key call itself is given (`NAV_TIMEOUT_MS`), without the moves. */
+const KEY_CALL_MS = 6_000;
+
+/**
+ * The least a held page's key call is given by `withTimeout`, whatever bound its caller names: the call waits for a move
+ * under way, then makes its own (A11-1104). It rides on the call's promise, so no caller has to ask.
+ */
+export const HELD_KEY_CALL_BOUND_MS = KEY_CALL_MS + 2 * LONGEST_INPUT_MOVE_MS;
+export type HeldCall<T = unknown> = Promise<T> & { heldBoundMs?: number };
+
 /** What a typed character's move can add to the call that types it, in real time. */
 const TYPED_CHARACTER_MS = 500;
 
@@ -34,10 +44,12 @@ export function actBoundMs(boundMs: number, moves: () => PageMoves | null = held
 /** `session` itself when nothing is held. `moves` is asked on every call: a hold can close under a kept session. */
 export function withPageClock(session: ScreenReaderSession, moves: () => PageMoves | null): ScreenReaderSession {
   if (!moves()) return session;
-  const moving = (call: Call): Call => async (...args) => {
+  const paid = (call: Call): Call => async (...args) => {
     await moves()?.settle();
     try { return await call(...args); } finally { await moves()?.pay(); }
   };
+  const moving = (call: Call): Call => (...args) =>
+    Object.assign(paid(call)(...args), moves() ? { heldBoundMs: HELD_KEY_CALL_BOUND_MS } : {});
   return new Proxy(session, {
     get(target, key) {
       const value = Reflect.get(target, key);

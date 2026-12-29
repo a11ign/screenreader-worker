@@ -200,7 +200,7 @@ test("a report of a move that is no positive number moves nothing", () => {
 });
 
 /** The prelude in a page whose frames and real timers never come: only what needs neither can end a move. */
-function frozenWindow() {
+function frozenWindow(before = "", globals: object = {}) {
   const reports: { kind: string; ms?: number; ran?: number }[] = [];
   const listeners: Record<string, (() => void)[]> = {};
   const page = createContext({ hidden: false, [HELD_BINDING]: (payload: string) => reports.push(JSON.parse(payload)) });
@@ -208,16 +208,22 @@ function frozenWindow() {
     globalThis.Document = class { get hidden() { return globalThis.hidden; } };
     globalThis.Event = class { get timeStamp() { return 0; } };
     globalThis.document = Object.assign(new Document(), { getAnimations: () => [] });
+    globalThis.EventTarget = class {
+      addEventListener(type, listener) { this.listener = listener; }
+      dispatchEvent() { this.listener(); }
+    };
     globalThis.MessageChannel = class {
-      constructor() { this.port1 = {}; this.port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }; }
+      constructor() { this.port1 = {}; this.port2 = { postMessage: () => later(() => this.port1.onmessage()) }; }
     };
   `, page);
   Object.assign(page, {
     performance: { now: () => 0, timeOrigin: 0, getEntriesByType: () => [], getEntriesByName: () => [] },
     location: { origin: "http://p", pathname: "/" },
-    setTimeout: () => 0, requestAnimationFrame: () => 0, queueMicrotask,
+    setTimeout: () => 0, requestAnimationFrame: () => 0, later: setImmediate,
     addEventListener: (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); },
   });
+  Object.assign(page, globals);
+  runInContext(before, page);
   runInContext(pageClockSource("2026-01-01T00:00:00Z"), page);
   return {
     page,
@@ -234,7 +240,8 @@ test("a document hidden while a move waits for its frame ends that wait; a visib
   const page = frozenWindow();
   const ended: { ceiling: boolean; movedMs: number }[] = [];
   void page.advance(1_000).then((result) => { ended.push(result); });
-  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  // Each task of the stand-in's channel is a turn of the loop, and a move takes one for each slice.
+  const turn = async () => { for (let i = 0; i < 100; i++) await new Promise((resolve) => setImmediate(resolve)); };
   page.visibility(false);
   await turn();
   assert.equal(ended.length, 0, "no frame, and visible: still waiting");
@@ -328,4 +335,38 @@ test("the timersHeld mark says when it was made, on the clock its visibility tim
   await hold.writeMark({ targetsByType: () => ({}), mark: (_event, detail) => marks.push(detail) });
   assert.equal(marks[0].markedAtEpochMs, 7_000);
   assert.deepEqual((marks[0].documents as { visibility: unknown }[])[0].visibility, { count: 1, first: [{ hidden: true, atEpochMs: 7_000 }] });
+});
+
+test("each document is judged by its own unprompted changes, not by their sum (A11-1104)", async () => {
+  for (const [second, voided] of [[600, false], [1_001, true]] as const) {
+    const held = clockOver();
+    await held.open();
+    held.record.handle(report(7, change("unprompted", 600)));
+    held.record.handle(opened(8, "/again"));
+    held.record.handle(report(8, change("unprompted", second)));
+    const verdict = await held.finish();
+    assert.deepEqual([verdict.void, verdict.voidReasons], [voided, voided ? ["keptChanging"] : []], `${second}`);
+  }
+});
+
+test("a watch that starts again clears what was unprompted and keeps what answered an input (A11-1104)", () => {
+  const record = createHeldRecord();
+  record.handle(opened(1));
+  record.handle(report(1, change("unprompted", 30)));
+  record.handle(report(1, change("afterInput", 2)));
+  record.handle(report(1, { kind: "watching" }));
+  const [{ changes }] = record.documents();
+  assert.deepEqual(changes.unprompted, { count: 0, first: [] });
+  assert.equal(changes.afterInput.count, 2);
+});
+
+test("a document whose scripts cannot run is set forward at once, and its CSS animations are still settled (A11-1104)", async () => {
+  let finished = 0;
+  const { advance } = frozenWindow(`
+    EventTarget.prototype.dispatchEvent = () => {};
+    const animation = { playState: "running", effect: { getComputedTiming: () => ({ endTime: 500 }) }, finish: () => { finish(); } };
+    document.getAnimations = () => [animation];
+  `, { finish: () => { finished += 1; } });
+  assert.deepEqual(await advance(1_000).then((r) => [r.ceiling, r.movedMs]), [false, 1_000]);
+  assert.equal(finished, 1);
 });
