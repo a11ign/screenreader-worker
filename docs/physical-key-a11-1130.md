@@ -73,7 +73,7 @@ The first eleven rows are equal. The rest are these, and none is a scan code:
   `KeyboardInputGesture.executeScript`). Seven under each reader, the same `key`, `code`, `location` and `repeat`. The modifier
   flags differ because guidepup is holding the script key's modifiers, which ours never presses: the same exception, seen on a
   second event. **A page can tell the readers apart here**, and a person's keyboard would be like guidepup's. Pressing those
-  modifiers is not in this ticket, and was asked for as a ticket of its own.
+  modifiers is not in this ticket; it was filed as a finding of its own.
 
 ## Keys that did not reach the page
 
