@@ -914,9 +914,7 @@ class Session {
       this.stepIds.push(step.id);
     }
     const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
-    const judged = stretch ?? this.stretchOf(key, step.sentAtEpochMs);
-    this.pressedLast = answers === "open" ? { key, stretch: judged } : null;
-    this.log.push(await this.logged(step, key, answers, judged));
+    this.log.push(await this.logged(step, key, answers, this.stretchOf(key, answers, stretch ?? step.sentAtEpochMs)));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
@@ -992,8 +990,11 @@ class Session {
    * When only the page could have changed itself before this key. The same key again with nothing between is one ask
    * with the press before it, as one `type()` call is: the dialog probe's two Escapes leave no time between them.
    */
-  private stretchOf(key: string, sentAtMs: number): Stretch {
-    return this.pressedLast?.key === key ? this.pressedLast.stretch : { afterMs: this.changedPageAt, beforeMs: sentAtMs };
+  private stretchOf(key: string, answers: AnswerKind, asked: Stretch | number): Stretch {
+    const own = typeof asked === "number" ? { afterMs: this.changedPageAt, beforeMs: asked } : asked;
+    const stretch = typeof asked === "number" && this.pressedLast?.key === key ? this.pressedLast.stretch : own;
+    this.pressedLast = answers === "open" ? { key, stretch } : null;
+    return stretch;
   }
 
   /** The step's phrase in the log: what answers its key, which after `act()` must have come within guidepup's reading. */
