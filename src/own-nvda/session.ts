@@ -293,6 +293,8 @@ class Session {
   private liveText: ReadLiveText | null = null;
   /** When the last call that could change the page ended (A11-1122). */
   private changedPageAt = 0;
+  /** The last step's key and stretch, where a live region could answer it: a second press of that key is judged by them. */
+  private pressedLast: { key: string; stretch: Stretch } | null = null;
   private catchUp: CatchUp | null = null;
   private readonly catchUpBounds: Partial<CatchUpBounds>;
   private focusPlace: FocusPlace | null = null;
@@ -379,6 +381,7 @@ class Session {
     this.page = page;
     this.liveText = liveText;
     this.changedPageAt = 0;
+    this.pressedLast = null;
     this.catchUp = page && catchUp ? new CatchUp(this.catchUpBounds) : null;
     this.focusPlace = page && focusPlace !== "off" ? new FocusPlace(this.focusPlaceBounds) : null;
     this.tabSentAt = null;
@@ -911,7 +914,9 @@ class Session {
       this.stepIds.push(step.id);
     }
     const answers = answerKindOf(key, { typed: recordAs === "typed", inField: kind === "field" });
-    this.log.push(await this.logged(step, key, answers, stretch ?? { afterMs: this.changedPageAt, beforeMs: step.sentAtEpochMs }));
+    const judged = stretch ?? this.stretchOf(key, step.sentAtEpochMs);
+    this.pressedLast = answers === "open" ? { key, stretch: judged } : null;
+    this.log.push(await this.logged(step, key, answers, judged));
     if (kind !== "script") {
       await this.ping(); // the browser's events may have changed the mode since `scriptDone`
       record.mode = this.mode;
@@ -981,6 +986,14 @@ class Session {
     if (!gesture) await this.missed(FAULT.OWN_NVDA_NO_GESTURE, `no gesture for ${key} in ${this.bounds.gestureMs} ms`);
     const done = await this.until((event) => event.type === "scriptDone" && event.commandId === id, this.bounds.scriptMs);
     if (!done) await this.missed(FAULT.OWN_NVDA_NO_SCRIPT_DONE, `no scriptDone for ${key} in ${this.bounds.scriptMs} ms`);
+  }
+
+  /**
+   * When only the page could have changed itself before this key. The same key again with nothing between is one ask
+   * with the press before it, as one `type()` call is: the dialog probe's two Escapes leave no time between them.
+   */
+  private stretchOf(key: string, sentAtMs: number): Stretch {
+    return this.pressedLast?.key === key ? this.pressedLast.stretch : { afterMs: this.changedPageAt, beforeMs: sentAtMs };
   }
 
   /** The step's phrase in the log: what answers its key, which after `act()` must have come within guidepup's reading. */

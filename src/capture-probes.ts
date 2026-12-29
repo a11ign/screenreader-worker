@@ -6123,6 +6123,8 @@ export async function probeRouteChange({ interaction, deadline, diag }: { intera
     mark({ activating: control.slice(0, 120) });
     // A11-903: the link may load another document, and the dialog watch and its log go with this one.
     await keepDialogWatchLog();
+    // A11-1122: so does the live-text log. Without this a page whose link replaces it never shows that it was talking.
+    await markLiveText(diag);
 
     // A11-973: a link that replaced the page is followed by a Tab only once NVDA has the new document.
     const activation = await withNewDocument(() => activateAndCaptureDelta(control, interaction, "route"),

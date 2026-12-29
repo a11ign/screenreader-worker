@@ -1075,6 +1075,49 @@ describe("what stays a key's answer on a page that speaks (A11-1122)", () => {
 
 });
 
+describe("the same key pressed again is one ask with the press before it (A11-1122)", () => {
+  /** A Tab, then a log whose region changed at these times, counted from `t0` just before the keys that follow. */
+  async function pressedTwice(changedAt: (t0: number) => number[], ...between: string[]) {
+    let times: number[] = [];
+    const { addon, session } = await readingPage(async () =>
+      ({ texts: [REGION], regions: [{ texts: [REGION], agesMs: times.map((at) => Date.now() - at) }], changes: 9, dropped: 0 }), focused("Name, edit"));
+    await session.press("Tab");
+    await new Promise((done) => setTimeout(done, 80));
+    times = changedAt(Date.now());
+    addon.reply = () => answers();
+    await session.press("Escape");
+    for (const key of between) await session.press(key);
+    await new Promise((done) => setTimeout(done, 80));
+    addon.reply = () => answers(announced(REGION));
+    await session.press("Escape");
+    return { session, times };
+  }
+
+  test("a second Escape takes no live text where the region was changing before the first", async () => {
+    const { session } = await pressedTwice((t0) => [t0 - 30, t0 - 60]);
+    expect(await session.lastSpokenPhrase()).toBe("");
+  });
+
+  test("changes after the first press are not the page talking: they can be that press's answer", async () => {
+    const { session } = await pressedTwice((t0) => [t0 + 30, t0 + 40]);
+    expect(await session.lastSpokenPhrase()).toBe(REGION);
+  });
+
+  test.each(["h", "Enter"])("with %s between them the second Escape is judged by itself", async (key) => {
+    const { session } = await pressedTwice((t0) => [t0 - 30, t0 - 60], key);
+    expect(await session.lastSpokenPhrase()).toBe(REGION);
+  });
+
+  test("a new capture's first key is judged by itself", async () => {
+    const { addon, session } = await readingPage(logOf({ texts: [REGION], agesMs: [] }), announced(REGION));
+    await session.press("Escape");
+    session.beginCapture({ liveText: logOf(CHANGING) as never });
+    addon.reply = () => answers(announced(REGION));
+    await session.press("Escape");
+    expect(await session.lastSpokenPhrase()).toBe("");
+  });
+});
+
 describe("which region and which cause make speech the page's own (A11-1122)", () => {
   test("a status message is kept when only another region changes by itself", async () => {
     const { session } = await readingPage(logOf(CHANGING, { texts: ["3 results"], agesMs: [] }), announced("3 results"));
