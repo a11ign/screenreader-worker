@@ -79,11 +79,14 @@ export async function askByRefresh(seams: RefreshSeams): Promise<ReadingMode | n
   }
 }
 
-/** `held` is `false` only when the document says it does not hold the keyboard; `inFrame`, when a frame is its active element. */
-export type PageFocus = { held: boolean; inFrame: boolean };
+/**
+ * `held` is `false` only when the document says it does not hold the keyboard; `inFrame`, when a frame is its active
+ * element; `inField`, when a key sent now would be typed into the page.
+ */
+export type PageFocus = { held: boolean; inFrame: boolean; inField: boolean };
 
 /** A step of the way back, and the mode NVDA gave at the next ask; `null` when it gave none, or was not asked again. */
-export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "toggle"; mode: ReadingMode | null };
+export type WayBackStep = { step: "undoToggle" | "front" | "leaveFrame" | "leaveField" | "toggle"; mode: ReadingMode | null };
 
 export type BrowseModeProofSeams = {
   /** NVDA's mode, or `null` when it cannot be told. */
@@ -98,7 +101,7 @@ export type BrowseModeProofSeams = {
   /** Where the focus is, as the page says it; `null` when it did not say. */
   readPage: () => Promise<PageFocus | null>;
   bringToFront: () => Promise<unknown>;
-  /** Put the focus back on the page's own document. It presses no key. */
+  /** Put the focus back on the page's own document, out of a frame or a field. It presses no key. */
   leaveFrame: () => Promise<unknown>;
   /** Rebuild the buffer where the ask did not. */
   rebuild: () => Promise<unknown>;
@@ -178,13 +181,26 @@ function asker(seams: BrowseModeProofSeams) {
   const record = wayBackRecord();
   // NVDA+Space for a missing mode is pressed once: a second press could undo the first.
   let toggledForNoMode = false;
+  let unanswered = false;
+
+  /**
+   * Guidepup's question is a key the browser takes where NVDA has no buffer or is in focus mode, so the page is reached
+   * before it. A page that was loaded again for it can focus its field at every load: that field is left, or each question
+   * would load the page once more.
+   */
+  async function reachPageForTheKey() {
+    const { page } = await reachPage(seams, record);
+    if (!unanswered || !page?.inField || page.inFrame) return;
+    await seams.leaveFrame().catch(unlessFault(undefined));
+    record.took("leaveField");
+  }
 
   /** `undefined` for an ask that failed, which says nothing about NVDA's mode. */
   async function ask() {
-    // Guidepup's question is a key the browser takes where NVDA has no buffer, so the page is reached before it.
-    if (seams.provenBy === "refreshed") await reachPage(seams, record);
+    if (seams.provenBy === "refreshed") await reachPageForTheKey();
     state.asks += 1;
     const answer = await seams.ask().catch(unlessFault(undefined));
+    unanswered = answer === null;
     state.mode = answer ?? null;
     record.answer(state.mode);
     return answer;

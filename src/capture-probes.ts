@@ -4702,7 +4702,9 @@ async function restoreBrowseMode(label: string, diag: Diag, holdEscape?: () => P
 
 async function readPageFocus(): Promise<PageFocus | null> {
   const focus = await readFocusDescriptor();
-  return focus && { held: focus.hasFocus !== false, inFrame: focus.inFrame === true };
+  return focus && {
+    held: focus.hasFocus !== false, inFrame: focus.inFrame === true, inField: focusTypesIntoPage(focus) === "types",
+  };
 }
 
 /** One page read says whether the keyboard left the page's own document; a page that did not answer is not taken to have. */

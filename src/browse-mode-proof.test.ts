@@ -56,7 +56,7 @@ function fake(over: Partial<World> = {}, backend: "refreshed" | "readingMode" = 
     toggle,
     readDocumentOrigin: async () => world.origin,
     leaveFocusMode: toggle,
-    readPage: async () => ({ held: !world.keyboardLost, inFrame: world.inFrame }),
+    readPage: async () => ({ held: !world.keyboardLost, inFrame: world.inFrame, inField: focusInField }),
     bringToFront: async () => {
       sent.push("front");
       world.keyboardLost = false;
@@ -64,6 +64,7 @@ function fake(over: Partial<World> = {}, backend: "refreshed" | "readingMode" = 
     },
     leaveFrame: async () => {
       sent.push("leaveFrame");
+      focusInField = false;
       if (world.frameHeld) return;
       world.inFrame = false;
       nvda.focusMoved("page");
@@ -325,4 +326,21 @@ test("requestedWayBack takes \"toggle\" with our NVDA only", () => {
   assert.equal(requestedWayBack("toggle", "own"), "toggle");
   assert.throws(() => requestedWayBack("toggle", "guidepup"), /browseModeWayBack needs screenReaderBackend "own"/);
   assert.throws(() => requestedWayBack("escape", "own"), /browseModeWayBack is "toggle", got "escape"/);
+});
+
+test("guidepup leaves a field that the reload focused, rather than reload the page at every ask", async () => {
+  const run = fake();
+  let inField = false;
+  run.seams.ask = async () => {
+    run.sent.push("NVDA+F5");
+    if (inField) return null;
+    if (run.sent.length > 1) return "browse";
+    inField = true; // the first key reloads the page, which focuses its field
+    return null;
+  };
+  run.seams.readPage = async () => ({ held: true, inFrame: false, inField });
+  run.seams.leaveFrame = async () => { run.sent.push("blur"); inField = false; };
+  await proveBrowseMode("dialogEscape", dialog, run.seams);
+  assert.deepEqual(run.sent, ["NVDA+F5", "blur", "NVDA+F5", "rebuild", "anchor"]);
+  assert.deepEqual(steps(run), ["leaveField"]);
 });
