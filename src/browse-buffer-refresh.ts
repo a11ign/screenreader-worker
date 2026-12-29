@@ -6,7 +6,68 @@
  * before the key, and check after it whether the document was replaced, which also covers a screen reader that cannot say
  * its mode (guidepup). Over seams, so it is tested without NVDA or a browser.
  */
+import { BUFFER_READY_BUDGET_MS } from "./capture-pure.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
+
+/**
+ * NVDA's OWN signals for "the virtual buffer is still building" and "it finished".
+ *
+ * Read out of NVDA's source rather than inferred from behaviour (`source/virtualBuffers/__init__.py`):
+ *
+ *   def _loadProgress(self):
+ *     # Translators: Reported while loading a document.
+ *     ui.message(_("Loading document..."))
+ *
+ *   def _get_isReady(self):
+ *     return bool(self.VBufHandle and not self.isLoading)
+ *
+ * and in `_loadBufferDone`, `ui.message(_("Refreshed"))` followed by `event_treeInterceptor_gainFocus()`.
+ *
+ * Two facts that change what a capture should do. The buffer is filled by a **daemon thread with no timeout**,
+ * so on a large DOM `isLoading` simply stays true for as long as it takes — and NVDA says so out loud after one
+ * second. A blank title during that window is not a broken page, it is "we asked too early", and this project's
+ * own first rule is that those must never be the same observation. Reactivating Edge in that window, which is
+ * what the code did, cannot help: the browser is fine and NVDA is busy.
+ *
+ * **These strings are translated.** The guests run English NVDA, so matching them is sound here and stated as a
+ * limitation rather than pretended away; a non-English guest falls back to the budget, which is why the budget
+ * still exists.
+ */
+export const NVDA_LOADING_RE = /loading document/i;
+export const NVDA_REFRESHED_RE = /\brefreshed\b/i;
+
+/** How long NVDA+F5 waits for the first phrase of its answer. NVDA says "Loading document..." after one second. */
+export const REFRESH_ANSWER_MS = 3_000;
+/** One wait for the end of a load that was announced. */
+export const LOAD_LISTEN_MS = 5_000;
+
+/**
+ * guidepup logs what is heard DURING one of its actions, and by default only the first phrase within 500 ms. A refresh
+ * logs every phrase instead: an answer behind a live region, or a slow one, is still heard.
+ */
+export const hearingFor = (ms: number) => ({ capture: true, captureOptions: { initialTimeout: ms } });
+
+export type RefreshAnswerSeams = {
+  /** NVDA+F5, hearing its answer. */
+  refresh: () => Promise<unknown>;
+  /** Press nothing and log what is said meanwhile. */
+  listen: () => Promise<unknown>;
+  spokenLog: () => Promise<string[]>;
+  now: () => number;
+};
+
+/** Was "Refreshed" in the speech that is new since NVDA+F5? A load NVDA announced is listened to until its end. */
+export async function heardRefreshed(seams: RefreshAnswerSeams): Promise<boolean> {
+  const before = (await seams.spokenLog()).length;
+  const startedAt = seams.now();
+  await seams.refresh();
+  for (;;) {
+    const heard = (await seams.spokenLog()).slice(before).join(" | ");
+    if (NVDA_REFRESHED_RE.test(heard)) return true;
+    if (!NVDA_LOADING_RE.test(heard) || seams.now() - startedAt >= BUFFER_READY_BUDGET_MS) return false;
+    await seams.listen();
+  }
+}
 
 export type RefreshKeySeams<T> = {
   /** `false` only when the document says it does not hold the keyboard. */

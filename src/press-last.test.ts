@@ -24,6 +24,8 @@ const world = rs.hoisted(() => {
     open: false, submitted: false, leavesSite: false, url: URL,
     caret: -1, focus: -1, acts: 0, keys: [] as string[], navigations: 0, navigationFails: false,
     log: [] as string[], opensAfterTheRead: false,
+    /** A11-1117: NVDA's mode, and the mode sounds it played. */
+    focusMode: false, heard: [] as ("browse" | "focus")[],
     /** A submit button after the menu, or none. */
     submit: false,
     /** NVDA answers no form-field key once `mute` is set; `goesMute` asks the test to set it after the readings. */
@@ -92,9 +94,10 @@ const world = rs.hoisted(() => {
     } as Record<string, string>,
     perform: async (command: string) => {
       if (command === "refresh") state.refreshes += 1;
+      // NVDA+Space is NVDA's own, wherever the keyboard is.
+      if (command === "toggle") { state.focusMode = !state.focusMode; state.heard.push(state.focusMode ? "focus" : "browse"); return; }
       if (state.inToolbar) return;
-      // A11-913: this page never leaves NVDA in focus mode, so NVDA+F5 is always answered.
-      if (command === "refresh") { say("Refreshed"); return; }
+      if (command === "refresh") return;
       if (command === "focus") {
         const focused = state.keys.at(-1) === "Tab" ? tabbable()[state.focus] : elements()[state.caret];
         say(`${focused?.say() ?? "document"}, focused`);
@@ -135,7 +138,7 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, focusMode: false, heard: [], ...over,
     });
   };
   const load = async () => {
@@ -146,11 +149,14 @@ const world = rs.hoisted(() => {
     if (!state.loadLeavesKeyboard) state.inToolbar = false;
     if (state.loadLandsElsewhere) state.url = "http://elsewhere.example/";
   };
-  return { URL, state, nvda, elements, tabbable, reset, load };
+  const sound = (index: number) => (state.heard[index] ? { mode: state.heard[index]!, atMs: 0 } : null);
+  const modeSounds = { count: () => state.heard.length, next: async (since: number) => sound(since), last: () => sound(state.heard.length - 1) };
+  return { URL, state, nvda, modeSounds, elements, tabbable, reset, load };
 });
 
 rs.mock("./capture-setup.ts", () => ({
   nvda: world.nvda,
+  modeSounds: world.modeSounds,
   ensureGuidepup: async () => undefined,
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
@@ -234,7 +240,7 @@ rs.mock("./browser-session.ts", () => {
 import { createDiagnostics } from "./capture-pure.ts";
 import { forBackend, readingWith } from "./screen-reader-backend.ts";
 import { finishDialogWatch } from "./capture-core.ts";
-import { liveRefreshSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
+import { liveModeSoundSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
@@ -617,15 +623,28 @@ test("an empty page after a walk that left it: no key probe runs, and each says 
   for (const channel of ["arrowNavigation", "routeChange"]) assert.match(whyOf(result, channel), /held 0 tab stops/, channel);
 });
 
-test("the browse-mode ask does not press NVDA+F5 while the page lacks the keyboard", async () => {
-  const perform = (command: unknown) => world.nvda.perform(command as string);
-  const ask = () => liveRefreshSeams("ask", createDiagnostics(), perform).refresh();
+test("the browse-mode ask is NVDA+Space sent without guidepup's wait for speech, never NVDA+F5", async () => {
+  const sent: unknown[] = [];
   world.reset({ inToolbar: true });
-  await ask();
+  await liveModeSoundSeams(async (command, options) => { sent.push([command, options]); }).press();
+  assert.deepEqual(sent, [[world.nvda.keyboardCommands.toggleBetweenBrowseAndFocusMode, { capture: false }]]);
   assert.equal(world.state.refreshes, 0);
-  world.reset({ inToolbar: true, frontGivesKeyboard: true });
-  await ask();
-  assert.equal(world.state.refreshes, 1);
+});
+
+test("the question waits for the action that holds guidepup's queue, and is sent when that ends", async () => {
+  const sent: unknown[] = [];
+  let end = () => {};
+  let holder: { action: string; ended: Promise<void> } | null = { action: "press Escape", ended: new Promise<void>((resolve) => { end = resolve; }) };
+  Object.assign(world.nvda, { queueHolder: () => holder });
+  try {
+    const pressed = liveModeSoundSeams(async (command) => { sent.push(command); }).press();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual(sent, [], "not queued behind the held action");
+    holder = null;
+    end();
+    await pressed;
+    assert.equal(sent.length, 1);
+  } finally { Object.assign(world.nvda, { queueHolder: undefined }); }
 });
 
 // --- the step on its own, over its `PressStepIo` seam -------------------------------------------------------------------
@@ -778,4 +797,8 @@ test("a walk whose attempt is about to be abandoned fails with its own fault bef
 test("every probe's load goes through the one decision: a watch that fails loads all three and says so (A11-1046)", async () => {
   const result = await capture({ asLoaded: true, watchFails: true, toolbarAtEnd: false }, BOTH_PROBES);
   assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["watch-failed"] }));
+});
+
+test("a page that says nothing of its focus or scroll is recorded as unread, not as unmoved", async () => {
+  assert.deepEqual(await liveModeSoundSeams(async () => undefined).page(), { focusEvents: null, scroll: null });
 });

@@ -39,17 +39,22 @@ const world = rs.hoisted(() => {
     elementsList: false,
     /** A11-913: the page focuses its field at every Control+Home, and takes it back after a blur. */
     pageHoldsField: false,
-    /** A11-913: NVDA never answers NVDA+F5, as when it stays in focus mode. */
-    deafRefresh: false,
+    /** A11-1117: NVDA plays its focus mode sound at every NVDA+Space, as when it stays in focus mode. */
+    stuckInFocus: false,
+    /** A11-1117: the mode sounds NVDA played. */
+    heard: [] as ("browse" | "focus")[],
+    /** A11-1117: what each NVDA+Space was sent with. */
+    toggleOptions: [] as unknown[],
+    /** A11-1117: NVDA plays no mode sound; `queueHeld`: NVDA+Space cannot be sent. `title` is what NVDA says it is. */
+    silent: false,
+    queueHeld: false,
+    title: "A page",
     navigationFails: false,
     /** A11-1112: a frame is the page's active element until the focus is put back on the page's own document. */
     inFrame: false,
     framesLeft: 0,
     /** A11-1112: the keyboard is in the browser's own controls until the window is brought to the front. */
     keyboardLost: false,
-    /** A11-1112: the next NVDA+F5 is taken by the browser, which loads the page again, and it focuses its field. */
-    reloadsOnce: false,
-    origin: 1,
     /** What NVDA says when it is asked what has focus. */
     focused: "Accept, button",
     /** Every key in order, with where the page stood as NVDA sent it. */
@@ -69,24 +74,29 @@ const world = rs.hoisted(() => {
     perform: async (command: string, options?: { capture?: boolean }) => {
       state.keys.push({ key: command, dialog: state.dialog, reachedPage: false });
       state.elementsList ||= command === "browseModeElementsList";
-      if (command === "toggleBetweenBrowseAndFocusMode") state.focusMode = !state.focusMode;
-      if (command === "refreshBrowseDocument" && state.reloadsOnce) {
-        Object.assign(state, { reloadsOnce: false, origin: state.origin + 1, focus: "field" });
-        return;
+      if (command === "toggleBetweenBrowseAndFocusMode") {
+        if (state.queueHeld) throw new Error("the queue is held");
+        state.toggleOptions.push(options);
+        state.focusMode = state.stuckInFocus || !state.focusMode;
+        if (!state.silent) state.heard.push(state.focusMode ? "focus" : "browse");
       }
-      // A11-913: NVDA answers NVDA+F5 in browse mode only.
-      const heard = command === "refreshBrowseDocument" && options?.capture && !state.focusMode && !state.deafRefresh ? "Refreshed" : "no next item";
-      state.log.push(command === "browseModeElementsList" ? "Elements list" : heard);
+      state.log.push(command === "browseModeElementsList" ? "Elements list" : "no next item");
     },
     type: async () => undefined,
     lastSpokenPhrase: async () => state.focused,
     spokenPhraseLog: async () => [...state.log],
   };
-  return { state, nvda };
+  const modeSounds = {
+    count: () => state.heard.length,
+    next: async (since: number) => (state.heard[since] ? { mode: state.heard[since]!, atMs: 0 } : null),
+    last: () => (state.heard.length ? { mode: state.heard.at(-1)!, atMs: 0 } : null),
+  };
+  return { state, nvda, modeSounds };
 });
 
 rs.mock("./capture-setup.ts", () => ({
   nvda: world.nvda,
+  modeSounds: world.modeSounds,
   ensureGuidepup: async () => undefined,
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
@@ -97,7 +107,7 @@ rs.mock("./capture-setup.ts", () => ({
   refreshBrowseBuffer: async () => undefined,
   refuseForeignWindow: async () => undefined,
   waitForPageToSettle: async () => undefined,
-  reportedTitle: async () => "A page",
+  reportedTitle: async () => world.state.title,
   finishLater: () => undefined,
   startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, waitedMs: 0, partsMs: {} }),
   openPage: async () => ({}),
@@ -121,7 +131,7 @@ rs.mock("./browser-session.ts", () => {
   const tags = { body: "body", button: "button", field: "input" };
   const evaluate = async (expression: string) => {
     if (expression === FOCUS_DESCRIPTOR_EXPRESSION) return { hasFocus: !world.state.keyboardLost, crossOrigin: false, inFrame: world.state.inFrame, tag: tags[world.state.focus], type: world.state.focus === "field" ? "text" : "", role: "", editable: false };
-    if (expression === "performance.timeOrigin") return world.state.origin;
+    if (expression === "performance.timeOrigin") return 1;
     if (expression === "restore-focus" && !world.state.pageHoldsField) world.state.focus = "body";
     return null;
   };
@@ -174,7 +184,7 @@ rs.mock("./structure-self-check.ts", () => ({ failIfStructureSweepsSkipped: () =
 type Mark = { event: string; where?: string; dialog?: string; held?: number; escaped?: boolean; blurred?: boolean; provenBy?: string | null; via?: string; settleWaits?: unknown; wayBack?: { step: string }[] };
 
 async function capture(start: { dialog: boolean; focus: "body" | "button" | "field" }, opts: Record<string, unknown> = {}) {
-  Object.assign(world.state, { framesLeft: 0, ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [] });
+  Object.assign(world.state, { framesLeft: 0, ...start, focusMode: start.focus === "field", elementsList: false, log: [], keys: [], heard: [], toggleOptions: [] });
   const sink: Mark[] = [];
   await captureWithNvda("http://127.0.0.1/", { probeFocus: true, diagnosticsSink: sink, ...opts });
   const sweepKeys = world.state.keys.filter((sent) => sent.key.startsWith("moveTo"));
@@ -351,19 +361,19 @@ const reset = () => Object.assign(world.state, { dialog: false, focus: "button",
 
 test("a probe whose browse mode NVDA does not prove fails the capture with that fault, before any further key (A11-913)", async () => {
   reset();
-  world.state.deafRefresh = true;
+  world.state.stuckInFocus = true;
   try {
     const opts: Record<string, unknown> = { probeFocus: true, probeDialog: true, probeTyping: true };
     await assert.rejects(captureWithNvda("http://127.0.0.1/", opts), (error: Error & { code?: string }) => {
       assert.equal(error.code, "browse-mode-not-proven");
-      assert.match(error.message, /^after the dialog probe on "Accept, button", NVDA is in focus mode after 3 checks$/);
+      assert.match(error.message, /^after the dialog probe on "Accept, button", NVDA is in focus mode after 3 checks \(focus-mode\)$/);
       return true;
     });
     const keys = world.state.keys.map((sent) => sent.key);
-    const last = keys.lastIndexOf("refreshBrowseDocument");
+    const last = keys.lastIndexOf("toggleBetweenBrowseAndFocusMode");
     assert.deepEqual(keys.slice(last + 1).filter((key) => key.startsWith("moveTo")), []);
     assert.equal(keys.includes("moveToNextEditField"), false, "the typing probe never started");
-  } finally { world.state.deafRefresh = false; }
+  } finally { world.state.stuckInFocus = false; }
 });
 
 test("under focus-first the page is loaded again after the typing probe, before the sweeps (A11-913)", async () => {
@@ -372,10 +382,9 @@ test("under focus-first the page is loaded again after the typing probe, before 
     for (const probeOrder of [undefined, "focus-first"]) {
       reset();
       const run = await capture({ dialog: false, focus: "button" }, { probeArrows: true, probeTyping: true, probeOrder });
-      assert.equal(run.marks.find((mark) => mark.event === "arrowNavBrowseRestored")?.provenBy, "refreshed");
+      assert.equal(run.marks.find((mark) => mark.event === "arrowNavBrowseRestored")?.provenBy, "modeSound");
       assert.equal(run.marks.filter((mark) => mark.event === "sweepStartReload").length, probeOrder ? 1 : 0, probeOrder ?? "default");
-      assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.provenBy, "refreshed");
-      assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.via, "toggle");
+      assert.equal(run.marks.find((mark) => mark.event === "typingBrowseRestored")?.provenBy, "modeSound");
     }
   } finally { world.state.focused = "Accept, button"; }
 });
@@ -411,7 +420,7 @@ async function capturedInFrame(inFrame: boolean, opts: Record<string, unknown>) 
 test("a probe that only anchors proves browse mode when a frame has the focus, and leaves the frame first", async () => {
   const run = await capturedInFrame(true, { probeFocusContext: true });
   const mark = restoredAt(run, "focusContext");
-  assert.equal(mark.provenBy, "refreshed");
+  assert.equal(mark.provenBy, "modeSound");
   assert.deepEqual(stepsOf(mark), ["leaveFrame"]);
   assert.equal(world.state.framesLeft, 1);
 });
@@ -433,24 +442,37 @@ test("a probe that only anchors proves browse mode when the page does not hold t
   world.state.keyboardLost = true;
   try {
     const run = await capture({ dialog: false, focus: "button" }, { probeFocusContext: true });
-    assert.ok(run.marks.some((mark) => mark.event === "focusContextBrowseRestored" && mark.provenBy === "refreshed"));
+    assert.ok(run.marks.some((mark) => mark.event === "focusContextBrowseRestored" && mark.provenBy === "modeSound"));
   } finally { world.state.keyboardLost = false; }
 });
 
-test("an NVDA+F5 that loaded the page again, on a page that focuses its field, is asked again with the field left", async () => {
-  world.state.reloadsOnce = true;
+// A11-1117: the live wiring of the question.
+test("a page that focuses its field at every load is never loaded again, and no key waits for NVDA to stop speaking", async () => {
+  world.state.pageHoldsField = true;
   try {
     const run = await capture({ dialog: false, focus: "button" }, { probeDialog: true });
-    const mark = restoredAt(run, "dialogEscape");
-    assert.equal(mark.provenBy, "refreshed");
-    assert.deepEqual(stepsOf(mark), ["leaveField"]);
-  } finally { world.state.reloadsOnce = false; }
+    assert.equal(restoredAt(run, "dialogEscape").provenBy, "modeSound");
+    assert.equal(run.keys.includes("refreshBrowseDocument"), false);
+    assert.ok(world.state.toggleOptions.length > 0);
+    assert.deepEqual(world.state.toggleOptions.filter((options) => (options as { capture?: boolean } | undefined)?.capture !== false), []);
+  } finally { world.state.pageHoldsField = false; }
 });
 
 test("a probe that only anchors, and that NVDA does not prove, fails the capture naming that probe", async () => {
-  Object.assign(world.state, { inFrame: true, deafRefresh: true });
+  Object.assign(world.state, { inFrame: true, stuckInFocus: true });
   try {
     await assert.rejects(capture({ dialog: false, focus: "button" }, { probeFocusContext: true }),
       { code: "browse-mode-not-proven", message: /^after the focusContext probe on no field, / });
-  } finally { Object.assign(world.state, { inFrame: false, deafRefresh: false }); }
+  } finally { Object.assign(world.state, { inFrame: false, stuckInFocus: false }); }
+});
+
+// A11-1117: with no title NVDA is mute, unless it was never asked: a held queue lets no title be heard either.
+test("two silent presses and no title are screen-reader-mute; a key that could not be sent is not", async () => {
+  const restore = () => capture({ dialog: false, focus: "button" }, { probeDialog: true });
+  Object.assign(world.state, { title: "", silent: true });
+  try {
+    await assert.rejects(restore(), { code: "screen-reader-mute" });
+    Object.assign(world.state, { silent: false, queueHeld: true });
+    await assert.rejects(restore(), { code: "browse-mode-not-proven", message: /\(not-asked\): the queue is held$/ });
+  } finally { Object.assign(world.state, { title: "A page", silent: false, queueHeld: false }); }
 });
