@@ -798,3 +798,7 @@ test("every probe's load goes through the one decision: a watch that fails loads
   const result = await capture({ asLoaded: true, watchFails: true, toolbarAtEnd: false }, BOTH_PROBES);
   assert.deepEqual(loadsOf(result), Array(3).fill({ reloaded: true, skipped: undefined, changed: ["watch-failed"] }));
 });
+
+test("a page that says nothing of its focus or scroll is recorded as unread, not as unmoved", async () => {
+  assert.deepEqual(await liveModeSoundSeams(async () => undefined).page(), { focusEvents: null, scroll: null });
+});

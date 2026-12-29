@@ -4710,6 +4710,11 @@ async function offTheDocument(): Promise<boolean> {
   return page !== null && (!page.held || page.inFrame);
 }
 
+async function readWindowScroll(): Promise<string | null> {
+  const scroll = await guardEvaluate('window.scrollX + "," + window.scrollY');
+  return typeof scroll === "string" ? scroll : null;
+}
+
 /**
  * guidepup's side of the ask: NVDA+Space, without its wait for silence, which a page that keeps talking never ends. An
  * earlier action that still waits for one is waited for first, so the key is never left queued behind it.
@@ -4723,7 +4728,7 @@ export function liveModeSoundSeams(perform: (command: Untyped, options: Record<s
     sounds: modeSounds,
     page: async () => ({
       focusEvents: (await readFocusDescriptor())?.focusEvents ?? null,
-      scroll: ((await guardEvaluate('window.scrollX + "," + window.scrollY')) ?? null) as string | null,
+      scroll: await readWindowScroll(),
     }),
     now: () => Date.now(),
   };

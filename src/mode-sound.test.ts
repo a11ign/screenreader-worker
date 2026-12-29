@@ -107,3 +107,28 @@ test("a guidepup without the class or the method is an error that names its vers
 test("the installed guidepup has the class and the method", async () => {
   assert.equal((await hearGuidepupModeSounds()).count(), 0);
 });
+
+test("the relay's own wait is given the caller's limit", async () => {
+  const limits: unknown[] = [];
+  class Relay extends NVDARelay {}
+  Relay.prototype.waitForNVDA = async (limit: number) => { limits.push(limit); return madeUpSocket() as never; };
+  hearModeSounds(Relay, "0.41.1");
+  await new Relay({ cert: "", key: "" }).waitForNVDA(1234);
+  assert.deepEqual(limits, [1234]);
+});
+
+test("a wait lasts its limit, so a sound that comes late within it is heard", async () => {
+  const { socket, sounds } = await joined();
+  const next = sounds.next(0, 60_000);
+  setTimeout(() => socket.current.emit("data", BROWSE), 10);
+  assert.deepEqual(await next, { mode: "browse", atMs: 0 });
+});
+
+test("a wait from before a new NVDA start hears the new NVDA's first sound", async () => {
+  const { relay, socket, sounds } = await joined();
+  socket.current.emit("data", FOCUS);
+  socket.current = madeUpSocket();
+  await relay.waitForNVDA(1);
+  socket.current.emit("data", BROWSE);
+  assert.deepEqual(await sounds.next(0, 1), { mode: "browse", atMs: 0 });
+});
