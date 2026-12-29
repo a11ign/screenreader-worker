@@ -47,7 +47,7 @@ import {
   LANDED_BUDGET_MS,
   speechQuietStep, BUFFER_READY_BUDGET_MS,
   focusTargetIsSuspect, foreignForeground, spokenTitleDisagrees, isShellWindowTitle, type ForeignWindow,
-  browserWindowAtStart,
+  browserWindowAtStart, NAV_TIMEOUT_MS,
 } from "./capture-pure.ts";
 import {
   readOpenDialog,
@@ -160,7 +160,7 @@ const ADVANCE_TIMEOUT_MS = 8_000; // moving to the next line/object
 
 const READ_TIMEOUT_MS = 5_000; // reading the phrase after advancing
 
-export const NAV_TIMEOUT_MS = 6_000; // a quick-nav jump (next heading/landmark/field)
+export { NAV_TIMEOUT_MS };
 
 export const QUERY_TIMEOUT_MS = 4_000; // reading lastSpokenPhrase / spokenPhraseLog
 

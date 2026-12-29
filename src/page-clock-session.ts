@@ -4,6 +4,7 @@
  * before the page moves on. One place for both backends.
  */
 
+import { NAV_TIMEOUT_MS } from "./capture-pure.ts";
 import { heldMoves, LONGEST_INPUT_MOVE_MS, type PageMoves } from "./held-timers.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
@@ -11,14 +12,11 @@ const MOVING_CALLS: readonly PropertyKey[] = ["press", "perform", "type", "act",
 
 type Call = (...args: unknown[]) => Promise<unknown>;
 
-/** The longest a key call itself is given (`NAV_TIMEOUT_MS`), without the moves. */
-const KEY_CALL_MS = 6_000;
-
 /**
  * The least a held page's key call is given by `withTimeout`, whatever bound its caller names: the call waits for a move
  * under way, then makes its own (A11-1104). It rides on the call's promise, so no caller has to ask.
  */
-export const HELD_KEY_CALL_BOUND_MS = KEY_CALL_MS + 2 * LONGEST_INPUT_MOVE_MS;
+export const HELD_KEY_CALL_BOUND_MS = NAV_TIMEOUT_MS + 2 * LONGEST_INPUT_MOVE_MS;
 export type HeldCall<T = unknown> = Promise<T> & { heldBoundMs?: number };
 
 /** What a typed character's move can add to the call that types it, in real time. */
