@@ -24,8 +24,8 @@
  * the rule and its sources are in `page-caught-up.ts`. `press`, `act` and `type` (once a call) all pass through `step()`'s
  * one question. The wait is no part of the step's own times.
  *
- * BEFORE NVDA+Tab (A11-1124), where the request asked: the browser's tree is waited for to agree with where the page drew
- * the focus, or that is only recorded (`focus-place.ts`). It is no part of the step's times either.
+ * BEFORE NVDA+Tab (A11-1124), where the request asked: where the page drew the focus and where NVDA has it are recorded,
+ * then and again after the key (`focus-place.ts`). Nothing waits, and it is no part of the step's times.
  *
  * WHAT IS LOGGED is one phrase per key, and "" for a silent one: the utterance that answers the key (`page-speech.ts`,
  * A11-1122), which on a still page is the step's first. A page that speaks by itself does not answer.
@@ -355,7 +355,7 @@ class Session {
     this.liveText = liveText;
     this.changedPageAt = 0;
     this.catchUp = page && catchUp ? new CatchUp(this.catchUpBounds) : null;
-    this.focusPlace = page && focusPlace !== "off" ? new FocusPlace(focusPlace, this.focusPlaceBounds) : null;
+    this.focusPlace = page && focusPlace !== "off" ? new FocusPlace(this.focusPlaceBounds) : null;
     this.tabSentAt = null;
     this.bufferChangedAt = null;
     this.bufferChangesAtKey = this.bufferChanges;
@@ -832,7 +832,7 @@ class Session {
       record.mode = this.mode;
     }
     if (answers !== "script") this.changedPageAt = Date.now();
-    // After the key's own record is made: what `"record"` asks later is no part of the step.
+    // After the key's own record is made: what is asked later is no part of the step.
     if (record.focusPlace) await this.focusPlace?.afterKey(this.focusPlaceIo(), record.focusPlace, { tabAt: this.tabSentAt, sentAt: step.sentAtEpochMs });
   }
 

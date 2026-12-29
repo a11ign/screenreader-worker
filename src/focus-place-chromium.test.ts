@@ -1,6 +1,7 @@
-// The wait before NVDA+Tab against a real Chromium, with our session and the real page watch (A11-1124). NVDA is made up:
-// after a Tab its focus answer is, for a set number of questions, where the focused element stood before it, as a tree
-// that lags the page would say it.
+// What is recorded around NVDA+Tab against a real Chromium, with our session and the real page watch (A11-1124). NVDA is
+// made up: after a Tab its focus answer is, for a set number of questions, where the focused element stood before it, as a
+// tree that lags the page would say it. The last tests hold the rule that stops on 18633 turned on: a page may move its
+// slider only for a key whose `code` it knows.
 // What the page "had" is Chromium's IntersectionObserver, not the rule's own reckoning. No speech claim.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start.
@@ -10,7 +11,7 @@ import { rs } from "@rstest/core";
 
 import { waitForScrollToSettle } from "./browser-session.ts";
 import { SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
-import { FOCUS_PLACE_EXPRESSION, type FocusPlaceMode, type PageFocus, type PageFocusPlace } from "./focus-place.ts";
+import { FOCUS_PLACE_EXPRESSION, type PageFocus, type PageFocusPlace } from "./focus-place.ts";
 import { connect, fixturePage, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 import { FakeAddon, gesture, nearAnswer, nvdaEvent, scriptDone, settled, speech } from "./own-nvda/fake-addon.ts";
 import { ownNvdaSession } from "./own-nvda/session.ts";
@@ -23,7 +24,7 @@ const world = rs.hoisted(() => {
   return { port };
 });
 
-const PAGES = ["slider", "window-scroll", "not-comparable", "clipping"] as const;
+const PAGES = ["slider", "keyed-slider", "not-comparable", "clipping"] as const;
 const sites = new Map<string, Awaited<ReturnType<typeof fixturePage>>>();
 let browser: Awaited<ReturnType<typeof launch>>;
 let page: Cdp;
@@ -60,13 +61,13 @@ const seeAll = () => inPromise(`(async () => Object.fromEntries(await Promise.al
   [...document.querySelectorAll("a[id]")].map(async (el) => [el.id, await (${SEE})(el)]))))()`) as Promise<Record<string, Seen>>;
 const focusedId = () => page.evaluate("document.activeElement.id") as Promise<string>;
 
-async function tab(): Promise<void> {
-  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+async function tab(code = "Tab"): Promise<void> {
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code, windowsVirtualKeyCode: 9 });
 }
 
 /** A tree behind the page for the first `staleAsks` questions after a Tab: it says where the new focus stood before. */
-async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, staleAsks: number) {
-  await load(name);
+async function walk(staleAsks: number) {
+  await load("slider");
   const addon = new FakeAddon();
   let beforeTab: Record<string, Seen> = {};
   let asks = 0;
@@ -103,7 +104,7 @@ async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, stal
   const session = ownNvdaSession({ installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" },
     { start: addon.start, bounds: { gestureMs: 2_000, scriptMs: 2_000, tabMs: 2_000, pingMs: 2_000 }, focusPlaceBounds: { laterMs: [5, 10] } });
   await session.start();
-  session.beginCapture({ page: watchPageChanges(), catchUp: false, focusPlace: mode });
+  session.beginCapture({ page: watchPageChanges(), catchUp: false, focusPlace: "record" });
   const stops = await page.evaluate("document.querySelectorAll('a[id]').length") as number;
   try {
     for (let stop = 0; stop < stops; stop += 1) {
@@ -119,38 +120,35 @@ async function walk(name: "slider" | "window-scroll", mode: FocusPlaceMode, stal
   }
 }
 
-const EXPECTED_SLIDER = [["before", false], ["stays", false], ["leaves", true], ["gone", true], ["back", false]] as const;
-
-test("on a slider the key waits until the tree says off screen what the page does, both ways", { skip: SKIP, timeout: 90_000 }, async () => {
-  const { atKey, steps, totals } = await walk("slider", "wait", 2);
-  assert.deepEqual(atKey.map(({ id, tree }) => [id, tree]), EXPECTED_SLIDER.map((stop) => [...stop]));
-  assert.ok(atKey.every((stop) => stop.tree === stop.page), JSON.stringify(atKey));
-  // `leaves` and `back` are where the tree was behind.
-  assert.deepEqual(steps.map((step) => step.endedBy), ["agreed", "agreed", "agreed", "agreed", "agreed"]);
-  assert.deepEqual(steps.map((step) => step.waitedMs !== undefined), [false, false, true, false, true]);
-  assert.equal(totals.waits, 2);
-  assert.equal(totals.ceilings, 0);
-});
-
-test("recording alone presses the key while the tree is behind, and notes the tree catching up", { skip: SKIP, timeout: 90_000 }, async () => {
-  const { atKey, steps, totals } = await walk("slider", "record", 2);
+test("the key is pressed while the tree is behind, and the tree catching up is noted", { skip: SKIP, timeout: 90_000 }, async () => {
+  const { atKey, steps, totals } = await walk(2);
   assert.deepEqual(atKey.filter((stop) => stop.tree !== stop.page).map((stop) => stop.id), ["leaves", "back"]);
-  assert.equal(totals.waits, 0);
+  assert.equal(totals.asked, 5);
   const leaves = steps[2]!;
-  assert.equal(leaves.endedBy, "differs");
   assert.equal(leaves.first.page!.offscreen, true);
   assert.equal(leaves.first.nvda!.offscreen, false);
   assert.deepEqual(leaves.later!.map((sample) => sample.nvda!.offscreen), [false, true]);
 });
 
-test("a page with nothing off screen waits for nothing, and a link brought into view is waited for only while the tree is behind", { skip: SKIP, timeout: 90_000 }, async () => {
-  const current = await walk("window-scroll", "wait", 0);
-  assert.equal(current.totals.waits, 0);
-  assert.equal(current.totals.asked, 3);
-  const behind = await walk("window-scroll", "wait", 2);
-  assert.equal(behind.totals.ceilings, 0);
-  assert.ok(behind.totals.waits >= 1, JSON.stringify(behind.totals));
-  assert.ok(behind.atKey.every((stop) => !stop.tree && !stop.page), JSON.stringify(behind.atKey));
+/** Tabs to the second and the third slide of the slider that asks for a key's `code`, and what stands there. */
+async function slides(code: string): Promise<{ named: string; offscreen: boolean }[]> {
+  await load("keyed-slider");
+  const stops: { named: string; offscreen: boolean }[] = [];
+  for (let stop = 0; stop < 4; stop += 1) {
+    await tab(code);
+    await inPromise(SCROLL_SETTLE_EXPRESSION);
+    const place = (await page.evaluate(FOCUS_PLACE_EXPRESSION)) as PageFocusPlace;
+    stops.push({ named: await page.evaluate("document.activeElement.textContent") as string, offscreen: place.offscreen });
+  }
+  return stops.slice(2);
+}
+
+test('a slider that asks for `code` "Tab" leaves its focused slide off screen', { skip: SKIP, timeout: 60_000 }, async () => {
+  assert.deepEqual(await slides("Tab"), [{ named: "second slide, code Tab", offscreen: true }, { named: "third slide, code Tab", offscreen: true }]);
+});
+
+test("the same slider, given a Tab with no `code`, shows its focused slide: the page differs, not the tree", { skip: SKIP, timeout: 60_000 }, async () => {
+  assert.deepEqual(await slides(""), [{ named: "second slide, code none", offscreen: false }, { named: "third slide, code none", offscreen: false }]);
 });
 
 test("the page's rule says off screen where Chromium does, for every way a box is or is not clipped", { skip: SKIP, timeout: 60_000 }, async () => {

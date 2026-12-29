@@ -91,7 +91,7 @@ describe("what the screen reader says of a capture", () => {
     expect(watchPage).toHaveBeenCalledTimes(2);
   });
 
-  test.each(["record", "wait"] as const)("a capture that asked for its focus place (%s) has a page watch even with ownCatchUp: false (A11-1124)", (focusPlace) => {
+  test.each(["record"] as const)("a capture that asked for its focus place (%s) has a page watch even with ownCatchUp: false (A11-1124)", (focusPlace) => {
   const session = sessionWith(null);
   const page = { ask: rs.fn(), focused: rs.fn(), ignore: rs.fn(), close: rs.fn() };
   forBackend(undefined, 0, false, { catchUp: false, focusPlace });
