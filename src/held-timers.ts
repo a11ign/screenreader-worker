@@ -78,6 +78,8 @@ export type HeldDocument = {
   hidden: boolean;
   /** Its waiting frame callbacks are over `FRAMES_PILED_OVER`, as it last reported. */
   framesPiled: boolean;
+  /** How many times they passed it: a pile that came and went during a move still counts for that move. */
+  framePiles: number;
   /** Every report of it, the document's first one first, each at the time the WORKER got it: the page's clock is held. */
   visibility: { count: number; first: { hidden: boolean; atEpochMs: number }[] };
 };
@@ -97,7 +99,7 @@ export type Ceiling = {
 };
 
 const emptyDocument = (origin: string, path: string, hidden: boolean, atEpochMs: number): HeldDocument => ({
-  origin, path, hidden, wait: "notWaited", framesPiled: false,
+  origin, path, hidden, wait: "notWaited", framesPiled: false, framePiles: 0,
   visibility: { count: 1, first: [{ hidden, atEpochMs }] },
   parked: { intervals: 0, chains: 0, frameLoops: 0, timeouts: 0, delays: [] },
   ranAfterInput: 0,
@@ -123,6 +125,11 @@ function noteMoved(record: HeldDocument, { ms, ran }: Untyped) {
   record.ranAfterInput += positive(ran);
 }
 
+function noteFrames(record: HeldDocument, piled: boolean) {
+  record.framesPiled = piled;
+  if (piled) record.framePiles += 1;
+}
+
 /** One report into its document's record. The page can call the binding too: what is not understood is dropped. */
 function note(record: HeldDocument, message: Untyped, { contextId, now, events }: { contextId: number; now: () => number; events?: HeldEvents }) {
   if (message.kind === "input") {
@@ -130,7 +137,7 @@ function note(record: HeldDocument, message: Untyped, { contextId, now, events }
     events?.input(message.activation === true);
   } else if (message.kind === "moved") noteMoved(record, message);
   else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
-  else if (message.kind === "frames") record.framesPiled = message.piled === true;
+  else if (message.kind === "frames") noteFrames(record, message.piled === true);
   else if (message.kind === "watching") record.changes.unprompted = { count: 0, first: [] };
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
@@ -200,8 +207,8 @@ type NoteCeiling = (ceiling: Ceiling) => void;
 async function moveDocument(seams: PageClockSeams, [contextId, document]: [number, HeldDocument], { ms, ceilingMs, input }: Move, noteCeiling: NoteCeiling) {
   const forInput = input !== null;
   const started = seams.now();
-  // Asked before and after: a move that runs part of a pile ends with less than the limit waiting.
-  const piledBefore = document.framesPiled;
+  // A pile at the start, or one that rose since: a move that runs part of a pile ends with less than the limit waiting.
+  const [piledBefore, pilesBefore] = [document.framesPiled, document.framePiles];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const silent = new Promise<"silent">((resolve) => { timer = setTimeout(() => resolve("silent"), ceilingMs + REPLY_GRACE_MS); });
   const answer = await Promise.race([seams.evaluate(advanceExpression(ms, ceilingMs, forInput), contextId), silent]);
@@ -212,14 +219,15 @@ async function moveDocument(seams: PageClockSeams, [contextId, document]: [numbe
     document.spunMs = result.spunMs;
   }
   const ceiling = answer === "silent" || Boolean(result?.ceiling);
+  const piled = piledBefore || document.framePiles > pilesBefore;
   if (ceiling) {
     document.wait = "ceiling";
     noteCeiling({
       path: document.path, input, why: answer === "silent" ? "silent" : "slow", realMs: seams.now() - started, hidden: document.hidden,
-      ...(piledBefore || document.framesPiled ? { framesPiled: true } : {}),
+      ...(piled ? { framesPiled: true } : {}),
     });
   }
-  return { ceiling, movedMs: result?.movedMs ?? 0 };
+  return { ceiling, piled, movedMs: result?.movedMs ?? 0 };
 }
 
 /** One move at a time, in the order asked. */
@@ -237,17 +245,19 @@ function createQueue() {
 
 type Mover = {
   queued: ReturnType<typeof createQueue>["queued"];
-  moveAll: (move: Move, documents: [number, HeldDocument][]) => Promise<{ ceiling: boolean; movedMs: number }>;
+  moveAll: (move: Move, documents: [number, HeldDocument][]) => Promise<{ ceiling: boolean; piled: boolean; movedMs: number }>;
   totals: { beforeReadingMs: number; movedMs: number };
   ceilings: Ceiling[];
   noteCeiling: NoteCeiling;
 };
 
 /** The opening's part of the moves: before the reading, and for a document that loads after it. */
-function createOpening(seams: PageClockSeams, { queued, moveAll, totals, ceilings, noteCeiling }: Mover) {
+function createOpening(seams: PageClockSeams, { queued, moveAll, totals, noteCeiling }: Mover) {
   let spentMs = 0;
   let opened = false;
   let ranOut = false;
+  /** What this preparation's moves met: a ceiling of their own, and piled frame callbacks. */
+  let met = { ceiling: false, piled: false };
   /** How much of an opening each document has had: a reloaded one is opened by its load, then only topped up. */
   const had = new WeakMap<HeldDocument, number>();
   const short = (untilMs: number) => seams.record.live().filter(([, document]) => (had.get(document) ?? 0) < untilMs);
@@ -255,16 +265,16 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, ceiling
     const ms = Math.min(SLICE_MS, ...documents.map(([, document]) => untilMs - (had.get(document) ?? 0)));
     const moved = await moveAll({ ms, ceilingMs: OPENING_CEILING_MS - spentMs, input: null }, documents);
     for (const [, document] of documents) had.set(document, (had.get(document) ?? 0) + ms);
+    met = { ceiling: met.ceiling || moved.ceiling, piled: met.piled || moved.piled };
     return moved;
   };
   /** Its time is used up. Where no single move reached its ceiling, the whole of it is the reason. */
   const runOut = () => {
-    if (ranOut) return;
     ranOut = true;
-    const some = (has: (document: HeldDocument) => boolean) => seams.record.live().some(([, document]) => has(document));
-    if (ceilings.length === 0) {
-      noteCeiling({ path: null, input: null, why: "slow", realMs: spentMs, hidden: some((d) => d.hidden), ...(some((d) => d.framesPiled) ? { framesPiled: true } : {}) });
-    }
+    if (met.ceiling) return;
+    met.ceiling = true;
+    const hidden = seams.record.live().some(([, document]) => document.hidden);
+    noteCeiling({ path: null, input: null, why: "slow", realMs: spentMs, hidden, ...(met.piled ? { framesPiled: true } : {}) });
   };
   return {
     /**
@@ -272,7 +282,10 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, ceiling
      * for between them. `OPENING_MS` begins a preparation, which has its own real-time ceiling.
      */
     move: (untilMs: number, networkIdle: () => Promise<unknown>) => queued(async () => {
-      if (untilMs === OPENING_MS) spentMs = 0;
+      if (untilMs === OPENING_MS) {
+        spentMs = 0;
+        met = { ceiling: false, piled: false };
+      }
       for (let documents = short(untilMs); documents.length > 0 && spentMs < OPENING_CEILING_MS; documents = short(untilMs)) {
         const start = seams.now();
         const moved = await step(untilMs, documents);
@@ -318,7 +331,7 @@ export function createPageClock(seams: PageClockSeams) {
   const moveAll = async (move: Move, documents = seams.record.live()) => {
     const moved = await Promise.all(documents.map((entry) => moveDocument(seams, entry, move, noteCeiling)));
     const ceiling = moved.some((one) => one.ceiling);
-    return { ceiling, movedMs: ceiling ? Math.max(...moved.map((one) => one.movedMs)) : move.ms };
+    return { ceiling, piled: moved.some((one) => one.piled), movedMs: ceiling ? Math.max(...moved.map((one) => one.movedMs)) : move.ms };
   };
   const pay = () => queued(async () => {
     await seams.flush();
@@ -360,7 +373,7 @@ export function createPageClock(seams: PageClockSeams) {
         if (answer) { document.parked = answer.waiting; document.spunMs = answer.spunMs; }
       }
       const voidReasons: VoidReason[] = [];
-      if (ceilingReached || (opening.ranOut() && !framesPiledUp)) voidReasons.push("ceiling");
+      if (ceilingReached) voidReasons.push("ceiling");
       if (framesPiledUp) voidReasons.push("framesPiledUp");
       // Each document by itself: the worker's own loads of a page each add a record (A11-1104).
       if (documents.some((document) => document.changes.unprompted.count > UNPROMPTED_VOID_OVER)) voidReasons.push("keptChanging");

@@ -465,3 +465,36 @@ test("piled frame callbacks whose moves all end do not void a capture (A11-1104)
   held.input();
   assert.deepEqual((await held.finish()).voidReasons, []);
 });
+
+test("a pile that rises and falls within one move, or within an opening that runs out, is still the reason (A11-1104)", { timeout: 10_000 }, async () => {
+  const comesAndGoes = (held: ReturnType<typeof clockOver>) => {
+    held.record.handle(report(7, { kind: "frames", piled: true }));
+    held.record.handle(report(7, { kind: "frames", piled: false }));
+  };
+  const input: ReturnType<typeof clockOver> = clockOver((ms) => {
+    if (ms !== PER_INPUT_MS) return {};
+    comesAndGoes(input);
+    return { ceiling: true };
+  });
+  await input.open();
+  input.input();
+  assert.deepEqual((await input.finish()).voidReasons, ["framesPiledUp"]);
+
+  const opening: ReturnType<typeof clockOver> = clockOver(() => { comesAndGoes(opening); return { takesMs: 400 }; });
+  await opening.open();
+  assert.deepEqual((await opening.finish()).voidReasons, ["framesPiledUp"]);
+});
+
+test("each preparation that runs out gives its own reason, whatever ceiling came before (A11-1104)", { timeout: 10_000 }, async () => {
+  let takesMs = 0;
+  const held = clockOver((ms) => (ms === PER_INPUT_MS ? { ceiling: true } : { takesMs }));
+  await held.open();
+  held.record.handle(report(7, { kind: "frames", piled: true }));
+  held.input();
+  await held.clock.pay();
+  held.record.handle(report(7, { kind: "frames", piled: false }));
+  takesMs = 400;
+  held.record.handle(opened(8, "/again"));
+  await held.open();
+  assert.deepEqual([...(await held.finish()).voidReasons].sort(), ["ceiling", "framesPiledUp"]);
+});

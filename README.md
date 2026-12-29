@@ -175,9 +175,10 @@ workers and out-of-process frames. Each document's `hidden` is its last report; 
 `first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
 worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
 marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
-ceiling (`ceiling`: 10 s for the opening, 5 s for an input), a move reached it in a document with over 1,000 frame
-callbacks waiting (`framesPiledUp` instead of `ceiling`: a page that asks for frames from tasks the hold does not
-control piles them up while the clock stands), or one document made over 1,000 unprompted changes
+ceiling (`ceiling`: 10 s for the opening, 5 s for an input), a move reached it in a document that had over 1,000 frame
+callbacks waiting when it started or during it (`framesPiledUp` instead of `ceiling`: a page that asks for frames from
+tasks the hold does not control piles them up while the clock stands; an opening that runs out over several moves says
+so if any of them met such a document), or one document made over 1,000 unprompted changes
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
 were still due; `silent`: the page did not answer), `realMs`, `hidden` and, only where the callbacks had piled up,

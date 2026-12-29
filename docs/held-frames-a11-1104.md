@@ -87,5 +87,6 @@ Linux with no NVDA by clicking the page's buttons under the hold:
 
 The ticket's Decision of 2026-12-29 closes A11-1104 with 18121 void, leaves that rule to a ticket of its own, and
 until then has such a capture void as `framesPiledUp`, not `ceiling`: a move that reaches its ceiling in a document
-with over 1,000 frame callbacks waiting, when it starts or ends. Locally 18121 then voids as `framesPiledUp` only
+with over 1,000 frame callbacks waiting when it starts or during it. It says where the pile was, not that nothing else
+slowed the move. Locally 18121 then voids as `framesPiledUp` only
 (headless Chromium, no NVDA). The boxes ran 0.38.0, which says `ceiling`.
