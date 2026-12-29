@@ -31,6 +31,12 @@ Every restore was proven and no capture failed.
 | `tab-bar.html`, 3 captures | the same job | the same job |
 | 18182, 3 captures | `-045845Z-3b095a`, `-050836Z-0f7747`, `-050848Z-144728` | `-051317Z-002cd7`, `-051329Z-2f0f93`, `-051342Z-228eb8` |
 
+## The frozen-page smoke of 0.38.1
+
+`fj-20261229T060721Z-00758e`, `a11y-worker-11`, 18100 and 18114 with `frozenPage`: both captures done, no
+`reportFocus timed out`, no empty NVDA answer, and `a11ign-gate-report` against `fj-20261224T112912Z-1ac520` ends
+`CORRECTNESS: ok` (`withStructure` 2 of 2). It ran after the captures above, not before the second box.
+
 ## Time where the walk reaches the browser's tab bar
 
 A probe that leaves the keyboard outside the page is now brought back and proven before the capture goes on. The ticket's
@@ -59,7 +65,7 @@ the page to the front and NVDA+F5 with the wait for what NVDA says. That split i
 
 The dialog restore on the same page is the same as before: one ask, `anchorToTop`, about 3.9 s.
 
-The bound that stands, our reader taking less than guidepup on the same page, holds for whole captures on 0.38.1:
+The bound that stands, our reader taking less than guidepup on the same page, holds on every page on 0.38.1:
 
 | Page | Ours | guidepup |
 |---|---|---|
@@ -67,7 +73,7 @@ The bound that stands, our reader taking less than guidepup on the same page, ho
 | `frame.html` | 93 s | 177 to 185 s |
 | 18182 | 238 to 243 s | 467 to 469 s |
 
-It does not hold for this one restore, where the fixed wait puts ours (7.2 s) level with guidepup (6.5 to 7.6 s).
+Those are whole captures. In this one restore alone the fixed wait puts ours (7.2 s) level with guidepup (6.5 to 7.6 s).
 
 ## Why, in NVDA 2026.3.2's source
 
