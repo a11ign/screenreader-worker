@@ -461,7 +461,6 @@ export async function navigateByStructureThenAudit(options: Record<string, Untyp
   // already resolved `nvda` -- but this is this file's ONE entry point from `capture-core.ts`, so it
   // guards itself rather than trusting call order.
   await ensureGuidepup();
-  wayBackAsked = options.browseModeWayBack;
   // The audit ADDS to what the structural pass produced -- the cross-check marks below -- so the
   // accumulator is declared rather than inferred, for the same reason as the two inside
   // `navigateByStructure`: an inferred type makes adding evidence the error and dropping it the default.
@@ -4713,15 +4712,6 @@ async function offTheDocument(): Promise<boolean> {
   return page !== null && (!page.held || page.inFrame);
 }
 
-/** The `browseModeWayBack` of the capture in flight (A11-1112, for measuring only): set as each capture's probes start. */
-let wayBackAsked: "toggle" | undefined;
-
-/** As `readPageFocus`; under `"toggle"` it hides the frame, so that nothing takes the focus out of it. */
-async function readPageForWayBack(): Promise<PageFocus | null> {
-  const page = await readPageFocus();
-  return page && wayBackAsked === "toggle" ? { ...page, inFrame: false } : page;
-}
-
 /**
  * The ask's own NVDA+F5, only where the page holds the keyboard, as `refreshBrowseBuffer`'s (A11-943). Not pressed, nothing
  * is heard, the ask answers "focus", and the proof brings the page to the front.
@@ -4761,7 +4751,7 @@ function liveProofSeams(label: string, diag: Diag, holdEscape?: () => Promise<bo
     toggle,
     readDocumentOrigin,
     leaveFocusMode: asked ? () => asked.leaveFocusMode() : toggle,
-    readPage: readPageForWayBack,
+    readPage: readPageFocus,
     bringToFront: bringPageToFront,
     focusDocument: restoreTopDocumentFocus,
     // Guidepup's ask IS the rebuild.

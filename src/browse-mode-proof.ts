@@ -280,14 +280,3 @@ export async function proveBrowseMode(label: string, exit: ProbeExit, seams: Bro
   await seams.refuseOtherCause();
   throw captureFault(FAULT.BROWSE_MODE_NOT_PROVEN, notProvenMessage(exit, asks, mode));
 }
-
-/**
- * The request's `browseModeWayBack` (A11-1112), for measuring only: `"toggle"` leaves the focus in a frame, so that
- * NVDA+Space meets the frame's focus object. Refused for guidepup, whose question would reload the page there.
- */
-export function requestedWayBack(value: unknown, backend: string): "toggle" | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (backend !== "own") throw new Error('browseModeWayBack needs screenReaderBackend "own"');
-  if (value === "toggle") return value;
-  throw new Error(`browseModeWayBack is "toggle", got ${JSON.stringify(value)}`);
-}

@@ -424,12 +424,9 @@ test("a probe that only anchors does no more than that on a page with no frame",
   assert.equal(world.state.framesLeft, 0);
 });
 
-test("the dialog probe leaves the frame, and under browseModeWayBack \"toggle\" does not", async () => {
-  const left = await capturedInFrame(true, { probeDialog: true });
-  assert.deepEqual(stepsOf(restoredAt(left, "dialogEscape")), ["leaveFrame"]);
-  const kept = await capturedInFrame(true, { probeDialog: true, browseModeWayBack: "toggle" });
-  assert.deepEqual(stepsOf(restoredAt(kept, "dialogEscape")), []);
-  assert.equal(world.state.framesLeft, 0);
+test("the dialog probe leaves the frame", async () => {
+  const run = await capturedInFrame(true, { probeDialog: true });
+  assert.deepEqual(stepsOf(restoredAt(run, "dialogEscape")), ["leaveFrame"]);
 });
 
 test("a probe that only anchors proves browse mode when the page does not hold the keyboard", async () => {
