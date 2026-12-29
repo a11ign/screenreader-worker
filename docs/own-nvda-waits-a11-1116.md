@@ -113,7 +113,8 @@ again and read back. All 12 captures succeeded. 0.39.9 also holds what merged af
 | 18182, `typing` | 3,757 and 4,264 ms | 1,854 and 1,706 ms |
 
 The marks listed with two `asks` before have one after, except the `typing` restores of `frame.html`, 18110 and 18142,
-which still ask twice and take what they took. On `tab-bar.html` the gap between the key before the `focusContext` restore
+which still ask twice and take about what they took (18142's second after capture: 4,341 ms, against 3,832 and
+3,871 before). On `tab-bar.html` the gap between the key before the `focusContext` restore
 (`nvda+t`) and its first key (`escape`) went from 6,552 and 6,810 ms to 1,212 and 971 ms. No capture reached
 `modeDocumentMs`: no `askFailures`, and no `reason` in `readMode`.
 
@@ -140,7 +141,7 @@ the ones below is the same as a before capture:
 | Page and unit | What differs | Traced to |
 |---|---|---|
 | 18182 `dialogEscape` | the document's name with or without its frame's address | it also differs between the two before captures |
-| 18100 `formChanges`, `routeChange`, first after capture | the link's answer is empty, not "Loading page" | NVDA said it 531 ms after the Enter, past the 500 ms in which `act()` counts speech (`firstSpeechMs`, A11-1012). The page was slow that once: its `gainFocus` came at 568 ms, against 254 to 392 ms on this page's other three captures |
+| 18100 `formChanges`, `routeChange`, first after capture | the link's answer is empty, not "Loading page" | NVDA said it 531 ms after the Enter, past the 500 ms in which `act()` counts speech (`firstSpeechMs`, A11-1012). The page was slow that once: its `gainFocus` came at 568 ms, against 369 to 392 ms on this page's other three captures |
 | 18182 `formChanges`, `routeChange`, second after capture | the same, for the heading the link leads to | NVDA said it 262 ms after the Enter, inside the window, and the record has it as late: the step had closed. **Why is not established** |
 
 So 2 of the 34 activations of the after captures were logged silent, and 0 of the 34 before. Each is in one of its page's
