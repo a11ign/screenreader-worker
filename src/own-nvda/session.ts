@@ -144,8 +144,8 @@ interface Step {
   preparation?: Preparation;
   /** The wait before the key for the page and the buffer to catch up, on a step that waited. */
   caughtUp?: CaughtUp;
-  /** What asking and waiting before the key took, whether or not it was held. */
-  heldMs: number;
+  /** What asking and waiting before the key took, whether or not it was held; absent where the page was not asked. */
+  heldMs?: number;
   /** What the questions before the key answered (A11-1091). */
   question?: Question;
   /** A11-1124: where the page and NVDA had the focus before an NVDA+Tab. */
@@ -169,7 +169,7 @@ interface Preparation {
 
 /** What the capture's diagnostics carry of this backend. */
 export interface OwnNvdaRecord {
-  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id" | "heldMs">[];
+  steps: Omit<Step, "events" | "gestureAt" | "scriptDoneAt" | "id">[];
   /** Speech that arrived after its step had ended, with its cause. */
   late: (Utterance & { afterStep: number })[];
   /** The pause after each key that the request asked for (A11-903), in ms. */
@@ -220,10 +220,10 @@ interface Running {
 }
 
 /** A step as the record keeps it, without what only the wait needed. */
-function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp, question, focusPlace }: Step,
+function recorded({ key, kind, sentAtEpochMs, utterances, cancels, sounds, endedBy, windowMs, endingEvent, preparation, caughtUp, question, focusPlace, heldMs }: Step,
   mode: ReadingMode | null): OwnNvdaRecord["steps"][number] {
   return { key, kind, sentAtEpochMs, utterances, cancels, sounds, mode, ...(endedBy ? { endedBy } : {}), ...(windowMs === undefined ? {} : { windowMs }),
-    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}),
+    ...(endingEvent ? { endingEvent } : {}), ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}), ...(heldMs === undefined ? {} : { heldMs }),
     ...(focusPlace ? { focusPlace } : {}) };
 }
 
@@ -243,9 +243,9 @@ function endingEventOf({ events }: Step): Step["endingEvent"] {
 interface Asked {
   caughtUp: CaughtUp | null;
   question: Question | null;
-  heldMs: number;
+  heldMs?: number;
 }
-const NOT_ASKED: Asked = { caughtUp: null, question: null, heldMs: 0 };
+const NOT_ASKED: Asked = { caughtUp: null, question: null };
 
 class Session {
   private running: Running | null = null;
@@ -805,7 +805,7 @@ class Session {
     const place = await this.askFocusPlace(key); // the last question before the key is this one
     const { client } = this.connected();
     const kind = kindNow();
-    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), heldMs,
+    const step: Step = { key: recordAs, id: ++this.nextId, kind, gestureAt: -1, sentAtEpochMs: 0, scriptDoneAt: 0, utterances: [], cancels: 0, sounds: [], events: new Map(), ...(heldMs === undefined ? {} : { heldMs }),
       ...(preparation ? { preparation } : {}), ...(caughtUp ? { caughtUp } : {}), ...(question ? { question } : {}), ...(place ? { focusPlace: place } : {}) };
     this.current = step;
     this.pressing = step;
@@ -936,7 +936,7 @@ class Session {
    * than leaves the whole of `act()` at `activationMs + loadingAfterKeyMs`, under the 5 s the worker gives an Enter
    * (a held page's is longer, A11-1038, and this does not use the difference). A preparation that used all of that leaves the load no wait at all.
    */
-  private loadBudget({ preparation, sentAtEpochMs, heldMs }: Step): number {
+  private loadBudget({ preparation, sentAtEpochMs, heldMs = 0 }: Step): number {
     const { activationMs, loadingAfterKeyMs } = this.bounds;
     if (!preparation) return Math.max(0, loadingAfterKeyMs - heldMs);
     const spent = Date.now() - sentAtEpochMs + preparation.ms + heldMs;

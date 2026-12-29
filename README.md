@@ -90,7 +90,8 @@ a style or a picture there is not. `catchUp.byHeight`
 counts the questions where no element of the lines was found and height alone decided. After a load or a reload the whole page must be loaded and quiet for 500 ms. A still page is not waited for. A wait
 ends on a bound (4 s, 1 s before an Enter, a Space or typed text, 20 s a capture for the waits near a line) and the record says so:
 `caughtUp` on a step that waited, `catchUp` for the capture, in `ownNvdaRecord`, and on each step the page was asked before
-`question`, what was asked and answered (typed text is asked about once a call). `ownCatchUp: false` leaves the waits out,
+`question`, what was asked and answered (typed text is asked about once a call), and `heldMs`, the whole time that took
+before the key, which is what an activation's page load loses. `ownCatchUp: false` leaves the waits out,
 for measuring only; it is a 400 without `"own"` or when it is not a boolean. It needs a build whose add-on's `hello` says
 `nearLine`.
 

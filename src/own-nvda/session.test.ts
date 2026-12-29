@@ -714,9 +714,9 @@ describe("an activation's and typed text's waits (A11-1091)", () => {
     const step = session.record().steps[1]!;
     expect(step.caughtUp).toMatchObject({ endedBy: "ceiling" });
     expect(step.caughtUp!.ms).toBeLessThan(CATCH_UP.ceilingMs);
-    // What the load loses is timed around the wait, a millisecond or so more than the wait's own count.
-    expect(step.windowMs).toBeLessThanOrEqual(200 - step.caughtUp!.ms);
-    expect(step.windowMs).toBeGreaterThanOrEqual(200 - step.caughtUp!.ms - 5);
+    // The load loses what was timed around the wait, which holds the wait's own count: the record has both.
+    expect(step.windowMs).toBe(200 - step.heldMs!);
+    expect(step.heldMs).toBeGreaterThanOrEqual(step.caughtUp!.ms);
   });
 
   test("act() asks before it silences NVDA, and its wait comes out of the load too", async () => {
@@ -759,6 +759,7 @@ describe("an activation's and typed text's waits (A11-1091)", () => {
     const step = session.record().steps.at(-1)!;
     expect(step.caughtUp).toBeUndefined();
     expect(step.windowMs).toBeLessThanOrEqual(165);
+    expect(step.windowMs).toBe(200 - step.heldMs!);
   });
 
   test("typed text asks the page once, not once a character", async () => {
@@ -778,6 +779,7 @@ describe("the page watch over a capture (A11-1091)", () => {
     await session.next();
     expect(addon.nearAsked).toBe(0);
     expect(session.record()).not.toHaveProperty("catchUp");
+    expect(session.record().steps[0]).not.toHaveProperty("heldMs");
   });
 
   test("the watch is closed at the capture's end, after which no key asks it, and the record stays", async () => {
