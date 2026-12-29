@@ -28,12 +28,11 @@ after(async () => {
   await site?.close();
 });
 
-/** Loads the page, waits for it, and says so as the worker does. */
+/** Loads the page, waits for it, and says so. The age counts from here, so a slow load takes nothing from a hold. */
 async function load(mark: (event: string, info: Record<string, unknown>) => void): Promise<void> {
-  const from = Date.now();
   await page.send("Page.navigate", { url: site.url });
   await until("the page", 10_000, async () => (await page.evaluate(`location.href === ${JSON.stringify(site.url)} && document.readyState === "complete"`)) === true);
-  mark("pageSettled", { waitedMs: Date.now() - from });
+  mark("pageSettled", { waitedMs: 0 });
 }
 
 /** What one arrow says after each of two loads. */
@@ -65,17 +64,22 @@ async function read(pace: OwnPace | undefined): Promise<string[]> {
   }
 }
 
-// Each load's key is held until the page is 8 s old, past the 6 s at which it changes its words.
+// Each load's key is held until the page is 1.6 s old, past the 1.2 s at which it changes its words.
+const HELD_MS = 1_600;
 const PACE: OwnPace = { checkpoints: [
-  { event: "pageSettled", nth: 1, ageMs: 8_000, spanMs: 0, keys: 1 },
-  { event: "pageSettled", nth: 2, ageMs: 8_000, spanMs: 0, keys: 1 },
+  { event: "pageSettled", nth: 1, ageMs: HELD_MS, spanMs: 0, keys: 1 },
+  { event: "pageSettled", nth: 2, ageMs: HELD_MS, spanMs: 0, keys: 1 },
   { event: "done", nth: 1, ageMs: 0, spanMs: 0, keys: 0 },
 ] };
+const OPTIONS = { skip: SKIP, timeout: 30_000 };
 
-test("unpaced reads the early words and paced the later ones, after the second load as after the first", { skip: SKIP, timeout: 90_000 }, async () => {
+test("unpaced reads the early words, after both loads", OPTIONS, async () => {
   assert.deepEqual(await read(undefined), ["early words", "early words"]);
+});
+
+test("paced reads the later ones, after the second load as after the first", OPTIONS, async () => {
   const from = Date.now();
   assert.deepEqual(await read(PACE), ["later words", "later words"]);
   // The age started again at the second load: counted from the first, the second key would have gone at once.
-  assert.ok(Date.now() - from >= 16_000, `${Date.now() - from} ms`);
+  assert.ok(Date.now() - from >= 2 * HELD_MS, `${Date.now() - from} ms`);
 });

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rs } from "@rstest/core";
 import * as pace from "./pace.ts" with { rstest: "importActual" };
+import * as standInTimers from "../stand-in-clock.ts" with { rstest: "importActual" };
 import { anchorWith } from "../capture-setup.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => {
@@ -19,6 +20,8 @@ const world = rs.hoisted(() => {
   return { log, nvda };
 });
 
+// The probes wait out their own bounds, which no test here is about.
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 rs.mock("./pace.ts", () => ({ ...pace, pacedWait: () => { world.log.push("wait"); return null; } }));
 rs.mock("../capture-setup.ts", () => ({
   nvda: world.nvda,
@@ -64,6 +67,8 @@ const probing = () => {
   diag.mark("tabbableAtLoad", { count: 3, url: "http://pages.test/" });
   return { diag, interaction: interaction(), deadline: Date.now() + 60_000 };
 };
+standInTimers.useStandInClockForEachTest();
+
 /** What stands just before the first `entry`. */
 const before = (entry: string) => world.log[world.log.indexOf(entry) - 1];
 
