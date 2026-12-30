@@ -195,6 +195,11 @@ test("a browser that answers late, inside the limit, is not lost", { timeout: 30
 test("a process that has ended is lost with its code whatever answers on the port", async () => {
   await assert.rejects(captureSetup.failIfBrowserLost({ exitCode: -1073741819, signalCode: null }, diag, async () => true),
     { ...lost, message: /ended \(exit code 0xc0000005\)/ });
+  // A signal is named too, and a process that has ended is not waited on: its port is never asked.
+  let asked = 0;
+  await assert.rejects(captureSetup.failIfBrowserLost({ exitCode: null, signalCode: "SIGKILL" }, diag, async () => { asked += 1; return true; }),
+    { ...lost, message: /ended \(signal SIGKILL\)/ });
+  assert.equal(asked, 0);
   // Ended while it was being asked: the answer it gave on the way does not count.
   const going = { exitCode: null as number | null, signalCode: null };
   await assert.rejects(captureSetup.failIfBrowserLost(going, diag, async () => { going.exitCode = 0; return true; }), lost);

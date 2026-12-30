@@ -15,6 +15,7 @@ import { createDiagnostics } from "./capture-pure.ts";
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import {
   endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken, stopAndCleanup,
+  endCaptureBrowser, failIfBrowserLost,
 } from "./capture-setup.ts";
 import { boxErrors } from "./box-errors.ts";
 
@@ -226,4 +227,12 @@ test("a crash says whether no capture had the browser yet, one had it, or it was
   world.closeExitCode = 0xc0000005;
   const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), {});
   expect(await momentsOf(() => stopAndCleanup(createDiagnostics(), browser))).toEqual([["browser-crashed", "closing"]]);
+});
+
+// A11-1151: the memory guard's end is this worker's own, so the check before the answer says nothing of that browser.
+test("a browser the memory guard ended is not judged lost", async () => {
+  const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+  await endCaptureBrowser(() => undefined);
+  expect(browser!.exitCode).toBe(0);
+  await expect(failIfBrowserLost(browser, createDiagnostics(), async () => false)).resolves.toBeUndefined();
 });
