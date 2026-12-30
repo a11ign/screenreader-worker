@@ -51,6 +51,18 @@ test("a log with no freeze, a freeze with no stacks and no log at all are three 
   assert.deepEqual(readFrozenStack(join(tmpdir(), "no-such-folder", "nvda.log")), { found: false, reason: "no-log" });
 });
 
+test("a log that the configuration turned off is not taken for an NVDA that was well", () => {
+  // The whole log of a frozen NVDA of ours, a11y-worker-15, 30 December 2026: a level of OFF was read from nvda.ini at the last line.
+  const off = `INFO - __main__ (17:30:00.936) - MainThread (4092):
+Starting NVDA version 2026.3.2 AMD64
+INFO - config.ConfigManager._loadConfig (17:30:01.007) - MainThread (4092):
+Loading config: nvda.ini
+`;
+  const on = `${off}INFO - core.main (17:30:01.200) - MainThread (4092):\nUsing Python version 3.13.12\n`;
+  assert.deepEqual(frozenStackIn(off), { found: false, reason: "log-off" });
+  assert.deepEqual(frozenStackIn(on), { found: false, reason: "not-frozen" });
+});
+
 test("a log that is there and cannot be read is not said to be missing", () => {
   const folder = mkdtempSync(join(tmpdir(), "nvda-stack-")); // a folder in the log's place: opening or reading it fails on every system
   try {

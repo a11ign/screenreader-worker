@@ -69,6 +69,7 @@ export async function untilNvdaGone(seams: NvdaGoneSeams, limitMs: number): Prom
 
 /** NVDA's own level name for its log, and the number its command line takes for it. */
 export const DEBUG_LEVEL = { name: "DEBUG", number: 10 } as const;
+export const INFO_LEVEL = { name: "INFO", number: 20 } as const;
 
 /** `LEVEL - codepath (HH:MM:SS.mmm) - thread (id):`, NVDA's `logHandler.py` formatter; the message is the next line. */
 const LOG_HEADER = /^\S+ - .*\((\d{2}):(\d{2}):(\d{2})\.(\d{3})\) - /;

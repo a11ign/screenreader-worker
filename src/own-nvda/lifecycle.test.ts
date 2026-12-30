@@ -174,7 +174,7 @@ describe("start", () => {
     const first = await startOwnNvda(options, system);
     const firstDir = system.spawned[0]?.args[1] as string;
     expect(system.spawned[0]?.executable).toBe(join(options.installDir, "nvda.exe"));
-    expect(system.spawned[0]?.args).toEqual(["--config-path", firstDir]);
+    expect(system.spawned[0]?.args).toEqual(["--config-path", firstDir, "--log-level", "20"]); // INFO, whatever the copied configuration says
     expect(readFileSync(join(firstDir, "nvda.ini"), "utf8")).toBe("schemaVersion = 22\n");
     expect(JSON.parse(readFileSync(join(firstDir, SETTINGS), "utf8"))).toEqual({ commands: true, port: options.port, token: system.tokens[0] });
     await first.stop();
@@ -400,11 +400,11 @@ test("a log file starts NVDA at debug level writing to it, and the spawn is anno
   await nvda.stop();
 });
 
-test("without a log file NVDA is started as it always was", async () => {
+test("without a log file NVDA writes its default log at INFO: no speech, and no file of ours", async () => {
   const system = new FakeSystem();
   systems.push(system);
   const nvda = await startOwnNvda(options, system);
-  expect(system.spawned[0]!.args).toHaveLength(2);
+  expect(system.spawned[0]!.args.slice(2)).toEqual(["--log-level", "20"]);
   await nvda.stop();
 });
 

@@ -21,7 +21,7 @@ const MAX_FRAMES = 30;
 export type FrozenThread = { name: string; frames: string[] };
 export type FrozenStack =
   | { found: true; frozenSeconds: number; threads: FrozenThread[] }
-  | { found: false; reason: "no-log" | "not-frozen" | "unreadable" };
+  | { found: false; reason: "no-log" | "log-off" | "not-frozen" | "unreadable" };
 
 const FROZEN = /Core frozen in stack! \((\d+(?:\.\d+)?) seconds\)/g;
 const THREAD = /^Python stack for thread \d+ \((.*)\):$/;
@@ -33,10 +33,16 @@ const THREAD_NAME = /^[\w .<>()-]{1,60}$/;
 /** `C:\\x\\globalPlugins\\nvdaSpeechStream\\stream.py` is `nvdaSpeechStream/stream.py`: enough to find it, and no path. */
 const moduleOf = (path: string) => path.split(/[\\/]/).slice(-2).join("/");
 
+/**
+ * Did the configuration turn the log off? `core.py` `main` logs its first lines at INFO, reads the configuration, takes its level from there,
+ * and logs the versions of Windows and Python: a log from the start of NVDA without them says nothing of what came after.
+ */
+const isLogOff = (log: string) => log.includes("Starting NVDA version") && !log.includes("Using Python version");
+
 /** The stacks of the last freeze that `log` tells, innermost frame last. PURE. */
 export function frozenStackIn(log: string): FrozenStack {
   const last = [...log.matchAll(FROZEN)].at(-1);
-  if (!last) return { found: false, reason: "not-frozen" };
+  if (!last) return { found: false, reason: isLogOff(log) ? "log-off" : "not-frozen" };
   const threads: FrozenThread[] = [];
   let listing = false;
   for (const line of log.slice(last.index).split(/\r?\n/)) {
