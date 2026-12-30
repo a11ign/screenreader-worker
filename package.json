@@ -50,6 +50,10 @@
     "./own-nvda-build": {
       "types": "./dist/own-nvda-build.d.ts",
       "default": "./dist/own-nvda-build.mjs"
+    },
+    "./request-fields": {
+      "types": "./dist/request-fields.d.ts",
+      "default": "./dist/request-fields.mjs"
     }
   },
   "bin": {
