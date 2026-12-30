@@ -17,6 +17,7 @@ import {
   endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken, stopAndCleanup,
   endCaptureBrowser, failIfBrowserLost,
 } from "./capture-setup.ts";
+import { createEdgeWatch, watchAttempt } from "./edge-freeze.ts";
 import { boxErrors } from "./box-errors.ts";
 
 type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
@@ -235,4 +236,31 @@ test("a browser the memory guard ended is not judged lost", async () => {
   await endCaptureBrowser(() => undefined);
   expect(browser!.exitCode).toBe(0);
   await expect(failIfBrowserLost(browser, createDiagnostics(), async () => false)).resolves.toBeUndefined();
+});
+
+/** A11-1161: a watch that says in `world.order` what is asked of it, over the attempt that runs `during`. */
+async function underWatch(during: () => Promise<unknown>) {
+  const watch = createEdgeWatch({ askList: async () => "answered" });
+  await watchAttempt({
+    ...watch,
+    arm: () => { world.order.push("armed"); },
+    settle: async () => { world.order.push(`look, with ${open().length} browser open and NVDA ${world.nvdaRunning ? "up" : "stopped"}`); },
+  }, during().then(() => undefined));
+}
+
+test("a capture's watch starts on its browser, and speaks before NVDA is stopped or Edge closed", async () => {
+  await underWatch(async () => {
+    const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), { beforeBrowser: async () => startScreenReader(createDiagnostics()) });
+    await stopAndCleanup(createDiagnostics(), browser);
+  });
+  const seen = world.order.filter((step) => step === "armed" || step.startsWith("look"));
+  expect(seen.slice(0, 2)).toEqual(["armed", "look, with 1 browser open and NVDA up"]);
+});
+
+test("the memory guard and the hard timeout let the watch speak before they close Edge", async () => {
+  await underWatch(async () => {
+    await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+    await endCaptureBrowser(() => undefined);
+  });
+  expect(world.order.find((step) => step.startsWith("look"))).toMatch(/^look, with 1 browser open/);
 });

@@ -92,3 +92,7 @@ test("a page that was not read, or never drew, is retried locally (A11-1076, A11
 test("a page that never answered is retried locally (A11-1120)", () => {
   assert.equal(isLocallyRecoverable(captureFault(FAULT.PAGE_NEVER_ANSWERED, "the page never answered")), true);
 });
+
+test("a frozen browser is retried, as a lost one is (A11-1161)", () => {
+  assert.equal(isLocallyRecoverable(captureFault(FAULT.EDGE_FROZEN, "frozen")), true);
+});

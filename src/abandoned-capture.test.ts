@@ -2,7 +2,7 @@
 // a fake clock: `server.ts` needs guidepup, so the handler's decision lives in `abandoned-capture.ts`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAttemptTracker, createWorkerRelease, isAbandonment, releaseAfterCapture, type LastAbandoned, type SettleResult } from "./abandoned-capture.ts";
+import { createAttemptTracker, createWorkerRelease, endFrozenAttempt, isAbandonment, releaseAfterCapture, type LastAbandoned, type SettleResult } from "./abandoned-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 
 const deferred = () => {
@@ -223,4 +223,34 @@ test("the worker release frees busy at once for an ordinary failure or a success
     assert.deepEqual(h.events, ["endBrowser:false", "release"]);
     assert.deepEqual(h.last, []);
   }
+});
+
+test("a frozen attempt is still running, so it is an abandonment (A11-1161)", () => {
+  assert.equal(isAbandonment(captureFault(FAULT.EDGE_FROZEN, "frozen")), true);
+});
+
+test("a frozen attempt has NVDA stopped, its browser ended and is waited for, in that order", async () => {
+  const tracker = createAttemptTracker();
+  const attempt = deferred();
+  tracker.track(attempt.promise);
+  const done: string[] = [];
+  const ended = await endFrozenAttempt({
+    attempts: tracker,
+    stopScreenReader: async () => { done.push("reader"); throw new Error("already gone"); },
+    endBrowser: async () => { done.push("browser"); setImmediate(() => { done.push("attempt"); attempt.settle(); }); },
+    log: () => undefined,
+  });
+  assert.equal(ended, true);
+  assert.deepEqual(done, ["reader", "browser", "attempt"]);
+});
+
+test("a frozen attempt that does not stop in time is not taken again", async () => {
+  const tracker = createAttemptTracker();
+  tracker.track(deferred().promise);
+  const lines: string[] = [];
+  const ended = await endFrozenAttempt({
+    attempts: tracker, stopScreenReader: async () => undefined, endBrowser: async () => undefined, log: (line) => lines.push(line), settleMs: 20,
+  });
+  assert.equal(ended, false);
+  assert.match(lines.join(), /not taken again/);
 });

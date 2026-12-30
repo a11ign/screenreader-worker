@@ -165,6 +165,11 @@ export const FAULT = {
    */
   BROWSER_LOST: "browser-lost",
   /**
+   * The page's browser is frozen: its process runs and its DevTools port is silent (A11-1161, `edge-freeze.ts`). The attempt is still
+   * running when it is failed, so its browser is ended and it is waited for before the retry on a fresh browser and NVDA.
+   */
+  EDGE_FROZEN: "edge-frozen",
+  /**
    * The Tab walk did not end on the page: one press did not answer within `STOP_LIMIT_MS`, or the walk could no longer end before the
    * hard timeout (`walkLimitAt`; A11-710, A11-1071). Refused rather than recorded: a walk
    * the clock cut short differs in length from one that was not, and nothing downstream could tell them apart. Recoverable: a
