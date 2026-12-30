@@ -33,7 +33,7 @@ import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, ty
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { releaseProfile, type ProfileSeams } from "./profile-release.ts";
 import { forgetCdpCalls } from "./cdp-calls.ts";
-import { armEdgeWatch, disarmEdgeWatch, settleEdgeWatch } from "./edge-freeze.ts";
+import { armEdgeWatch, closingWatchedBrowser, settleEdgeWatch } from "./edge-freeze.ts";
 import { snapshotWindows } from "./window-snapshot.ts";
 import {
   heardOnlyBlank,
@@ -2085,7 +2085,7 @@ export async function stopAndCleanup(diag: Diag, browser: Untyped) {
 /** @param {Diag} diag @param {any} browser */
 async function closeBrowser(diag: Diag, browser: Untyped) {
   await settleEdgeWatch();
-  disarmEdgeWatch(); // what this worker closes is not frozen
+  closingWatchedBrowser(); // what this worker closes is not frozen
   await ensureGuidepup();
   // Whatever `openPage` actually launched, which is not necessarily what this request asked for.
   const app = runningApp();

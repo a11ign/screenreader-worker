@@ -39,7 +39,12 @@ export type EdgeWatch = {
    * and its look are done.
    */
   settle: () => Promise<void>;
-  /** This worker is closing the browser, or the attempt is over. */
+  /**
+   * This worker is closing the browser it watches. Before `arm` it says nothing: a start first closes what an earlier one left, and the
+   * watch must still start on the browser that follows.
+   */
+  closing: () => void;
+  /** The attempt is over. */
   disarm: () => void;
 };
 
@@ -58,7 +63,6 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
   let verdictGiven = false;
   /** The question now open, or the last one. */
   let question: Promise<Heard> | null = null;
-  let judging: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function hear(): Promise<Heard> {
@@ -82,16 +86,13 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
   async function judge(silentMs: number) {
     const { browser, mark } = watched!;
     if (!heardOnce || verdictGiven || processEnded(browser)) return;
-    judging ??= (async () => {
-      const calls = openCalls();
-      const seen = await look(browser?.pid ?? 0).catch((): ThreadLook => ({ ok: false, ms: 0, reason: "failed" }));
-      // A browser that ended during the look was not frozen; disarmed means this worker is closing it.
-      if (processEnded(browser) || stop.signal.aborted) return;
-      verdictGiven = true;
-      mark("edgeFrozen", { silentMs, look: seen, openCalls: calls });
-      fail(captureFault(FAULT.EDGE_FROZEN, `the capture's browser is frozen: its process runs and its DevTools port has not answered for ${silentMs} ms`));
-    })().finally(() => { judging = null; });
-    await judging;
+    const calls = openCalls();
+    const seen = await look(browser?.pid ?? 0).catch((): ThreadLook => ({ ok: false, ms: 0, reason: "failed" }));
+    // A browser that ended during the look was not frozen; disarmed means the attempt is over or this worker is closing it.
+    if (processEnded(browser) || stop.signal.aborted) return;
+    verdictGiven = true;
+    mark("edgeFrozen", { silentMs, look: seen, openCalls: calls });
+    fail(captureFault(FAULT.EDGE_FROZEN, `the capture's browser is frozen: its process runs and its DevTools port has not answered for ${silentMs} ms`));
   }
 
   /** One question at a time. */
@@ -116,11 +117,16 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
       if (!watched || !heardOnce || verdictGiven || stop.signal.aborted) return;
       await ask();
     },
-    disarm() {
-      clearTimeout(timer);
-      stop.abort();
+    closing() {
+      if (watched) disarm();
     },
+    disarm,
   };
+
+  function disarm() {
+    clearTimeout(timer);
+    stop.abort();
+  }
 }
 
 /** Ask the DevTools port on this port for its list, with no limit of its own. */
@@ -160,6 +166,6 @@ export async function settleEdgeWatch() {
   await current?.settle();
 }
 
-export function disarmEdgeWatch() {
-  current?.disarm();
+export function closingWatchedBrowser() {
+  current?.closing();
 }

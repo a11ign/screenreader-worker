@@ -134,3 +134,15 @@ test("the DevTools port is answered, refused or left open", async () => {
   await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   assert.equal(await askDevToolsList(port)(new AbortController().signal), "refused");
 });
+
+test("closing a browser before the watch has one leaves it to watch the next; closing the watched one ends it", async () => {
+  const { watch, world, arm, verdict } = watchOver();
+  watch.closing(); // a start closes what an earlier one left
+  arm();
+  await wait(20);
+  assert.ok(world.asked > 0);
+  watch.closing();
+  world.port = "silent";
+  await wait(100);
+  assert.equal(verdict(), null);
+});
