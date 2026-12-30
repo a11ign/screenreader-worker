@@ -54,11 +54,38 @@ text and none was found, but older workers may not write it, so the search does 
 
 ## The exit code and the cause
 
-**The exit code is not known yet, and no cause is stated as known.** What was tried: the six error lines in Grafana carry no
-code, and the capture records carry none. Their `reader=none` says the entry came from the exit watcher, so the code was an
-exception code, and no close by this worker had been asked for. Windows' own records of `msedge.exe` have not been read yet,
-and no crash has been made on purpose: both are step 3 of this ticket. Whether the hang of 18170 and the crashes share a cause
-is not known.
+**The exit code is missing, and no cause is stated as known.** What was tried:
+
+- **The records.** The six error lines in Grafana carry no code, and the capture records carry none. Their `reader=none` says
+  the entry came from the exit watcher, so the code was an exception code, and no close by this worker had been asked for.
+- **What Windows kept**, read on 30 December at 07:13Z from boxes 8, 9, 11 and 14 (`pnpm run fleet:logs`): the `Application`
+  log's events 1000 and 1001 of the last 14 days that name `msedge.exe`, and the `msedge.exe` folders under `ReportArchive` and
+  `ReportQueue`. There is nothing for any of the six, and nothing for the hang of 18170. Boxes 8 and 9 hold no such event.
+  Box 11 holds one of 20 December and box 14 one of 17 December, both before the first of the six and both with no exception
+  code and no module. No box holds a report folder. Edge has its own crash handler, which can end it before Windows records
+  anything; whether it did here is not known.
+- **The worker's log** on those four boxes holds no line that names a crash, a closed connection or `/json/list`.
+- **A crash on purpose.** Nothing known forces it, so the pages were captured again and none crashed (below).
+
+Whether the hang of 18170 and the crashes share a cause is not known.
+
+## The captures made for it
+
+12 captures on box 11 on 30 December, 07:22Z to 08:52Z, with worker 0.41.0, Edge 156.0.4314.42 and NVDA 2026.3.2, all answered
+`200` / `done` with no earlier attempt:
+
+| Pages | Captures | Jobs |
+| -- | -- | -- |
+| 18100, 18114 (smoke, frozen mode) | 1 each | `fj-20261230T072244Z-34c782` |
+| 18511, 18506 (guidepup) | 5 each | `fj-20261230T073716Z-1b9427`, `fj-20261230T073721Z-23ec95`, `fj-20261230T080722Z-37a5b5`, `fj-20261230T080728Z-20778f`, `fj-20261230T083718Z-2baf45` |
+
+All 10 captures of 18511 and 18506 passed the step where the six lost the browser: the Tab walk left the page
+(`stop: "left-page"`) and the load after it succeeded. Grafana got no `browser-crashed` line from 06:53Z to 08:53Z. So the retake
+has not been seen after a real Edge crash on a box: only the tests hold it.
+
+The next `browser-crashed` line from a box on worker 0.41.0 or later says `exit=` and `during=`. A follow-up ticket reads it.
+
+## How often
 
 It is rare. Of 550 captures that took the keyboard back on 28 December in A11-1050's local records none lost the browser there;
 in 45 later jobs 2 of 323 did, both page 18511 on 0.38.3. Those jobs were not picked at random. Both figures are the plan's.
