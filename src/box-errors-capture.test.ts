@@ -12,6 +12,8 @@ const script = rs.hoisted(() => ({
   attempts: [] as string[], hold: null as Promise<void> | null, made: 0,
   /** A11-1161: what a frozen attempt and the worker did, in order; and what ends the frozen attempt, which closing its browser does. */
   order: [] as string[], endFrozenAttempt: null as (() => void) | null, portSilent: false,
+  /** Whether the worker believes an NVDA runs, which is all a stop goes by. */
+  readerRunning: false,
 }));
 
 // The real watch, over a stand-in port and look, with short times.
@@ -30,6 +32,7 @@ rs.mock("./capture-core.ts", () => ({
     await script.hold;
     script.made += 1;
     const next = script.attempts.shift();
+    script.readerRunning = true;
     script.order.push(`attempt ${script.made} starts`);
     if (next === "frozen") {
       // The port answers once, then nothing does, and the attempt hangs until its browser is closed.
@@ -44,11 +47,18 @@ rs.mock("./capture-core.ts", () => ({
     }
     if (next) {
       const { captureFault, FAULT } = await import("./capture-faults.ts");
+      if (next === "dialog") throw captureFault(FAULT.PAGE_JS_DIALOG, "a dialog");
       throw captureFault(next === "browser" ? FAULT.BROWSER_LOST : FAULT.OWN_NVDA_SOCKET_CLOSED, "lost");
     }
     return { transcript: [`words of attempt ${script.made}`], diagnostics: [] };
   },
   endCaptureBrowser: async () => { script.endFrozenAttempt?.(); script.endFrozenAttempt = null; },
+  forgetScreenReader: () => { script.readerRunning = false; },
+  shutdownScreenReader: async () => {
+    if (script.readerRunning) script.order.push("NVDA stopped");
+    script.readerRunning = false;
+    return [];
+  },
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
 }));
@@ -155,6 +165,13 @@ test("a frozen Edge is its own error, and is taken again only once the frozen at
   assert.equal(code, 200);
   assert.deepEqual(body.transcript, ["words of attempt 2"]);
   assert.deepEqual(body.earlierAttempts?.map((attempt) => attempt.fault), ["edge-frozen"]);
-  assert.deepEqual(script.order, ["attempt 1 starts", "frozen attempt ends", "attempt 2 starts"]);
+  assert.deepEqual(script.order, ["attempt 1 starts", "NVDA stopped", "frozen attempt ends", "attempt 2 starts"]);
   assert.deepEqual(since(before), [["edge-frozen", "own"]]);
+});
+
+test("an abandoned capture's NVDA is stopped, not only forgotten", async () => {
+  script.made = 0;
+  script.order = [];
+  assert.equal(await capture(["dialog"]), 500);
+  assert.deepEqual(script.order, ["attempt 1 starts", "NVDA stopped"]);
 });

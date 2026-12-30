@@ -887,12 +887,14 @@ const browserGuard = createBrowserGuard({
 // "what we do after a failure" deserves a name.
 
 async function recoverFromFailure(error: Untyped) {
-  forgetScreenReader();
   // A CODE, not a regex over the message -- issue #336 gave the hard timeout one specifically so this
   // check could not be broken by a reworded message the way `capture-faults.ts`'s own header describes.
-  if (!isAbandonment(error)) return;
-  log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
-  await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
+  if (isAbandonment(error)) {
+    log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
+    await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
+  }
+  // Only after the stop: a forgotten NVDA is one `shutdownScreenReader` takes for stopped, and leaves running (A11-1161).
+  forgetScreenReader();
 }
 
 // A capture that HANGS must not wedge the worker forever.
@@ -937,7 +939,7 @@ function attemptCapture(url: Untyped, opts: Untyped, ms: number) {
 /** A11-1161: end a frozen attempt. `false` when it would not stop. */
 const endFrozen = () => endFrozenAttempt({
   attempts,
-  stopScreenReader: () => { forgetScreenReader(); return shutdownScreenReader(); },
+  stopScreenReader: shutdownScreenReader,
   endBrowser: () => endCaptureBrowser(markGuardAction, "edge frozen"),
   log,
 });
