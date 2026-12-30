@@ -244,7 +244,7 @@ async function underWatch(during: () => Promise<unknown>) {
   await watchAttempt({
     ...watch,
     arm: () => { world.order.push("armed"); },
-    settle: async () => { world.order.push(`look, with ${open().length} browser open and NVDA ${world.nvdaRunning ? "up" : "stopped"}`); },
+    settle: async () => { world.order.push(`look, with ${open().length} browser open and NVDA ${world.nvdaRunning ? "up" : "stopped"}`); return false; },
   }, during().then(() => undefined));
 }
 
@@ -263,4 +263,36 @@ test("the memory guard and the hard timeout let the watch speak before they clos
     await endCaptureBrowser(() => undefined);
   });
   expect(world.order.find((step) => step.startsWith("look"))).toMatch(/^look, with 1 browser open/);
+});
+
+/** A11-1161: an attempt under a real watch whose port never answers, and how often its thread was looked at. */
+async function withSilentPort(during: () => Promise<unknown>) {
+  let looks = 0;
+  const watch = createEdgeWatch({
+    askList: () => new Promise<never>(() => undefined),
+    look: async () => { looks += 1; return { ok: true, ms: 0, hung: true, chain: [], cycle: false, endsAt: null }; },
+    silenceMs: 1_000,
+  });
+  let fault: unknown = null;
+  const attempt = watchAttempt(watch, during().then(() => new Promise<void>(() => undefined)));
+  attempt.catch((error: { code?: string }) => { fault = error.code; });
+  await rs.advanceTimersByTimeAsync(5_000);
+  return { fault, looks };
+}
+
+test("a prepared Edge that stops answering before the capture takes it ends as edge-frozen, with one look", async () => {
+  await capture("guidepup");
+  await prepareNextStart();
+  const seen = await withSilentPort(() => openPage("http://127.0.0.1/page", createDiagnostics(), {
+    backend: "guidepup", beforeBrowser: async () => startScreenReader(createDiagnostics(), { backend: "guidepup" }),
+  }));
+  expect(startTaken().notPreparedBecause).toBeNull();
+  expect(seen).toEqual({ fault: "edge-frozen", looks: 1 });
+});
+
+test("an Edge the attempt launched itself is not called frozen before its port has answered", async () => {
+  await endPreparedStart("this test launches its own");
+  const seen = await withSilentPort(() => openPage("http://127.0.0.1/page", createDiagnostics(), {}));
+  expect(startTaken().notPreparedBecause).not.toBeNull();
+  expect(seen).toEqual({ fault: null, looks: 0 });
 });

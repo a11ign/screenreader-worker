@@ -146,3 +146,14 @@ test("closing a browser before the watch has one leaves it to watch the next; cl
   await wait(100);
   assert.equal(verdict(), null);
 });
+
+test("an Edge heard when it was prepared is frozen without answering again; one never heard is not", async () => {
+  for (const [heard, frozen] of [[true, FAULT.EDGE_FROZEN], [false, null]] as const) {
+    const { watch, world, verdict, browser } = watchOver();
+    world.port = "silent";
+    watch.arm(browser, () => undefined, heard);
+    await wait(150);
+    assert.deepEqual([verdict(), world.looked.length], [frozen, frozen ? 1 : 0], String(heard));
+    watch.disarm();
+  }
+});

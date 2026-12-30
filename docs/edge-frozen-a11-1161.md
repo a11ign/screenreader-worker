@@ -4,7 +4,7 @@ A browser is **frozen** when its process runs and its DevTools port is silent. A
 meaning `browser-ends-in-capture-a11-1151.md` gives it, except that a frozen one is no longer told as lost.
 
 A watch beside each attempt asks `/json/list` every 3 s. After 45 s with no answer to one question it looks at Edge's window thread once
-(at most 5 s), writes the mark and fails the attempt as `edge-frozen`. The worker stops NVDA, ends Edge, waits up to 30 s for the failed
+(at most 5 s; a silence counts once the port has answered, in this attempt or when the Edge was prepared ahead of it), writes the mark and fails the attempt as `edge-frozen`. The worker stops NVDA, ends Edge, waits up to 30 s for the failed
 attempt to stop, and takes the capture again if the budget allows. The mark is in `earlierAttempts[0].diagnostics` after a retry that
 succeeded, and in `diagnostics` otherwise. Grafana gets one `edge-frozen` line per freeze, with the reader.
 

@@ -430,7 +430,7 @@ export function browserOfferedNoPage(): Error {
 }
 
 /** What a prepared start holds. */
-type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number> };
+type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number>; portAnswered: boolean };
 
 /** The last request's start, which the next one is made ready for. */
 let lastRequest: StartRequest | null = null;
@@ -449,11 +449,12 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
   let started: Awaited<ReturnType<typeof startBrowser>> | null = null;
   try {
     started = await startBrowser(diag, app, request.launchArgs);
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    const portAnswered = await waitForPageTarget();
+    if (!portAnswered) throw browserOfferedNoPage();
     partsMs.browser = Date.now() - startedAt;
-    return { ...started, partsMs };
+    return { ...started, partsMs, portAnswered };
   } catch (error) {
-    if (started) await endReadyStart({ ...started, partsMs });
+    if (started) await endReadyStart({ ...started, partsMs, portAnswered: false });
     else await stopScreenReader(diag);
     throw error;
   }
@@ -508,6 +509,8 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
     current = { browser: start.value.browser, profileDir: start.value.profileDir };
     boxErrors.browser().taken();
     diag.mark("preparedStartTaken", { ageMs: start.ageMs });
+    // A11-1161: watched from here, since it may have frozen while it waited.
+    watchForFreeze(current.browser, diag, start.value.portAnswered);
     await beforeBrowser?.().catch((error: unknown) => failedStart(diag, current!.browser, error));
     return current.browser;
   }
@@ -579,8 +582,13 @@ export async function openPage(url: string, diag: Diag, { app = browserFor(), ba
   return navigateLaunched(url, diag, browser, { jsDialogWatch, recorder });
 }
 
-/** A11-1161: the attempt's watch starts on this browser. */
-const watchForFreeze = (browser: Untyped, diag: Diag) => armEdgeWatch(browser, (event, info) => diag.mark(event, info));
+/** A11-1161: the attempt's watch starts on this browser, unless it already has. */
+const watchForFreeze = (browser: Untyped, diag: Diag, heard?: boolean) => armEdgeWatch(browser, (event, info) => diag.mark(event, info), heard);
+
+/** The launched browser gave no page. A frozen one did start (A11-1161): one freeze is one error, and its fault has already been told. */
+async function noPageError(): Promise<Error> {
+  return await settleEdgeWatch() ? new Error("the browser is frozen") : browserOfferedNoPage();
+}
 
 /**
  * A11-1138: what records the page from before its first script, and writes what it has before a browser that failed
@@ -597,7 +605,7 @@ export type NavigationRecorder = { beforeNavigation: () => Promise<void>; finish
  */
 async function navigateLaunched(url: string, diag: Diag, browser: Untyped, { jsDialogWatch, recorder }: { jsDialogWatch?: JsDialogWatch; recorder?: NavigationRecorder | null }) {
   try {
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    if (!await waitForPageTarget()) throw await noPageError();
     diag.mark("browserAnswering");
     await recorder?.beforeNavigation();
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
@@ -641,7 +649,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   watchForFreeze(browser, diag);
   let guard: FrozenGuard | null = null;
   try {
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    if (!await waitForPageTarget()) throw await noPageError();
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     await recorder?.beforeNavigation();
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.

@@ -30,15 +30,18 @@ export type EdgeWatchDeps = {
 };
 
 export type EdgeWatch = {
-  /** Watch this browser, from the first time its port answers. */
-  arm: (browser: EdgeBrowser, mark: Mark) => void;
+  /**
+   * Watch this browser, from the first time its port answers. `heard`: its port already did, as that of an Edge prepared ahead of the
+   * capture, so a silence counts from the start.
+   */
+  arm: (browser: EdgeBrowser, mark: Mark, heard?: boolean) => void;
   /** Rejects with the `edge-frozen` fault, or never settles. */
   frozen: Promise<never>;
   /**
    * Before anything closes Edge: resolves at once when the port answers, and otherwise when it answers, the process ends, or the verdict
-   * and its look are done.
+   * and its look are done. `true` when the verdict is frozen.
    */
-  settle: () => Promise<void>;
+  settle: () => Promise<boolean>;
   /**
    * This worker is closing the browser it watches. Before `arm` it says nothing: a start first closes what an earlier one left, and the
    * watch must still start on the browser that follows.
@@ -58,7 +61,7 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
   const frozen = new Promise<never>((_resolve, reject) => { fail = reject; });
   frozen.catch(() => undefined); // heard by the attempt's race; a verdict after the race has ended has nobody waiting
   let watched: { browser: EdgeBrowser; mark: Mark } | null = null;
-  /** The port has answered in this attempt: a launch that is slow to open its port is not a freeze. */
+  /** The port has answered, in this attempt or when the Edge was prepared: a launch that is slow to open its port is not a freeze. */
   let heardOnce = false;
   let verdictGiven = false;
   /** The question now open, or the last one. */
@@ -108,14 +111,15 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
 
   return {
     frozen,
-    arm(browser, mark) {
+    arm(browser, mark, heard = false) {
       if (watched || stop.signal.aborted) return;
       watched = { browser, mark };
+      heardOnce = heard;
       void ask();
     },
     async settle() {
-      if (!watched || !heardOnce || verdictGiven || stop.signal.aborted) return;
-      await ask();
+      if (watched && heardOnce && !verdictGiven && !stop.signal.aborted) await ask();
+      return verdictGiven;
     },
     closing() {
       if (watched) disarm();
@@ -157,13 +161,13 @@ export function watchAttempt<T>(watch: EdgeWatch, attempt: Promise<T>): Promise<
 }
 
 /** Watch this browser for the attempt being run. Nothing outside an attempt. */
-export function armEdgeWatch(browser: EdgeBrowser, mark: Mark) {
-  current?.arm(browser, mark);
+export function armEdgeWatch(browser: EdgeBrowser, mark: Mark, heard?: boolean) {
+  current?.arm(browser, mark, heard);
 }
 
 /** Before anything closes Edge: the look happens first. */
-export async function settleEdgeWatch() {
-  await current?.settle();
+export async function settleEdgeWatch(): Promise<boolean> {
+  return await current?.settle() ?? false;
 }
 
 export function closingWatchedBrowser() {
