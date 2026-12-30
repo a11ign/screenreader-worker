@@ -151,10 +151,13 @@ test("a browser the memory guard ends is not a crashed one", async () => {
 
 test("a capture that lost its browser is answered with the second attempt's words, and the first is set aside", async () => {
   script.made = 0;
+  script.order = [];
   const { code, body } = await answered(["browser"]);
   assert.equal(code, 200);
   assert.deepEqual(body.transcript, ["words of attempt 2"]);
   assert.deepEqual(body.earlierAttempts?.map((attempt) => attempt.fault), ["browser-lost"]);
+  // Only a frozen attempt is still running, and needs its NVDA stopped before the retry.
+  assert.deepEqual(script.order, ["attempt 1 starts", "attempt 2 starts"]);
 });
 
 test("a frozen Edge is its own error, and is taken again only once the frozen attempt has ended", async () => {

@@ -3,7 +3,7 @@
 // window a message and wait for it. Run with `node --test`, as `powershell.test.ts` is (CI job `powershell-windows`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,44 +75,64 @@ test("the look's script compiles and runs within its limit", { skip, timeout: 90
   assert.match(lines.join(), /^edge thread look: ready, \d+ ms$/);
 });
 
-test("a held Edge ends the attempt as edge-frozen, and the mark names the hang and the process waited for", { skip, timeout: 180_000 }, async () => {
+/** The helper's first line. It fails, and does not wait for ever, when the helper ends or says nothing. */
+const firstLine = (helper: ChildProcess) => new Promise<string>((resolve, reject) => {
+  const late = setTimeout(() => reject(new Error("the helper said nothing in 60 s")), 60_000);
+  const settle = (line: string) => { clearTimeout(late); resolve(line); };
+  helper.stdout!.once("data", (data) => settle(String(data).trim()));
+  helper.once("exit", (code) => settle(`ended with ${code}`));
+});
+
+test("a held Edge ends the attempt as edge-frozen, and the mark names the hang and the process waited for", { skip, timeout: 180_000 }, async (t) => {
   const exe = edgePath();
   assert.ok(exe, "no Edge on this machine");
   const profile = mkdtempSync(join(tmpdir(), "edge-held-"));
   const edge = spawn(exe, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
   let helper: ChildProcess | null = null;
+  // Whatever fails, everything that would keep this process alive is closed.
+  const closers: (() => void)[] = [];
   try {
     const target = await until("Edge's page", 60_000, async () => {
       const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2_000) })).json() as { type: string; webSocketDebuggerUrl: string }[];
       return targets.find((t) => t.type === "page") ?? false;
     });
     const socket = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve(), { once: true }));
+    closers.push(() => socket.close());
+    await until("the page's socket", 10_000, async () => socket.readyState === WebSocket.OPEN || false);
+    t.diagnostic("Edge is up");
 
     const marks: { event: string; info?: Record<string, unknown> }[] = [];
     const watch = createEdgeWatch({ askList: askDevToolsList(PORT), askEveryMs: 500, silenceMs: 10_000 });
     const attempt = watchAttempt(watch, new Promise<never>(() => undefined));
     attempt.catch(() => undefined);
+    closers.push(watch.disarm);
     watch.arm(edge, (event, info) => { marks.push({ event, info }); });
     await new Promise((resolve) => setTimeout(resolve, 2_000));
 
     const startedAt = Date.now();
     helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", HOLD(edge.pid!)], { stdio: ["ignore", "pipe", "inherit"] });
-    const said = await new Promise<string>((resolve) => helper!.stdout!.once("data", (data) => resolve(String(data).trim())));
-    assert.equal(said, "held");
+    assert.equal(await firstLine(helper), "held");
+    t.diagnostic("the helper holds the focus");
     socket.send(JSON.stringify({ id: 1, method: "Page.bringToFront" }));
 
-    await assert.rejects(attempt, { code: FAULT.EDGE_FROZEN });
+    const notFrozen = new Promise<never>((_resolve, reject) => {
+      const late = setTimeout(() => reject(new Error("no verdict in 60 s: the port went on answering")), 60_000);
+      closers.push(() => clearTimeout(late));
+    });
+    await assert.rejects(Promise.race([attempt, notFrozen]), { code: FAULT.EDGE_FROZEN });
     assert.ok(Date.now() - startedAt < 60_000);
     const look = marks[0]!.info!.look as Awaited<ReturnType<typeof lookAtEdgeThread>>;
     const seen = JSON.stringify(look);
+    t.diagnostic(seen);
     assert.ok(look.ok, seen);
     assert.equal(look.hung, true, seen);
     assert.ok(look.chain.some((link) => link.kind === "send-message"), seen);
     assert.equal(look.endsAt, "powershell", seen);
   } finally {
+    for (const close of closers) close();
     helper?.kill();
-    edge.kill();
+    // The whole tree: Edge's other processes hold the profile.
+    spawnSync("taskkill", ["/pid", String(edge.pid), "/t", "/f"], { stdio: "ignore" });
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
 });

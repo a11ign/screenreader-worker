@@ -114,13 +114,14 @@ async function page(script = ""): Promise<{ url: string; close: () => Promise<vo
 const LOOK = { ok: true as const, ms: 1, hung: true, chain: [], cycle: false, endsAt: null };
 
 async function watchedCapture(
-  { during, script, look = async () => LOOK }: { during: typeof world.during; script?: string; look?: (child: ChildProcess) => Promise<typeof LOOK> },
+  { during, script, look = async () => LOOK, silenceMs = 2_000 }:
+  { during: typeof world.during; script?: string; look?: (child: ChildProcess) => Promise<typeof LOOK>; silenceMs?: number },
   run: (capture: Promise<{ transcript: string[] }>) => Promise<void>,
 ) {
   const site = await page(script);
   Object.assign(world, { url: site.url, during, browser: null, marks: [] });
   onPageRequest = null;
-  const watch = createEdgeWatch({ askList: askDevToolsList(world.port), look: () => look(world.browser as ChildProcess), askEveryMs: 100, silenceMs: 2_000 });
+  const watch = createEdgeWatch({ askList: askDevToolsList(world.port), look: () => look(world.browser as ChildProcess), askEveryMs: 100, silenceMs });
   const attempt = captureWithNvda(site.url, {});
   try {
     await run(watchAttempt(watch, attempt));
@@ -178,8 +179,9 @@ test("a browser that goes on inside the limit marks nothing, and the capture is 
 });
 
 test("a page whose own script is busy marks nothing", opts, async () => {
-  const script = "<script>addEventListener('load', () => setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 0))</script>";
-  await watchedCapture({ during: null, script }, async (capture) => {
+  const script = "<script>addEventListener('load', () => setTimeout(() => { const end = Date.now() + 1200; while (Date.now() < end); }, 0))</script>";
+  // The page is busy for longer than the silence that would count.
+  await watchedCapture({ during: null, script, silenceMs: 800 }, async (capture) => {
     assert.deepEqual((await capture).transcript, ["Title", "heading, Shop"]);
     assert.deepEqual(frozenMarks(), []);
   });

@@ -51,6 +51,7 @@ test("a port that falls silent under a living browser is looked at once, marked 
   assert.deepEqual(info.look, HUNG);
   assert.deepEqual(info.openCalls, { count: 1, first: [{ method: "Page.navigate", sentMsAgo: 9, waiting: false }] });
   const asked = world.asked;
+  await wait(30);
   await watch.settle();
   assert.equal(world.asked, asked, "nothing more is asked after the verdict");
   watch.disarm();

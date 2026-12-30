@@ -248,9 +248,11 @@ test("a frozen attempt that does not stop in time is not taken again", async () 
   const tracker = createAttemptTracker();
   tracker.track(deferred().promise);
   const lines: string[] = [];
+  const startedAt = Date.now();
   const ended = await endFrozenAttempt({
     attempts: tracker, stopScreenReader: async () => undefined, endBrowser: async () => undefined, log: (line) => lines.push(line), settleMs: 20,
   });
   assert.equal(ended, false);
   assert.match(lines.join(), /not taken again/);
+  assert.ok(Date.now() - startedAt < 4_000, "the limit asked for is the one waited");
 });

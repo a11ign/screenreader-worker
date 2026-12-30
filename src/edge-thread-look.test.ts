@@ -53,6 +53,7 @@ test("a script that fails, hangs, prints rubbish or finds no window is a value w
   assert.equal(await word(async () => { throw new Error("no"); }), "failed");
   assert.equal(await word(async () => ({ ok: true, stdout: "Add-Type : secret" })), "unreadable");
   assert.equal(await word(printed({ hung: "yes" })), "unreadable");
+  assert.equal(await word(printed({ hung: true, chain: [] })), "unreadable");
   assert.equal(await word(printed(null)), "unreadable");
   assert.equal(await word(printed({ reason: "no-window" })), "no-window");
   assert.equal(await word(printed({ reason: "anything else" })), "unreadable");

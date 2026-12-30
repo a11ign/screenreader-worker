@@ -296,3 +296,10 @@ test("an Edge the attempt launched itself is not called frozen before its port h
   expect(startTaken().notPreparedBecause).not.toBeNull();
   expect(seen).toEqual({ fault: null, looks: 0 });
 });
+
+test("a frozen Edge the worker ends is recorded as ended for that, not by the memory guard", async () => {
+  await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+  const marks: unknown[] = [];
+  await endCaptureBrowser((event, info) => { if (event === "browserDiscarded") marks.push(info); }, "edge frozen");
+  expect(marks).toEqual([{ why: "edge frozen" }]);
+});
