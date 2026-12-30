@@ -1,6 +1,8 @@
-// A11-1161: THE LOOK ON REAL WINDOWS, against a real Edge whose window thread is held. A helper process puts a child window of its own inside
-// Edge's window, takes the focus there and stops handling messages; bringing the page to the front then makes Edge's window thread send that
-// window a message and wait for it. Run with `node --test`, as `powershell.test.ts` is (CI job `powershell-windows`).
+// A11-1161: THE LOOK ON REAL WINDOWS, against a real Edge whose window thread is held. A helper process makes a window of its own that Edge's
+// window owns, and stops handling messages. Minimising Edge then hides the windows it owns, so Edge's window thread sends that window a message
+// and waits for it. Run with `node --test`, as `powershell.test.ts` is (CI job `powershell-windows`).
+//
+// A child window that took the focus did not hold Edge: `SetFocus` succeeded, Edge was not hung and the port went on answering.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -13,13 +15,9 @@ import { FAULT } from "./capture-faults.ts";
 
 const skip = process.platform === "win32" ? false : "needs Windows";
 const PORT = 9333;
-type Mode = "focus" | "owned";
 
-/**
- * Holds Edge's window thread: puts a window of its own inside Edge's window (`focus`, which also takes the focus there) or owned by it
- * (`owned`), prints `held` with what Windows said, and then handles no message again.
- */
-const HOLD = (pid: number, mode: Mode) => `
+/** Holds Edge's window thread: makes a window that Edge's window owns, prints `held`, and then handles no message again. */
+const HOLD = (pid: number) => `
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;
@@ -32,9 +30,7 @@ public static class A11yHold {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
-  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SetFocus(IntPtr h);
-  [DllImport("user32.dll")] static extern IntPtr GetFocus();
-  public static bool Hold(uint browser, bool owned) {
+  public static bool Hold(uint browser) {
     IntPtr window = IntPtr.Zero;
     EnumWindows(delegate(IntPtr h, IntPtr p) {
       uint pid;
@@ -46,24 +42,17 @@ public static class A11yHold {
       return false;
     }, IntPtr.Zero);
     if (window == IntPtr.Zero) return false;
-    // WS_CHILD | WS_VISIBLE inside Edge's window, or WS_POPUP | WS_VISIBLE owned by it (the "parent" of a popup is its owner).
-    uint style = owned ? 0x90000000 : 0x50000000;
-    IntPtr child = CreateWindowEx(0, "STATIC", "a11y hold", style, 0, 0, 50, 50, window, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-    if (child == IntPtr.Zero) return false;
-    string said = "held";
-    if (!owned) {
-      SetFocus(child);
-      int error = Marshal.GetLastWin32Error();
-      said += " focus=" + (GetFocus() == child) + " error=" + error;
-    }
-    Console.WriteLine(said);
+    // WS_POPUP | WS_VISIBLE: the "parent" of a popup is its owner.
+    IntPtr owned = CreateWindowEx(0, "STATIC", "a11y hold", 0x90000000, 0, 0, 50, 50, window, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    if (owned == IntPtr.Zero) return false;
+    Console.WriteLine("held");
     Console.Out.Flush();
     System.Threading.Thread.Sleep(120000);
     return true;
   }
 }
 "@
-if (-not [A11yHold]::Hold(${pid}, ${mode === "owned" ? "$true" : "$false"})) { Write-Output 'no window' }
+if (-not [A11yHold]::Hold(${pid})) { Write-Output 'no window' }
 `;
 
 const edgePath = () => [process.env["ProgramFiles(x86)"], process.env.ProgramFiles]
@@ -113,18 +102,13 @@ function call(socket: WebSocket, id: number, method: string, params: object = {}
   return reply;
 }
 
-/** What makes Edge's window thread send the helper's window a message, for each way of holding it. */
-const TRIGGER: Record<Mode, (socket: WebSocket, say: (line: string) => void) => Promise<void>> = {
-  focus: async (socket) => { socket.send(JSON.stringify({ id: 1, method: "Page.bringToFront" })); },
-  // Minimising a window hides the windows it owns, and Windows tells each with a message.
-  owned: async (socket, say) => {
-    const window = await call(socket, 2, "Browser.getWindowForTarget");
-    say(`window ${JSON.stringify(window)}`);
-    socket.send(JSON.stringify({ id: 3, method: "Browser.setWindowBounds", params: { windowId: window.result?.windowId, bounds: { windowState: "minimized" } } }));
-  },
-};
+/** Minimising a window hides the windows it owns, and Windows tells each with a message. */
+async function minimise(socket: WebSocket) {
+  const window = await call(socket, 1, "Browser.getWindowForTarget");
+  socket.send(JSON.stringify({ id: 2, method: "Browser.setWindowBounds", params: { windowId: window.result?.windowId, bounds: { windowState: "minimized" } } }));
+}
 
-for (const mode of ["focus", "owned"] as const) test(`a held Edge (${mode}) ends the attempt as edge-frozen, and the mark names the hang and the process waited for`, { skip, timeout: 180_000 }, async (t) => {
+test("a held Edge ends the attempt as edge-frozen, and the mark names the hang and the process waited for", { skip, timeout: 180_000 }, async (t) => {
   const exe = edgePath();
   assert.ok(exe, "no Edge on this machine");
   const profile = mkdtempSync(join(tmpdir(), "edge-held-"));
@@ -151,11 +135,11 @@ for (const mode of ["focus", "owned"] as const) test(`a held Edge (${mode}) ends
     await new Promise((resolve) => setTimeout(resolve, 2_000));
 
     const startedAt = Date.now();
-    helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", HOLD(edge.pid!, mode)], { stdio: ["ignore", "pipe", "inherit"] });
+    helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", HOLD(edge.pid!)], { stdio: ["ignore", "pipe", "inherit"] });
     const said = await firstLine(helper);
     t.diagnostic(`the helper says: ${said}`);
     assert.match(said, /^held/);
-    await TRIGGER[mode](socket, (line) => t.diagnostic(line));
+    await minimise(socket);
     // Past the 5 s after which Windows calls a window hung, and before the watch's verdict: what is so, whatever the watch does.
     await new Promise((resolve) => setTimeout(resolve, 7_000));
     t.diagnostic(`after 7 s the port ${await portSays()}; the look: ${JSON.stringify(await lookAtEdgeThread(edge.pid!))}`);
