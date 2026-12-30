@@ -556,3 +556,10 @@ test("the first word that a frame is shown does not move a dialog that was there
   shownSent(page, true, pageTime(HOUR_MS, LATE_MS));
   assert.deepEqual(await datedAgo(page, sinceMs), [["opened", 2 * LATE_MS]]);
 });
+
+test("only a frame's parent says whether it is shown", async () => {
+  const page = await fakeFrame();
+  page.report(2, { kind: "shown", frameId: "frame", shown: true }); // the frame's own document
+  page.dialog(2);
+  assert.equal((await page.stop()).opened, 0);
+});

@@ -94,7 +94,7 @@ function createFrameLog() {
     open(dialog: FrameDialog, when: When, notBefore: When[]) {
       dialog.openAs = instances++;
       noteEntered(dialog);
-      if (dialog.heldHidden) push("opened", dialog, { ...when, trigger: "unknown" }, { notBefore });
+      if (dialog.heldHidden) push("opened", dialog, { ...when, trigger: "unknown" });
       else push("opened", dialog, dialog, { notBefore, ...(dialog.before ? { before: dialog.before } : {}) });
     },
     close(dialog: FrameDialog, when: When, trigger: DialogTrigger = "unknown") {
