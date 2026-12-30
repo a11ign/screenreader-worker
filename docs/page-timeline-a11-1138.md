@@ -126,3 +126,51 @@ What the worker holds while it reads is bounded by Chromium's buffer.
 
 The worker logs one line, numbers only (`pageTimeline: N entries, D dropped, M ms`). No entry, node or address is logged,
 and nothing goes to Grafana. Script addresses stay in the capture's record, as the page's own address already does.
+
+## The proof on one box (30 December 2026)
+
+One box (`a11y-worker-6`, Windows 26300.9711, Edge 156.0.4314.42, NVDA 2026.3.2), trial worker 0.40.0 with our add-on
+(run 52580393905); guidepup 0.41.1. From the start of the deploy to the box being back on the manifest: 36 of the 40
+minutes. Jobs are labelled `A11-1138`; the records are in the host's `fleet-records/a11-1138/` and are not committed.
+
+### The same words, and the added time
+
+`src/fixtures/page-timeline/changing.html`, three captures with the recorder and three without, in turn, for each reader.
+
+- **Words:** `transcript`, `structure`, `interaction`, `media`, `formInputs` and `dialogEvents` are the same in all six
+  captures of each reader. The one field left out of the comparison is `atMs`, the time the focus log stamps on each event.
+- **Added time** (difference of the median time the job service measured, request to answer):
+
+| Reader | With | Without | Added |
+|---|---|---|---|
+| ours | 48.6, 45.2, 44.4 s | 41.5, 40.9, 41.1 s | 4.0 s |
+| guidepup | 77.8, 70.8, 72.5 s | 71.6, 71.9, 70.2 s | 1.0 s |
+
+The first capture with the recorder of each reader (48.6 s, 77.8 s) also had no prepared browser, because the capture
+before it used another launch line. The recorder's own `cost` (`startMs` + `listMs` + `readMs`) was 0.4 to 1.8 s with
+ours and 0.7 to 2.0 s with guidepup, the trace buffer at most 1 %, nothing dropped, no `error`. With ours, about 2 s of the
+added time is **not explained** by `cost`: the captures' `done` marks do not differ, so it falls after the last mark.
+
+### 18606: what changed the slideshow's toggle
+
+One capture by each reader, recorder on: 9,344 entries (ours) and 14,224 (guidepup), nothing dropped, no `error`, trace
+buffer 8 % and 9 %. The toggle is an `a` element that carries the class `flex-play` while the slideshow is paused and
+`flex-pause` while it runs. A node's classes are read when its event starts, before the page's listeners.
+
+Every change below is the class of that toggle, made by a `keyup` listener at `jquery.min.js` line 2, column 35786
+(`v.handle`; the class is written at column 58902). That is jQuery's dispatcher, not the slider's own function.
+Times are seconds from the recorder's start.
+
+| Reader | At | Key that reached the toggle | State before | State after |
+|---|---|---|---|---|
+| ours | 87.500 | `keyup` Tab, the press that brought focus there | `flex-play` | `flex-pause` |
+| guidepup | 171.540 | `keyup` Tab, the press that brought focus there | `flex-play` | `flex-pause` |
+| guidepup | 171.782 | `keyup` Control | `flex-pause` | `flex-play` |
+| guidepup | 172.075 | `keyup` Control | `flex-play` | `flex-pause` |
+
+**What turned the paused label into the running one and back:** the slider's `keyup` handling, run by any key. Ours sends
+no bare Control, so the Tab that arrives sets the toggle running and it stays so: our focus walk reports the running
+state's label. guidepup's two Control presses after that Tab pause it and start it again, and guidepup's walk reports the
+paused state's label. The toggle leaves guidepup's visit **running**, not paused. It was paused only on arrival (for the
+2 ms before the Tab's own `keyup`) and for the 0.29 s between the two Control presses. **That guidepup read it in the
+second window is inferred:** the timeline does not hold when a reader read a name.
