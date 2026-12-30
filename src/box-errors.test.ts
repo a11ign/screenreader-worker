@@ -21,7 +21,7 @@ function recorder() {
   return { said, record: (kind: BoxErrorKind) => { said.push(kind); } };
 }
 
-/** The sample `control`'s reader is tested against too: an entry is exactly these four fields. */
+/** The sample `control`'s reader is tested against too: an entry is these four fields, and a crashed browser's two more. */
 const SAMPLE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "recent-errors.json"), "utf8")) as BoxError[];
 
 test("the list is told in the shape control reads", () => {

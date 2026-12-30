@@ -825,3 +825,11 @@ test("a browser lost in the load after a walk that left the page ends the probes
   });
   await assert.rejects(probes, (error) => error === lost);
 });
+
+// A11-1151: the two focus probes catch their own errors, and a swallowed one would leave no load mark for the later steps to read.
+for (const flag of ["probeFocusContext", "probeFocusReveal"]) {
+  test(`a browser lost in the load before ${flag} is not swallowed by the probe`, async () => {
+    const lost = captureFault(FAULT.BROWSER_LOST, "CDP: the browser closed the connection");
+    await assert.rejects(capture({}, { [flag]: true }, (event) => { if (event === "probeOrder") world.state.loadThrows = lost; }), (error) => error === lost);
+  });
+}

@@ -63,7 +63,7 @@ import { modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type Mod
 import { untilQueueFree } from "./guidepup-session.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, type DocumentStart } from "./tab-walk.ts";
-import { captureFault, FAULT } from "./capture-faults.ts";
+import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { withNewDocument } from "./route-document.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { sameElement, watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
@@ -5493,6 +5493,8 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
       ...failedBy("focusContext", swallowed[0], reached.size < 2 && titleBefore === titleAfter) });
     return { focused: true, control, titleBefore, titleAfter };
   } catch (e) {
+    // A11-1151: a lost browser is the capture's fault, not this probe's: swallowed here, its load would also leave no mark.
+    if (faultCode(e) === FAULT.BROWSER_LOST) throw e;
     // A probe that threw and a page that changed nothing are opposite findings, and this file has paid a
     // corpus for making them the same silence.
     mark({ error: errMsg(e) });
@@ -5960,6 +5962,8 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
       ...failedBy("focusReveal", revealedAt >= 0 ? escapeErrors[0] : error, revealedAt >= 0 || Boolean(stayed)) });
     return verdict;
   } catch (e) {
+    // A11-1151: a lost browser is the capture's fault, not this probe's: swallowed here, its load would also leave no mark.
+    if (faultCode(e) === FAULT.BROWSER_LOST) throw e;
     // RECORDED, never dropped -- a probe that threw and a page that revealed nothing are different
     // findings, and this file has paid for making them the same silence.
     mark({ error: errMsg(e) });

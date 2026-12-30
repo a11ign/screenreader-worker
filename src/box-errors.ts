@@ -83,24 +83,24 @@ export function createBoxErrors({ now = Date.now, files = REAL_FILES }: { now?: 
   const run = `${Math.round(performance.timeOrigin)}-${process.pid}`;
   let launches = 0;
   function browserErrors(launch: number): BrowserErrors {
-    let had: "waiting" | "capture" = "waiting";
+    let holder: "waiting" | "capture" = "waiting";
     let asked = false;
     let ending = false;
     /** The exit that came before this worker asked the browser to close; one that came after is our own doing. */
     let byItself: BrowserExit | null = null;
     const crashed = (reader: BoxErrorReader, exit: BrowserExit) => record("browser-crashed", reader, `crash-${run}-${launch}`, exit);
     return {
-      taken: () => { had = "capture"; },
+      taken: () => { holder = "capture"; },
       closing: () => { asked = true; },
       exited: (code) => {
-        const exit: BrowserExit = { exitCode: exitCodeText(code), during: asked ? "closing" : had };
+        const exit: BrowserExit = { exitCode: exitCodeText(code), during: asked ? "closing" : holder };
         if (!asked) byItself = exit;
         if (isCrashExit(code)) crashed("none", exit);
       },
       // Told after the capture's cleanup, so the moment is the one before this worker asked it to close.
       lost: (reader) => {
         if (byItself) crashed(reader, byItself);
-        else if (!ending) crashed(reader, { exitCode: null, during: had });
+        else if (!ending) crashed(reader, { exitCode: null, during: holder });
       },
       didNotStart: () => record("browser-start-failed", "none", `start-${run}-${launch}`),
       end: () => { asked = true; ending = true; },
