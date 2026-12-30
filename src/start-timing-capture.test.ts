@@ -32,6 +32,7 @@ rs.mock("./capture-setup.ts", () => ({
   markDocumentFocus: async () => undefined,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => ["Title"],
+  failIfBrowserLost: async () => undefined,
   stopAndCleanup: async () => { world.cleanups.push("before the answer"); },
   errMsg: (error: Error) => error.message,
 }));

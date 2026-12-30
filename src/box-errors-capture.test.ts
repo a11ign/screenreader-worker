@@ -6,18 +6,19 @@ import { rs } from "@rstest/core";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const script = rs.hoisted(() => ({ attempts: [] as string[], hold: null as Promise<void> | null }));
+const script = rs.hoisted(() => ({ attempts: [] as string[], hold: null as Promise<void> | null, made: 0 }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
   captureWithNvda: async () => {
     await script.hold;
+    script.made += 1;
     const next = script.attempts.shift();
     if (next) {
       const { captureFault, FAULT } = await import("./capture-faults.ts");
       throw captureFault(next === "browser" ? FAULT.BROWSER_LOST : FAULT.OWN_NVDA_SOCKET_CLOSED, "lost");
     }
-    return { transcript: ["a"], diagnostics: [] };
+    return { transcript: [`words of attempt ${script.made}`], diagnostics: [] };
   },
   endCaptureBrowser: async () => undefined,
   prepareNextStart: async () => undefined,
@@ -31,13 +32,15 @@ import { boxErrors } from "./box-errors.ts";
 
 const since = (count: number) => boxErrors.recent().slice(count).map((e) => [e.kind, e.reader]);
 
-async function capture(attempts: string[], opts: Record<string, unknown> = {}) {
+async function answered(attempts: string[], opts: Record<string, unknown> = {}) {
   script.attempts = [...attempts];
   let code = 0;
-  const res = { writeHead: (status: number) => { code = status; }, end: () => undefined, once: () => undefined };
+  let body = "";
+  const res = { writeHead: (status: number) => { code = status; }, end: (text: string) => { body = text; }, once: () => undefined };
   await runCapture(res, { url: "http://127.0.0.1/", opts, captureId: undefined });
-  return code;
+  return { code, body: JSON.parse(body) as { transcript?: string[]; earlierAttempts?: { fault?: string }[] } };
 }
+const capture = async (attempts: string[], opts: Record<string, unknown> = {}) => (await answered(attempts, opts)).code;
 
 test("a fault the worker's own retry clears is still recorded, with the reader that was asked for", async () => {
   const before = boxErrors.recent().length;
@@ -106,4 +109,12 @@ test("a browser the memory guard ends is not a crashed one", async () => {
   await endCaptureBrowser(() => undefined);
   boxErrors.browser().lost("guidepup");
   assert.deepEqual(since(before), []);
+});
+
+test("a capture that lost its browser is answered with the second attempt's words, and the first is set aside", async () => {
+  script.made = 0;
+  const { code, body } = await answered(["browser"]);
+  assert.equal(code, 200);
+  assert.deepEqual(body.transcript, ["words of attempt 2"]);
+  assert.deepEqual(body.earlierAttempts?.map((attempt) => attempt.fault), ["browser-lost"]);
 });

@@ -51,6 +51,7 @@ rs.mock("./capture-setup.ts", () => ({
   refreshBrowseBuffer: async () => { calls.push("refresh"); return { documentReplaced: false }; },
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => ["Title", "heading, Shop"],
+  failIfBrowserLost: async () => undefined,
   stopAndCleanup: async () => undefined,
 }));
 rs.mock("./pointer.ts", () => ({ parkPointer: async () => undefined }));

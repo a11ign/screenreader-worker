@@ -241,3 +241,12 @@ test("a reason to load without asking is obeyed, and a load nobody owes follows 
   assert.deepEqual(await decide(never, { owed: false }), { reloaded: false });
   assert.deepEqual(await decide(never, { owed: false, counts: [217, 278] }), { reloaded: true, changed: ["tab-count"] });
 });
+
+// A11-1151: nothing after a load that lost the browser can be read, so the capture is taken again instead of going on.
+test("a load that lost the browser comes through; a load that timed out is still text in the record", async () => {
+  const lost = captureFault(FAULT.BROWSER_LOST, "CDP: the browser closed the connection");
+  await assert.rejects(reloadBeforeWalk({ count: 278, url: URL_AT_LOAD }, seams([217], { navigate: async () => { throw lost; } }).s), (error) => error === lost);
+  const timedOut = await reloadBeforeWalk({ count: 278, url: URL_AT_LOAD },
+    seams([217], { navigate: async () => { throw captureFault(FAULT.PAGE_NEVER_ANSWERED, "no Page.loadEventFired within 30000ms"); } }).s);
+  assert.match(timedOut.error ?? "", /no Page\.loadEventFired/);
+});

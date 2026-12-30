@@ -147,9 +147,18 @@ async function reloadedContent(atLoad: number | null, seams: WalkStartReloadSeam
   return { afterReload: count, why: `the reloaded page's tab stops ${seen} within ${limit}, where the load held ${atLoad}` };
 }
 
+/** What the record says of a load that failed. A11-1151: one that lost the browser is thrown on, as nothing after it can be read. */
+function failedReload(counts: Pick<WalkStartReload, "atLoad" | "atWalk">, error: unknown): WalkStartReload {
+  if (faultCode(error) === FAULT.BROWSER_LOST) throw error;
+  // A11-1073 / A11-1120: the document was replaced by one that is not there to read, so the probes after this are not of the page.
+  const notThere = leftNoPage(error);
+  return reloadRecord({ ...counts, error: messageOf(error), ...(notThere ? { reloaded: true, stayedEmpty: true as const } : {}) });
+}
+
 /**
  * Compare the page's tab-stop count now with the count at load and, when they differ, load the page again before the walk.
- * Never throws and never fails a capture: a reload that could not be done leaves the walk as it was and says why in `error`.
+ * A reload that could not be done leaves the walk as it was and says why in `error`. It throws for one thing only (A11-1151):
+ * a load that lost the browser, as nothing after it can be read and the worker takes the capture again.
  */
 export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: WalkStartReloadSeams, { force = false } = {}): Promise<WalkStartReload> {
   const atWalk = await seams.tabbableCount();
@@ -161,9 +170,7 @@ export async function reloadBeforeWalk(atLoad: TabbableAtLoad | null, seams: Wal
   try {
     prepareError = await reloadAndCalm(atLoad.url, seams);
   } catch (error) {
-    // A11-1073 / A11-1120: the document was replaced by one that is not there to read, so the probes after this are not of the page.
-    const notThere = leftNoPage(error);
-    return reloadRecord({ ...counts, error: messageOf(error), ...(notThere ? { reloaded: true, stayedEmpty: true as const } : {}) });
+    return failedReload(counts, error);
   }
   const landed = await seams.currentPageUrl();
   if (landed !== atLoad.url) {
