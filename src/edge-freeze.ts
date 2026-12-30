@@ -8,6 +8,7 @@
 import { forgetAbandonedCdpCalls, openCdpCalls, type OpenCalls } from "./cdp-calls.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { lookAtEdgeThread, LOOK_TIMEOUT_MS, type ThreadLook } from "./edge-thread-look.ts";
+import { readFrozenStack, type FrozenStack } from "./nvda-frozen-stack.ts";
 
 export const ASK_EVERY_MS = 3_000;
 /** The patience the worker already has with a busy Edge: three tries of 15 s. */
@@ -25,6 +26,8 @@ export type EdgeWatchDeps = {
   askList: (signal: AbortSignal) => Promise<ListAnswer>;
   look?: (pid: number) => Promise<ThreadLook>;
   openCalls?: () => OpenCalls;
+  /** What NVDA's own log says of its threads, when it stands still as well. */
+  nvdaStack?: () => FrozenStack;
   askEveryMs?: number;
   silenceMs?: number;
 };
@@ -55,7 +58,7 @@ const processEnded = (browser: EdgeBrowser) => typeof browser?.exitCode === "num
 
 type Heard = ListAnswer | "silent" | "disarmed";
 
-export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = openCdpCalls, askEveryMs = ASK_EVERY_MS, silenceMs = SILENCE_MS }: EdgeWatchDeps): EdgeWatch {
+export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = openCdpCalls, nvdaStack = readFrozenStack, askEveryMs = ASK_EVERY_MS, silenceMs = SILENCE_MS }: EdgeWatchDeps): EdgeWatch {
   const stop = new AbortController();
   let fail!: (error: Error) => void;
   const frozen = new Promise<never>((_resolve, reject) => { fail = reject; });
@@ -94,7 +97,7 @@ export function createEdgeWatch({ askList, look = lookAtEdgeThread, openCalls = 
     // A browser that ended during the look was not frozen; disarmed means the attempt is over or this worker is closing it.
     if (processEnded(browser) || stop.signal.aborted) return;
     verdictGiven = true;
-    mark("edgeFrozen", { silentMs, look: seen, openCalls: calls });
+    mark("edgeFrozen", { silentMs, look: seen, openCalls: calls, nvda: nvdaStack() });
     fail(captureFault(FAULT.EDGE_FROZEN, `the capture's browser is frozen: its process runs and its DevTools port has not answered for ${silentMs} ms`));
   }
 

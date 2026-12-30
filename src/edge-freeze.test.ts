@@ -8,8 +8,10 @@ import {
   ASK_EVERY_MS, askDevToolsList, createEdgeWatch, FROZEN_VERDICT_MS, SILENCE_MS, watchAttempt, type EdgeBrowser, type EdgeWatchDeps, type ListAnswer,
 } from "./edge-freeze.ts";
 import { LOOK_TIMEOUT_MS, type ThreadLook } from "./edge-thread-look.ts";
+import type { FrozenStack } from "./nvda-frozen-stack.ts";
 
 const HUNG: ThreadLook = { ok: true, ms: 3, hung: true, chain: [], cycle: false, endsAt: null };
+const STUCK: FrozenStack = { found: true, frozenSeconds: 45.2, threads: [{ name: "MainThread", frames: ["core.pyc:1028 main"] }] };
 const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 type Port = "answers" | "silent" | "refuses";
 
@@ -24,6 +26,7 @@ function watchOver({ browser = { pid: 7, exitCode: null, signalCode: null }, ...
     },
     look: async (pid) => { world.looked.push(pid); return HUNG; },
     openCalls: () => ({ count: 1, first: [{ method: "Page.navigate", sentMsAgo: 9, waiting: false }] }),
+    nvdaStack: () => STUCK,
     askEveryMs: 5, silenceMs: 40,
     ...deps,
   });
@@ -46,9 +49,10 @@ test("a port that falls silent under a living browser is looked at once, marked 
   assert.equal(verdict(), FAULT.EDGE_FROZEN);
   assert.deepEqual(world.looked, [7]);
   assert.deepEqual(world.marks.map((mark) => mark.event), ["edgeFrozen"]);
-  const info = world.marks[0]!.info as { silentMs: number; look: ThreadLook; openCalls: unknown };
+  const info = world.marks[0]!.info as { silentMs: number; look: ThreadLook; openCalls: unknown; nvda: FrozenStack };
   assert.ok(info.silentMs >= 35, String(info.silentMs));
   assert.deepEqual(info.look, HUNG);
+  assert.deepEqual(info.nvda, STUCK);
   assert.deepEqual(info.openCalls, { count: 1, first: [{ method: "Page.navigate", sentMsAgo: 9, waiting: false }] });
   const asked = world.asked;
   await wait(100); // longer than a silence and the pause after it
