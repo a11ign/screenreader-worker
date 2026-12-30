@@ -29,8 +29,10 @@ A fault with another cause (`renderer-over-limit`, `hard-timeout`) keeps its own
   wait chain does not follow every kind of wait, a plain event for one.
 * `openCalls`: the DevTools calls with no reply, the 20 oldest, methods only. `waiting: false` is one the worker had stopped waiting for.
 * `nvda`: where NVDA's own threads were, when it stood still too. NVDA's watchdog logs a stack of every thread 15 s after its main thread
-  stops, and again every 15 s; the last one in `nvda.log` is read at the verdict, for both readers. Module, line and function only, the 30
-  innermost frames of each thread. `{ "found": false, "reason": … }` is `not-frozen` (NVDA was well), `no-log` or `unreadable`.
+  stops, and again every 15 s; the last one in `nvda.log` is read at the verdict. Our reader starts NVDA with its log at INFO; guidepup's
+  NVDA takes the level from its own `nvda.ini`. Module, line and function only, the 30
+  innermost frames of each thread. `{ "found": false, "reason": … }` is `not-frozen` (the log tells of no freeze: the
+  watchdog sees only what runs inside a core pump), `log-off` (the configuration turned the log off, so nothing is known), `no-log` or `unreadable`.
 * A look that failed is `{ "ok": false, "ms": …, "reason": … }`, with `timed-out`, `no-window`, `not-windows`, `failed` or `unreadable`.
 
 At start the worker runs the look once against no window and logs `edge thread look: ready, N ms`, or why not.

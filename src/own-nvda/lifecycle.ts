@@ -20,7 +20,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { errorText } from "../error-text.ts";
 import { powershell } from "../powershell.ts";
-import { DEBUG_LEVEL } from "../start-timing.ts";
+import { DEBUG_LEVEL, INFO_LEVEL } from "../start-timing.ts";
 
 const ADDON_PROTOCOL_VERSION = 2;
 const ADDON_SETTINGS = join("addons", "nvdaSpeechStream", "globalPlugins", "nvdaSpeechStream", "settings.json");
@@ -45,7 +45,7 @@ export interface OwnNvdaOptions {
   startTimeoutMs?: number;
   quitTimeoutMs?: number;
   killTimeoutMs?: number;
-  /** A11-1046, for timing a start: NVDA logs here at debug level. Absent, NVDA is started as it always was. */
+  /** A11-1046, for timing a start: NVDA logs here at debug level. Absent, it writes its default log at INFO: its start, its errors and a freeze, and no speech. */
   logFile?: string;
   /** Called when the process has been started, before it answers. */
   onSpawned?: () => void;
@@ -367,7 +367,8 @@ async function launch(session: Omit<Session, "watched">, token: string): Promise
   const { settings, system, executable, configDir } = session;
   let watched: Watched | undefined;
   try {
-    const logging = settings.logFile ? ["--log-level", String(DEBUG_LEVEL.number), "--log-file", settings.logFile] : [];
+    // The level on the command line wins over the configuration we copy, whose own is OFF: NVDA then says nothing of a freeze or an error.
+    const logging = settings.logFile ? ["--log-level", String(DEBUG_LEVEL.number), "--log-file", settings.logFile] : ["--log-level", String(INFO_LEVEL.number)];
     watched = watch(system.spawn(executable, ["--config-path", configDir, ...logging]));
     settings.onSpawned?.();
     const { pid } = watched.child;
