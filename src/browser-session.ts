@@ -41,7 +41,7 @@ import { pageContentExpression, readPageContentAnswer, whyNeverDrew, type PageCo
 import { CONNECTION_CLOSED, NAVIGATE_TIMEOUT_MS, waitForNavigationLoaded, NavigationLoadTimeout } from "./navigation-load.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
 import { DIALOG_AT_START_EXPRESSION, FIND_OPEN_MODAL_SOURCE, FOCUS_IN_MODAL_SOURCE, MODAL_NAME_SOURCE, SEALED_MODAL_STATE_EXPRESSION, SEALING_MODAL_SOURCE, WALK_BEGAN_INSIDE_EXPRESSION, enterSealedModalExpression, readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
-import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, PAGE_CLOCK_EXPRESSION, clockOffset, mergeDialogEntries, onWorkerClock, type ClockSample, type DialogWatchEntry } from "./dialog-watch.ts";
+import { COLLECT_DIALOG_WATCH_EXPRESSION, PEEK_DIALOG_WATCH_EXPRESSION, INSTALL_DIALOG_WATCH_EXPRESSION, SINCE_SCROLL_EXPRESSION, PAGE_CLOCK_EXPRESSION, mergeDialogEntries, onWorkerClock, sampleClockOffset, type DialogWatchEntry } from "./dialog-watch.ts";
 import { startDialogFrameWatch, type DialogFrameWatch, type FrameWatchReport } from "./dialog-frame-watch.ts";
 import { CALM_PAGE_EXPRESSION, SCROLL_SETTLE_EXPRESSION, type ScrollSettleRead } from "./clean-capture.ts";
 import { withRealTimers } from "./held-timers.ts";
@@ -2122,28 +2122,14 @@ export async function msSinceScroll(): Promise<number | null | undefined> {
     .then(({ value }) => (value ? value.sinceMs as number | null : undefined), () => undefined);
 }
 
-/** A11-1021: how many times the page's clock is asked for the offset to the worker's. */
-const CLOCK_SAMPLES = 5;
-
-async function sampleClock(session: ReturnType<typeof openPageSession>): Promise<ClockSample> {
-  const sentAtMs = Date.now();
-  const pageMs = await session.evaluate(withRealTimers(PAGE_CLOCK_EXPRESSION));
-  if (typeof pageMs !== "number") throw new Error("the page gave no time");
-  return { sentAtMs, repliedAtMs: Date.now(), pageMs };
-}
-
-/** `clockOffset` of the page, over one socket. A failure ends the sampling; `null` when it left no sample. */
+/** The offset of the top document's clock (A11-1021), over one socket of its own. */
 async function measureClockOffset(openSession: typeof openPageSession): Promise<number | null> {
   const session = openSession();
-  const samples: ClockSample[] = [];
   try {
-    while (samples.length < CLOCK_SAMPLES) samples.push(await sampleClock(session));
-  } catch (error) {
-    void error; // the samples already taken still count; with none, the entries are placed from the reply's arrival
+    return await sampleClockOffset(() => session.evaluate(withRealTimers(PAGE_CLOCK_EXPRESSION)));
   } finally {
     session.close();
   }
-  return clockOffset(samples);
 }
 
 /** The page's entries, moved onto the worker's clock: by the measured offset, or else by when the reply arrived. */

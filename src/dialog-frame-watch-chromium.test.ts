@@ -311,3 +311,62 @@ for (const [what, src] of LATE_SWAPS) {
     });
   });
 }
+
+// A11-1140: a report that is slow to arrive must not move the dialog's time. Only the reports are held back: the rest passes at once.
+const HELD_MS = 400;
+function lateReports() {
+  const session = openPageSession();
+  const onEvent: typeof session.onEvent = (handler) => session.onEvent((method, params, sessionId) => {
+    if (method === "Runtime.bindingCalled") setTimeout(() => handler(method, params, sessionId), HELD_MS);
+    else handler(method, params, sessionId);
+  });
+  return { ...session, onEvent };
+}
+
+/** The page's own time of opening the cross-site frame's dialog. */
+async function openInOtherFrame(): Promise<number> {
+  const frame = await connect(port, (t) => t.type === "iframe" && t.url.startsWith("http://localhost"));
+  try { return await frame.evaluate("(openDialog(), Date.now())"); } finally { frame.close(); }
+}
+
+const LATE_REPORTS = [
+  { what: "a cross-site frame", src: (site: Site) => `${site.otherUrl}dialog.html?name=Framed`, frame: {}, offByMs: 100,
+    open: () => openInOtherFrame(), ownProcess: true },
+  { what: "a same-site frame", src: (site: Site) => `${site.url}dialog.html?name=Framed`, frame: {}, offByMs: 100,
+    open: (cdp: Cdp) => cdp.evaluate("(document.querySelector('iframe').contentWindow.openDialog(), Date.now())"), ownProcess: false },
+  // The parent looks at its frame elements every 100 ms, so the opening is noticed that much later at most.
+  { what: "a hidden frame that is shown", src: (site: Site) => `${site.otherUrl}dialog.html?name=Framed&after=0`, frame: { style: "display:none" }, offByMs: 200,
+    open: (cdp: Cdp) => cdp.evaluate("(document.querySelector('iframe').style.display = '', Date.now())"), ownProcess: true },
+];
+
+for (const { what, src, frame, offByMs, open, ownProcess } of LATE_REPORTS) {
+  test(`a report that arrives late does not move the time or the step of the dialog of ${what}`, OPTIONS, async () => {
+    await onTheShop(async (cdp, site) => {
+      await addFrame(cdp, src(site), frame);
+      await pause(500);
+      const startedAtMs = Date.now();
+      assert.equal((await installDialogWatch(lateReports)).installed, true);
+      await pause(800);
+      if (ownProcess) assert.equal((await frameTargets()).length, 1, "the frame is a target of its own");
+      const pressTimes: number[] = [];
+      const tab = async () => {
+        pressTimes.push(Date.now());
+        for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      };
+      await tab();
+      await pause(50);
+      const openedAtMs: number = await open(cdp);
+      await pause(150);
+      await cdp.evaluate("document.body.insertAdjacentHTML('beforeend', \"<div role='dialog' aria-label='Top'>x</div>\")");
+      await pause(150);
+      await tab();
+      await pause(HELD_MS + 300); // the held reports arrive before the collect
+      const { events, frames } = await collected(startedAtMs, { pressTimes, walkEndedAtMs: Date.now() });
+      const framed = events.find((event) => event.name === "Framed")!;
+      const offBy = framed.atMs - (openedAtMs - startedAtMs);
+      assert.deepEqual({ order: named(events), step: framed.step, onTime: Math.abs(offBy) <= offByMs },
+        { order: ["dialogOpened Framed", "dialogOpened Top"], step: 1, onTime: true },
+        `the frame's dialog is dated ${offBy} ms after it opened; ${frames?.error ?? ""}`);
+    });
+  });
+}
