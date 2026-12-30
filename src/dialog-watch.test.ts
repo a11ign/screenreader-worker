@@ -1,7 +1,7 @@
 // A11-743: the pure half of the dialog watch: a page entry becomes a capture-relative event placed at a step by the walk's own clock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clockOffset, DIALOG_EVENT_LIMIT, dialogEventsFromWatch, stepAt, type DialogWatchEntry } from "./dialog-watch.ts";
+import { clockOffset, DIALOG_EVENT_LIMIT, dialogEventsFromWatch, sampleClockOffset, stepAt, type DialogWatchEntry } from "./dialog-watch.ts";
 import { isDialogEvent } from "./capture-events.ts";
 
 const entry = (atEpochMs: number, extra: Partial<DialogWatchEntry> = {}): DialogWatchEntry => ({
@@ -47,4 +47,15 @@ test("the clock offset is the shortest round trip's, at its midpoint, wherever t
   const slow = { sentAtMs: 6_000, repliedAtMs: 6_300, pageMs: 5_000 };
   for (const samples of [[short, slow, slow], [slow, short, slow], [slow, slow, short]]) assert.equal(clockOffset(samples), 1000);
   assert.equal(clockOffset([]), null);
+});
+
+test("a sampling that fails part way keeps the samples already taken", async () => {
+  let asks = 0;
+  const offset = await sampleClockOffset(async () => {
+    asks += 1;
+    if (asks === 3) throw new Error("the page went");
+    return Date.now() - 3_600_000;
+  });
+  assert.equal(asks, 3);
+  assert.ok(Math.abs(offset! - 3_600_000) <= 5, `offset ${offset}`);
 });

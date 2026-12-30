@@ -9,10 +9,13 @@
  * A dialog in a frame is open only while the frame is SHOWN, which a document cannot tell of itself: sites preload hidden
  * signup frames. So the parent document watches each frame element, and `createFrameDialogs` puts the two together.
  *
+ * A report is late by however long it took to arrive (A11-1140), so each document's clock is asked for its offset to the
+ * worker's at its first report, and the page's own time of each change is placed by it when the log is read.
+ *
  * A top document that loads again takes its own watch with it, and the capture's `dialogEvents` is then `null`, whatever the
  * frames reported: nothing here has to tell its frames going away from a dialog closing.
  */
-import { dialogWatchExpression, onWorkerClock, COLLECT_DIALOG_WATCH_EXPRESSION, type DialogWatchEntry, SCROLL_LOG_LIMIT } from "./dialog-watch.ts";
+import { dialogWatchExpression, onWorkerClock, sampleClockOffset, COLLECT_DIALOG_WATCH_EXPRESSION, PAGE_CLOCK_EXPRESSION, type DialogWatchEntry, SCROLL_LOG_LIMIT } from "./dialog-watch.ts";
 import { DIALOG_ROLES, DIALOG_TRIGGERS, type DialogTrigger } from "./capture-events.ts";
 import { functionWithRealTimers, withRealTimers } from "./held-timers.ts";
 
@@ -22,7 +25,7 @@ const BINDING = "__a11yFrameDialog";
 const SHOWN_POLL_MS = 100;
 /** The entries of all frames together, as the top document's log is capped. */
 const FRAME_LOG_LIMIT = 500;
-/** The longest the install and the collect wait for the frames: a page that keeps adding them must not hold a capture. */
+/** The longest the install and the collect wait for the frames, and the collect for the clocks: a page that keeps adding them must not hold a capture. */
 const SETTLE_TIMEOUT_MS = 2_000;
 /** The longest name the page-side rules give; a report the page forged is held to it too. */
 const NAME_LIMIT = 80;
@@ -48,8 +51,20 @@ export function joinFrameReports(reports: readonly (FrameWatchReport | null | un
 
 // ---- which dialogs are open, from what each frame and its parent say -------------------------------------------
 
-type FrameDialog = {
-  role: DialogWatchEntry["role"]; name: string | null; modal: boolean; atEpochMs: number; trigger: DialogTrigger; entered: boolean;
+/** What to add to a document's times to have the worker's; `null` while it is not known. */
+type DocumentClock = { offset: number | null };
+/**
+ * When something happened: `atEpochMs` on the worker's clock, taken from when word of it arrived, so never too early; `page`
+ * is the document's own time of it, where the document said one.
+ */
+type When = { atEpochMs: number; page?: { atMs: number; clock: DocumentClock } };
+
+/** The document's time where its offset is known, and never later than the arrival says. */
+const placedAt = ({ atEpochMs, page }: When): number =>
+  page && page.clock.offset !== null ? Math.min(Math.round(page.atMs + page.clock.offset), atEpochMs) : atEpochMs;
+
+type FrameDialog = When & {
+  role: DialogWatchEntry["role"]; name: string | null; modal: boolean; trigger: DialogTrigger; entered: boolean;
   before?: DialogWatchEntry["before"];
   /** Set once it was there while its frame was hidden: what opens it then is the frame being shown, not the page inside. */
   heldHidden: boolean;
@@ -57,34 +72,48 @@ type FrameDialog = {
   openAs: number | null;
 };
 /** `listedBy` is the DevTools session of the process that last listed the frame; `undefined` for the page's own. */
-type Frame = { parentId: string; listedBy: string | undefined; shown: boolean | null; dialogs: Map<number, FrameDialog> };
+type Frame = {
+  parentId: string; listedBy: string | undefined; shown: boolean | null; dialogs: Map<number, FrameDialog>;
+  /** When it was last shown after being hidden: no dialog in it, or under it, opened before that. */
+  revealed?: When;
+};
 /** When something happened to a dialog, and what the page was taken to have done it for. */
-type Moment = { atEpochMs: number; trigger: DialogTrigger };
+type Moment = When & { trigger: DialogTrigger };
 
 /** The entries of the frames' dialogs: one `opened` and at most one `closed` for each time a dialog counted as open. */
 function createFrameLog() {
-  const log: DialogWatchEntry[] = [];
+  const log: (DialogWatchEntry & When & { notBefore?: When[] })[] = [];
   const entered = new Set<number>();
   let instances = 0;
-  const push = (kind: DialogWatchEntry["kind"], dialog: FrameDialog, { atEpochMs, trigger }: Moment, before?: DialogWatchEntry["before"]) => {
+  const push = (kind: DialogWatchEntry["kind"], dialog: FrameDialog, { atEpochMs, page, trigger }: Moment, extra: { before?: DialogWatchEntry["before"]; notBefore?: When[] } = {}) => {
     if (log.length >= FRAME_LOG_LIMIT) return;
-    log.push({ kind, id: dialog.openAs!, role: dialog.role, name: dialog.name, modal: dialog.modal, atEpochMs, trigger, focusMovedIn: null, inFrame: true, ...(before ? { before } : {}) });
+    log.push({ kind, id: dialog.openAs!, role: dialog.role, name: dialog.name, modal: dialog.modal, atEpochMs, page, trigger, focusMovedIn: null, inFrame: true, ...extra });
   };
   const noteEntered = (dialog: FrameDialog) => { if (dialog.entered && dialog.openAs !== null) entered.add(dialog.openAs); };
   return {
-    open(dialog: FrameDialog, atEpochMs: number) {
+    open(dialog: FrameDialog, when: When, notBefore: When[]) {
       dialog.openAs = instances++;
       noteEntered(dialog);
-      push("opened", dialog, dialog.heldHidden ? { atEpochMs, trigger: "unknown" } : dialog, dialog.heldHidden ? undefined : dialog.before);
+      if (dialog.heldHidden) push("opened", dialog, { ...when, trigger: "unknown" }, { notBefore });
+      else push("opened", dialog, dialog, { notBefore, ...(dialog.before ? { before: dialog.before } : {}) });
     },
-    close(dialog: FrameDialog, atEpochMs: number, trigger: DialogTrigger = "unknown") {
+    close(dialog: FrameDialog, when: When, trigger: DialogTrigger = "unknown") {
       if (dialog.openAs === null) return;
-      push("closed", dialog, { atEpochMs, trigger });
+      push("closed", dialog, { ...when, trigger });
       dialog.openAs = null;
     },
     noteEntered,
-    entries: (): DialogWatchEntry[] =>
-      log.map((entry) => ({ ...entry, focusMovedIn: entered.has(entry.id) })).sort((a, b) => a.atEpochMs - b.atEpochMs),
+    /** In time order, each placed by what is known by now of its document's clock. */
+    entries(): DialogWatchEntry[] {
+      const openedAt = new Map<number, number>();
+      return log.map((logged) => {
+        const { page, notBefore = [], ...entry } = logged;
+        // Two documents' offsets can differ by a few ms: a dialog never closes before it opened.
+        const atEpochMs = Math.max(placedAt({ atEpochMs: entry.atEpochMs, page }), ...notBefore.map(placedAt), openedAt.get(entry.id) ?? 0);
+        if (entry.kind === "opened") openedAt.set(entry.id, atEpochMs);
+        return { ...entry, atEpochMs, focusMovedIn: entered.has(entry.id) };
+      }).sort((a, b) => a.atEpochMs - b.atEpochMs);
+    },
   };
 }
 
@@ -102,13 +131,19 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
     if (frame.shown === false || above === false) return false;
     return frame.shown === null ? null : above;
   };
+  /** The reveals of a frame and of those above it. */
+  const revealsOf = (frameId: string): When[] => {
+    const frame = frames.get(frameId);
+    if (!frame) return [];
+    return [...(frame.revealed ? [frame.revealed] : []), ...revealsOf(frame.parentId)];
+  };
   const childrenOf = (frameId: string): string[] => [...frames].filter(([, frame]) => frame.parentId === frameId).map(([id]) => id);
   /** Before a dialog is forgotten. Hidden is an answer: only "not known" is a loss. */
   const noteLoss = (frameId: string) => {
     if (visibility(frameId) === null) lost(frameId);
   };
   const closeAll = (frameId: string, atEpochMs: number) => {
-    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { noteLoss(frameId); log.close(dialog, atEpochMs); }
+    for (const dialog of frames.get(frameId)?.dialogs.values() ?? []) { noteLoss(frameId); log.close(dialog, { atEpochMs }); }
     frames.get(frameId)?.dialogs.clear();
   };
   const remove = (frameId: string, atEpochMs: number) => {
@@ -119,12 +154,12 @@ function createFrameTree(log: ReturnType<typeof createFrameLog>, lost: (frameId:
   return {
     frames, childrenOf, remove, noteLoss,
     /** Opens and closes what a change of visibility changed. */
-    reconcile(atEpochMs: number) {
+    reconcile(when: When) {
       for (const [frameId, frame] of frames) {
         const visible = visibility(frameId);
         for (const dialog of frame.dialogs.values()) {
-          if (visible === false) { dialog.heldHidden = true; log.close(dialog, atEpochMs); }
-          if (visible === true && dialog.openAs === null) log.open(dialog, atEpochMs);
+          if (visible === false) { dialog.heldHidden = true; log.close(dialog, when); }
+          if (visible === true && dialog.openAs === null) log.open(dialog, when, revealsOf(frameId));
         }
       }
     },
@@ -152,25 +187,26 @@ export function createFrameDialogs(lost: (frameId: string) => void = () => {}) {
       if (frame) Object.assign(frame, { parentId, listedBy }); else frames.set(frameId, { parentId, listedBy, shown: null, dialogs: new Map() });
     },
     parentOf: (frameId: string) => frames.get(frameId)?.parentId ?? null,
-    shown(frameId: string, shown: boolean, atEpochMs: number) {
+    shown(frameId: string, shown: boolean, atEpochMs: number, page?: When["page"]) {
       const frame = frames.get(frameId);
       if (!frame) return;
+      if (shown && frame.shown === false) frame.revealed = { atEpochMs, page };
       frame.shown = shown;
-      reconcile(atEpochMs);
+      reconcile({ atEpochMs, page });
     },
     /** `false` when the frame is not listed, so the dialog cannot be placed. */
     opened(frameId: string, id: number, dialog: Omit<FrameDialog, "heldHidden" | "openAs">) {
       const frame = frames.get(frameId);
       if (!frame) return false;
       frame.dialogs.set(id, { ...dialog, heldHidden: false, openAs: null });
-      reconcile(dialog.atEpochMs);
+      reconcile(dialog);
       return true;
     },
-    closed(frameId: string, id: number, { atEpochMs, trigger }: Moment) {
+    closed(frameId: string, id: number, { trigger, ...when }: Moment) {
       const dialog = dialogIn(frameId, id);
       if (!dialog) return;
       noteLoss(frameId);
-      log.close(dialog, atEpochMs, trigger);
+      log.close(dialog, when, trigger);
       frames.get(frameId)!.dialogs.delete(id);
     },
     entered(frameId: string, id: number) {
@@ -203,7 +239,7 @@ const WATCH_FRAME_ELEMENT_FUNCTION = `function (binding, frameId) {
     const shown = isShown();
     if (shown === was || !element.isConnected) return;
     was = shown;
-    window[binding](JSON.stringify({ kind: "shown", frameId, shown }));
+    window[binding](JSON.stringify({ kind: "shown", frameId, shown, atEpochMs: performance.timeOrigin + performance.now() }));
   };
   const timer = setInterval(() => look(), ${SHOWN_POLL_MS});
   watches.set(frameId, { end: () => { look(); clearInterval(timer); } });
@@ -228,16 +264,28 @@ type Context = { sessionId: string | undefined; contextId: number };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Waits until `calls` is empty, those added meanwhile included, for `SETTLE_TIMEOUT_MS` at most; `false` at that limit. */
+async function answeredInTime(calls: ReadonlySet<Promise<void>>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), SETTLE_TIMEOUT_MS); });
+  const drain = (async () => { while (calls.size) await Promise.all(calls); return true; })();
+  const inTime = await Promise.race([drain, late]);
+  clearTimeout(timer);
+  return inTime;
+}
+
 /** What one watch holds: the dialogs so far, the document each frame shows now, and the calls still waiting for a reply. */
 function createWatchState(session: Session) {
   const pending = new Set<Promise<void>>();
+  /** The clocks still being asked: apart from `pending`, since a capture is not held or marked for one. */
+  const sampling = new Set<Promise<void>>();
   const report: FrameWatchReport = { watched: 0, failed: 0, error: null };
   /** The frames and documents already in `failed`, so each counts once. */
-  const counted = new Set<string>();
+  const lost = new Set<string>();
   /** `what` is a frame's id, or a document that has no frame known. */
   const lose = (what: string, why: string) => {
-    if (counted.has(what)) return;
-    counted.add(what);
+    if (lost.has(what)) return;
+    lost.add(what);
     report.failed += 1;
     report.error ??= why;
   };
@@ -246,6 +294,13 @@ function createWatchState(session: Session) {
     dialogs: createFrameDialogs((frameId) => lose(frameId, NEVER_SHOWN)),
     /** The documents the page-side watch was installed in. */
     installed: new WeakSet<Context>(),
+    sampling,
+    /** One for each document that has reported. */
+    clocks: new WeakMap<Context, DocumentClock>(),
+    /** Set once the frames are counted: what the page does after that is no part of the capture. */
+    counted: false,
+    /** Set once nothing more may be sent: a `send` on a closed session opens another socket. */
+    stopped: false,
     /** The top document's included. */
     contexts: new Map<string, Context>(),
     topFrameId: "",
@@ -258,15 +313,27 @@ function createWatchState(session: Session) {
       pending.add(task);
     },
     async settle() {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), SETTLE_TIMEOUT_MS); });
-      const drain = (async () => { while (pending.size) await Promise.all(pending); })();
-      if (await Promise.race([drain, late]) === "late") report.error ??= "not every frame answered in time";
-      clearTimeout(timer);
+      if (!await answeredInTime(pending)) report.error ??= "not every frame answered in time";
     },
   };
 }
 type WatchState = ReturnType<typeof createWatchState>;
+
+/** The clock of a document, asked for at its first report; its offset is filled in when the answers are. */
+function clockOf(state: WatchState, context: Context): DocumentClock {
+  const known = state.clocks.get(context);
+  if (known) return known;
+  const clock: DocumentClock = { offset: null };
+  state.clocks.set(context, clock);
+  const { session } = state;
+  const { sessionId, contextId } = context;
+  const expression = withRealTimers(PAGE_CLOCK_EXPRESSION);
+  const readPageClock = async () => (await session.send("Runtime.evaluate", { expression, contextId, returnByValue: true }, sessionId))?.result?.value;
+  const task: Promise<void> = sampleClockOffset(readPageClock, () => !state.stopped && !session.dropped())
+    .then((offset) => { clock.offset = offset; state.sampling.delete(task); });
+  state.sampling.add(task);
+  return clock;
+}
 
 /** Has the parent document report whether this frame's element is shown. */
 function watchElement(state: WatchState, frameId: string) {
@@ -349,8 +416,8 @@ function beforeReport(before: any): DialogWatchEntry["before"] {
 }
 
 /**
- * A dialog report as the watch sends it, on the worker's clock; `null` for anything else. The page can call the binding too,
- * and what it makes up must still be a `DialogEvent`.
+ * A dialog report as the watch sends it; `null` for anything else. The page can call the binding too, and what it makes up
+ * must still be a `DialogEvent`. `atEpochMs` is placed from the report's arrival; `pageAtMs` is the document's own time.
  */
 function dialogReport(message: any) {
   const { kind, id, role, name, modal, atEpochMs, sentAtMs, trigger, focusMovedIn } = message;
@@ -361,24 +428,35 @@ function dialogReport(message: any) {
   return {
     ...(before ? { before } : {}),
     kind, id: id as number, role: role as DialogWatchEntry["role"], name: name?.slice(0, NAME_LIMIT) ?? null, modal: modal as boolean,
-    atEpochMs: onWorkerClock(atEpochMs, sentAtMs), trigger: trigger as DialogTrigger, entered: focusMovedIn === true,
+    atEpochMs: onWorkerClock(atEpochMs, sentAtMs), pageAtMs: atEpochMs as number, trigger: trigger as DialogTrigger, entered: focusMovedIn === true,
   };
+}
+
+/** A parent document's word on one of its frame elements. A report with no time of its own is dated by its arrival. */
+function fromParent(state: WatchState, parentId: string, message: any) {
+  if (state.dialogs.parentOf(message.frameId) !== parentId) return;
+  const page = Number.isFinite(message.atEpochMs)
+    ? { atMs: message.atEpochMs as number, clock: clockOf(state, state.contexts.get(parentId)!) } : undefined;
+  state.dialogs.shown(message.frameId, message.shown === true, Date.now(), page);
+}
+
+/** A frame document's word on one of its dialogs. */
+function fromDialog(state: WatchState, frameId: string, message: any) {
+  const report = dialogReport(message);
+  if (!report) return;
+  const { pageAtMs, ...dialog } = report;
+  const timed = { ...dialog, page: { atMs: pageAtMs, clock: clockOf(state, state.contexts.get(frameId)!) } };
+  if (dialog.kind === "opened") {
+    // The top document is not listed and has its own watch: a report under its name is the page's doing.
+    if (!state.dialogs.opened(frameId, dialog.id, timed) && frameId !== state.topFrameId) state.lose(frameId, UNKNOWN_DOCUMENT);
+  } else if (dialog.kind === "closed") state.dialogs.closed(frameId, dialog.id, timed);
 }
 
 /** One report of a document's watch: what a frame element does (from its parent), or what a dialog does (from its own). */
 function fromBinding(state: WatchState, frameId: string, message: any) {
-  const { dialogs } = state;
-  if (message.kind === "shown") {
-    if (dialogs.parentOf(message.frameId) === frameId) dialogs.shown(message.frameId, message.shown === true, Date.now());
-  } else if (message.kind === "entered") dialogs.entered(frameId, message.id);
-  else {
-    const dialog = dialogReport(message);
-    if (dialog?.kind === "opened") {
-      // The top document is not listed and has its own watch: a report under its name is the page's doing.
-      if (!dialogs.opened(frameId, dialog.id, dialog) && frameId !== state.topFrameId) state.lose(frameId, UNKNOWN_DOCUMENT);
-    }
-    else if (dialog?.kind === "closed") dialogs.closed(frameId, dialog.id, dialog);
-  }
+  if (message.kind === "shown") fromParent(state, frameId, message);
+  else if (message.kind === "entered") state.dialogs.entered(frameId, message.id);
+  else fromDialog(state, frameId, message);
 }
 
 type EventHandlers = Record<string, (params: any, sessionId?: string) => void>;
@@ -442,7 +520,7 @@ function attachTree(state: WatchState, tree: any, sessionId?: string) {
 async function startWatching(state: WatchState) {
   const { session } = state;
   const events: EventHandlers = { ...frameEvents(state), ...documentEvents(state) };
-  session.onEvent((method, params, sessionId) => events[method]?.(params, sessionId));
+  session.onEvent((method, params, sessionId) => { if (!state.counted) events[method]?.(params, sessionId); });
   const { frameTree } = await session.send("Page.getFrameTree", {});
   state.topFrameId = frameTree.frame.id;
   await subscribe(state);
@@ -463,6 +541,7 @@ async function stopWatching(state: WatchState) {
   const { session, report } = state;
   // Asked before anything is sent: a `send` on a dropped session opens another socket, which subscribes to nothing.
   if (session.dropped()) {
+    state.stopped = true;
     session.close();
     report.error ??= "the DevTools session dropped, so frames were not watched throughout";
     return { entries: state.dialogs.entries(), report };
@@ -477,7 +556,11 @@ async function stopWatching(state: WatchState) {
     }
     await state.settle();
     countUnwatched(state);
+    state.counted = true;
+    // At the limit those documents keep the arrival's time, which is not an error: no dialog is lost.
+    await answeredInTime(state.sampling);
   } finally {
+    state.stopped = true;
     session.close();
   }
   return { entries: state.dialogs.entries(), report };
@@ -486,12 +569,15 @@ async function stopWatching(state: WatchState) {
 /** Starts the watch over the page's frames. Never throws: a session that cannot be had is a watch that reports why. */
 export async function startDialogFrameWatch(openSession: () => Session): Promise<DialogFrameWatch> {
   let session: Session | null = null;
+  let state: WatchState | null = null;
   try {
     session = openSession();
-    const state = createWatchState(session);
-    await startWatching(state);
-    return { stop: () => stopWatching(state) };
+    state = createWatchState(session);
+    const watched = state;
+    await startWatching(watched);
+    return { stop: () => stopWatching(watched) };
   } catch (error) {
+    if (state) state.stopped = true;
     session?.close();
     const report = { watched: 0, failed: 0, error: messageOf(error) };
     return { stop: async () => ({ entries: [], report }) };

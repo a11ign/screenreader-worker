@@ -131,8 +131,9 @@ const OBSERVE_SOURCE = `  // At most one scan per MIN_GAP: a page that animates 
  * in a frame a watch left by an earlier session is replaced, since its binding no longer reaches anyone.
  *
  * The page's times are `performance`'s, not `Date`: a frozen-page capture fixes `Date` at another instant (A11-697), which put
- * every entry before the capture began. That clock does not follow the machine's, so the worker moves each entry onto its own:
- * the top document's by an offset it measures (`clockOffset`), a frame's by the time its report says it was sent (`sentAtMs`).
+ * every entry before the capture began. That clock does not follow the machine's, so the worker moves each entry onto its own,
+ * by an offset it measures for the document (`sampleClockOffset`). A frame's report also says when it was sent (`sentAtMs`),
+ * which with its arrival places the entry when the document gives no offset.
  */
 export function dialogWatchExpression(frame: FrameDialogWatch | null = null): string {
   return `(() => {
@@ -220,11 +221,11 @@ export const SINCE_SCROLL_EXPRESSION = `new Promise((resolve) => {
 
 /**
  * A time the page gave, on the worker's clock: `pageNowMs` is what the page's clock read just before `now`. The time the reply
- * took to arrive is added to the result, so for a reply the worker asked for this is only the fallback of `clockOffset`.
+ * or report took to arrive is added to the result, so this is only the fallback and the upper limit of `clockOffset`.
  */
 export const onWorkerClock = (atMs: number, pageNowMs: number, now: number = Date.now()): number => now - (pageNowMs - atMs);
 
-/** What the top document's clock reads, on the clock its entries use: never `Date`, which a frozen page fixes. */
+/** What a document's clock reads, on the clock its entries use: never `Date`, which a frozen page fixes. */
 export const PAGE_CLOCK_EXPRESSION = "performance.timeOrigin + performance.now()";
 
 /** One asking of the page's clock: the worker's times before the send and after the reply, and the page's own in between. */
@@ -238,6 +239,28 @@ export function clockOffset(samples: readonly ClockSample[]): number | null {
   const roundTrip = (sample: ClockSample) => sample.repliedAtMs - sample.sentAtMs;
   const [shortest] = [...samples].sort((a, b) => roundTrip(a) - roundTrip(b));
   return shortest ? Math.round((shortest.sentAtMs + shortest.repliedAtMs) / 2 - shortest.pageMs) : null;
+}
+
+/** A11-1021: how many times a page's clock is asked for the offset to the worker's. */
+const CLOCK_SAMPLES = 5;
+
+/**
+ * `clockOffset` of a document, from asking `readPageClock` (`PAGE_CLOCK_EXPRESSION`) for as long as `goOn` says. A failure ends
+ * the sampling and the samples already taken still count; `null` when there is none. Never rejects.
+ */
+export async function sampleClockOffset(readPageClock: () => Promise<unknown>, goOn: () => boolean = () => true): Promise<number | null> {
+  const samples: ClockSample[] = [];
+  try {
+    while (samples.length < CLOCK_SAMPLES && goOn()) {
+      const sentAtMs = Date.now();
+      const pageMs = await readPageClock();
+      if (typeof pageMs !== "number") throw new Error("the page gave no time");
+      samples.push({ sentAtMs, repliedAtMs: Date.now(), pageMs });
+    }
+  } catch (error) {
+    void error; // with no sample, the caller places the entries from the report's or reply's arrival
+  }
+  return clockOffset(samples);
 }
 
 /** When the walk's Tab presses were sent, and when it ended. */
