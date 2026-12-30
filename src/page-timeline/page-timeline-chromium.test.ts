@@ -65,11 +65,11 @@ async function open(cdp: Cdp, name: string) {
   await sleep(SETTLE_MS);
 }
 
-/** `apart` waits between the two halves, so a page's timer set on `keydown` cannot race the `keyup`. */
-async function press(cdp: Cdp, key: string, code = `Key${key.toUpperCase()}`, apart = 0) {
+/** `between` is waited for between the two halves, so a page's timer set on `keydown` cannot race the `keyup`. */
+async function press(cdp: Cdp, key: string, code = `Key${key.toUpperCase()}`, between?: () => Promise<unknown>) {
   const windowsVirtualKeyCode = key === "Tab" ? 9 : key.toUpperCase().charCodeAt(0);
   await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode, ...(key.length === 1 ? { text: key } : {}) });
-  if (apart) await sleep(apart);
+  await between?.();
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
   await sleep(SETTLE_MS);
 }
@@ -202,19 +202,21 @@ test("6: pointer events, and the ones the browser makes after a scroll with no m
 });
 
 test("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", { skip: SKIP }, async () => {
-  // Long enough for a 0 ms timer and its microtasks; the run is made twice, so the usual pause would take the test past 5 s.
-  const PAUSE_MS = 80;
+  // Each step ends when the page's own log holds its last line: a step begun before the one before it has fired its timer can come ahead of
+  // that timer, with or without the recorder.
   const run = async (cdp: Cdp) => {
+    const logged = (line: string) => until(`the page to log "${line}"`, 5_000, async () => (await cdp.evaluate("log")).includes(line));
     await cdp.evaluate("document.getElementById('go').focus()");
-    await press(cdp, "x", "KeyX", PAUSE_MS);
+    await logged("focusin timer");
+    await press(cdp, "x", "KeyX", () => logged("keydown timer"));
+    await logged("keyup timer");
     await mouse(cdp, "mousePressed", 500, 500);
-    await sleep(PAUSE_MS);
+    await logged("pointerdown timer");
     await mouse(cdp, "mouseReleased", 500, 500);
-    await sleep(PAUSE_MS);
     await cdp.evaluate("setTimeout(act, 0)");
-    await sleep(PAUSE_MS);
+    await logged("observer");
     await cdp.evaluate("scrollTo(0, 500)");
-    await sleep(PAUSE_MS);
+    await logged("scroll timer");
   };
   const look = async (cdp: Cdp) => {
     const { nodes } = await cdp.send("Accessibility.getFullAXTree");

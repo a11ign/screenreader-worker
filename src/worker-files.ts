@@ -22,6 +22,7 @@ export const WORKER_FILES = [
   // still open (every module that opens a socket to the browser imports that).
   "edge-freeze.ts",
   "edge-thread-look.ts",
+  "nvda-frozen-stack.ts",
   "cdp-calls.ts",
   // A11-1061: the errors only the box knows; `server.ts` and `capture-setup.ts` import it.
   "box-errors.ts",
