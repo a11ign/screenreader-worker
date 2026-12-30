@@ -421,6 +421,24 @@ async function pageTarget(): Promise<UsablePageTarget> {
 }
 
 /**
+ * A11-1151: does the browser on the DevTools port still answer? Any HTTP answer says so; which page it shows is not asked. As
+ * patient as `pageTarget`, so a busy browser is not taken for a hung one.
+ */
+export async function browserAnswers({ port = CDP_PORT, timeoutMs = CDP_LIST_TIMEOUT_MS, retryMs = CDP_LIST_RETRY_MS } = {}): Promise<boolean> {
+  for (let attempt = 1; attempt <= CDP_LIST_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(`http://${CDP_HOST}:${port}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
+      await response.body?.cancel();
+      return true;
+    } catch (error) {
+      void error; // refused or not in time: asked again
+      if (attempt < CDP_LIST_ATTEMPTS) await new Promise((r) => setTimeout(r, retryMs));
+    }
+  }
+  return false;
+}
+
+/**
  * Point the existing window at a new URL and wait for the load event.
  *
  * Waiting for `Page.loadEventFired` rather than returning on the navigate acknowledgement matters: the

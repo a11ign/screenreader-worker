@@ -24,7 +24,7 @@ import { writeCleanExit } from "./browser-profile.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
-import { boxErrors, watchBrowserExit, type BrowserErrors } from "./box-errors.ts";
+import { boxErrors, exitCodeText, watchBrowserExit, type BrowserErrors } from "./box-errors.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
@@ -52,7 +52,7 @@ import {
 import {
   readOpenDialog,
   currentPageUrl, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
-  closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
+  browserAnswers, closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
 } from "./browser-session.ts";
 import {
   heardRefreshed, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, pressRefreshKey, REFRESH_ANSWER_MS,
@@ -296,6 +296,27 @@ export async function endCaptureBrowser(mark: (event: string, info?: Record<stri
   else await closeBrowser(diag, null);
 }
 
+/** How a browser's process ended, or `null` while it runs or where we hold no handle on it. */
+function processEnd(browser: Untyped): { exitCode: string | null; signal: string | null } | null {
+  if (typeof browser?.exitCode !== "number" && typeof browser?.signalCode !== "string") return null;
+  return { exitCode: exitCodeText(browser.exitCode), signal: browser.signalCode ?? null };
+}
+
+/**
+ * A11-1151: fails the capture as `browser-lost` when its browser has ended, or answers nothing, and this worker did not end it.
+ * Many probes catch their own errors and go on with no browser, so this is what keeps such a capture from being answered.
+ */
+export async function failIfBrowserLost(browser: Untyped, diag: Pick<Diag, "mark">, answers: () => Promise<boolean> = browserAnswers) {
+  if (browser && endedBrowsers.has(browser)) return;
+  const answered = !processEnd(browser) && await answers();
+  // Read again: a browser that is going may not have ended yet when it was first asked.
+  const end = processEnd(browser);
+  if (answered && !end) return;
+  diag.mark("browserLost", { ended: !!end, ...end });
+  const how = end ? `ended (${end.exitCode ? `exit code ${end.exitCode}` : `signal ${end.signal}`})` : "no longer answers";
+  throw captureFault(FAULT.BROWSER_LOST, `the capture's browser ${how}, so what was read after that is not of the page`);
+}
+
 /** Run `taskkill` and wait for it. Exit 128 (nothing matched) rejects, and is not an error here. */
 async function taskkill(args: string[]) {
   await new Promise<void>((resolve) => {
@@ -480,6 +501,7 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
     taken = { notPreparedBecause: null, preparedAgeMs: start.ageMs, partsMs: { ...start.value.partsMs } };
     activeApp = app;
     current = { browser: start.value.browser, profileDir: start.value.profileDir };
+    boxErrors.browser().taken();
     diag.mark("preparedStartTaken", { ageMs: start.ageMs });
     await beforeBrowser?.().catch((error: unknown) => failedStart(diag, current!.browser, error));
     return current.browser;
@@ -490,6 +512,7 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
     const startedAt = Date.now();
     const started = await startBrowser(diag, app, extraArgs);
     taken.partsMs.browser = Date.now() - startedAt;
+    boxErrors.browser().taken();
     return started.browser;
   } catch (error) {
     return failedStart(diag, null, error);
@@ -2050,6 +2073,7 @@ async function closeBrowser(diag: Diag, browser: Untyped) {
   await ensureGuidepup();
   // Whatever `openPage` actually launched, which is not necessarily what this request asked for.
   const app = runningApp();
+  boxErrors.browser().closing();
   diag.mark("browserCloseAsked");
   // A process that has already gone emits no further `exit` to wait for.
   const gone = !!browser && (typeof browser.exitCode === "number" || typeof browser.signalCode === "string");

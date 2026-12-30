@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOX_ERROR_KINDS, crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
-  watchBrowserExit, type BoxError, type BoxErrorKind,
+  watchBrowserExit, type BoxError, type BoxErrorKind, type BrowserErrors,
 } from "./box-errors.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { WORKER_FILES } from "./worker-files.ts";
@@ -21,13 +21,13 @@ function recorder() {
   return { said, record: (kind: BoxErrorKind) => { said.push(kind); } };
 }
 
-/** The sample `control`'s reader is tested against too: an entry is exactly these four fields. */
+/** The sample `control`'s reader is tested against too: an entry is these four fields, and a crashed browser's two more. */
 const SAMPLE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "recent-errors.json"), "utf8")) as BoxError[];
 
 test("the list is told in the shape control reads", () => {
   let tick = 0;
   const errors = createBoxErrors({ now: () => AT + 60_000 * tick++ });
-  for (const { kind, reader, id } of SAMPLE) errors.record(kind, reader, id);
+  for (const { kind, reader, id, exitCode, during } of SAMPLE) errors.record(kind, reader, id, during ? { exitCode: exitCode!, during } : undefined);
   assert.deepEqual(errors.recent(), SAMPLE);
   const own = createBoxErrors({ now: () => AT });
   own.record("disk-low");
@@ -112,14 +112,14 @@ test("the same socket error seen by two handlers is one entry", () => {
 test("one browser has one crash and one failed start, whichever place sees it first, and the next browser its own", () => {
   const errors = createBoxErrors();
   const first = errors.browserLaunched();
-  first.crashed();
+  first.exited(0xc0000005);
   first.lost("guidepup");
   first.didNotStart();
   first.didNotStart();
   const second = errors.browserLaunched();
   assert.equal(errors.browser(), second);
   second.lost("own");
-  second.crashed();
+  second.exited(0xc0000005);
   assert.deepEqual(kinds(errors.recent()), ["browser-crashed", "browser-start-failed", "browser-crashed"]);
 });
 
@@ -129,19 +129,61 @@ test("a browser this worker is ending does not count as lost, and an exception e
   browser.end();
   browser.lost("guidepup");
   assert.deepEqual(errors.recent(), []);
-  browser.crashed();
+  browser.exited(0xc0000005);
   assert.deepEqual(kinds(errors.recent()), ["browser-crashed"]);
 });
 
 test("only an exception code is a browser's crash", () => {
   for (const crash of [0x80000000, 0xc0000005, 0x80000003, 0xc0000409, -1073741819]) assert.equal(isCrashExit(crash), true, `${crash}`);
   for (const not of [null, 0, 1, 128, 0x7fffffff, 0xc000013a, -1073741510, 0x40010004, 0xffffffff, -1]) assert.equal(isCrashExit(not), false, `${not}`);
-  let crashes = 0;
+  const codes: (number | null)[] = [];
   const child = new EventEmitter();
-  watchBrowserExit(child, { crashed: () => { crashes += 1; } });
+  watchBrowserExit(child, { exited: (code) => { codes.push(code); } });
   child.emit("exit", 1);
-  child.emit("exit", 0xc0000005);
-  assert.equal(crashes, 1);
+  child.emit("exit", null);
+  assert.deepEqual(codes, [1, null], "every exit is handed on; `isCrashExit` decides what it says");
+});
+
+/** What one launched browser says of the box, after `what` happens to it. */
+function saidBy(what: (browser: BrowserErrors) => void) {
+  const errors = createBoxErrors();
+  what(errors.browserLaunched());
+  return errors.recent().map(({ kind, reader, exitCode, during }) => ({ kind, reader, exitCode, during }));
+}
+const crash = (exitCode: string | null, during: string, reader = "none") => ({ kind: "browser-crashed", reader, exitCode, during });
+
+test("an exit this worker asked for is no crash, whatever its code short of an exception", () => {
+  for (const code of [0, 1, 0xc000013a, 0x40010004, 0xffffffff, null]) {
+    assert.deepEqual(saidBy((b) => { b.taken(); b.closing(); b.exited(code); }), [], `${code}`);
+  }
+});
+
+test("a real crash is one entry with its code and its moment: waiting, in a capture, or closing", () => {
+  assert.deepEqual(saidBy((b) => b.exited(0xc0000005)), [crash("0xc0000005", "waiting")]);
+  assert.deepEqual(saidBy((b) => { b.taken(); b.exited(-1073741819); }), [crash("0xc0000005", "capture")]);
+  assert.deepEqual(saidBy((b) => { b.taken(); b.closing(); b.exited(0x80000003); }), [crash("0x80000003", "closing")]);
+  assert.deepEqual(saidBy((b) => { b.end(); b.exited(0xc0000005); }), [crash("0xc0000005", "closing")], "ending it is asking it to close");
+});
+
+test("a crash seen by both the exit and the capture's fault is one entry, with the code", () => {
+  assert.deepEqual(saidBy((b) => { b.taken(); b.exited(0xc0000409); b.closing(); b.lost("own"); }), [crash("0xc0000409", "capture")]);
+});
+
+test("a browser that ended by itself with no exception code is lost with that code", () => {
+  assert.deepEqual(saidBy((b) => { b.taken(); b.exited(0); b.closing(); b.lost("guidepup"); }), [crash("0x00000000", "capture", "guidepup")]);
+  assert.deepEqual(saidBy((b) => { b.taken(); b.exited(1); b.end(); b.lost("own"); }), [crash("0x00000001", "capture", "own")]);
+});
+
+test("a hung browser our own taskkill then ended is lost with no code, never our 1", () => {
+  assert.deepEqual(saidBy((b) => { b.taken(); b.closing(); b.exited(1); b.lost("own"); }), [crash(null, "capture", "own")]);
+  assert.deepEqual(saidBy((b) => { b.lost("own"); }), [crash(null, "waiting", "own")]);
+});
+
+test("an entry kept before A11-1151, with no code and no moment, is still read", () => {
+  const old = { id: "crash-1", at: new Date(AT).toISOString(), kind: "browser-crashed", reader: "none" };
+  const errors = createBoxErrors({ files: { read: () => JSON.stringify([old]), write: () => undefined } });
+  errors.keepIn("x", assert.fail);
+  assert.deepEqual(errors.recent(), [old]);
 });
 
 const start = "[run-server] starting C:\\Program Files\\nodejs\\node.exe at Sun 12/27/2026 12:00:00.00";

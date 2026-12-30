@@ -47,6 +47,8 @@ const world = rs.hoisted(() => {
     /** A11-1046: what the page watch answers, and how often it was asked. */
     asLoaded: false, watchFails: false, asked: 0,
     tabbableAhead: 0,
+    /** A11-1151: what a load throws from the moment a test sets it. */
+    loadThrows: undefined as Error | undefined,
   };
   const elements = (): Element[] => state.empty ? [] : [
     { type: "heading", say: () => "Title, heading, level 1" },
@@ -138,10 +140,11 @@ const world = rs.hoisted(() => {
     Object.assign(state, {
       menu: "at-once", open: false, submitted: false, leavesSite: false, url: URL, caret: -1, focus: -1, acts: 0, keys: [],
       navigations: 0, navigationFails: false, log: [], opensAfterTheRead: false, submit: false, goesMute: false, mute: false, focusRestores: 0, toolbarAtEnd: false, inToolbar: false, loadLeavesKeyboard: false,
-      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, focusMode: false, heard: [], ...over,
+      frontGivesKeyboard: false, loadLandsElsewhere: false, emptyLoads: 0, empty: false, refreshes: 0, sinceScroll: [], scrollsAsked: 0, onScrollSettle: undefined, onRefocus: undefined, onBringToFront: undefined, refocuses: 0, tabbableAhead: 0, asLoaded: false, watchFails: false, asked: 0, focusMode: false, heard: [], loadThrows: undefined, ...over,
     });
   };
   const load = async () => {
+    if (state.loadThrows) throw state.loadThrows;
     if (state.navigationFails) throw new Error("navigation timed out");
     state.navigations += 1;
     state.empty = state.navigations <= state.emptyLoads;
@@ -241,6 +244,7 @@ rs.mock("./browser-session.ts", () => {
 });
 
 import { createDiagnostics } from "./capture-pure.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
 import { forBackend, readingWith } from "./screen-reader-backend.ts";
 import { finishDialogWatch } from "./capture-core.ts";
 import { liveModeSoundSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
@@ -812,3 +816,20 @@ test("every probe's load goes through the one decision: a watch that fails loads
 test("a page that says nothing of its focus or scroll is recorded as unread, not as unmoved", async () => {
   assert.deepEqual(await liveModeSoundSeams(async () => undefined).page(), { focusEvents: null, scroll: null });
 });
+
+// A11-1151: the six crashes ended the browser during this load, and the capture went on to be answered with no browser.
+test("a browser lost in the load after a walk that left the page ends the probes there", async () => {
+  const lost = captureFault(FAULT.BROWSER_LOST, "CDP: the browser closed the connection");
+  const probes = capture({ toolbarAtEnd: true, onBringToFront: async () => { world.state.loadThrows = lost; } }, {}, (event) => {
+    assert.notEqual(event, "keyboardReturn", "nothing is recorded as returned once the browser is gone");
+  });
+  await assert.rejects(probes, (error) => error === lost);
+});
+
+// A11-1151: the two focus probes catch their own errors, and a swallowed one would leave no load mark for the later steps to read.
+for (const flag of ["probeFocusContext", "probeFocusReveal"]) {
+  test(`a browser lost in the load before ${flag} is not swallowed by the probe`, async () => {
+    const lost = captureFault(FAULT.BROWSER_LOST, "CDP: the browser closed the connection");
+    await assert.rejects(capture({}, { [flag]: true }, (event) => { if (event === "probeOrder") world.state.loadThrows = lost; }), (error) => error === lost);
+  });
+}

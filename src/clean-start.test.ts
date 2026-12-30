@@ -14,11 +14,13 @@ import { cleanStartRecord } from "./clean-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import {
-  endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken,
+  endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken, stopAndCleanup,
+  endCaptureBrowser, failIfBrowserLost,
 } from "./capture-setup.ts";
+import { boxErrors } from "./box-errors.ts";
 
 type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
-const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, children: [] as unknown[], order: [] as string[] }));
+const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, closeExitCode: 0, children: [] as unknown[], order: [] as string[] }));
 const children = () => world.children as Child[];
 
 rs.mock("@guidepup/guidepup", () => ({
@@ -67,7 +69,7 @@ rs.mock("./browser-session.ts", () => ({
   navigateExisting: async () => ({ loadedBy: "load" }),
   closeBrowserOverCdp: async () => {
     const open = (world.children as Child[]).filter((child) => child.exitCode === null);
-    setImmediate(() => open.forEach((child) => { child.exitCode = 0; child.emit("exit", 0, null); }));
+    setImmediate(() => open.forEach((child) => { child.exitCode = world.closeExitCode; child.emit("exit", child.exitCode, null); }));
     return true;
   },
 }));
@@ -91,6 +93,7 @@ beforeEach(async () => {
   world.readers.length = 0;
   world.processes = "";
   world.alreadyRunning = false;
+  world.closeExitCode = 0;
   world.children.length = 0;
   world.order.length = 0;
 });
@@ -191,4 +194,45 @@ test("an NVDA that would not stop is not made ready as a new one", async () => {
   const next = await capture("guidepup");
   expect(next.taken.notPreparedBecause).toContain("would not stop");
   expect(next.reader).toBe("new");
+});
+
+/** A11-1151: the moment of the crash entries made while `run` crashes a launched browser. */
+async function momentsOf(run: () => Promise<unknown>) {
+  const before = boxErrors.recent().length;
+  await run();
+  return boxErrors.recent().slice(before).map((entry) => [entry.kind, entry.during]);
+}
+const crashNow = (child: Child) => { child.exitCode = 0xc0000005; child.emit("exit", child.exitCode, null); };
+
+test("a crash says whether no capture had the browser yet, one had it, or it was being closed", async () => {
+  await capture("guidepup");
+  await prepareNextStart();
+  expect(await momentsOf(async () => crashNow(open()[0]!))).toEqual([["browser-crashed", "waiting"]]);
+
+  await endPreparedStart("test");
+  await prepareNextStart();
+  expect(await momentsOf(async () => {
+    await openPage("http://127.0.0.1/page", createDiagnostics(), { beforeBrowser: async () => startScreenReader(createDiagnostics()) });
+    expect(startTaken().notPreparedBecause).toBeNull();
+    crashNow(open()[0]!);
+  })).toEqual([["browser-crashed", "capture"]]);
+
+  await endPreparedStart("test");
+  expect(await momentsOf(async () => {
+    await capture("own");
+    expect(startTaken().notPreparedBecause).not.toBeNull();
+    crashNow(open().at(-1)!);
+  })).toEqual([["browser-crashed", "capture"]]);
+
+  world.closeExitCode = 0xc0000005;
+  const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+  expect(await momentsOf(() => stopAndCleanup(createDiagnostics(), browser))).toEqual([["browser-crashed", "closing"]]);
+});
+
+// A11-1151: the memory guard's end is this worker's own, so the check before the answer says nothing of that browser.
+test("a browser the memory guard ended is not judged lost", async () => {
+  const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+  await endCaptureBrowser(() => undefined);
+  expect(browser!.exitCode).toBe(0);
+  await expect(failIfBrowserLost(browser, createDiagnostics(), async () => false)).resolves.toBeUndefined();
 });

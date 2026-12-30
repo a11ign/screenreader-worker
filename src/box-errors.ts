@@ -3,7 +3,7 @@
  * so the job service cannot see them. They are kept in a small file beside the log, so a restart does not lose them, and `/health` tells the newest as
  * `recentErrors`, which the control plane reads with the poll it already makes.
  *
- * An entry is closed words, a time and an id: never a message, a page address, page text or speech, which a message can quote.
+ * An entry is closed words, a time, an id and, for a crashed browser, its exit code: never a message, a page address, page text or speech, which a message can quote.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -13,7 +13,15 @@ import { FAULT, faultCode } from "./capture-faults.ts";
 export const BOX_ERROR_KINDS = ["reader-crashed", "reader-start-failed", "browser-crashed", "browser-start-failed", "capture-server-crashed", "disk-low"] as const;
 export type BoxErrorKind = (typeof BOX_ERROR_KINDS)[number];
 export type BoxErrorReader = "guidepup" | "own" | "none";
-export type BoxError = { id: string; at: string; kind: BoxErrorKind; reader: BoxErrorReader };
+/** Where a browser was when it was lost: made ready ahead with no capture yet, in a capture, or asked by this worker to close. */
+export type BrowserMoment = "waiting" | "capture" | "closing";
+/** What a `browser-crashed` entry adds (A11-1151). `exitCode` is `null` where the process had not ended by itself, or gave no code. */
+export type BrowserExit = { exitCode: string | null; during: BrowserMoment };
+/** Entries a box kept from before A11-1151 have neither of `BrowserExit`'s fields. */
+export type BoxError = { id: string; at: string; kind: BoxErrorKind; reader: BoxErrorReader } & Partial<BrowserExit>;
+
+/** An exit code as Windows writes it: unsigned, 8 hex digits. */
+export const exitCodeText = (code: number | null): string | null => (code === null ? null : `0x${(code >>> 0).toString(16).padStart(8, "0")}`);
 
 export const KEPT_ERRORS = 200;
 export const TOLD_ERRORS = 50;
@@ -37,12 +45,16 @@ const isEntry = (value: unknown): value is BoxError => {
 };
 
 export type BrowserErrors = {
-  /** It died by a fault of its own, said by its exit. */
-  crashed: () => void;
+  /** A capture has it now. */
+  taken: () => void;
+  /** This worker is asking it to close. */
+  closing: () => void;
+  /** Its process ended, with this code. */
+  exited: (code: number | null) => void;
   /** It stopped answering a capture. No crash when this worker is the one that ended it. */
   lost: (reader: BoxErrorReader) => void;
   didNotStart: () => void;
-  /** This worker is ending it. */
+  /** This worker is ending it mid-capture, so a capture that loses it says nothing of the browser. */
   end: () => void;
 };
 
@@ -60,10 +72,10 @@ export function createBoxErrors({ now = Date.now, files = REAL_FILES }: { now?: 
     }
   }
 
-  function record(kind: BoxErrorKind, reader: BoxErrorReader = "none", id?: string) {
+  function record(kind: BoxErrorKind, reader: BoxErrorReader = "none", id?: string, exit?: BrowserExit) {
     if (id !== undefined && entries.some((entry) => entry.id === id)) return;
     const at = now();
-    entries = [...entries, { id: id ?? `${at}-${process.pid}-${++recorded}`, at: new Date(at).toISOString(), kind, reader }].slice(-KEPT_ERRORS);
+    entries = [...entries, { id: id ?? `${at}-${process.pid}-${++recorded}`, at: new Date(at).toISOString(), kind, reader, ...exit }].slice(-KEPT_ERRORS);
     save();
   }
 
@@ -71,13 +83,27 @@ export function createBoxErrors({ now = Date.now, files = REAL_FILES }: { now?: 
   const run = `${Math.round(performance.timeOrigin)}-${process.pid}`;
   let launches = 0;
   function browserErrors(launch: number): BrowserErrors {
+    let holder: "waiting" | "capture" = "waiting";
+    let asked = false;
     let ending = false;
-    const crashed = (reader: BoxErrorReader = "none") => record("browser-crashed", reader, `crash-${run}-${launch}`);
+    /** The exit that came before this worker asked the browser to close; one that came after is our own doing. */
+    let byItself: BrowserExit | null = null;
+    const crashed = (reader: BoxErrorReader, exit: BrowserExit) => record("browser-crashed", reader, `crash-${run}-${launch}`, exit);
     return {
-      crashed: () => crashed(),
-      lost: (reader) => { if (!ending) crashed(reader); },
+      taken: () => { holder = "capture"; },
+      closing: () => { asked = true; },
+      exited: (code) => {
+        const exit: BrowserExit = { exitCode: exitCodeText(code), during: asked ? "closing" : holder };
+        if (!asked) byItself = exit;
+        if (isCrashExit(code)) crashed("none", exit);
+      },
+      // Told after the capture's cleanup, so the moment is the one before this worker asked it to close.
+      lost: (reader) => {
+        if (byItself) crashed(reader, byItself);
+        else if (!ending) crashed(reader, { exitCode: null, during: holder });
+      },
       didNotStart: () => record("browser-start-failed", "none", `start-${run}-${launch}`),
-      end: () => { ending = true; },
+      end: () => { asked = true; ending = true; },
     };
   }
   let browser = browserErrors(launches);
@@ -136,10 +162,8 @@ export function isCrashExit(code: number | null): boolean {
 
 type Exits = { on(event: "exit", listener: (code: number | null) => void): unknown };
 
-export function watchBrowserExit(child: Exits, browser: Pick<BrowserErrors, "crashed">) {
-  child.on("exit", (code) => {
-    if (isCrashExit(code)) browser.crashed();
-  });
+export function watchBrowserExit(child: Exits, browser: Pick<BrowserErrors, "exited">) {
+  child.on("exit", (code) => browser.exited(code));
 }
 
 const STARTING = "[run-server] starting ";

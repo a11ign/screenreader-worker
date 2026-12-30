@@ -63,7 +63,7 @@ import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   openPage, openFrozenPage, finishLater, startTaken, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, failIfBrowserLost, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -395,6 +395,8 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
     // A11-743: the page dialogs that opened or closed while the capture ran, from the DOM; read once, here, and the watch removed.
     dialogWatchRead = true;
     const dialogEvents = await finishDialogWatch(diag, captureStartedAtMs);
+    // A11-1151: the last thing before the answer. A browser that is gone by now took words with it.
+    await failIfBrowserLost(browser, diag);
     // A request can complete without throwing while NVDA is silent or still attached to a
     // blank document. Never preserve that state for the next capture: reusing it turns one
     // transient readiness failure into a whole run of confident empty captures. The host-side

@@ -122,6 +122,7 @@ rs.mock("./capture-setup.ts", () => ({
   requestedPageTitle: async () => world.state.pageTitle,
   recordStartupHealth: async () => undefined,
   readWithRetry: async () => world.state.transcript,
+  failIfBrowserLost: async () => undefined,
   stopAndCleanup: async () => undefined,
   endCaptureProfile: async () => undefined,
   NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
