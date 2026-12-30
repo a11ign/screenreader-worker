@@ -51,6 +51,15 @@ test("a log with no freeze, a freeze with no stacks and no log at all are three 
   assert.deepEqual(readFrozenStack(join(tmpdir(), "no-such-folder", "nvda.log")), { found: false, reason: "no-log" });
 });
 
+test("a log that is there and cannot be read is not said to be missing", () => {
+  const folder = mkdtempSync(join(tmpdir(), "nvda-stack-")); // a folder in the log's place: opening or reading it fails on every system
+  try {
+    assert.deepEqual(readFrozenStack(folder), { found: false, reason: "unreadable" });
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
 test("only the end of a long log is read", () => {
   const folder = mkdtempSync(join(tmpdir(), "nvda-stack-"));
   try {

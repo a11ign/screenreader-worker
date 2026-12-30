@@ -59,7 +59,9 @@ export function frozenStackIn(log: string): FrozenStack {
 /** NVDA's default log, which guidepup's NVDA and ours both write. */
 export const nvdaLog = () => join(tmpdir(), "nvda.log");
 
-/** What the running NVDA's log says of a freeze. It never throws: a log that is not there is an answer. */
+const isMissing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** What the running NVDA's log says of a freeze. It never throws: a log that is not there, or that cannot be read, is an answer. */
 export function readFrozenStack(path = nvdaLog()): FrozenStack {
   let file: number | undefined;
   try {
@@ -68,8 +70,8 @@ export function readFrozenStack(path = nvdaLog()): FrozenStack {
     const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES));
     const read = readSync(file, bytes, 0, bytes.length, size - bytes.length);
     return frozenStackIn(bytes.toString("utf8", 0, read));
-  } catch {
-    return { found: false, reason: "no-log" };
+  } catch (error) {
+    return { found: false, reason: isMissing(error) ? "no-log" : "unreadable" };
   } finally {
     if (file !== undefined) closeSync(file);
   }
