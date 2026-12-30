@@ -32,6 +32,8 @@ import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { frozenHostOf, openFrozenGuard, resolverRuleSwitch, type FrozenGuard, type FrozenPage } from "./frozen-page.ts";
 import { readBrowserProcesses } from "./browser-memory.ts";
 import { releaseProfile, type ProfileSeams } from "./profile-release.ts";
+import { forgetCdpCalls } from "./cdp-calls.ts";
+import { armEdgeWatch, closingWatchedBrowser, settleEdgeWatch } from "./edge-freeze.ts";
 import { snapshotWindows } from "./window-snapshot.ts";
 import {
   heardOnlyBlank,
@@ -283,13 +285,15 @@ let current: { browser: Untyped; profileDir: string } | null = null;
  * neither.
  *
  * @param {(event: string, info?: Record<string, unknown>) => void} mark where the closing is recorded
+ * @param why who asked for it, in the record
  */
-export async function endCaptureBrowser(mark: (event: string, info?: Record<string, unknown>) => void) {
+export async function endCaptureBrowser(mark: (event: string, info?: Record<string, unknown>) => void, why: "memory guard" | "edge frozen" = "memory guard") {
   const diag = { mark } as unknown as Diag;
-  await prepared.end("memory guard");
+  await settleEdgeWatch(); // A11-1161: a silent Edge is looked at before it is closed
+  await prepared.end(why);
   const ending = current;
   if (ending?.browser) endedBrowsers.add(ending.browser);
-  mark("browserDiscarded", { why: "memory guard" });
+  mark("browserDiscarded", { why });
   boxErrors.browser().end();
   // With none tracked, the image is still closed: an abandoned capture may have one this module no longer holds.
   if (ending) await closeAndRemove(diag, ending);
@@ -355,6 +359,7 @@ function profileSeams(app: BrowserPreset): ProfileSeams {
  * landed on the wrong page. Marks it.
  */
 export async function endCaptureProfile(diag: Diag, why: string, app: BrowserPreset = runningApp()) {
+  await settleEdgeWatch();
   diag.mark("profileProcessesEnded", { why, ...await releaseProfile(profileSeams(app)) });
 }
 
@@ -425,7 +430,7 @@ export function browserOfferedNoPage(): Error {
 }
 
 /** What a prepared start holds. */
-type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number> };
+type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number>; portAnswered: boolean };
 
 /** The last request's start, which the next one is made ready for. */
 let lastRequest: StartRequest | null = null;
@@ -444,11 +449,12 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
   let started: Awaited<ReturnType<typeof startBrowser>> | null = null;
   try {
     started = await startBrowser(diag, app, request.launchArgs);
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    const portAnswered = await waitForPageTarget();
+    if (!portAnswered) throw browserOfferedNoPage();
     partsMs.browser = Date.now() - startedAt;
-    return { ...started, partsMs };
+    return { ...started, partsMs, portAnswered };
   } catch (error) {
-    if (started) await endReadyStart({ ...started, partsMs });
+    if (started) await endReadyStart({ ...started, partsMs, portAnswered: false });
     else await stopScreenReader(diag);
     throw error;
   }
@@ -503,6 +509,8 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
     current = { browser: start.value.browser, profileDir: start.value.profileDir };
     boxErrors.browser().taken();
     diag.mark("preparedStartTaken", { ageMs: start.ageMs });
+    // A11-1161: watched from here, since it may have frozen while it waited.
+    watchForFreeze(current.browser, diag, start.value.portAnswered);
     await beforeBrowser?.().catch((error: unknown) => failedStart(diag, current!.browser, error));
     return current.browser;
   }
@@ -569,7 +577,17 @@ export async function openPage(url: string, diag: Diag, { app = browserFor(), ba
   setExpectedPageUrl(url);
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  return navigateLaunched(url, diag, await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser }), { jsDialogWatch, recorder });
+  const browser = await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser });
+  watchForFreeze(browser, diag);
+  return navigateLaunched(url, diag, browser, { jsDialogWatch, recorder });
+}
+
+/** A11-1161: the attempt's watch starts on this browser, unless it already has. */
+const watchForFreeze = (browser: Untyped, diag: Diag, heard?: boolean) => armEdgeWatch(browser, (event, info) => diag.mark(event, info), heard);
+
+/** The launched browser gave no page. A frozen one did start (A11-1161): one freeze is one error, and its fault has already been told. */
+async function noPageError(): Promise<Error> {
+  return await settleEdgeWatch() ? new Error("the browser is frozen") : browserOfferedNoPage();
 }
 
 /**
@@ -587,7 +605,7 @@ export type NavigationRecorder = { beforeNavigation: () => Promise<void>; finish
  */
 async function navigateLaunched(url: string, diag: Diag, browser: Untyped, { jsDialogWatch, recorder }: { jsDialogWatch?: JsDialogWatch; recorder?: NavigationRecorder | null }) {
   try {
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    if (!await waitForPageTarget()) throw await noPageError();
     diag.mark("browserAnswering");
     await recorder?.beforeNavigation();
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
@@ -628,9 +646,10 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
   const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted, beforeBrowser });
+  watchForFreeze(browser, diag);
   let guard: FrozenGuard | null = null;
   try {
-    if (!await waitForPageTarget()) throw browserOfferedNoPage();
+    if (!await waitForPageTarget()) throw await noPageError();
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     await recorder?.beforeNavigation();
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
@@ -671,6 +690,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
 export function launchBrowser(url: string, diag: Diag, app: BrowserPreset,
   { extraArgs = [], profileDir = browserProfileDir(app) }: { extraArgs?: readonly string[]; profileDir?: string } = {}) {
   releasedProfile = null;
+  forgetCdpCalls(); // A11-1161: a new browser has been asked nothing
   const exe = resolveExe(app);
   const args = reusableArgs(url, browserArgs(app, url, extraArgs, profileDir));
   activeApp = app;
@@ -2047,6 +2067,8 @@ export async function anchorWith(io: { press: (key: string, label: string) => Pr
 
 // Stop NVDA and close the browser so the next capture starts fresh.
 export async function stopAndCleanup(diag: Diag, browser: Untyped) {
+  // A11-1161: before NVDA is stopped, too. Stopping it could let go of the very thread the look is for.
+  await settleEdgeWatch();
   await stopScreenReader(diag);
   timeNvdaStart(false); // A11-1046: the capture's end, so no later start (a warm-up) logs at debug
   // Ended on purpose already (the memory guard, after an abandonment): closing it again would `taskkill` the
@@ -2070,6 +2092,8 @@ export async function stopAndCleanup(diag: Diag, browser: Untyped) {
 // the escalation for a browser that ignores the request, and the unowned fallback path.
 /** @param {Diag} diag @param {any} browser */
 async function closeBrowser(diag: Diag, browser: Untyped) {
+  await settleEdgeWatch();
+  closingWatchedBrowser(); // what this worker closes is not frozen
   await ensureGuidepup();
   // Whatever `openPage` actually launched, which is not necessarily what this request asked for.
   const app = runningApp();

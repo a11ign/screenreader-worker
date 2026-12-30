@@ -33,7 +33,7 @@ import {
   screenReaderReady, shutdownScreenReader, noteReaderChannelLost, warmUpScreenReader, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-core.ts";
 import { CAPTURE_WINDOW_SIZE, configuredBrowser, browserProfileDir, resolveBrowser } from "./browsers.ts";
-import { createAttemptTracker, createWorkerRelease, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
+import { createAttemptTracker, createWorkerRelease, endFrozenAttempt, isAbandonment, type LastAbandoned } from "./abandoned-capture.ts";
 import { CAPTURE_HARD_TIMEOUT_DEFAULT_MS, PROBE_FLAGS, viewportFromMarks } from "./capture-pure.ts";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 import { codeVersion } from "./code-version.ts";
@@ -41,6 +41,9 @@ import { probeWindowOwner, foregroundBlocker } from "./desktop-dialogs.ts";
 import { dialogCache, foregroundCache, sampleDesktopDialogs, prepareDesktop,
   startForegroundWatch } from "./desktop-prepare.ts";
 import { powershell } from "./powershell.ts";
+import { askDevToolsList, createEdgeWatch, watchAttempt } from "./edge-freeze.ts";
+import { proveEdgeLook } from "./edge-thread-look.ts";
+import { CDP_PORT } from "./browser-session.ts";
 import { createDisplaySampler } from "./display-sample.ts";
 import { closeSurplusTabs } from "./browser-session.ts";
 import { createBrowserMemoryWatch, readBrowserProcesses, limitFromEnv, DEFAULT_RENDERER_LIMIT_MB,
@@ -884,12 +887,14 @@ const browserGuard = createBrowserGuard({
 // "what we do after a failure" deserves a name.
 
 async function recoverFromFailure(error: Untyped) {
-  forgetScreenReader();
   // A CODE, not a regex over the message -- issue #336 gave the hard timeout one specifically so this
   // check could not be broken by a reworded message the way `capture-faults.ts`'s own header describes.
-  if (!isAbandonment(error)) return;
-  log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
-  await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
+  if (isAbandonment(error)) {
+    log("abandoned capture may still be driving NVDA — stopping it so the next capture starts clean");
+    await shutdownScreenReader().catch((e) => log("could not stop NVDA after abandonment: " + e.message));
+  }
+  // Only after the stop: a forgotten NVDA is one `shutdownScreenReader` takes for stopped, and leaves running (A11-1161).
+  forgetScreenReader();
 }
 
 // A capture that HANGS must not wedge the worker forever.
@@ -926,8 +931,21 @@ let lastAbandoned: LastAbandoned | null = null;
 /** One attempt under the hard timeout, told when it will be abandoned: `ms` is what is left of the one budget (A11-849, A11-1071). */
 function attemptCapture(url: Untyped, opts: Untyped, ms: number) {
   opts.abandonsAtMs = Date.now() + ms;
-  return withHardTimeout(attempts.track(captureWithNvda(url, opts)), ms, CAPTURE_HARD_TIMEOUT_MS);
+  // A11-1161: under a watch, which fails the attempt as `edge-frozen` while it is still running.
+  const watch = createEdgeWatch({ askList: askDevToolsList(CDP_PORT) });
+  return withHardTimeout(watchAttempt(watch, attempts.track(captureWithNvda(url, opts))), ms, CAPTURE_HARD_TIMEOUT_MS);
 }
+
+/** A11-1161: end a frozen attempt. `false` when it would not stop. */
+const endFrozen = () => endFrozenAttempt({
+  attempts,
+  stopScreenReader: shutdownScreenReader,
+  endBrowser: () => endCaptureBrowser(markGuardAction, "edge frozen"),
+  log,
+});
+
+/** A11-1161: ends a frozen attempt, and says whether it would not stop. */
+const frozenAndStillRunning = async (error: unknown) => faultCode(error) === FAULT.EDGE_FROZEN && !await endFrozen();
 
 /**
  * The one retry. A11-801: once it has ended, success or failure, the failed attempt's marks leave `diagnostics`, which
@@ -993,6 +1011,8 @@ async function captureWithLocalRecovery(url: Untyped, opts: Untyped, abandoned?:
       log("  failing the case so the run can retire this worker rather than restarting NVDA in a loop");
       throw error;
     }
+    // A11-1161: the frozen attempt has to have stopped before another may run.
+    if (await frozenAndStillRunning(error)) throw error;
     const { fits, ...retrySkipped } = retryBudget({ budgetMs: CAPTURE_HARD_TIMEOUT_MS, startedAtMs, nowMs: performance.now(), extraMs: retryExtraMs(opts) });
     if (!fits) {
       log(`  not retrying: the first attempt used ${retrySkipped.elapsedMs} ms and ${retrySkipped.remainingMs} ms of the hard timeout are left`);
@@ -1746,6 +1766,7 @@ if (IS_MAIN) server.listen(PORT, () => {
   // why a guest with a large Edge profile reported NOT ready for three minutes after every deploy.
   void tidyBrowserAtBoot().catch((e) => log("browser tidy-up threw: " + e.message));
   trimWindowsAtBoot();
+  void proveEdgeLook(log); // A11-1161: a look that cannot run on this box shows today, not at the next freeze
   // Deliberately not awaited: the port must answer immediately so callers can see "not ready yet"
   // instead of a connection refusal, which reads as a dead worker.
   warmUp("worker start").catch((e) => log("warm-up threw: " + e.message));

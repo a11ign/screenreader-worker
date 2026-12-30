@@ -17,6 +17,7 @@ import {
   endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken, stopAndCleanup,
   endCaptureBrowser, failIfBrowserLost,
 } from "./capture-setup.ts";
+import { createEdgeWatch, watchAttempt } from "./edge-freeze.ts";
 import { boxErrors } from "./box-errors.ts";
 
 type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
@@ -235,4 +236,95 @@ test("a browser the memory guard ended is not judged lost", async () => {
   await endCaptureBrowser(() => undefined);
   expect(browser!.exitCode).toBe(0);
   await expect(failIfBrowserLost(browser, createDiagnostics(), async () => false)).resolves.toBeUndefined();
+});
+
+/** A11-1161: a watch that says in `world.order` what is asked of it, over the attempt that runs `during`. */
+async function underWatch(during: () => Promise<unknown>) {
+  const watch = createEdgeWatch({ askList: async () => "answered" });
+  await watchAttempt({
+    ...watch,
+    arm: () => { world.order.push("armed"); },
+    settle: async () => { world.order.push(`look, with ${open().length} browser open and NVDA ${world.nvdaRunning ? "up" : "stopped"}`); return false; },
+  }, during().then(() => undefined));
+}
+
+test("a capture's watch starts on its browser, and speaks before NVDA is stopped or Edge closed", async () => {
+  await underWatch(async () => {
+    const browser = await openPage("http://127.0.0.1/page", createDiagnostics(), { beforeBrowser: async () => startScreenReader(createDiagnostics()) });
+    await stopAndCleanup(createDiagnostics(), browser);
+  });
+  const seen = world.order.filter((step) => step === "armed" || step.startsWith("look"));
+  expect(seen.slice(0, 2)).toEqual(["armed", "look, with 1 browser open and NVDA up"]);
+});
+
+test("the memory guard and the hard timeout let the watch speak before they close Edge", async () => {
+  await underWatch(async () => {
+    await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+    await endCaptureBrowser(() => undefined);
+  });
+  expect(world.order.find((step) => step.startsWith("look"))).toMatch(/^look, with 1 browser open/);
+});
+
+/** A11-1161: an attempt under a real watch whose port never answers, and how often its thread was looked at. */
+async function withSilentPort(during: () => Promise<unknown>) {
+  let looks = 0;
+  const watch = createEdgeWatch({
+    askList: () => new Promise<never>(() => undefined),
+    look: async () => { looks += 1; return { ok: true, ms: 0, hung: true, chain: [], cycle: false, endsAt: null }; },
+    silenceMs: 1_000,
+  });
+  let fault: unknown = null;
+  const attempt = watchAttempt(watch, during().then(() => new Promise<void>(() => undefined)));
+  attempt.catch((error: { code?: string }) => { fault = error.code; });
+  await rs.advanceTimersByTimeAsync(5_000);
+  return { fault, looks };
+}
+
+test("a prepared Edge that stops answering before the capture takes it ends as edge-frozen, with one look", async () => {
+  await capture("guidepup");
+  await prepareNextStart();
+  const seen = await withSilentPort(() => openPage("http://127.0.0.1/page", createDiagnostics(), {
+    backend: "guidepup", beforeBrowser: async () => startScreenReader(createDiagnostics(), { backend: "guidepup" }),
+  }));
+  expect(startTaken().notPreparedBecause).toBeNull();
+  expect(seen).toEqual({ fault: "edge-frozen", looks: 1 });
+});
+
+test("an Edge the attempt launched itself is not called frozen before its port has answered", async () => {
+  await endPreparedStart("this test launches its own");
+  const seen = await withSilentPort(() => openPage("http://127.0.0.1/page", createDiagnostics(), {}));
+  expect(startTaken().notPreparedBecause).not.toBeNull();
+  expect(seen).toEqual({ fault: null, looks: 0 });
+});
+
+test("a frozen Edge the worker ends is recorded as ended for that, not by the memory guard", async () => {
+  await openPage("http://127.0.0.1/page", createDiagnostics(), {});
+  const marks: unknown[] = [];
+  await endCaptureBrowser((event, info) => { if (event === "browserDiscarded") marks.push(info); }, "edge frozen");
+  expect(marks).toEqual([{ why: "edge frozen" }]);
+});
+
+test.each(["openPage", "openFrozenPage"] as const)("a freeze under %s leaves its mark, with what was seen, in the capture's diagnostics", async (how) => {
+  await endPreparedStart("this test launches its own");
+  let asked = 0;
+  const watch = createEdgeWatch({
+    askList: () => (asked++ === 0 ? Promise.resolve("answered" as const) : new Promise<never>(() => undefined)),
+    look: async () => ({ ok: true, ms: 0, hung: true, chain: [], cycle: false, endsAt: null }),
+    askEveryMs: 1, silenceMs: 1_000,
+  });
+  const diag = createDiagnostics();
+  const attempt = watchAttempt(watch, (async () => {
+    const browser = how === "openPage"
+      ? await openPage("http://127.0.0.1/page", diag, {})
+      : await openFrozenPage("http://127.0.0.1/page", diag, { frozenPage: { clock: "2026-01-01T00:00:00.000Z" } });
+    await stopAndCleanup(diag, browser as Parameters<typeof stopAndCleanup>[1]);
+  })());
+  attempt.catch(() => undefined);
+  const mark = () => (diag.entries as { event?: string; look?: { hung?: boolean } }[]).find((entry) => entry.event === "edgeFrozen");
+  // The start writes real profile folders between its waits, so the clock is moved in steps.
+  for (let step = 0; step < 500 && !mark(); step += 1) {
+    await rs.advanceTimersByTimeAsync(100);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  expect(mark()?.look?.hung).toBe(true);
 });

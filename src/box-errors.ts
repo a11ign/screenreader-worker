@@ -10,7 +10,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** The same list `control` accepts (`src/fleet-figures/kinds.ts`): it drops any other. */
-export const BOX_ERROR_KINDS = ["reader-crashed", "reader-start-failed", "browser-crashed", "browser-start-failed", "capture-server-crashed", "disk-low"] as const;
+export const BOX_ERROR_KINDS = ["reader-crashed", "reader-start-failed", "browser-crashed", "edge-frozen", "browser-start-failed", "capture-server-crashed", "disk-low"] as const;
 export type BoxErrorKind = (typeof BOX_ERROR_KINDS)[number];
 export type BoxErrorReader = "guidepup" | "own" | "none";
 /** Where a browser was when it was lost: made ready ahead with no capture yet, in a capture, or asked by this worker to close. */
@@ -135,13 +135,16 @@ const seenFaults = new WeakSet<object>();
 
 /**
  * Record what a failed capture attempt says of the box, once for each error however many handlers see it. A browser that stopped answering, and our NVDA's
- * lost socket, are the two faults that say something here: a reader that would not start is recorded where it is started.
+ * lost socket, and a frozen browser (A11-1161), are the faults that say something here: a reader that would not start is recorded where it is started.
  */
 export function noteCaptureFault(error: unknown, reader: BoxErrorReader, errors: Pick<typeof boxErrors, "record" | "browser"> = boxErrors) {
   const code = faultCode(error);
-  if ((code !== FAULT.BROWSER_LOST && code !== FAULT.OWN_NVDA_SOCKET_CLOSED) || seenFaults.has(error as object)) return;
+  const says = code === FAULT.BROWSER_LOST || code === FAULT.OWN_NVDA_SOCKET_CLOSED || code === FAULT.EDGE_FROZEN;
+  if (!says || seenFaults.has(error as object)) return;
   seenFaults.add(error as object);
   if (code === FAULT.BROWSER_LOST) errors.browser().lost(reader);
+  // A11-1161: not a crash too, whatever code our own kill then gives it.
+  else if (code === FAULT.EDGE_FROZEN) errors.record("edge-frozen", reader);
   else errors.record("reader-crashed", reader);
 }
 

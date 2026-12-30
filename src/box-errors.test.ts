@@ -25,9 +25,13 @@ function recorder() {
 const SAMPLE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "recent-errors.json"), "utf8")) as BoxError[];
 
 test("the list is told in the shape control reads", () => {
-  let tick = 0;
-  const errors = createBoxErrors({ now: () => AT + 60_000 * tick++ });
-  for (const { kind, reader, id, exitCode, during } of SAMPLE) errors.record(kind, reader, id, during ? { exitCode: exitCode!, during } : undefined);
+  let at = "";
+  const errors = createBoxErrors({ now: () => Date.parse(at) });
+  for (const entry of SAMPLE) {
+    const { kind, reader, id, exitCode, during } = entry;
+    at = entry.at;
+    errors.record(kind, reader, id, during ? { exitCode: exitCode!, during } : undefined);
+  }
   assert.deepEqual(errors.recent(), SAMPLE);
   const own = createBoxErrors({ now: () => AT });
   own.record("disk-low");
@@ -226,4 +230,15 @@ test("a disk under 5 GB is told when it goes low, not while it stays, and a disk
   const told: number[] = [];
   while (free.length) { await check(); told.push(said.length); }
   assert.deepEqual(told, [0, 1, 1, 1, 1, 1, 2]);
+});
+
+test("a frozen browser is told once as edge-frozen with the reader, and not as crashed", () => {
+  const errors = createBoxErrors();
+  errors.browserLaunched().taken();
+  const frozen = captureFault(FAULT.EDGE_FROZEN, "frozen at http://secret.example");
+  noteCaptureFault(frozen, "own", errors);
+  noteCaptureFault(frozen, "own", errors);
+  errors.browser().end();
+  errors.browser().exited(1);
+  assert.deepEqual(errors.recent().map((entry) => [entry.kind, entry.reader]), [["edge-frozen", "own"]]);
 });

@@ -11,6 +11,7 @@
  */
 
 import { FAULT, faultCode } from "./capture-faults.ts";
+import { errorText } from "./error-text.ts";
 
 export type SettleResult = { waitedMs: number; settled: boolean };
 
@@ -91,8 +92,34 @@ export async function releaseAfterCapture(step: ReleaseAfterCapture): Promise<vo
   }
 }
 
-/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, its browser was ended under it, or a JavaScript dialog (A11-737) blocked it. */
-export const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT, FAULT.PAGE_JS_DIALOG].includes(faultCode(error) ?? "");
+/** A capture whose orphan is still driving the browser and NVDA: it ran out of time, its browser was ended under it, a JavaScript dialog (A11-737) blocked it, or its browser froze (A11-1161). */
+export const isAbandonment = (error: unknown) => [FAULT.HARD_TIMEOUT, FAULT.RENDERER_OVER_LIMIT, FAULT.PAGE_JS_DIALOG, FAULT.EDGE_FROZEN].includes(faultCode(error) ?? "");
+
+/** How long a frozen attempt gets to end once its browser has gone: the crashed captures of A11-1151 took about 12 s. */
+export const FROZEN_SETTLE_MS = 30_000;
+
+export type FrozenAttemptDeps = {
+  attempts: Pick<AttemptTracker, "untilAbandonedSettled">;
+  stopScreenReader: () => Promise<unknown>;
+  endBrowser: () => Promise<unknown>;
+  log: (line: string) => void;
+  settleMs?: number;
+};
+
+/**
+ * A11-1161: a frozen attempt is still running when it is failed. Stop NVDA, end its browser and wait for it, so that the retry never
+ * runs beside it. `false` when it has not stopped in time, and then there is no retry.
+ */
+export async function endFrozenAttempt({ attempts, stopScreenReader, endBrowser, log, settleMs = FROZEN_SETTLE_MS }: FrozenAttemptDeps): Promise<boolean> {
+  const failed = (what: string) => (error: unknown) => log(`  could not ${what} of the frozen capture: ${errorText(error)}`);
+  await stopScreenReader().catch(failed("stop NVDA"));
+  await endBrowser().catch(failed("end the browser"));
+  const { settled } = await attempts.untilAbandonedSettled({
+    capMs: settleMs, now: Date.now, sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); }),
+  });
+  if (!settled) log(`  the frozen capture has not stopped after ${settleMs} ms, so it is not taken again`);
+  return settled;
+}
 
 export type LastAbandoned = { url: string; fault: string | null; waitedMs: number; settled: boolean };
 

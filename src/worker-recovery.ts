@@ -38,7 +38,7 @@
 import { FAULT, faultCode } from "./capture-faults.ts";
 
 /** Faults a fresh screen reader fixes. Keyed on FAULT codes, never on message text — see capture-faults.ts. */
-const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.FOREIGN_WINDOW, FAULT.FOCUS_WALK_DEADLINE,
+const RECOVERABLE = new Set([FAULT.SCREEN_READER_MUTE, FAULT.SCREEN_READER_START_FAILED, FAULT.BROWSER_LOST, FAULT.EDGE_FROZEN, FAULT.FOREIGN_WINDOW, FAULT.FOCUS_WALK_DEADLINE,
   // A11-1076 / A11-1073 / A11-1120: the capture is not of the page; a new browser and NVDA load and read it again.
   FAULT.PAGE_NOT_READ, FAULT.PAGE_NEVER_DREW, FAULT.PAGE_NEVER_ANSWERED,
   // Our NVDA (A11-814): a fresh one has a new socket and a free main thread. A key NVDA would not press stays refused.

@@ -10,6 +10,7 @@
  * browser; the guard session is tested against a real Chromium (`frozen-page-cdp.test.ts`).
  */
 
+import { openCdpSocket } from "./cdp-calls.ts";
 import { AFTER_SCROLL_MS, OPENING_MS, createTimerHold, setHoldingTimers, type HeldGuardSeams } from "./held-timers.ts";
 import { pageClockSource } from "./page-clock.ts";
 import { runawayIntervalRuleSource } from "./page-memory-rule.ts";
@@ -294,7 +295,7 @@ type Send = (method: string, params?: object, sessionId?: string) => Promise<Unt
 
 /** A DevTools session on one socket: calls with replies, and every other message handed to `onEvent`. */
 async function openSession(url: string, onEvent: (message: Untyped) => void): Promise<{ send: Send; close: () => void }> {
-  const socket = new WebSocket(url);
+  const socket = openCdpSocket(url);
   let nextId = 1;
   const pending = new Map<number, { ok: (v: Untyped) => void; fail: (e: Error) => void }>();
   socket.addEventListener("message", (event) => {

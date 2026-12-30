@@ -32,6 +32,7 @@
  * A11-1046: every capture gets a new browser and profile, so no browser is carried from one to the next. The census and
  * `currentPageUrl` need the DevTools port, which every launch opens.
  */
+import { openCdpSocket } from "./cdp-calls.ts";
 import { setMaxListeners } from "node:events";
 import type { LiveTextSnapshot } from "./page-speech.ts";
 import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION } from "./page-state-watch.ts";
@@ -109,7 +110,7 @@ export async function closeBrowserOverCdp(timeoutMs = CDP_CLOSE_TIMEOUT_MS, port
   try {
     const version = await (await fetch(`http://${CDP_HOST}:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) })).json() as { webSocketDebuggerUrl?: unknown };
     if (typeof version.webSocketDebuggerUrl !== "string") return false;
-    const socket = new WebSocket(version.webSocketDebuggerUrl);
+    const socket = openCdpSocket(version.webSocketDebuggerUrl);
     try {
       return await new Promise<boolean>((resolve) => {
         let asked = false;
@@ -520,7 +521,7 @@ export async function navigateExisting(url: string, timeoutMs: number = NAVIGATE
   captureUrls.resolved = null;
   const mine = ++navigations;
   const target = await pageTarget();
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const socket = openCdpSocket(target.webSocketDebuggerUrl);
   // THE BRACKETS ARE THE MECHANISM. Collection starts before `Page.navigate` is sent and the resolved URL
   // is taken no later than its `loadEventFired` -- outside that window a `frameNavigated` is just the
   // browser reporting where a target sits, which is the value `sameDocument`'s comment refuses to trust.
@@ -921,7 +922,7 @@ export async function bringPageToFront(): Promise<{ ok: boolean; reason?: string
   let socket;
   try {
     const target = await pageTarget();
-    socket = new WebSocket(target.webSocketDebuggerUrl);
+    socket = openCdpSocket(target.webSocketDebuggerUrl);
     await once(socket, "open", CDP_READY_TIMEOUT_MS);
     const done = waitForResult(socket, 1, CDP_READY_TIMEOUT_MS);
     socket.send(JSON.stringify({ id: 1, method: "Page.bringToFront" }));
@@ -1164,7 +1165,7 @@ function cdpCaller(socket: WebSocket): (method: string, params: Record<string, u
 export async function structuralCensus() {
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -1276,7 +1277,7 @@ export type NavigationOutcome = {
 export async function navigationOutcome(): Promise<NavigationOutcome | null> {
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -1651,7 +1652,7 @@ export const FOCUS_RESTORE_EXPRESSION = `(() => {${FIND_OPEN_MODAL_SOURCE}${FOCU
 export async function restoreTopDocumentFocus(): Promise<{ blurred: boolean; } | null> {
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -1674,7 +1675,7 @@ export async function restoreTopDocumentFocus(): Promise<{ blurred: boolean; } |
 export async function domCensus() {
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -1951,7 +1952,7 @@ async function evaluateOnPageTarget(expression: string, { awaitPromise = false }
     expectedUrl: string | null; candidates: number;
 }> {
   const target = await pageTarget();
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const socket = openCdpSocket(target.webSocketDebuggerUrl);
   try {
     await once(socket, "open", CDP_READY_TIMEOUT_MS);
     const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -2594,7 +2595,7 @@ export async function focusedElementIdentity(): Promise<{ inPage: boolean | null
   let pageAnswered = false;
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       pageAnswered = true;
@@ -2678,7 +2679,7 @@ function topDocumentNodeId(identity: string | null): number | null {
 async function withPageSocket<T>(use: (send: (method: string, params: object) => Promise<any>) => Promise<T>): Promise<T | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       let id = 0;
@@ -2984,7 +2985,7 @@ export async function formInputCensus(): Promise<{
     null> {
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -3046,7 +3047,7 @@ export async function mediaCensus() {
   }))`;
   try {
     const target = await pageTarget();
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       const result = waitForResult(socket, 1, AX_TREE_TIMEOUT_MS);
@@ -3094,7 +3095,7 @@ export function openPageSession(): {
   const connect = async (): Promise<WebSocket> => {
     if (socket && socket.readyState === WebSocket.OPEN) return socket;
     const target = await pageTarget();
-    const fresh = new WebSocket(target.webSocketDebuggerUrl);
+    const fresh = openCdpSocket(target.webSocketDebuggerUrl);
     await once(fresh, "open", CDP_READY_TIMEOUT_MS);
     // Events (no id) go to the handlers; replies are matched by `send` itself.
     fresh.addEventListener("message", (event) => {

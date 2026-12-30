@@ -37,6 +37,7 @@
  * have validated (a request reaches this port from anywhere). `auth-flow.test.ts` pins the shared constants and a
  * table of refusals equal to the CLI's.
  */
+import { openCdpSocket } from "./cdp-calls.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
@@ -1580,7 +1581,7 @@ function waitsOn(socket: WebSocket) {
  * @returns {Promise<{ send: (method: string, params?: object, replyMs?: number) => Promise<any>, waitFor: (method: string, ms: number) => Promise<any>, close: () => void }>}
  */
 function openSession(webSocketUrl: string): Promise<{ send: (method: string, params?: object, replyMs?: number) => Promise<Untyped>; waitFor: (method: string, ms: number) => Promise<Untyped>; close: () => void; }> {
-  const socket = new WebSocket(webSocketUrl);
+  const socket = openCdpSocket(webSocketUrl);
   let nextId = 1;
   const pending: Map<number, { resolve: (value: Untyped) => void; reject: (error: Error) => void; }> = new Map();
   const listeners: Set<(message: Untyped) => void> = new Set();

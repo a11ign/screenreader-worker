@@ -96,7 +96,8 @@ test("wiring: the next start is made inside the cleanup a request waits for, and
 test("wiring: an abandoned capture's orphan neither retries nor leaves NVDA running", () => {
   // A11-691: the fault list moved to `abandoned-capture.ts`, where `abandoned-capture.test.ts` runs it.
   assert.match(server, /import \{[^}]*isAbandonment[^}]*\} from "\.\/abandoned-capture\.ts"/);
-  assert.match(server, /if \(!isAbandonment\(error\)\) return;/, "recoverFromFailure stops NVDA for both faults");
+  // A11-1161: stopped, and only then forgotten: a forgotten NVDA is one the stop leaves running (`box-errors-capture.test.ts` runs it).
+  assert.match(server, /if \(isAbandonment\(error\)\) \{[\s\S]{0,300}?await shutdownScreenReader\(\)[\s\S]{0,300}?forgetScreenReader\(\);\n\}/, "recoverFromFailure stops NVDA for both faults");
   assert.match(server, /abandoned\?\.aborted \|\| !isLocallyRecoverable\(error\)/, "the orphan is not retried");
 });
 

@@ -18,6 +18,11 @@ export const WORKER_FILES = [
   // directly instead of regex-scraping this file's text — architecture-audit.md §5, item 3. `capture-core`
   // imports it, so the guest runs it and it is hashed and deployed like every other worker file.
   "protocol-version.ts",
+  // A11-1161: a frozen Edge: the watch (`capture-setup.ts` and `server.ts` import it), the look at its window thread, and the DevTools calls
+  // still open (every module that opens a socket to the browser imports that).
+  "edge-freeze.ts",
+  "edge-thread-look.ts",
+  "cdp-calls.ts",
   // A11-1061: the errors only the box knows; `server.ts` and `capture-setup.ts` import it.
   "box-errors.ts",
   // Split out of `capture-core.ts` 2026-09-05 (browser/NVDA lifecycle, and structural-navigation/probes

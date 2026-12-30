@@ -1,3 +1,4 @@
+import { openCdpSocket } from "../cdp-calls.ts";
 /**
  * The page timeline's own DevTools socket on the page target (A11-1138). Its own, so nothing it enables reaches the
  * capture's other sessions, and closing it takes all of it away.
@@ -21,7 +22,7 @@ async function pageSocket(port: number): Promise<string> {
 }
 
 export const openDevtools: Open = async (port, onEvent) => {
-  const socket = new WebSocket(await pageSocket(port));
+  const socket = openCdpSocket(await pageSocket(port));
   let nextId = 0;
   const waiting = new Map<number, { ok: (value: Untyped) => void; fail: (error: Error) => void }>();
   const gone = () => new Error("page timeline: the DevTools socket closed");

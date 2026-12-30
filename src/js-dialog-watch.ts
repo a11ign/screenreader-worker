@@ -10,6 +10,7 @@
  * the abandonment path ends the browser, which closes the dialog without answering it. Guidepup-free, so a Linux
  * test runs it.
  */
+import { openCdpSocket } from "./cdp-calls.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 
 type Untyped = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP messages are untyped JSON
@@ -45,7 +46,7 @@ async function lookForBrowserSocket(port: number): Promise<{ url: string | null;
 }
 
 async function openRealSession(url: string, onEvent: (message: Untyped) => void): Promise<DialogSession> {
-  const socket = new WebSocket(url);
+  const socket = openCdpSocket(url);
   let nextId = 1;
   const pending = new Map<number, { ok: (v: Untyped) => void; fail: (e: Error) => void }>();
   socket.addEventListener("message", (event) => {
