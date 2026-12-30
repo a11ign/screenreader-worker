@@ -4,6 +4,8 @@ When a capture's Edge is found frozen, the `edgeFrozen` mark holds what NVDA's w
 
 The form of the log is read from NVDA 2026.3.2's source (`watchdog.py`, `logHandler.py`). No freeze has been recorded with this change yet: they cannot be made on request.
 
+`page-timeline-chromium.test.ts` waits for the page's own log between its steps, in place of fixed pauses. It needs a Chromium and skips without one.
+
 Acceptance:
 
 ```bash
