@@ -303,3 +303,28 @@ test("a frozen Edge the worker ends is recorded as ended for that, not by the me
   await endCaptureBrowser((event, info) => { if (event === "browserDiscarded") marks.push(info); }, "edge frozen");
   expect(marks).toEqual([{ why: "edge frozen" }]);
 });
+
+test.each(["openPage", "openFrozenPage"] as const)("a freeze under %s leaves its mark, with what was seen, in the capture's diagnostics", async (how) => {
+  await endPreparedStart("this test launches its own");
+  let asked = 0;
+  const watch = createEdgeWatch({
+    askList: () => (asked++ === 0 ? Promise.resolve("answered" as const) : new Promise<never>(() => undefined)),
+    look: async () => ({ ok: true, ms: 0, hung: true, chain: [], cycle: false, endsAt: null }),
+    askEveryMs: 1, silenceMs: 1_000,
+  });
+  const diag = createDiagnostics();
+  const attempt = watchAttempt(watch, (async () => {
+    const browser = how === "openPage"
+      ? await openPage("http://127.0.0.1/page", diag, {})
+      : await openFrozenPage("http://127.0.0.1/page", diag, { frozenPage: { clock: "2026-01-01T00:00:00.000Z" } });
+    await stopAndCleanup(diag, browser as Parameters<typeof stopAndCleanup>[1]);
+  })());
+  attempt.catch(() => undefined);
+  const mark = () => (diag.entries as { event?: string; look?: { hung?: boolean } }[]).find((entry) => entry.event === "edgeFrozen");
+  // The start writes real profile folders between its waits, so the clock is moved in steps.
+  for (let step = 0; step < 500 && !mark(); step += 1) {
+    await rs.advanceTimersByTimeAsync(100);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  expect(mark()?.look?.hung).toBe(true);
+});
