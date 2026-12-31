@@ -74,10 +74,10 @@ export function createBoxErrors({ now = Date.now, files = REAL_FILES }: { now?: 
     }
   }
 
-  /** `atMs` is for an entry made after what it tells of; without it the entry's time is now. */
-  function record(kind: BoxErrorKind, reader: BoxErrorReader = "none", id?: string, exit?: BrowserExit & Partial<CrashDump> & { atMs?: number | undefined }) {
+  /** `fields` are a crashed browser's. `atMs` is for an entry made after what it tells of; without it the entry's time is now. */
+  function record(kind: BoxErrorKind, reader: BoxErrorReader = "none", id?: string, fields?: BrowserExit & Partial<CrashDump> & { atMs?: number | undefined }) {
     if (id !== undefined && entries.some((entry) => entry.id === id)) return;
-    const { atMs, ...said } = exit ?? {};
+    const { atMs, ...said } = fields ?? {};
     const at = atMs ?? now();
     entries = [...entries, { id: id ?? `${at}-${process.pid}-${++recorded}`, at: new Date(at).toISOString(), kind, reader, ...said }].slice(-KEPT_ERRORS);
     save();
