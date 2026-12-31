@@ -35,6 +35,8 @@ const DIRECTORY_ENTRY_BYTES = 12;
 const MODULE_BYTES = 108;
 const FIXED_FILE_INFO_SIGNATURE = 0xfeef04bd;
 const MISC1_PROCESS_ID = 0x1;
+/** Crashpad's code for a dump a process asked for and ran on from (`DumpWithoutCrashing`): it says nothing of how the browser ended. */
+const DUMP_WITHOUT_CRASH = 0x0517a7ed;
 
 /** A read outside the file throws here, and `parseMinidump` answers it as unreadable. */
 function streamDirectory(file: Buffer): Map<number, number> {
@@ -93,7 +95,9 @@ function moduleAt(file: Buffer, streams: Map<number, number>, address: bigint): 
 function faultOf(file: Buffer, streams: Map<number, number>): CrashDump {
   const at = streams.get(STREAM.exception);
   if (at === undefined) return UNREADABLE_DUMP;
-  const exceptionCode = shaped("exceptionCode", `0x${file.readUInt32LE(at + 8).toString(16).padStart(8, "0")}`);
+  const code = file.readUInt32LE(at + 8);
+  if (code === DUMP_WITHOUT_CRASH) return NO_DUMP;
+  const exceptionCode = shaped("exceptionCode", `0x${code.toString(16).padStart(8, "0")}`);
   return { dump: "read", exceptionCode, ...moduleAt(file, streams, file.readBigUInt64LE(at + 24)) };
 }
 
@@ -139,7 +143,7 @@ async function lookOnce(folder: string, pid: number, files: DumpFiles): Promise<
   let unreadable = false;
   for (const name of names.filter((n) => n.toLowerCase().endsWith(".dmp"))) {
     const found = await files.read(join(folder, name)).then((file) => parseMinidump(file, pid), () => null);
-    if (found?.crash) return found.crash;
+    if (found?.crash && found.crash !== NO_DUMP) return found.crash;
     // No process ID: a cut file, which may be the browser's still being written.
     if (!found || found.pid === null) unreadable = true;
   }

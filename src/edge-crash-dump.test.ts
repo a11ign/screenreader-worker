@@ -48,6 +48,12 @@ test("another process's dump is never taken for the browser's", async () => {
   assert.deepEqual(await readOf({ "a.dmp": standInDump({ pid: null }) }), UNREADABLE_DUMP, "a dump that names no process cannot be told from it");
 });
 
+test("a dump the browser asked for and ran on from is not its crash", async () => {
+  const asked = standInDump({ code: 0x0517a7ed });
+  assert.deepEqual(await readOf({ "a.dmp": asked }), NO_DUMP);
+  assert.deepEqual(await readOf({ "a.dmp": asked, "b.dmp": standInDump() }), STAND_IN_FACTS);
+});
+
 test("no folder, no dump and no process ID are all 'none'", async () => {
   assert.deepEqual(await readOf({}), NO_DUMP);
   assert.deepEqual(await readOf({ "a.txt": standInDump() }), NO_DUMP);

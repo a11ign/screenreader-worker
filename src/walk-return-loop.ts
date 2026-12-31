@@ -67,7 +67,10 @@ function crashAtNavigate(diag: Pick<CaptureDiagnostics, "mark">, crash: () => Pr
 /** How one round ended: the walk's own `stop`, and how the keyboard came back, `null` where the walk did not leave the page or it did not. */
 export type Round = { stop: string | null; by: string | null };
 
-/** Repeat `round` until `seconds` have passed, or the capture is near its abandonment. At least one round runs. */
+/**
+ * Repeat `round` until `seconds` have passed. At least one round runs. A walk still going at `WALK_CLOSE_MS` before the abandonment fails the
+ * capture (`walkLimitAt`), so no round starts that would not end by then if it took as long as the one before it.
+ */
 export async function runWalkReturnLoop({ loop, diag, abandonsAtMs = Number.POSITIVE_INFINITY, round, crash = () => crashBrowserOverCdp(), now = Date.now }: {
   loop: WalkReturnLoop;
   diag: Pick<CaptureDiagnostics, "mark" | "entries">;
@@ -76,14 +79,17 @@ export async function runWalkReturnLoop({ loop, diag, abandonsAtMs = Number.POSI
   crash?: () => Promise<void>;
   now?: () => number;
 }): Promise<void> {
-  const endsAt = Math.min(now() + loop.seconds * 1000, abandonsAtMs - WALK_CLOSE_MS);
+  const walkLimit = abandonsAtMs - WALK_CLOSE_MS;
+  const endsAt = Math.min(now() + loop.seconds * 1000, walkLimit);
   const asked = () => (diag.entries as { event?: string }[]).some((entry) => entry.event === "walkReturnCrash");
   let number = 0;
+  let lastMs = 0;
   do {
     number += 1;
     const startedAt = now();
     const hook = number === 1 && loop.crashBrowser && !asked() ? crashAtNavigate(diag, crash) : undefined;
     const ended = await round(endsAt, hook);
-    diag.mark("walkReturnRound", { round: number, ...ended, ms: now() - startedAt });
-  } while (now() < endsAt);
+    lastMs = now() - startedAt;
+    diag.mark("walkReturnRound", { round: number, ...ended, ms: lastMs });
+  } while (now() < endsAt && now() + lastMs <= walkLimit);
 }

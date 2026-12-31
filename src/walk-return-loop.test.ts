@@ -27,8 +27,8 @@ test("rounds are repeated until the seconds have passed, each marked with how it
   assert.deepEqual(rounds(diag).map(({ round: n, stop, by, ms }) => [n, stop, by, ms]), [1, 2, 3].map((n) => [n, "left-page", "reload", 400]));
 });
 
-test("the capture's abandonment ends the loop before the seconds do, after one round at least", async () => {
-  for (const [abandonsAtMs, expected] of [[10_900, 3], [0, 1]] as const) {
+test("no round starts that would run into the capture's abandonment, and one round runs at least", async () => {
+  for (const [abandonsAtMs, expected] of [[11_200, 3], [11_100, 2], [0, 1]] as const) {
     const diag = createDiagnostics();
     const { now, round } = clocked(400);
     await runWalkReturnLoop({ loop: { seconds: 540 }, diag, now, round, abandonsAtMs });
