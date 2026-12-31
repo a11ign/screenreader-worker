@@ -1,7 +1,8 @@
-A crashed Edge's module and offset are read from its dump before the profile is removed, every step of the keyboard's return is marked, and a request field repeats the walk and the return alone (A11-1183, step 2 of 3).
+The report of the crash by hand, the speed check and the walk-and-return loop on one trial box (A11-1183, step 3 of 3). Documents only. The box figures are fleet jobs named in the report; the block checks the tests the report leans on.
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run edge-crash-dump keyboard-return-steps walk-return-loop press-last earlier-attempts box-errors clean-start request-fields worker-files
+test -f docs/edge-crash-after-walk-a11-1183.md && grep -q 'edge-crash-after-walk-a11-1183.md' docs/browser-ends-in-capture-a11-1151.md
+pnpm exec rstest run clean-start keyboard-return-steps walk-return-loop edge-crash-dump box-errors-capture
 ```
