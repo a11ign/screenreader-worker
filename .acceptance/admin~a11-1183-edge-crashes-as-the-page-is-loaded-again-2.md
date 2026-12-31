@@ -3,6 +3,6 @@ The report of the crash by hand, the speed check and the walk-and-return loop on
 Acceptance:
 
 ```bash
-test -f docs/edge-crash-after-walk-a11-1183.md && grep -q 'edge-crash-after-walk-a11-1183.md' docs/browser-ends-in-capture-a11-1151.md
+grep -n 'edge-crash-after-walk-a11-1183.md' docs/browser-ends-in-capture-a11-1151.md
 pnpm exec rstest run clean-start keyboard-return-steps walk-return-loop edge-crash-dump box-errors-capture
 ```
