@@ -331,9 +331,9 @@ export async function failIfBrowserLost(browser: Untyped, diag: Pick<Diag, "mark
   // Read again: a browser that is going may not have ended yet when it was first asked.
   const end = processEnd(browser);
   if (answered && !end) return;
-  diag.mark("browserLost", { ended: !!end, ...end });
-  // A11-1183: a browser that did not end by itself, a hang say, has written no dump to read.
+  // A11-1183: a browser that did not end by itself, a hang say, has written no dump to read. Said first: `browserLost` stays the last mark.
   if (!end) diag.mark("browserCrash", NO_DUMP);
+  diag.mark("browserLost", { ended: !!end, ...end });
   const how = end ? `ended (${end.exitCode ? `exit code ${end.exitCode}` : `signal ${end.signal}`})` : "no longer answers";
   throw captureFault(FAULT.BROWSER_LOST, `the capture's browser ${how}, so what was read after that is not of the page`);
 }
