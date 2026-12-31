@@ -696,7 +696,9 @@ describe("what NVDA has queued since a key (A11-1049)", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const mark = await speaking.mark();
     expect(await speaking.since(mark)).toEqual({ phrases: [], keySentAtMs: null });
-    addon.reply = () => [gesture, scriptDone, { ...speech(['About, link'], "event"), afterMs: 10 }, { ...nvdaEvent("gainFocus"), afterMs: 10 }, { ...settled, afterMs: 10 }];
+    // The bare Control before the Enter says nothing: what it said would be late, and on a slow machine counted here.
+    addon.reply = (key) => (key === "control" ? [gesture, { type: "cancel" }, scriptDone, settled]
+      : [gesture, scriptDone, { ...speech(['About, link'], "event"), afterMs: 10 }, { ...nvdaEvent("gainFocus"), afterMs: 10 }, { ...settled, afterMs: 10 }]);
     const sentAfter = Date.now();
     await session.act();
     addon.send(speech(['Loading page'], "event"));
