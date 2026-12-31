@@ -134,6 +134,9 @@ jobs:
       # A11-1161: the look at a frozen Edge's window thread, against a real Edge held on purpose.
       - run: node --import tsx --test --test-force-exit src/edge-thread-look-windows.test.ts
         timeout-minutes: 10
+      # A11-1183: a real Edge crashed on purpose, and its dump found and read.
+      - run: node --import tsx --test --test-force-exit src/edge-crash-dump-windows.test.ts
+        timeout-minutes: 10
 
   # A PULL REQUEST THAT CHANGES HOW THIS TREE INSTALLS DRY-RUNS THE RELEASE'S VERSION STEP (a11ign/agent-org#885 class 3, a11ign/agent-org#888; chairman direction a11ign/a11ign#4988).
   # `release.yml` calls `hey-proxie/toolchain`'s `release-per-merge.yml`, and nothing on a pull request ran the path that workflow's `version` job takes, so a change to the install

@@ -72,7 +72,8 @@ import {
 import { DEFAULT_BACKEND, documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { atOwnPace, type OwnPace } from "./own-nvda/pace.ts";
 import { pageTimelineFor, toldToTimeline, type PageTimelineRecorder } from "./page-timeline/recorder.ts";
-import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
+import { enterAndMarkSealedModal, navigateByStructureThenAudit, walkAndReturn } from "./capture-probes.ts";
+import { DIAGNOSTIC_ONLY, runWalkReturnLoop, type WalkReturnLoop } from "./walk-return-loop.ts";
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
 import { preparationFor } from "./walk-start-reload.ts";
 import { failIfStructureSweepsSkipped } from "./structure-self-check.ts";
@@ -333,6 +334,8 @@ type CaptureRequest = {
     ownPace?: OwnPace;
     /** A11-1138, for finding causes only: record what the page did (`page-timeline/recorder.ts`). */
     pageTimeline?: boolean;
+    /** A11-1183, for finding causes only: the Tab walk and the keyboard's return, over and over (`walk-return-loop.ts`). Never a reading. */
+    walkReturnLoop?: WalkReturnLoop;
 } & OwnNvdaWaits;
 
 async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: Diag, recorder: PageTimelineRecorder | null): Promise<Capture> {
@@ -405,6 +408,7 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
     const documentReady = (result.diagnostics || []).some(
       (event: Record<string, unknown>) => event.event === "documentReady" && event.ok === true,
     );
+    // A11-1183: a loop's answer has no transcript, so it is never one of these: its browser is ended before the answer.
     succeeded = documentReady && Array.isArray(result.transcript) && result.transcript.length > 0;
     return { ...result, dialogEvents, cleanStart: cleanStartOf(opts, result.diagnostics) };
   } finally {
@@ -640,6 +644,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // A11-820: this Escape closed a `showModal()` dialog before anything was read, so it is held for the dialog the capture began in.
   await anchorToTop(firstAnchorHold(diag, !!waited?.modalOpened));
   await recordStartupHealth(diag);
+  if (opts.walkReturnLoop) return walkReturnOnly(url, { loop: opts.walkReturnLoop, abandonsAtMs: opts.abandonsAtMs, diag, prepare });
   const transcript = await readWithRetry({
     steps, navStrategy, deadline, diag,
     title: documentTitle,
@@ -700,5 +705,21 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     // What this capture ASKED, beside what it heard. See the `Observation` typedef.
     observed,
     diagnostics: diag.entries,
+  };
+}
+
+/** A11-1183: what a `walkReturnLoop` capture does in place of the read-through and the probes, and its answer, which is no reading. */
+async function walkReturnOnly(url: string, { loop, abandonsAtMs, diag, prepare }: {
+  loop: WalkReturnLoop; abandonsAtMs: number | undefined; diag: Diag; prepare: () => Promise<unknown>;
+}) {
+  await runWalkReturnLoop({
+    loop, diag, abandonsAtMs,
+    round: (deadline, afterStep) => walkAndReturn({ deadline, abandonsAtMs, diag, prepare, afterStep }),
+  });
+  diag.mark("done", { transcript: 0 });
+  return {
+    url, screenReader: "NVDA", capturedAt: new Date().toISOString(), transcript: [] as string[],
+    structure: {} as CapturedStructure, interaction: {} as CapturedInteraction,
+    diagnosticOnly: DIAGNOSTIC_ONLY, diagnostics: diag.entries,
   };
 }

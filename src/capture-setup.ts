@@ -25,6 +25,7 @@ import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
 import { boxErrors, exitCodeText, watchBrowserExit, type BrowserErrors } from "./box-errors.ts";
+import { NO_DUMP, readEdgeDump, type CrashDump } from "./edge-crash-dump.ts";
 import { pageTitleFromWindowTitle } from "./window-title.ts";
 import { readPageTargets } from "./page-targets.ts";
 import { navigateWatched, type JsDialogWatch } from "./js-dialog-watch.ts";
@@ -288,6 +289,9 @@ export function markWindowNavigatedByLogin() {
  */
 const endedBrowsers = new WeakSet<object>();
 
+/** A11-1183: the dump being read for a browser that crashed, which its profile must outlast. */
+const dumpReads = new WeakMap<object, Promise<CrashDump>>();
+
 /** The browser being driven and the profile made for it, until both are ended. */
 let current: { browser: Untyped; profileDir: string } | null = null;
 
@@ -327,6 +331,8 @@ export async function failIfBrowserLost(browser: Untyped, diag: Pick<Diag, "mark
   // Read again: a browser that is going may not have ended yet when it was first asked.
   const end = processEnd(browser);
   if (answered && !end) return;
+  // A11-1183: a browser that did not end by itself, a hang say, has written no dump to read. Said first: `browserLost` stays the last mark.
+  if (!end) diag.mark("browserCrash", NO_DUMP);
   diag.mark("browserLost", { ended: !!end, ...end });
   const how = end ? `ended (${end.exitCode ? `exit code ${end.exitCode}` : `signal ${end.signal}`})` : "no longer answers";
   throw captureFault(FAULT.BROWSER_LOST, `the capture's browser ${how}, so what was read after that is not of the page`);
@@ -430,6 +436,9 @@ export async function startBrowser(diag: Diag, app: BrowserPreset, extraArgs: re
 async function closeAndRemove(diag: Diag, ending: { browser: Untyped; profileDir: string }) {
   if (current === ending) current = null;
   await closeBrowser(diag, ending.browser);
+  // A11-1183: this is the one place a capture's profile is deleted, and Edge's dump is under it.
+  const crash = dumpReads.get(ending.browser);
+  if (crash) diag.mark("browserCrash", await crash);
   const error = await removeProfile(ending.profileDir);
   if (error) diag.mark("browserProfileKept", { error });
 }
@@ -720,7 +729,11 @@ export function launchBrowser(url: string, diag: Diag, app: BrowserPreset,
   }
   const child = spawn(exe, args, { stdio: "ignore" });
   child.on("error", (e) => browserSpawnFailed(diag, launched, e));
-  watchBrowserExit(child, launched);
+  watchBrowserExit(child, launched, () => {
+    const read = readEdgeDump({ profileDir, pid: child.pid });
+    dumpReads.set(child, read);
+    return read;
+  });
   diag.mark("browserLaunched", { url, owned: true, pid: child.pid });
   return child;
 }

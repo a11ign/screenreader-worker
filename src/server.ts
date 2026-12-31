@@ -6,6 +6,8 @@
 //                                          -> { url, screenReader, transcript, task }
 //                                             `timeStart: true`, for measuring only, starts a new NVDA logging
 //                                             at DEBUG and marks its start-up stages (A11-1046).
+//                                             `walkReturnLoop: { seconds, crashBrowser? }`, for finding causes only (A11-1183),
+//                                             repeats the Tab walk and the keyboard's return; never a reading
 //                                             `loadBeforeEveryProbe: true`, for measuring only, loads the page before
 //                                             each focus probe and the presses even where it is unchanged (A11-1046).
 //   GET  /capture/<captureId>              -> the response that POST returned, replayed verbatim,
@@ -58,6 +60,7 @@ import { authAcknowledgement, authGate, authOptionsFor, LONGEST_CODE_WAIT_MS, re
 import { removeLeftovers } from "./seed-profile.ts";
 import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { pageTimelineOptionFor } from "./page-timeline/request.ts";
+import { walkReturnLoopOptionFor } from "./walk-return-loop.ts";
 import { pageTimelineLogLine } from "./page-timeline/assemble.ts";
 import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
@@ -765,6 +768,8 @@ function captureOptions(parsed: Untyped) {
     ...frozenPageOptionsFor(parsed),
     // A11-1138: what the page did, for finding causes only. Off unless `true`; refused beside `auth`.
     ...pageTimelineOptionFor(parsed),
+    // A11-1183: the Tab walk and the keyboard's return alone, over and over, for finding causes only. Refused beside `auth` or `formState`.
+    ...walkReturnLoopOptionFor(parsed),
     // A11-1046: `reuseBrowser` and `reuseScreenReader` are still accepted and change nothing: every capture starts new.
     // A11-1046: for measuring a start only. Off unless the request says `true`.
     timeStart: parsed.timeStart === true,

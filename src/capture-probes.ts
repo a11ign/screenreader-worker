@@ -81,6 +81,7 @@ import {
 } from "./capture-setup.ts";
 import { sweepGrowth } from "./sweep-growth.ts";
 import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
+import { keyboardReturnMarker, markedReloadSeams, type AfterStep, type MarkStep } from "./keyboard-return-steps.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -854,6 +855,26 @@ async function reloadBeforeSweeps({ diag, prepare, digitsTyped }: { diag: Diag; 
   return caretPlaced && !digitsTyped ? undefined : NO_KEYBOARD;
 }
 
+/**
+ * A11-1183, for finding causes only (`walk-return-loop.ts`): the Tab walk, and the keyboard's return where the walk left the page, through the
+ * functions a capture uses. Answers the walk's own `stop` and the return's `by`, `null` where there was none.
+ */
+export async function walkAndReturn({ deadline, abandonsAtMs, diag, prepare, afterStep }: {
+  deadline: number; abandonsAtMs?: number | undefined; diag: Diag; prepare: () => Promise<unknown>; afterStep?: AfterStep | undefined;
+}): Promise<{ stop: string | null; by: string | null }> {
+  await ensureGuidepup();
+  const before = diag.entries.length;
+  try {
+    const { leftPage } = await probeFocusOrderWithEventLog({ deadline, abandonsAtMs, diag, probeFocus: true, controlsOnPage: 0, leftOpen: undefined, prepare });
+    if (leftPage) await takeKeyboardBack({ diag, prepare, afterStep });
+  } finally {
+    closePageGuard();
+  }
+  const marks = diag.entries.slice(before) as { event?: string; stop?: string; by?: string | null }[];
+  const last = (event: string) => marks.filter((mark) => mark.event === event).at(-1);
+  return { stop: last("focusOrder")?.stop ?? null, by: last("keyboardReturn")?.by ?? null };
+}
+
 /** Whether the key probes may press. After a walk that left the page, takes the keyboard back first and records on `walk` when they may not. */
 async function keyboardAfterWalk({ leftPage, walk, diag, prepare, mayPress }: {
         leftPage: boolean; walk: WalkRecord; diag: Diag; prepare: (() => Promise<unknown>) | undefined; mayPress: boolean;
@@ -877,18 +898,27 @@ const pageTakesKeys = (walk: WalkRecord) => !(walk.keysBlocked ?? walk.notWalked
  * Marked `keyboardReturn`: `by` is `bringToFront` where bringing the window forward gave the keyboard back, `reload` where the
  * load did without it. `keysBlocked` says why no key may be pressed: the page does not say it holds the keyboard after all of it,
  * or the load did not leave the page that was asked for.
+ *
+ * Every step is marked before it starts (`keyboardReturnStep`, A11-1183), so a browser that ends here names the call it ended in.
  */
-async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => Promise<unknown> }): Promise<Pick<WalkRecord, "keysBlocked">> {
-  const holdsKeyboard = async () => (await readFocusDescriptor().catch(() => null))?.hasFocus === true;
+async function takeKeyboardBack({ diag, prepare, afterStep }: { diag: Diag; prepare: () => Promise<unknown>; afterStep?: AfterStep | undefined }): Promise<Pick<WalkRecord, "keysBlocked">> {
+  const step = keyboardReturnMarker(diag, afterStep);
+  const holdsKeyboard = async (name: "keyboardAsked" | "keyboardAskedAgain" | "keyboardAskedLast") => {
+    await step(name);
+    return (await readFocusDescriptor().catch(() => null))?.hasFocus === true;
+  };
+  await step("windowToFront");
   await bringPageToFront();
-  const broughtFirst = await holdsKeyboard();
-  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), dialogKeepingSeams(diag, prepare), { force: true });
-  const heldAtLoad = await holdsKeyboard();
+  const broughtFirst = await holdsKeyboard("keyboardAsked");
+  const seams = markedReloadSeams(dialogKeepingSeams(diag, prepare, step), step);
+  const reload = await reloadBeforeWalk(tabbableAtLoadFrom(diag), seams, { force: true });
+  const heldAtLoad = await holdsKeyboard("keyboardAskedAgain");
   let by: "reload" | "bringToFront" | null = null;
   if (heldAtLoad) by = broughtFirst ? "bringToFront" : "reload";
   else {
+    await step("windowToFrontAgain");
     await bringPageToFront();
-    if (await holdsKeyboard()) by = "bringToFront";
+    if (await holdsKeyboard("keyboardAskedLast")) by = "bringToFront";
   }
   diag.mark("keyboardReturn", { by, reload });
   if (!by) return { keysBlocked: NO_KEYBOARD };
@@ -897,12 +927,14 @@ async function takeKeyboardBack({ diag, prepare }: { diag: Diag; prepare: () => 
 }
 
 /** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */
-function dialogKeepingSeams(diag: Diag, prepare: () => Promise<unknown>): WalkStartReloadSeams {
+function dialogKeepingSeams(diag: Diag, prepare: () => Promise<unknown>, step?: MarkStep): WalkStartReloadSeams {
   return {
     ...walkStartReloadSeams(diag, prepare),
     navigate: async (url) => {
+      await step?.("dialogLogTaken");
       const { entries, error, frames } = await collectDialogWatch();
       diag.mark("dialogWatchCarried", { entries, error: error ?? null, frames });
+      await step?.("navigate");
       return navigateExisting(url);
     },
   };
