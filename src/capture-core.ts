@@ -588,22 +588,6 @@ async function installFocusEventListenerBeforeFirstFocus(opts: Record<string, Un
   diag.mark("focusEventListenerEarlyInstall", install);
 }
 
-/** A11-1183: what a `walkReturnLoop` capture does in place of the read-through and the probes, and its answer, which is no reading. */
-async function walkReturnOnly(url: string, { loop, abandonsAtMs, diag, prepare }: {
-  loop: WalkReturnLoop; abandonsAtMs: number | undefined; diag: Diag; prepare: () => Promise<unknown>;
-}) {
-  await runWalkReturnLoop({
-    loop, diag, abandonsAtMs,
-    round: (deadline, afterStep) => walkAndReturn({ deadline, abandonsAtMs, diag, prepare, afterStep }),
-  });
-  diag.mark("done", { transcript: 0 });
-  return {
-    url, screenReader: "NVDA", capturedAt: new Date().toISOString(), transcript: [] as string[],
-    structure: {} as CapturedStructure, interaction: {} as CapturedInteraction,
-    diagnosticOnly: DIAGNOSTIC_ONLY, diagnostics: diag.entries,
-  };
-}
-
 /** @param {string} url @param {Record<string, any>} opts @param {Diag} diag */
 async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag: Diag, prepare: () => Promise<unknown>) {
   const steps = Number(opts.steps || DEFAULT_STEPS);
@@ -721,5 +705,21 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     // What this capture ASKED, beside what it heard. See the `Observation` typedef.
     observed,
     diagnostics: diag.entries,
+  };
+}
+
+/** A11-1183: what a `walkReturnLoop` capture does in place of the read-through and the probes, and its answer, which is no reading. */
+async function walkReturnOnly(url: string, { loop, abandonsAtMs, diag, prepare }: {
+  loop: WalkReturnLoop; abandonsAtMs: number | undefined; diag: Diag; prepare: () => Promise<unknown>;
+}) {
+  await runWalkReturnLoop({
+    loop, diag, abandonsAtMs,
+    round: (deadline, afterStep) => walkAndReturn({ deadline, abandonsAtMs, diag, prepare, afterStep }),
+  });
+  diag.mark("done", { transcript: 0 });
+  return {
+    url, screenReader: "NVDA", capturedAt: new Date().toISOString(), transcript: [] as string[],
+    structure: {} as CapturedStructure, interaction: {} as CapturedInteraction,
+    diagnosticOnly: DIAGNOSTIC_ONLY, diagnostics: diag.entries,
   };
 }
