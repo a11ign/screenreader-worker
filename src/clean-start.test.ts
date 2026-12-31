@@ -376,3 +376,11 @@ test("A11-1183: a capture that goes well starts no dump read", async () => {
   expect(rs.mocked(readEdgeDump)).not.toHaveBeenCalled();
   expect(diag.entries.filter((entry) => entry.event === "browserCrash")).toEqual([]);
 });
+
+test("A11-1183: a browser that stopped answering without ending has no dump to read, and the attempt says so", async () => {
+  const diag = createDiagnostics();
+  const browser = await openPage("http://127.0.0.1/page", diag, {});
+  await expect(failIfBrowserLost(browser, diag, async () => false)).rejects.toMatchObject({ code: FAULT.BROWSER_LOST });
+  expect(diag.entries.find((entry) => entry.event === "browserCrash")).toMatchObject(NO_DUMP);
+  await stopAndCleanup(diag, browser);
+});

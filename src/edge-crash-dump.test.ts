@@ -36,6 +36,10 @@ test("an address in no module is read, with no module", async () => {
   assert.equal((await readOf({ "a.dmp": standInDump({ address: EDGE_DLL.base }) })).offset, "0x0");
 });
 
+test("a module list that ends where the file does is read", () => {
+  assert.equal(parseMinidump(standInDump({ modules: [] }), 9).crash!.dump, "read");
+});
+
 test("a value of another shape, or a module with no version, is not known", async () => {
   const odd = { ...EDGE_DLL, path: "C:\\x\\a module with spaces.dll", version: undefined };
   assert.deepEqual(await readOf({ "a.dmp": standInDump({ modules: [odd] }) }), { ...STAND_IN_FACTS, module: null, moduleVersion: null });
@@ -58,7 +62,8 @@ test("no folder, no dump and no process ID are all 'none'", async () => {
   assert.deepEqual(await readOf({}), NO_DUMP);
   assert.deepEqual(await readOf({ "a.txt": standInDump() }), NO_DUMP);
   assert.deepEqual(await readEdgeDump({ profileDir: join(tmpdir(), "no-such-profile"), pid: 9, appearMs: 0 }), NO_DUMP);
-  assert.deepEqual(await readEdgeDump({ profileDir: "x", pid: undefined }), NO_DUMP);
+  const unread = { list: async (): Promise<string[]> => assert.fail("no process to look for"), read: async () => Buffer.alloc(0) };
+  assert.deepEqual(await readEdgeDump({ profileDir: "x", pid: undefined, files: unread }), NO_DUMP);
 });
 
 test("a dump cut at any length never throws, and is read only when whole enough", async () => {
@@ -79,7 +84,8 @@ test("a count or an offset that points outside the file is unreadable", () => {
   const moduleList = standInDump().readUInt32LE(32 + 24 + 8);
   assert.equal(broken((f) => f.writeUInt32LE(0xffffffff, 8)), null, "the stream count: whose dump it is cannot be said");
   assert.deepEqual(broken((f) => f.writeUInt32LE(0xfffff, moduleList)), UNREADABLE_DUMP);
-  assert.deepEqual(broken((f) => f.writeUInt32LE(0xfffffff0, moduleList + 4 + 20)), UNREADABLE_DUMP, "a module's name");
+  assert.deepEqual(broken((f) => f.writeUInt32LE(0xfffffff0, moduleList + 4 + 20)), UNREADABLE_DUMP, "where a module's name is");
+  assert.deepEqual(broken((f) => f.writeUInt32LE(0xfffffff0, f.readUInt32LE(moduleList + 4 + 20))), UNREADABLE_DUMP, "how long a module's name is");
   assert.deepEqual(broken((f) => f.writeUInt32LE(0xfffffff0, 32 + 12 + 8)), UNREADABLE_DUMP, "the exception stream");
 });
 

@@ -76,5 +76,6 @@ test("the loop's capture answers no transcript and says what it is, and its brow
   expect(answer).toMatchObject({ transcript: [], diagnosticOnly: "walkReturnLoop" });
   expect(world.rounds).toBeGreaterThan(0);
   expect((answer.diagnostics as { event: string }[]).filter((mark) => mark.event === "walkReturnRound").length).toBe(world.rounds);
+  expect((answer.diagnostics as { event: string; transcript?: number }[]).find((mark) => mark.event === "done")?.transcript).toBe(0);
   expect([world.ended, world.leftForLater]).toEqual([1, 0]);
 });
