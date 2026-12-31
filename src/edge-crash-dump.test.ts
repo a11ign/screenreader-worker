@@ -62,8 +62,10 @@ test("no folder, no dump and no process ID are all 'none'", async () => {
   assert.deepEqual(await readOf({}), NO_DUMP);
   assert.deepEqual(await readOf({ "a.txt": standInDump() }), NO_DUMP);
   assert.deepEqual(await readEdgeDump({ profileDir: join(tmpdir(), "no-such-profile"), pid: 9, appearMs: 0 }), NO_DUMP);
-  const unread = { list: async (): Promise<string[]> => assert.fail("no process to look for"), read: async () => Buffer.alloc(0) };
-  assert.deepEqual(await readEdgeDump({ profileDir: "x", pid: undefined, files: unread }), NO_DUMP);
+  let looked = 0;
+  const counted = { list: async (): Promise<string[]> => { looked += 1; return []; }, read: async () => Buffer.alloc(0) };
+  assert.deepEqual(await readEdgeDump({ profileDir: "x", pid: undefined, files: counted, appearMs: 0 }), NO_DUMP);
+  assert.equal(looked, 0, "no process to look for");
 });
 
 test("a dump cut at any length never throws, and is read only when whole enough", async () => {

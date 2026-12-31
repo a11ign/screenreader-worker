@@ -23,16 +23,18 @@ function recorder() {
   return { said, record: (kind: BoxErrorKind) => { said.push(kind); } };
 }
 
-/** The sample `control`'s reader is tested against too: an entry is these four fields, and a crashed browser's two more. */
+/** The sample `control`'s reader is tested against too: an entry is these four fields, and a crashed browser's exit and dump besides. */
 const SAMPLE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "recent-errors.json"), "utf8")) as BoxError[];
 
 test("the list is told in the shape control reads", () => {
   let at = "";
   const errors = createBoxErrors({ now: () => Date.parse(at) });
   for (const entry of SAMPLE) {
-    const { kind, reader, id, exitCode, during } = entry;
+    const { kind, reader, id, exitCode, during, ...rest } = entry;
+    const dump: Partial<BoxError> = { ...rest };
+    delete dump.at;
     at = entry.at;
-    errors.record(kind, reader, id, during ? { exitCode: exitCode!, during } : undefined);
+    errors.record(kind, reader, id, during ? { exitCode: exitCode!, during, ...dump } as Parameters<typeof errors.record>[3] : undefined);
   }
   assert.deepEqual(errors.recent(), SAMPLE);
   const own = createBoxErrors({ now: () => AT });
