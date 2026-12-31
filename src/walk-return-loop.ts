@@ -83,7 +83,7 @@ export async function runWalkReturnLoop({ loop, diag, abandonsAtMs = Number.POSI
   const endsAt = Math.min(now() + loop.seconds * 1000, walkLimit);
   const asked = () => (diag.entries as { event?: string }[]).some((entry) => entry.event === "walkReturnCrash");
   let number = 0;
-  let lastMs = 0;
+  let lastMs: number;
   do {
     number += 1;
     const startedAt = now();
