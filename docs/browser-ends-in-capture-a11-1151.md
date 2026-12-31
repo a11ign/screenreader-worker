@@ -5,6 +5,9 @@ exception code.
 
 ## When it ends
 
+A11-1183 added the reading of Edge's own dump and a mark for each step of the return; what it tried is in
+[`edge-crash-after-walk-a11-1183.md`](edge-crash-after-walk-a11-1183.md).
+
 Not while the capture closes it. In the six crashes the browser process ends during the page load that follows a Tab walk which
 left the page:
 
