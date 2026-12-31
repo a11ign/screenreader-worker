@@ -59,7 +59,7 @@ async function startWorker() {
       cwd: dir,
       stdio: "ignore",
       env: { ...process.env, A11Y_PORT: String(port), A11Y_SERVER_LOG: join(dir, "worker.log"), TEMP: dir,
-        GUIDEPUP_SCREEN_READERS_PATH: dir, FAKE_GUIDEPUP_EVENTS: events },
+        GUIDEPUP_SCREEN_READERS_PATH: dir, FAKE_GUIDEPUP_EVENTS: events, A11Y_SCREEN_READER_BACKEND: "guidepup" },
     });
   const exited = once(child, "exit");
   const stop = async () => {

@@ -4,12 +4,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";
-import { backendEnvironment, ownNvdaInstall, readingWith, requestedBackend, runOnScreenReader, forBackend } from "./screen-reader-backend.ts";
+import { backendEnvironment, defaultBackend, ownNvdaInstall, readingWith, requestedBackend, runOnScreenReader, forBackend } from "./screen-reader-backend.ts";
 import type { OwnSession } from "./own-nvda/session.ts";
 
 describe("the request's screenReaderBackend", () => {
   test("is our NVDA unless it asks for guidepup", () => {
     expect([requestedBackend(undefined), requestedBackend("guidepup"), requestedBackend("own")]).toEqual(["own", "guidepup", "own"]);
+  });
+
+  test("without the field is what the machine's setting names, and a misspelled setting is refused", () => {
+    expect([{}, { A11Y_SCREEN_READER_BACKEND: "" }, { A11Y_SCREEN_READER_BACKEND: "guidepup" }].map((env) => defaultBackend(env))).toEqual(["own", "own", "guidepup"]);
+    expect(() => defaultBackend({ A11Y_SCREEN_READER_BACKEND: "Own" })).toThrow(/A11Y_SCREEN_READER_BACKEND is "guidepup" or "own"/);
   });
 
   test("refuses any other name, so a misspelling never runs the other stack", () => {

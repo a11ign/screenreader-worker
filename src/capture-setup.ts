@@ -137,6 +137,14 @@ export async function ensureGuidepup() {
   if (backend === "guidepup") nvda = guidepupNvda;
 }
 
+/** Where our NVDA is; a box that has none is told of as one whose reader does not start. */
+function installedOwnNvda() {
+  try { return ownNvdaInstall(); } catch (error) {
+    boxErrors.record("reader-start-failed", "own");
+    throw error;
+  }
+}
+
 /**
  * Point `nvda` at the backend this capture asked for. A screen reader the other backend kept running is stopped
  * first: there is one NVDA on a desktop.
@@ -148,7 +156,7 @@ async function selectScreenReader(wanted: ScreenReaderBackend, diag: Diag) {
     backend = wanted;
     diag.mark("screenReaderBackend", { backend: wanted });
   }
-  if (wanted === "own") ownNvda ??= ownNvdaSession(ownNvdaInstall());
+  if (wanted === "own") ownNvda ??= ownNvdaSession(installedOwnNvda());
   backendChosen = true;
   const own = wanted === "own" ? ownNvda : null;
   // A11-985: a held page's clock moves with the inputs, for either backend. With no hold this is the session itself.

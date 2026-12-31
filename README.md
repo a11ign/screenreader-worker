@@ -33,7 +33,7 @@ produced *zero* failures — one guest's NVDA went mute on 4 of 4 captures, the 
 only symptom was 122.9 s per capture against a healthy peer's 40.6 s.
 
 `POST /capture` also takes `screenReaderBackend`: `"own"` (the default since A11-933), our own build of NVDA with its
-add-on (A11-814), or `"guidepup"`. The capture's `environment.screenReaderBackend` says which one ran; an
+add-on (A11-814), or `"guidepup"`. `A11Y_SCREEN_READER_BACKEND` in the worker's environment names another default. The capture's `environment.screenReaderBackend` says which one ran; an
 `own` capture reports `guidepupVersion: "none"`. A worker without our NVDA (unpacked in `A11Y_OWN_NVDA_DIR`, default
 `%LOCALAPPDATA%\a11ign\own-nvda`) refuses `"own"` with the fault `own-nvda-not-installed`, and any other name is a 400.
 The evidence lists keep their shape, one phrase per key; every utterance, with its cause and time, is in the

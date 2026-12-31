@@ -14,8 +14,18 @@ import type { PageChanges } from "./page-changes.ts";
 
 export type ScreenReaderBackend = "guidepup" | "own";
 
-/** What a capture that names none is read by. A worker without our NVDA refuses it, and never reads with guidepup unasked. */
-export const DEFAULT_BACKEND: ScreenReaderBackend = "own";
+/**
+ * What a worker reads with where a capture names none: our NVDA, or what the machine's `A11Y_SCREEN_READER_BACKEND` says
+ * (A11-933). A worker without our NVDA refuses such a capture, and never reads with guidepup unasked.
+ */
+export function defaultBackend(env: Record<string, string | undefined> = process.env): ScreenReaderBackend {
+  const named = env.A11Y_SCREEN_READER_BACKEND || "own";
+  if (named === "guidepup" || named === "own") return named;
+  throw new Error(`A11Y_SCREEN_READER_BACKEND is "guidepup" or "own", got ${JSON.stringify(named)}`);
+}
+
+/** Read once, as the worker starts: a misspelled setting ends it there. */
+export const DEFAULT_BACKEND: ScreenReaderBackend = defaultBackend();
 
 /** The NVDA our build is made of (`nvda/pin.json` in `a11ign/nvda-speech-stream`); the add-on's `hello` must say it. */
 export const OWN_NVDA_VERSION = "2026.3.2";
