@@ -66,7 +66,7 @@ async function told(dir: string, env: Record<string, string>, done: (errors: Box
       cwd: dir,
       stdio: "ignore",
       env: { ...process.env, A11Y_PORT: String(port), A11Y_SERVER_LOG: join(dir, "worker.log"), TEMP: dir,
-        GUIDEPUP_SCREEN_READERS_PATH: dir, ...env },
+        GUIDEPUP_SCREEN_READERS_PATH: dir, A11Y_SCREEN_READER_BACKEND: "guidepup", ...env },
     });
   const exited = once(child, "exit");
   const deadline = Date.now() + 30_000;
@@ -107,6 +107,16 @@ test("a reader that does not start, a crash of the last run and a low disk reach
     const second = await told(dir, {}, has("disk-low"), 500);
     for (const error of first) assert.ok(second.some((e) => e.id === error.id), `${error.kind} survived the restart`);
     assert.equal(second.filter((e) => e.kind === "capture-server-crashed").length, 1, "the launcher's line is read once");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a worker without our NVDA, which it reads with unless told otherwise, says that its reader did not start (A11-933)", async () => {
+  const dir = box();
+  try {
+    const errors = await told(dir, { A11Y_SCREEN_READER_BACKEND: "", A11Y_OWN_NVDA_DIR: join(dir, "none") }, has("reader-start-failed"));
+    assert.equal(errors.find((e) => e.kind === "reader-start-failed")!.reader, "own");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

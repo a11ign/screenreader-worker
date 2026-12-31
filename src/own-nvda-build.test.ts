@@ -14,9 +14,9 @@ import LISTS from "./own-nvda/fixtures/addon-file-lists.json" with { type: "json
 import { ownNvdaSession } from "./own-nvda/session.ts";
 
 const OLDER = 51221135139;
-const BEFORE_RIGHT = 52333225670;
-const RIGHT = 52580393905;
-const NEEDED = "run 52580393905 (commit 32c2ed92)";
+const BEFORE_RIGHT = [52333225670, 52580393905];
+const RIGHT = 52845626691;
+const NEEDED = "run 52845626691 (commit ccba0b1c)";
 
 const scratch = mkdtempSync(join(tmpdir(), "own-nvda-build-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -90,11 +90,12 @@ describe("the table of builds", () => {
       ["run 52270420110 (commit b7a64c71)", ["nearLine"]],
       ["run 52333225670 (commit ff2fd97a)", []],
       ["run 52580393905 (commit 32c2ed92)", []],
+      ["run 52845626691 (commit ccba0b1c)", []],
     ]);
   });
 
   test("at least one listed build is taken, and run 51221135139 is not", () => {
-    expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([BEFORE_RIGHT, RIGHT]);
+    expect(BUILDS.filter((build) => lackedBy(build).length === 0).map((build) => build.run)).toEqual([...BEFORE_RIGHT, RIGHT]);
     expect(lackedBy(BUILDS.find((build) => build.run === OLDER)!)).toEqual(["bufferChanges", "focusCommand", "documentApi", "scriptSpeech", "nearLine"]);
   });
 });

@@ -177,11 +177,10 @@ describe("the request", () => {
   });
 
   test.each<[string, Record<string, unknown>]>([
-    ["pressEnd", { pressEnd: "signals" }],
     ["pressEnd", { screenReaderBackend: "guidepup", pressEnd: "signals" }],
     ["pressEnd", { screenReaderBackend: "own", pressEnd: "fixed" }],
     ["pressEnd", { screenReaderBackend: "own", pressEnd: true }],
-    ["pressEndCheckMs", { pressEndCheckMs: 100 }],
+    ["pressEndCheckMs", { screenReaderBackend: "guidepup", pressEndCheckMs: 100 }],
     ["pressEndCheckMs", { screenReaderBackend: "guidepup", pressEndCheckMs: 0 }],
     ["pressEndCheckMs", { screenReaderBackend: "own", pressEndCheckMs: 5001 }],
     ["pressEndCheckMs", { screenReaderBackend: "own", pressEndCheckMs: -1 }],

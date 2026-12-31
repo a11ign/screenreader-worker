@@ -55,7 +55,8 @@ async function capture(fields: Record<string, unknown>) {
 
 test.each([
   ["own", { screenReaderBackend: "own" }, "own"],
-  ["no field", {}, "guidepup"],
+  ["no field", {}, "own"],
+  ["guidepup", { screenReaderBackend: "guidepup" }, "guidepup"],
 ])("a request with %s reaches the capture and the environment as that backend", async (_name, fields, backend) => {
   const { status, body } = await capture(fields);
   expect(status).toBe(200);
@@ -78,7 +79,7 @@ test.each([[undefined, 0], [0, 0], [500, 500], [1000, 1000]])("ownStepPauseMs %s
 });
 
 test.each([
-  ["without our NVDA", { ownStepPauseMs: 500 }],
+  ["without our NVDA", { screenReaderBackend: "guidepup", ownStepPauseMs: 500 }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownStepPauseMs: 0 }],
   ["past the limit", { screenReaderBackend: "own", ownStepPauseMs: 1001 }],
   ["negative", { screenReaderBackend: "own", ownStepPauseMs: -1 }],
@@ -98,7 +99,7 @@ test.each([[undefined, false], [false, false], [true, true]])("ownPressAtOnce %s
 });
 
 test.each([
-  ["without our NVDA", { ownPressAtOnce: true }],
+  ["without our NVDA", { screenReaderBackend: "guidepup", ownPressAtOnce: true }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownPressAtOnce: false }],
   ["a string", { screenReaderBackend: "own", ownPressAtOnce: "true" }],
   ["a number", { screenReaderBackend: "own", ownPressAtOnce: 1 }],
@@ -116,7 +117,7 @@ test.each([[undefined, true], [true, true], [false, false]])("ownCatchUp %s reac
 });
 
 test.each([
-  ["without our NVDA", { ownCatchUp: false }],
+  ["without our NVDA", { screenReaderBackend: "guidepup", ownCatchUp: false }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownCatchUp: false }],
   ["a string", { screenReaderBackend: "own", ownCatchUp: "false" }],
 ])("ownCatchUp %s is a 400, and no capture starts", async (_name, fields) => {
@@ -133,7 +134,7 @@ test.each([[undefined, "off"], [null, "off"], ["off", "off"], ["record", "record
 });
 
 test.each([
-  ["without our NVDA", { ownFocusPlace: "record" }],
+  ["without our NVDA", { screenReaderBackend: "guidepup", ownFocusPlace: "record" }],
   ["the wait that was taken out", { screenReaderBackend: "own", ownFocusPlace: "wait" }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownFocusPlace: "off" }],
   ["no mode", { screenReaderBackend: "own", ownFocusPlace: "on" }],

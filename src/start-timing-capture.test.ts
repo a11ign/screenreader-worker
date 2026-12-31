@@ -75,7 +75,7 @@ test.each([
 ])("%s: how NVDA is started and when it is ended", async (_name, timeStart, finishAfterAnswer, ended) => {
   Object.assign(world, { order: [], starts: [], cleanups: [] });
   const result = await captureWithNvda("http://127.0.0.1/", { timeStart, finishAfterAnswer }) as { diagnostics: { event: string }[] };
-  expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "guidepup" }]);
+  expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "own" }]);
   expect(world.cleanups).toEqual([ended]);
   // A timed start has to be a start, and before Edge: a prepared pair is ended first.
   expect(world.order).toEqual([...(timeStart ? ["end prepared: a timed start"] : []), "reader", "browser"]);

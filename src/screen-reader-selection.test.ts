@@ -42,13 +42,22 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+// First in the file: no capture has chosen a reader yet.
+test("a warm-up before any capture starts the reader a capture gets that names none (A11-933)", async () => {
+  expect((await warmUpScreenReader()).ok).toBe(true);
+  expect(calls).toEqual(["own start"]);
+  // Leave guidepup running, as the next test's first start expects.
+  await startScreenReader(createDiagnostics(), { backend: "guidepup" });
+  calls.length = 0;
+});
+
 test("each backend is stopped before the other starts, and a restart mid-capture stays on the capture's own", async () => {
   const diag = createDiagnostics();
   await startScreenReader(diag, { backend: "guidepup" });
   await startScreenReader(diag, { backend: "own" });
   await startScreenReader(diag); // the mute-channel restart names no backend
   await startScreenReader(diag, { backend: "guidepup" });
-  expect(calls).toEqual(["guidepup start", "guidepup stop", "own start", "own stop", "own start", "own stop", "guidepup start"]);
+  expect(calls).toEqual(["guidepup stop", "guidepup start", "guidepup stop", "own start", "own stop", "own start", "own stop", "guidepup start"]);
   expect(nvda).toHaveProperty("getSettings");
 });
 
