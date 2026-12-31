@@ -8,8 +8,8 @@ import { backendEnvironment, ownNvdaInstall, readingWith, requestedBackend, runO
 import type { OwnSession } from "./own-nvda/session.ts";
 
 describe("the request's screenReaderBackend", () => {
-  test("is guidepup unless it asks for our NVDA", () => {
-    expect([requestedBackend(undefined), requestedBackend("guidepup"), requestedBackend("own")]).toEqual(["guidepup", "guidepup", "own"]);
+  test("is our NVDA unless it asks for guidepup", () => {
+    expect([requestedBackend(undefined), requestedBackend("guidepup"), requestedBackend("own")]).toEqual(["own", "guidepup", "own"]);
   });
 
   test("refuses any other name, so a misspelling never runs the other stack", () => {
@@ -43,7 +43,7 @@ describe("the capture's environment", () => {
 
   test("says which backend ran", () => {
     expect(backendEnvironment(worker, "guidepup")).toEqual({ ...worker, screenReaderBackend: "guidepup" });
-    expect(backendEnvironment(worker)).toMatchObject({ screenReaderBackend: "guidepup" });
+    expect(backendEnvironment(worker)).toMatchObject({ screenReaderBackend: "own", guidepupVersion: "none" });
   });
 
   test("of our NVDA names no guidepup, so a cache never takes it for a guidepup capture", () => {

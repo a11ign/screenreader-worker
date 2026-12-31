@@ -1,6 +1,6 @@
 /**
  * Which screen-reader backend a capture drives (A11-814): guidepup, or OUR NVDA. Chosen per capture by the request's
- * `screenReaderBackend`, and recorded in the capture's environment. Guidepup is the default.
+ * `screenReaderBackend`, and recorded in the capture's environment. Our NVDA is the default (A11-933).
  */
 import { FOCUS_PLACE_MODES, type FocusPlaceMode } from "./focus-place.ts";
 import { existsSync } from "node:fs";
@@ -14,12 +14,15 @@ import type { PageChanges } from "./page-changes.ts";
 
 export type ScreenReaderBackend = "guidepup" | "own";
 
+/** What a capture that names none is read by. A worker without our NVDA refuses it, and never reads with guidepup unasked. */
+export const DEFAULT_BACKEND: ScreenReaderBackend = "own";
+
 /** The NVDA our build is made of (`nvda/pin.json` in `a11ign/nvda-speech-stream`); the add-on's `hello` must say it. */
 export const OWN_NVDA_VERSION = "2026.3.2";
 
 /** The request boundary: anything but the two names is refused, so a misspelling never runs the other stack. */
 export function requestedBackend(value: unknown): ScreenReaderBackend {
-  if (value === undefined || value === null) return "guidepup";
+  if (value === undefined || value === null) return DEFAULT_BACKEND;
   if (value === "guidepup" || value === "own") return value;
   throw new Error(`screenReaderBackend is "guidepup" or "own", got ${JSON.stringify(value)}`);
 }
@@ -115,7 +118,7 @@ const LIFECYCLE_BOUNDS = { startTimeoutMs: 45_000, quitTimeoutMs: 20_000 };
  * The capture's environment, saying which backend read it. A capture by our NVDA also says whose NVDA that was: it
  * reports no guidepup version, so a cache keyed on the two versions never gives it a guidepup capture's place.
  */
-export function backendEnvironment<T extends object>(environment: T, backend: ScreenReaderBackend = "guidepup") {
+export function backendEnvironment<T extends object>(environment: T, backend: ScreenReaderBackend = DEFAULT_BACKEND) {
   return {
     ...environment,
     screenReaderBackend: backend,

@@ -69,7 +69,7 @@ import {
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
   shutdownScreenReader, noteReaderChannelLost, endCaptureBrowser, runningBrowserApp, prepareNextStart, endPreparedStart,
 } from "./capture-setup.ts";
-import { documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
+import { DEFAULT_BACKEND, documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { atOwnPace, type OwnPace } from "./own-nvda/pace.ts";
 import { pageTimelineFor, toldToTimeline, type PageTimelineRecorder } from "./page-timeline/recorder.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit } from "./capture-probes.ts";
@@ -238,7 +238,7 @@ type OpenOpts = {
 
 /** This capture's browser on the requested page, and the guard a frozen copy opens before the page starts. */
 async function openForCapture(url: string, diag: Diag, app: ReturnType<typeof browserFor>, opts: OpenOpts): Promise<{ browser: Awaited<ReturnType<typeof openPage>>; guard: FrozenGuard | null }> {
-  const backend = opts.screenReaderBackend ?? "guidepup";
+  const backend = opts.screenReaderBackend ?? DEFAULT_BACKEND;
   const timeStart = !!opts.timeStart;
   // A11-1046: a timed start has to be a start, and NVDA before Edge, so nothing made ahead is used for it.
   if (timeStart) await endPreparedStart("a timed start");

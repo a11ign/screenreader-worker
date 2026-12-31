@@ -58,7 +58,7 @@ test.each([
 const one = (changed: Record<string, unknown>) => own({ checkpoints: [{ ...checkpoint, ...changed }] });
 
 test.each([
-  ["without our NVDA", { ownPace: { checkpoints: [checkpoint] } }],
+  ["without our NVDA", { screenReaderBackend: "guidepup", ownPace: { checkpoints: [checkpoint] } }],
   ["with guidepup", { screenReaderBackend: "guidepup", ownPace: { checkpoints: [checkpoint] } }],
   ["on a page whose timers are held", own({ checkpoints: [checkpoint] }, { frozenPage: { holdTimers: true } })],
   ["a list", own([checkpoint])],

@@ -70,7 +70,7 @@ import { pacedWait } from "./own-nvda/pace.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
 import { ensureDocumentFocus, lookAtPageAndDesktop } from "./document-focus.ts";
 import { ensureBrowseMode } from "./own-nvda/reading-mode.ts";
-import { ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
+import { DEFAULT_BACKEND, ownNvdaInstall, readingWith, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { watchPageChanges } from "./page-changes.ts";
 import { readLiveTextSnapshot } from "./browser-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
@@ -121,6 +121,8 @@ let guidepupNvda: ScreenReaderSession;
 export let modeSounds: ModeSounds;
 let ownNvda: OwnSession | null = null;
 let backend: ScreenReaderBackend = "guidepup";
+/** Whether a capture or a warm-up has chosen `backend` yet. */
+let backendChosen = false;
 let windowsActivate: (applicationPath: string, applicationWindowTitle: string) => Promise<void>;
 let windowsQuit: (application: string) => Promise<void>;
 
@@ -147,6 +149,7 @@ async function selectScreenReader(wanted: ScreenReaderBackend, diag: Diag) {
     diag.mark("screenReaderBackend", { backend: wanted });
   }
   if (wanted === "own") ownNvda ??= ownNvdaSession(ownNvdaInstall());
+  backendChosen = true;
   const own = wanted === "own" ? ownNvda : null;
   // A11-985: a held page's clock moves with the inputs, for either backend. With no hold this is the session itself.
   nvda = withPageClock(own ?? guidepupNvda, heldMoves);
@@ -1755,9 +1758,9 @@ export function browserAvailable() {
 export async function warmUpScreenReader() {
   const diag = createDiagnostics();
   try {
-    // No backend is named: a warm-up runs beside captures (`/health` retries it), and selecting one here would stop
-    // the NVDA a capture is reading with.
-    if (!screenReader.running) await startScreenReader(diag);
+    // Once a backend is chosen none is named: a warm-up runs beside captures (`/health` retries it), and selecting one
+    // here would stop the NVDA a capture is reading with. Before that it is the reader a capture gets that names none.
+    if (!screenReader.running) await startScreenReader(diag, backendChosen ? {} : { backend: DEFAULT_BACKEND });
     return { ok: true, error: null, diagnostics: diag.entries };
   } catch (e) {
     return { ok: false, error: errMsg(e), diagnostics: diag.entries };
