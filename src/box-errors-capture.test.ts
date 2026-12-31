@@ -122,6 +122,8 @@ test("a launched browser that dies of an exception is a crash, and one that cann
   await settle();
   assert.deepEqual(since(before), []);
   child.emit("exit", 0xc0000005, null);
+  // A11-1183: the entry is made once the dump has been looked for.
+  while (since(before).length === 0) await settle();
   assert.deepEqual(since(before), [["browser-crashed", "none"]]);
 
   before = boxErrors.recent().length;

@@ -9,6 +9,8 @@ import {
   BOX_ERROR_KINDS, crashLineBefore, createBoxErrors, createDiskWatch, DISK_LOW_BYTES, isCrashExit, KEPT_ERRORS, noteCaptureFault, noteServerCrash, TOLD_ERRORS,
   watchBrowserExit, type BoxError, type BoxErrorKind, type BrowserErrors,
 } from "./box-errors.ts";
+import type { CrashDump } from "./edge-crash-dump.ts";
+import { STAND_IN_FACTS } from "./edge-crash-dump-stand-in.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { WORKER_FILES } from "./worker-files.ts";
 
@@ -241,4 +243,38 @@ test("a frozen browser is told once as edge-frozen with the reader, and not as c
   errors.browser().end();
   errors.browser().exited(1);
   assert.deepEqual(errors.recent().map((entry) => [entry.kind, entry.reader]), [["edge-frozen", "own"]]);
+});
+
+test("A11-1183: a crash's entry is made once, when its dump has been read, at the time of the exit and with what the dump said", async () => {
+  let at = AT;
+  const errors = createBoxErrors({ now: () => at });
+  const browser = errors.browserLaunched();
+  let read!: (dump: CrashDump) => void;
+  browser.taken();
+  browser.exited(0xc0000005, new Promise((done) => { read = done; }));
+  at = AT + 4_000;
+  browser.lost("own");
+  assert.deepEqual(errors.recent(), [], "not before the read, or the entry would be sent without it");
+  read(STAND_IN_FACTS);
+  await new Promise((done) => setImmediate(done));
+  const { id, ...entry } = errors.recent()[0]!;
+  assert.deepEqual(entry, { at: new Date(AT).toISOString(), kind: "browser-crashed", reader: "none", exitCode: "0xc0000005", during: "capture", ...STAND_IN_FACTS });
+  browser.lost("own");
+  assert.equal(errors.recent().length, 1, id);
+});
+
+test("A11-1183: a browser lost that did not crash says it has no dump", () => {
+  const errors = createBoxErrors();
+  errors.browserLaunched().lost("guidepup");
+  assert.deepEqual([errors.recent()[0]!.dump, errors.recent()[0]!.module], ["none", null]);
+});
+
+test("A11-1183: a dump is asked for only when the exit is a crash", () => {
+  let asked = 0;
+  const child = new EventEmitter();
+  watchBrowserExit(child, { exited: () => undefined }, () => { asked += 1; return new Promise<CrashDump>(() => undefined); });
+  for (const code of [0, 1, 0xc000013a, null]) child.emit("exit", code);
+  assert.equal(asked, 0);
+  child.emit("exit", 0xc0000005);
+  assert.equal(asked, 1);
 });

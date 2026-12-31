@@ -120,6 +120,20 @@ It prints, in order: whether `A11Y_DIAG_SKIP_LOGIN_MARK` is set in this process 
 reading), then `HEADING NVDA announced: "…"` (the first phrase of the transcript that names a heading; the transcript begins after the login) or
 `NO HEADING announced among N phrases`. A variable the plan names that is unset or empty stops the run with a sentence naming it before anything is launched.
 
+### When Edge ends during a capture, and finding out why (A11-1183)
+
+A browser that ends by an exception leaves a dump of Edge's own under its profile, and the profile is removed with the browser.
+Before that, the worker reads the exception code, the faulting module, its version and the offset (`edge-crash-dump.ts`, nothing
+else is read out). They are in the attempt's `browserCrash` mark, in `earlierAttempts[].crash`, and in the box's
+`browser-crashed` entry, with `dump`: `read`, `none` (no dump, as for a hang) or `unreadable`.
+
+After a Tab walk that left the page, the window is brought forward and the page loaded again. Each step of that leaves a
+`keyboardReturnStep` mark before it starts, so the last one names the call a crash fell in.
+
+A request with `"walkReturnLoop": { "seconds": 540 }` repeats the walk and that return alone, for finding causes only: the answer
+has an empty transcript and says `diagnosticOnly`. `seconds` is 1 to 540, and `"crashBrowser": true` ends the browser once, at the
+load, to show that the crash is read. Refused beside `auth` and `formState`.
+
 ## Gotchas learned the hard way
 
 - **Interactive session is mandatory.** Over plain SSH, NVDA announces nothing.

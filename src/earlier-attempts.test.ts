@@ -47,3 +47,16 @@ test("proof a guard acted, and that NVDA was already replaced once, stay in diag
   assert.deepEqual(marks.map((m) => m.event), ["browserEnded", "staleScreenReader", "retryMark"]);
   assert.deepEqual(earlier[0]?.diagnostics, [{ event: "documentReady" }]);
 });
+
+test("A11-1183: a lost browser's attempt says what its dump said, from its last mark, and 'none' where it made none", () => {
+  const facts = { dump: "read", exceptionCode: "0xc0000005", module: "msedge.dll", moduleVersion: "1.2.3.4", offset: "0x10" };
+  const crashOf = (marks: { event: string }[], fault: typeof FAULT[keyof typeof FAULT]) => {
+    const earlier: EarlierAttempt[] = [];
+    setAsideFailedAttempt(marks, { from: 0, to: marks.length }, captureFault(fault, "x"), earlier);
+    return earlier[0]!.crash;
+  };
+  const marks = () => [{ event: "browserCrash", dump: "none" }, { event: "browserCrash", atMs: 5, ...facts }];
+  assert.deepEqual(crashOf(marks(), FAULT.BROWSER_LOST), facts);
+  assert.deepEqual(crashOf([], FAULT.BROWSER_LOST), { dump: "none", exceptionCode: null, module: null, moduleVersion: null, offset: null });
+  assert.equal(crashOf(marks(), FAULT.SCREEN_READER_MUTE), undefined);
+});

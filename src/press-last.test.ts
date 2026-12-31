@@ -247,7 +247,7 @@ import { createDiagnostics } from "./capture-pure.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { forBackend, readingWith } from "./screen-reader-backend.ts";
 import { finishDialogWatch } from "./capture-core.ts";
-import { liveModeSoundSeams, navigateByStructureThenAudit, runProbeSequence, type ProbeSequenceIo } from "./capture-probes.ts";
+import { liveModeSoundSeams, navigateByStructureThenAudit, runProbeSequence, walkAndReturn, type ProbeSequenceIo } from "./capture-probes.ts";
 import { hasSomethingToPress, mustReloadBeforePressing, pressRefusal, pressStopsAt, runPressStep, type PressStepInput, type PressStepIo } from "./press-last.ts";
 import { reloadBeforeWalk, type WalkStartReload } from "./walk-start-reload.ts";
 
@@ -833,3 +833,45 @@ for (const flag of ["probeFocusContext", "probeFocusReveal"]) {
     await assert.rejects(capture({}, { [flag]: true }, (event) => { if (event === "probeOrder") world.state.loadThrows = lost; }), (error) => error === lost);
   });
 }
+
+const RETURN_STEPS = ["windowToFront", "keyboardAsked", "tabStopsCounted", "dialogLogTaken", "navigate", "settle", "prepare", "calm", "listeners",
+  "bufferRefresh", "landedUrl", "contentCounted", "pageWatch", "keyboardAskedAgain"];
+const stepsOf = (entries: readonly object[]) => (entries as { event?: string; step?: string }[])
+  .filter((entry) => entry.event === "keyboardReturnStep").map((entry) => entry.step);
+/** A page as loaded, and the marks a walk of it starts from. */
+function loaded(page: Partial<typeof world.state>) {
+  world.reset(page);
+  const diag = createDiagnostics();
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  return diag;
+}
+const oneRound = (diag: ReturnType<typeof createDiagnostics>, afterStep?: (step: string) => void) =>
+  walkAndReturn({ deadline: Date.now() + 300_000, diag, prepare: async () => undefined, afterStep });
+
+test("A11-1183: every step of the keyboard's return is marked before it starts, in order, and no other reload is", async () => {
+  const returned = await capture({ toolbarAtEnd: true });
+  assert.deepEqual(returned.marks("keyboardReturnStep").map((mark) => mark.step), RETURN_STEPS);
+  const twice = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true, frontGivesKeyboard: "after-load" });
+  assert.deepEqual(twice.marks("keyboardReturnStep").map((mark) => mark.step), [...RETURN_STEPS, "windowToFrontAgain", "keyboardAskedLast"]);
+  const loadedBeforePressing = await capture({}, { probeTyping: true });
+  assert.equal(loadedBeforePressing.marks("pressStartReload")[0]!.reloaded, true, "positive control");
+  assert.equal(loadedBeforePressing.marks("keyboardReturnStep").length, 0);
+});
+
+test("A11-1183: a browser lost in the load leaves the navigate step as the last one", async () => {
+  const lost = captureFault(FAULT.BROWSER_LOST, "CDP: the browser closed the connection");
+  const diag = loaded({ toolbarAtEnd: true, loadThrows: lost });
+  await assert.rejects(oneRound(diag), (error) => error === lost);
+  assert.equal(stepsOf(diag.entries).at(-1), "navigate");
+});
+
+test("A11-1183: a round of the loop is the capture's own walk and return, and a hook at navigate stops the load", async () => {
+  assert.deepEqual(await oneRound(loaded({ toolbarAtEnd: true })), { stop: "left-page", by: "reload" });
+  assert.equal(world.state.navigations, 1);
+  const stopped = oneRound(loaded({ toolbarAtEnd: true }), (step) => { if (step === "navigate") throw captureFault(FAULT.BROWSER_LOST, "asked"); });
+  await assert.rejects(stopped, { code: FAULT.BROWSER_LOST });
+  assert.equal(world.state.navigations, 0, "nothing was loaded after the hook");
+  const stayed = loaded({});
+  assert.deepEqual(await oneRound(stayed), { stop: "cycled", by: null });
+  assert.equal(stepsOf(stayed.entries).length, 0);
+});

@@ -14,6 +14,6 @@ export const CAPTURE_REQUEST_FIELDS: readonly string[] = Object.freeze([
   "url", "async", "captureId", "auth",
   "steps", "nav", "task", ...PROBE_FLAGS, "formState", "probeOrder", "browser",
   "screenReaderBackend", "ownStepPauseMs", "ownPressAtOnce", "ownCatchUp", "ownFocusPlace", "ownPace", "pressEnd", "pressEndCheckMs",
-  "frozenPage", "pageTimeline", "timeStart", "loadBeforeEveryProbe",
+  "frozenPage", "pageTimeline", "timeStart", "loadBeforeEveryProbe", "walkReturnLoop",
   ...FIELDS_WITHOUT_EFFECT,
 ]);

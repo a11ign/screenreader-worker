@@ -7,9 +7,18 @@
  * evidence came from the second attempt. The failed attempt is moved, not deleted, so the fault stays on the record.
  * Guidepup-free.
  */
-import { faultCode } from "./capture-faults.ts";
+import { FAULT, faultCode } from "./capture-faults.ts";
+import { NO_DUMP, type CrashDump } from "./edge-crash-dump.ts";
 
-export type EarlierAttempt = { fault: string | null; error: string; diagnostics: object[] };
+export type EarlierAttempt = { fault: string | null; error: string; diagnostics: object[]; crash?: CrashDump };
+
+/** What a lost browser's dump said (A11-1183), from the attempt's last `browserCrash` mark; a browser lost with none wrote none. */
+function crashOf(marks: readonly { event: string }[]): CrashDump {
+  const mark = marks.filter((m) => m.event === "browserCrash").at(-1) as CrashDump | undefined;
+  if (!mark) return NO_DUMP;
+  const { dump, exceptionCode, module, moduleVersion, offset } = mark;
+  return { dump, exceptionCode, module, moduleVersion, offset };
+}
 
 /** Marks a reader finds by event in the one list, so they stay where it looks (`authAcknowledgement`). */
 const STAY_IN_DIAGNOSTICS = new Set([
@@ -28,10 +37,12 @@ export function setAsideFailedAttempt(
 ): void {
   const moved = marks.splice(range.from, range.to - range.from);
   marks.splice(range.from, 0, ...moved.filter((mark) => STAY_IN_DIAGNOSTICS.has(mark.event)));
+  const fault = faultCode(error);
   earlier.push({
-    fault: faultCode(error),
+    fault,
     error: String((error && (error as { message?: unknown }).message) || error),
     diagnostics: moved.filter((mark) => !STAY_IN_DIAGNOSTICS.has(mark.event)),
+    ...(fault === FAULT.BROWSER_LOST ? { crash: crashOf(moved) } : {}),
   });
 }
 

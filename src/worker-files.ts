@@ -26,6 +26,8 @@ export const WORKER_FILES = [
   "cdp-calls.ts",
   // A11-1061: the errors only the box knows; `server.ts` and `capture-setup.ts` import it.
   "box-errors.ts",
+  // A11-1183: what a crashed Edge's dump says; `box-errors.ts`, `capture-setup.ts` and `earlier-attempts.ts` import it.
+  "edge-crash-dump.ts",
   // Split out of `capture-core.ts` 2026-09-05 (browser/NVDA lifecycle, and structural-navigation/probes
   // respectively). The guest runs both -- `capture-core.ts` imports from each -- so they are hashed and
   // deployed like every other worker file, on the same rule `desktop-prepare.ts` and `field-match.ts`
@@ -56,6 +58,10 @@ export const WORKER_FILES = [
   "stale-screen-reader.ts",
   "earlier-attempts.ts",
   "capture-probes.ts",
+  // A11-1183: the mark before each step of the keyboard's return, and the loop over the walk and that return; `capture-probes.ts`,
+  // `capture-core.ts` and `server.ts` import them.
+  "keyboard-return-steps.ts",
+  "walk-return-loop.ts",
   // A11-913: the focus read before a quick-navigation key; `capture-probes.ts` imports it, so the guest runs it.
   "settled-focus.ts",
   // A11-915: a quick-navigation press that a page field cannot receive; `capture-probes.ts` imports it.

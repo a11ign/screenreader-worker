@@ -6,7 +6,7 @@ rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
 import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
@@ -19,6 +19,11 @@ import {
 } from "./capture-setup.ts";
 import { createEdgeWatch, watchAttempt } from "./edge-freeze.ts";
 import { boxErrors } from "./box-errors.ts";
+import { captureFault, FAULT } from "./capture-faults.ts";
+import { setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
+import { dumpFolder, NO_DUMP, readEdgeDump } from "./edge-crash-dump.ts";
+import { STAND_IN_FACTS, standInDump } from "./edge-crash-dump-stand-in.ts";
+import * as edgeDump from "./edge-crash-dump.ts" with { rstest: "importActual" };
 
 type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
 const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, closeExitCode: 0, children: [] as unknown[], order: [] as string[] }));
@@ -61,6 +66,7 @@ rs.mock("node:child_process", () => ({
   spawnSync: () => ({ status: 1 }),
 }));
 rs.mock("./frozen-page.ts", () => ({ ...frozenPage, openFrozenGuard: async () => { throw new Error("no guard here"); } }));
+rs.mock("./edge-crash-dump.ts", () => ({ ...edgeDump, readEdgeDump: rs.fn(edgeDump.readEdgeDump) }));
 rs.mock("./powershell.ts", () => ({ powershell: async () => ({ ok: true, stdout: world.processes }) }));
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
@@ -201,6 +207,8 @@ test("an NVDA that would not stop is not made ready as a new one", async () => {
 async function momentsOf(run: () => Promise<unknown>) {
   const before = boxErrors.recent().length;
   await run();
+  // A11-1183: the entry is made once the dump has been looked for, a wait on the stand-in clock between real reads of the folder.
+  while (boxErrors.recent().length === before) await rs.advanceTimersByTimeAsync(100);
   return boxErrors.recent().slice(before).map((entry) => [entry.kind, entry.during]);
 }
 const crashNow = (child: Child) => { child.exitCode = 0xc0000005; child.emit("exit", child.exitCode, null); };
@@ -327,4 +335,44 @@ test.each(["openPage", "openFrozenPage"] as const)("a freeze under %s leaves its
     await new Promise((resolve) => setImmediate(resolve));
   }
   expect(mark()?.look?.hung).toBe(true);
+});
+
+/** A11-1183: a capture whose browser ends with a crash, with what `dump` leaves under its profile, ended as a failed capture is. */
+async function crashedCapture(dump: Buffer | null) {
+  const diag = createDiagnostics();
+  const browser = await openPage("http://127.0.0.1/page", diag, {});
+  const child = open()[0]!;
+  if (dump) {
+    mkdirSync(dumpFolder(child.profile), { recursive: true });
+    writeFileSync(join(dumpFolder(child.profile), "a.dmp"), dump);
+  }
+  const before = boxErrors.recent().length;
+  const exitedAt = Date.now();
+  crashNow(child);
+  let done = false;
+  const ended = stopAndCleanup(diag, browser).then(() => { done = true; });
+  // The wait for a dump that never comes is on the stand-in clock, between real reads of the folder.
+  while (!done) await rs.advanceTimersByTimeAsync(100);
+  await ended;
+  const earlier: EarlierAttempt[] = [];
+  setAsideFailedAttempt(diag.entries, { from: 0, to: diag.entries.length }, captureFault(FAULT.BROWSER_LOST, "lost"), earlier);
+  return { crash: earlier[0]!.crash, entries: boxErrors.recent().slice(before), exitedAt, profile: child.profile };
+}
+
+test.each([["a dump", standInDump(), STAND_IN_FACTS], ["no dump", null, NO_DUMP]] as const)(
+  "A11-1183: with %s, the attempt and the box's one entry hold the same values, and the profile is removed", async (_name, dump, expected) => {
+    const { crash, entries, exitedAt, profile } = await crashedCapture(dump);
+    expect(crash).toEqual(expected);
+    expect(entries).toEqual([expect.objectContaining({ kind: "browser-crashed", exitCode: "0xc0000005", ...expected })]);
+    expect(Math.abs(Date.parse(entries[0]!.at) - exitedAt)).toBeLessThan(100);
+    expect(existsSync(profile)).toBe(false);
+  });
+
+test("A11-1183: a capture that goes well starts no dump read", async () => {
+  rs.mocked(readEdgeDump).mockClear();
+  const diag = createDiagnostics();
+  const browser = await openPage("http://127.0.0.1/page", diag, {});
+  await stopAndCleanup(diag, browser);
+  expect(rs.mocked(readEdgeDump)).not.toHaveBeenCalled();
+  expect(diag.entries.filter((entry) => entry.event === "browserCrash")).toEqual([]);
 });
