@@ -99,6 +99,31 @@ test("a silent first stop confirms nothing", async () => {
   assert.equal(walk.stop, "silent");
 });
 
+test("a first stop with no element has a null identity, not a missing one", async () => {
+  const page = scripted([2, 2, 2], "silent");
+  const asked: (string | null)[] = [];
+  Object.assign(page.seams.confirmStart ?? {}, { tabStopsBefore: async (identity: string | null) => { asked.push(identity); return null; } });
+  await runTabWalk(page.seams, NO_LIMIT);
+  assert.deepEqual(asked, [null, null, null]);
+});
+
+/** What the cursor key is recorded to have said when the log cannot be read on its `unreadable`th read. */
+async function saidWhenUnread(unreadable: number) {
+  const { io } = scriptedStartIo();
+  const reads: Promise<string[] | null>[] = [];
+  const { heard } = io;
+  io.heard = () => {
+    reads.push(reads.length === unreadable ? Promise.resolve(null) : heard());
+    return reads.at(-1) ?? heard();
+  };
+  return startSeams({ mark: () => {} } as never, [], io).cursorToTop();
+}
+
+test("an unread log is recorded as null, before the key or after it", async () => {
+  assert.equal(await saidWhenUnread(0), null);
+  assert.equal(await saidWhenUnread(1), null);
+});
+
 test("without the seam there is one press and no cursor key", async () => {
   const page = scripted([4], "unconfirmed");
   const walk = await runTabWalk(page.seams, NO_LIMIT, 1);
@@ -115,7 +140,7 @@ test("each try is the cursor key, then the reset, then the Tab directly", async 
 
 test("the clock is read before each try", async () => {
   const page = scripted([4, 2, 3]);
-  await assert.rejects(runTabWalk(page.seams, 0), { code: FAULT.FOCUS_WALK_DEADLINE });
+  await assert.rejects(runTabWalk(page.seams, 0), { code: FAULT.FOCUS_WALK_DEADLINE, message: /of at most 150/ });
   assert.equal(presses(page.events), 1);
 });
 
@@ -125,6 +150,7 @@ test("a start that was not confirmed fails the walk, except on a page with no ta
   assert.match(walkFailureMessage(base) ?? "", /start was not confirmed/);
   assert.equal(walkFailureMessage({ ...base, startConfirmed: { confirmed: true, tries: [] } }), null);
   assert.equal(walkFailureMessage({ ...base, startConfirmed: null }), null);
+  assert.equal(walkFailureMessage({ ...base, startConfirmed: null, swallowed: ["tab timed out"] }), null, "a walk that got round stands");
   assert.equal(walkFailureMessage({ ...base, emptyReason: "no-tabbable" }), null);
   assert.equal(walkFailureMessage({ ...base, stop: "cap", swallowed: ["tab timed out"] }), "tab timed out");
 });
@@ -183,5 +209,8 @@ test("wiring: an unconfirmed start reaches observed.focusOrder as a failed obser
 
   const probes = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
   assert.match(probes, /newStartSeams = \(\) => \(walkStartReload\.reloaded \? startSeams\(diag, swallowed\) : undefined/, "the seam is given after a reload alone");
+  assert.match(probes, /\.\.\.\(confirmStart && \{ confirmStart \}\),/, "the walk takes the seam it is given");
+  assert.match(probes, /pressTabAndObserve\(state, scrollSettle, swallowed\), newStartSeams\(\)\)/);
+  assert.match(probes, /walkEndedAtMs: walk\.walkEndedAtMs, rejectedPresses: walk\.rejectedPresses \}\)/, "the dialog watch is told");
   assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed, emptyReason \}\)/);
 });
