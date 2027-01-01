@@ -68,6 +68,12 @@ test("a line that says Bottom after four equal lines is the page's, and the read
   expect(stopReason).toBe("repeatBottom");
 });
 
+test("equal lines that themselves start with Bottom are read past", async () => {
+  const lines = ["Title", ...Array.from({ length: 6 }, () => "Bottom, button"), "Footer"];
+  const { transcript } = await read(lines);
+  expect(transcript).toEqual(["Title", "Bottom, button", "Footer"]);
+});
+
 test("no answer ends `repeatUnconfirmed`, which is not the bottom", async () => {
   world.answers = false;
   expect(await read(["Title", "End"])).toMatchObject({ stopReason: "repeatUnconfirmed", endAsked: 1 });

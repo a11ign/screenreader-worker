@@ -1868,7 +1868,7 @@ async function readPageInOrder({ steps, navStrategy, deadline, diag, silentAtSta
 
   const tracker = { seen: new Set<string>(), previous: null as string | null, repeated: 0, wrapRun: 0, silentRun: 0, silentAtStart };
   let stopReason = "maxSteps", firstStepError = null;
-  const bottom: BottomCheck = { mayAsk: navStrategy !== "object", asked: 0, isExpected: false, diag };
+  const bottom: BottomCheck = { mayAsk: navStrategy !== "object", asked: 0, hasSaidBottom: false, diag };
   for (let i = 0; i < steps; i++) {
     if (Date.now() > deadline) { stopReason = "deadline"; break; }
     let phrase;
@@ -1893,8 +1893,8 @@ async function readPageInOrder({ steps, navStrategy, deadline, diag, silentAtSta
  * more is the last line; another one means "Bottom" was the page's word. The object read keeps the words' answer.
  */
 async function lineEndAction({ phrase, heard, tracker, bottom }: LineEndRequest): Promise<string> {
-  if (bottom.isExpected && phrase === tracker.previous) return "repeatBottom";
-  if (phrase) Object.assign(bottom, { isExpected: false });
+  if (bottom.hasSaidBottom && phrase === tracker.previous) return "repeatBottom";
+  if (phrase) Object.assign(bottom, { hasSaidBottom: false });
   const action = phraseAction(phrase, heard, tracker);
   return action === "repeatBottom" && bottom.mayAsk ? askIfBottom(tracker, bottom) : action;
 }
@@ -1902,30 +1902,31 @@ async function lineEndAction({ phrase, heard, tracker, bottom }: LineEndRequest)
 /** Asks NVDA, counting it on `bottom`, and starts `tracker`'s repeat count again where the read goes on. */
 async function askIfBottom(tracker: LineEndRequest["tracker"], bottom: BottomCheck): Promise<string> {
   Object.assign(bottom, { asked: bottom.asked + 1 });
-  const answer = await askForNextLine(bottom.diag);
+  const answer = await askForNextLine(bottom.diag, tracker.previous);
   if (answer === "unanswered") return "repeatUnconfirmed";
   Object.assign(tracker, { repeated: 0 });
-  Object.assign(bottom, { isExpected: answer === "bottom" });
+  Object.assign(bottom, { hasSaidBottom: answer === "bottom" });
   return "skip";
 }
 
 /**
- * NVDA's answer to "is there a line after this one?", marked on `diag` where it fails. Down arrow on the last line speaks
- * that line again, as it does before an equal one, so the words cannot tell. The review cursor's next line says "Bottom"
+ * NVDA's answer to "is there a line after this one?", marked on `diag` where it fails; `repeated` is the line heard
+ * over. Down arrow on the last line speaks that line again, as it does before an equal one, so the words cannot tell. The review cursor's next line says "Bottom"
  * first when there is none; it moves that cursor alone, which the next caret move brings back.
  */
-async function askForNextLine(diag: Diag): Promise<NextLineAnswer> {
+async function askForNextLine(diag: Diag, repeated: string | null): Promise<NextLineAnswer> {
   try {
-    return nextLineAnswer(await saidByReviewingNextLine());
+    return nextLineAnswer(await saidByReviewingNextLine(), repeated);
   } catch (error) {
     diag.mark("reviewNextLine", { error: errMsg(error) });
     return "unanswered";
   }
 }
 
-function nextLineAnswer(said: string): NextLineAnswer {
+/** What `said` means. The `repeated` line and nothing else is the next line, even one that starts "Bottom": NVDA's word comes before it. */
+function nextLineAnswer(said: string, repeated: string | null): NextLineAnswer {
   if (!said) return "unanswered";
-  return /^bottom\b/i.test(said) ? "bottom" : "more";
+  return said !== repeated && /^bottom\b/i.test(said) ? "bottom" : "more";
 }
 
 async function saidByReviewingNextLine(): Promise<string> {

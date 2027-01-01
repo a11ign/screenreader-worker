@@ -6,7 +6,7 @@ export interface BottomCheck {
   mayAsk: boolean;
   asked: number;
   /** NVDA said "Bottom": the same line once more is the last. */
-  isExpected: boolean;
+  hasSaidBottom: boolean;
   diag: CaptureDiagnostics;
 }
 
