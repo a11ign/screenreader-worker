@@ -1,7 +1,7 @@
-A Tab walk after a reload confirms its start at the top of the page before it records a stop, and a walk that goes round says which run it repeated (A11-1220, step 1 of 2).
+The report of the box measurement of the confirmed walk start, with the captures' job IDs and what they show of the cause (A11-1220, step 2 of 2).
 
 Acceptance:
 
 ```bash
-pnpm exec rstest run walk-start tab-walk tab-probe-start-position start-dialog dialog-at-start dialog-watch
+test "$(grep -oE 'fj-20270101T[0-9]{6}Z-[0-9a-f]{6}' docs/walk-start-after-reload-a11-1220.md | sort -u | wc -l)" -eq 10
 ```
