@@ -113,7 +113,7 @@ async function captureFromFocusMode(at: Pick<typeof world, "isFieldFocused" | "h
 
 /** One capture, the keys it sent, and its `escapeHeld` marks. */
 async function capture() {
-  const result = await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own" });
+  const result = await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own", steps: 3 });
   const marks = result.diagnostics as Parameters<typeof dialogAtStartFrom>[0];
   return { keys: fake().keys, held: marks.filter((mark) => mark.event === "escapeHeld") };
 }
