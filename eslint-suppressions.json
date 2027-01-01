@@ -484,28 +484,16 @@
     }
   },
   "scripts/held-pages-check.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
     "clean-code/ai-no-inline-comments": {
       "count": 5
     },
-    "clean-code/jsdoc-names-every-parameter": {
-      "count": 1
-    },
     "clean-code/max-block-statements": {
-      "count": 3
-    },
-    "clean-code/stepdown-order": {
       "count": 2
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 2
-    },
-    "max-depth": {
       "count": 1
     },
-    "max-lines-per-function": {
+    "max-depth": {
       "count": 1
     },
     "simple-import-sort/imports": {
