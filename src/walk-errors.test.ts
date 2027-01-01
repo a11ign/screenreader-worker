@@ -158,7 +158,7 @@ rs.mock("./browser-session.ts", () => {
   };
 });
 
-import type { BreaksFrom, Channel, PressMarks, PressWalkEnd, Stop } from "./walk-errors.types.ts";
+import type { BreaksFrom, Channel, FieldMoves, PressMarks, PressWalkEnd, Stop } from "./walk-errors.types.ts";
 import { createDiagnostics, walkError } from "./capture-pure.ts";
 import { navigateByStructureThenAudit, probeFocusReveal, probeRouteChange, recordProbeFailures, walkFieldsToPress } from "./capture-probes.ts";
 
@@ -393,12 +393,18 @@ test("a configured form's walk to its named control", async () => {
   assert.equal(result.marks("configuredFormError").length, 1);
 });
 
-/** What `observed` says of a press walk that ended with `stop`, and what it had done by then (`end`). */
+/** What `observed` says of a press walk that ended with `stop`, as `end` describes it. */
 async function afterPressWalk(stop: Stop, end: PressWalkEnd = {}) {
+  const ending = await pressWalkEnding(stop, end);
+  return ending.observed;
+}
+
+/** A press walk that ended with `stop`: what it answered, and what `observed` says given what it had done by then (`end`). */
+async function pressWalkEnding(stop: Stop, end: PressWalkEnd = {}) {
   const { changes = [], fieldsLeft = true, leftSite = false, formsAsked = false } = end;
   world.reset();
   const pressFailed: NonNullable<Channel["failed"]>[] = [];
-  await walkFieldsToPress({
+  const why = await walkFieldsToPress({
     offer: async () => undefined, stopsAt: Date.now() + 60_000, plan: undefined, diag: createDiagnostics(), trips: { count: 0 } as never,
     ended: () => leftSite, fieldsLeft: () => fieldsLeft, failed: (failure) => { pressFailed.push(failure); },
     walk: (async (...[, context]: Parameters<NonNullable<Parameters<typeof walkFieldsToPress>[0]["walk"]>>) => {
@@ -406,9 +412,10 @@ async function afterPressWalk(stop: Stop, end: PressWalkEnd = {}) {
       return [];
     }) as never,
   });
+  assert.ok(pressFailed.every(Boolean), "`failed` is told of a failure or not called");
   const observed: Record<string, Channel> = {};
   recordProbeFailures({ observed, interaction: { stateChanges: changes, formChanges: [] }, pressFailed: pressFailed[0], formsAsked, postSubmitFields: [] });
-  return observed;
+  return { why, observed };
 }
 
 const OUR_STOPS = ["focusModeStuck", "browseModeNotEstablished", "placeLost", "silent"];
@@ -458,16 +465,33 @@ test("a capture whose press walk is stuck in focus mode does not read as no cont
   assert.ok((budget?.notReached ?? 0) > 0);
 });
 
-test("a press walk stuck after a field sweep that was itself stuck says so, although every swept field was offered", async () => {
+test("a press walk cut short in either direction answers why", async () => {
+  const backward = await pressWalkEnding({ prev: "deadline", next: "exhausted" });
+  const forward = await pressWalkEnding({ prev: "exhausted", next: "silent" });
+  assert.deepEqual([backward.why, forward.why], ["the press walk ended early: deadline", "the press walk ended early: silent"]);
+});
+
+/** A capture in which NVDA echoes after `sweep` moves between fields in the sweeps, and after `press` more in the press walk. */
+async function stuckAfter({ sweep, press }: FieldMoves) {
   world.reset();
-  world.state.formMovesLeft = 1;
+  world.state.formMovesLeft = sweep;
   const diag = createDiagnostics();
   const mark = diag.mark.bind(diag);
-  diag.mark = (event, detail) => { mark(event, detail); if (event === "focusOrder") world.state.formMovesLeft = 1; };
+  diag.mark = (event, detail) => { mark(event, detail); if (event === "focusOrder") world.state.formMovesLeft = press; };
   diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
   const result = await navigateByStructureThenAudit({
     deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true,
   });
-  assert.deepEqual(result.structure.formFields, ["Search, button"], "positive control: the sweep read one field of three");
-  assert.equal((result.observed.stateChanges as Channel | undefined)?.failed?.message, "ended early: focusModeStuck");
+  const walked = diag.entries.find((entry) => entry.event === "pressWalk") as unknown as PressMarks;
+  assert.equal(walked.prevStop, "focusModeStuck", "positive control: the press walk stopped on the echo");
+  return { fields: result.structure.formFields.length, failed: (result.observed.stateChanges as Channel | undefined)?.failed?.message };
+}
+
+test("a press walk stuck after a field sweep that was itself stuck says so, although every swept field was offered", async () => {
+  assert.deepEqual(await stuckAfter({ sweep: 1, press: 1 }), { fields: 1, failed: "ended early: focusModeStuck" });
+});
+
+test("after a whole field sweep, a stuck press walk says so only where a swept field was never offered", async () => {
+  assert.deepEqual(await stuckAfter({ sweep: null, press: 3 }), { fields: 3, failed: undefined });
+  assert.deepEqual(await stuckAfter({ sweep: null, press: 2 }), { fields: 3, failed: "ended early: focusModeStuck" });
 });

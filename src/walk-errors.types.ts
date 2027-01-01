@@ -10,4 +10,7 @@ export type PressWalkEnd = { changes?: string[]; fieldsLeft?: boolean; leftSite?
 /** The mark after which keys break: they throw, or with `echoes` NVDA says the letter it was sent. */
 export type BreaksFrom = string | { mark: string; echoes: true };
 
+/** How many moves between fields NVDA answers before it echoes; `null` for all of them. */
+export type FieldMoves = { sweep: number | null; press: number };
+
 export type PressMarks = { prevStop?: string; notReached?: number };
