@@ -2,9 +2,8 @@
  * The page timeline without a browser (A11-1138): the request's refusals, the join and the clock on recorded events, the
  * bounds' count, a recorder that cannot start or read, and the log line.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import { bounded } from "./bounds.ts";
 import type { Open } from "./devtools.ts";
 import { join } from "./join.ts";

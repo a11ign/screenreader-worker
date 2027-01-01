@@ -1,7 +1,7 @@
 // A11-1120: A PAGE THAT NEVER ANSWERS, AGAINST A REAL CHROMIUM. No speech claim. `Page.crash` from a second client stands in for
 // the CHECK the fleet's pages hit (docs/page-never-answered-a11-1120.md), and an endless script for any other silence. Skips,
 // with its reason, where no Chromium can start.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,7 +16,8 @@ process.env.A11Y_CDP_PORT = String(PORT);
 const { navigateExisting } = await import("./browser-session.ts");
 
 const LOAD_LIMIT_MS = 3_000;
-const OPTIONS = { skip: SKIP, timeout: 60_000 };
+const OPTIONS = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
 const page = (script: string) =>
   `<!doctype html><html lang=en><head><title>A page</title></head><body><h1>Heading</h1><script>${script}</script></body></html>`;
@@ -46,7 +47,7 @@ async function load(html: string, whenPictureAsked: () => unknown = () => undefi
   }
 }
 
-test("a page whose renderer gives no reply after the load limit never answered", OPTIONS, async () => {
+browserTest("a page whose renderer gives no reply after the load limit never answered", OPTIONS, async () => {
   let asked!: () => void;
   const reached = new Promise<void>((resolve) => { asked = resolve; });
   // The load limit and the read's bound are 8 s: the clock stands in, and is moved over them once the page is there.
@@ -63,7 +64,7 @@ test("a page whose renderer gives no reply after the load limit never answered",
   assert.match(String(outcome), /its document was reached, and then its renderer gave no reply/);
 });
 
-test("a page whose renderer crashes while it loads is refused then, not at the load limit", OPTIONS, async () => {
+browserTest("a page whose renderer crashes while it loads is refused then, not at the load limit", OPTIONS, async () => {
   const startedAt = Date.now();
   const outcome = await load(`${page("")}<img src=/held.png alt="">`, crashTheTab);
   assert.equal(faultCode(outcome), FAULT.PAGE_NEVER_ANSWERED, String(outcome));
@@ -71,6 +72,6 @@ test("a page whose renderer crashes while it loads is refused then, not at the l
   assert.ok(Date.now() - startedAt < LOAD_LIMIT_MS, "before the load limit");
 });
 
-test("the same page without the endless script loads", OPTIONS, async () => {
+browserTest("the same page without the endless script loads", OPTIONS, async () => {
   assert.deepEqual(await load(page("")), { loadedBy: "load-event" });
 });

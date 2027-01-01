@@ -1,5 +1,5 @@
 /** A11-1161: which DevTools calls are still open, over a stand-in socket. */
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { forgetAbandonedCdpCalls, forgetCdpCalls, openCdpCalls, openCdpSocket } from "./cdp-calls.ts";
 

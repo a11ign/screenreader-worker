@@ -5,7 +5,7 @@
  * come back. The guards that compare the worker against the field lists in control's `worker-fleet-carried.ts` stay in
  * control, where those lists live: this repository does not import them.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

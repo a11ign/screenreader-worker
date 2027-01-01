@@ -2,8 +2,7 @@
  * The Tab walk's endings (A11-710), driven through `runTabWalk` over a scripted page and a fake clock, so no NVDA or browser is needed.
  * The walk's length is the page's or the cap's, never the clock's; a press that does not answer, or a clock past the limit before a press, fails the capture.
  */
-import { test } from "node:test";
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
   FULL_WALK_MS, LATE_WALK_MS, MAX_TAB_STOPS, STOP_LIMIT_MS, WALK_CLOSE_MS, nextWalkStep, runTabWalk, stopIfAbandoned, walkLimitAt,

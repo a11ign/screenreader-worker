@@ -1,5 +1,5 @@
 // A11-698: the modal rule, the name rule and `walkBeganInside`, run as the page receives them (node:vm, minimal DOM).
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 

@@ -2,7 +2,7 @@
 // and the real check before the answer, over a real Chromium that is killed. Only what needs Windows is stubbed: the screen reader and the probes.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do. The hung browser's tests need none.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -10,7 +10,6 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 
 import { browserAnswers, calmPage, currentPageUrl, navigateExisting, tabbableCount } from "./browser-session.ts";
@@ -128,21 +127,21 @@ async function withCapture(lose: typeof world.lose, run: (capture: () => Promise
 
 const lost = { code: FAULT.BROWSER_LOST };
 
-test("a capture whose browser lives to the end is answered", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a capture whose browser lives to the end is answered", { timeout: 90_000 }, async () => {
   await withCapture("never", async (capture) => {
     assert.deepEqual((await capture()).transcript, ["Title", "heading, Shop"]);
     assert.equal(world.reloadError, null);
   });
 });
 
-test("a browser killed during a forced reload fails the capture there, as browser-lost", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a browser killed during a forced reload fails the capture there, as browser-lost", { timeout: 90_000 }, async () => {
   await withCapture("during-reload", async (capture) => {
     await assert.rejects(capture(), lost);
     assert.equal(world.probesEnded, false, "nothing runs after the load that lost the browser");
   });
 });
 
-test("a browser killed after the last reload is caught by the check before the answer", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a browser killed after the last reload is caught by the check before the answer", { timeout: 90_000 }, async () => {
   await withCapture("after-reload", async (capture) => {
     await assert.rejects(capture(), { ...lost, message: /ended \(signal SIGKILL\)/ });
     assert.equal(world.probesEnded, true);

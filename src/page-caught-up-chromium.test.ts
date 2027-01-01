@@ -1,13 +1,12 @@
 // A11-1091 ON GENERATED PAGES in a real Chromium: our session, the real page watch over the real browser-session (CDP), and
 // a fake add-on that reads the page's own layout. It moves a line at a time as NVDA does: the line is spoken, then scrolled
 // to. NO SPEECH CLAIM: what is held here is when a key is sent. SKIPS, WITH ITS REASON, where no Chromium is installed.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 
 import { FakeAddon, gesture, nearAnswer, scriptDone, settled } from "./own-nvda/fake-addon.ts";
 import { ownNvdaSession, type OwnSession } from "./own-nvda/session.ts";
@@ -116,7 +115,7 @@ async function readTo({ session, caret }: Reading, line: number) {
 
 const waitsNearALine = (session: OwnSession) => session.record().steps.filter((step) => step.caughtUp?.why === "near");
 
-test("a figure that counts up on being scrolled to is read after its last value", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a figure that counts up on being scrolled to is read after its last value", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     await r.open("count-up.html");
     const step = await readTo(r, 20);
@@ -132,7 +131,7 @@ for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-
   ["late-graphic.html?beside", "put into a column beside them"], ["late-graphic.html?restyled", "put beside them and restyled"],
   ["late-graphic.html?slow-beside", "still loading beside them"], ["late-graphic.html?slow-lazy-beside", "a lazy image beside them"],
   ["late-graphic.html?far", "between them in the document and drawn far away"], ["late-graphic.html?lazy-far", "a lazy image drawn far away"]] as const) {
-  test(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { skip: SKIP, timeout: 90_000 }, async () => {
+  test.skipIf(Boolean(SKIP))(`a graphic that arrives late between two lines, ${arrives}, is there before the key that passes it`, { timeout: 90_000 }, async () => {
     await reading(async (r) => {
       await r.open(name);
       const step = await readTo(r, 21); // the key that moves past the place the graphic is put at
@@ -148,7 +147,7 @@ for (const [name, arrives] of [["late-graphic.html", "put in just now"], ["late-
 
 for (const [name, place] of [["?before", "before the current line"], ["?after", "after the next line"],
   ["?slow-lazy-before", "a lazy image before the current line"], ["?slow-lazy-after", "a lazy image after the next line"]] as const) {
-  test(`a graphic drawn at the lines' height but put ${place} in the document holds no step`, { skip: SKIP, timeout: 90_000 }, async () => {
+  test.skipIf(Boolean(SKIP))(`a graphic drawn at the lines' height but put ${place} in the document holds no step`, { timeout: 90_000 }, async () => {
     await reading(async (r) => {
       await r.open(`late-graphic.html${name}`);
       await readTo(r, 23);
@@ -180,7 +179,7 @@ async function linksReadBackwards(r: Reading, page: string) {
   return r.cdp.evaluate("window.seen") as Promise<string[]>;
 }
 
-test("text typed above a list of links passes no link over", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("text typed above a list of links passes no link over", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     const seen = await linksReadBackwards(r, "types-above.html");
     assert.deepEqual(seen, [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `link ${n}`));
@@ -188,7 +187,7 @@ test("text typed above a list of links passes no link over", { skip: SKIP, timeo
   });
 });
 
-test("text above that changes at the same length holds no step", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("text above that changes at the same length holds no step", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     const seen = await linksReadBackwards(r, "types-above.html?clock");
     assert.deepEqual(seen, [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `link ${n}`));
@@ -197,7 +196,7 @@ test("text above that changes at the same length holds no step", { skip: SKIP, t
   });
 });
 
-test("only text before the line that gets longer or shorter moves NVDA's place", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("only text before the line that gets longer or shorter moves NVDA's place", { timeout: 90_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<div id=above style=height:40px;overflow:hidden><span>12:00</span></div>")`);
@@ -256,7 +255,7 @@ test("only text before the line that gets longer or shorter moves NVDA's place",
   });
 });
 
-test("a large batch of rows costs the page no more than it takes to add them", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a large batch of rows costs the page no more than it takes to add them", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();
@@ -273,7 +272,7 @@ test("a large batch of rows costs the page no more than it takes to add them", {
   });
 });
 
-test("what comes into the page is placed as the browser's tree reads it: aria-owns and slots move it", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("what comes into the page is placed as the browser's tree reads it: aria-owns and slots move it", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();
@@ -299,7 +298,7 @@ test("what comes into the page is placed as the browser's tree reads it: aria-ow
   });
 });
 
-test("what came into the page is placed by what is in the page: not by overlays, what has no box, or how long ago it came", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("what came into the page is placed by what is in the page: not by overlays, what has no box, or how long ago it came", { timeout: 90_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     const rectOfLines = () => cdp.evaluate(NEAR(2)).then((near: { rect: PageRect }) => near.rect);
     /** Whether \`put\` is near lines 2 and 3, \`afterMs\` after it, on a page first made ready by \`before\`. */
@@ -334,7 +333,7 @@ test("what came into the page is placed by what is in the page: not by overlays,
   });
 });
 
-test("a slotted element is read where its slot is, between two lines of a shadow root", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a slotted element is read where its slot is, between two lines of a shadow root", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const rect = await cdp.evaluate(`(() => {
@@ -354,7 +353,7 @@ test("a slotted element is read where its slot is, between two lines of a shadow
   });
 });
 
-test("with no element found for the lines, what came in is judged by their height, and the answer says so", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("with no element found for the lines, what came in is judged by their height, and the answer says so", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();
@@ -378,7 +377,7 @@ test("with no element found for the lines, what came in is judged by their heigh
   });
 });
 
-test("after a load and after a reload, the question goes once the page has scrolled", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("after a load and after a reload, the question goes once the page has scrolled", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     await r.open("scrolls-after-load.html");
     for (const again of [false, true]) {
@@ -396,7 +395,7 @@ test("after a load and after a reload, the question goes once the page has scrol
   });
 });
 
-test("a page that never stops at the line costs one bound, which is recorded, and the next step near it does not wait", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that never stops at the line costs one bound, which is recorded, and the next step near it does not wait", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     await r.open("never-stops.html");
     await r.session.next(); // the load's own wait, on a page not yet typing
@@ -412,7 +411,7 @@ test("a page that never stops at the line costs one bound, which is recorded, an
   }, { ceilingMs: CEILING_MS });
 });
 
-test("a page that never stops beside the lines holds no step", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that never stops beside the lines holds no step", { timeout: 90_000 }, async () => {
   await reading(async (r) => {
     await r.open("elsewhere.html");
     await readTo(r, 8);
@@ -422,7 +421,7 @@ test("a page that never stops beside the lines holds no step", { skip: SKIP, tim
   }, { ceilingMs: CEILING_MS });
 });
 
-test("a still page of many screens waits at no step and is asked nothing of NVDA", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a still page of many screens waits at no step and is asked nothing of NVDA", { timeout: 120_000 }, async () => {
   await reading(async (r) => {
     await r.open("still.html");
     await r.session.next();
@@ -436,7 +435,7 @@ test("a still page of many screens waits at no step and is asked nothing of NVDA
   });
 });
 
-test("what the watch remembers as never stopping is the widget, never the body it is put into or the element beside a removal", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("what the watch remembers as never stopping is the widget, never the body it is put into or the element beside a removal", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();
@@ -483,7 +482,7 @@ test("what the watch remembers as never stopping is the widget, never the body i
   });
 });
 
-test("a hidden lazy image is not one that is loading, and a shadow root attached late is found and then watched", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a hidden lazy image is not one that is loading, and a shadow root attached late is found and then watched", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     await cdp.evaluate(`document.body.insertAdjacentHTML("afterbegin", "<x-card style=display:block;height:20px></x-card>")`);
@@ -502,7 +501,7 @@ test("a hidden lazy image is not one that is loading, and a shadow root attached
   });
 });
 
-test("a question about the whole page says whether anything drawn could hide a change, only when asked to", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a question about the whole page says whether anything drawn could hide a change, only when asked to", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();
@@ -523,7 +522,7 @@ test("a question about the whole page says whether anything drawn could hide a c
   });
 });
 
-test("a question right after a scroll is answered once what the page does on seeing it has been done", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a question right after a scroll is answered once what the page does on seeing it has been done", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     // In the page's own world here, so that the scroll and the question are one task and no frame can come between them.
@@ -541,7 +540,7 @@ test("a question right after a scroll is answered once what the page does on see
   });
 });
 
-test("a window scroll the watch heard of long enough ago holds no answer again, and one not yet heard of does", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a window scroll the watch heard of long enough ago holds no answer again, and one not yet heard of does", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     // In the page's own world, with the frames counted: how long two of them take says nothing in a headless browser.
@@ -563,7 +562,7 @@ test("a window scroll the watch heard of long enough ago holds no answer again, 
   });
 });
 
-test("the second timer of an earlier scroll's wait does not end a later scroll's wait", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the second timer of an earlier scroll's wait does not end a later scroll's wait", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     // Frames run by hand, so that the first wait is over long before its 100 ms timer and the second ends by its timer.
@@ -586,7 +585,7 @@ test("the second timer of an earlier scroll's wait does not end a later scroll's
   });
 });
 
-test("a scroll is no change of an element, and a change is", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a scroll is no change of an element, and a change is", { timeout: 60_000 }, async () => {
   await reading(async ({ cdp, open }) => {
     await open("still.html");
     const watch = watchPageChanges();

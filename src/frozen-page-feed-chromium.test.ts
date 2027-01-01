@@ -2,7 +2,7 @@
 // The walk's reload must prepare the page the way the load did, or the walk starts from a shorter feed than the one the capture read.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does. The feed is made up.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -132,7 +132,7 @@ async function session(url: string) {
   };
 }
 
-test("a feed grows 10 -> 20 under the guard's preparation, again under a scroll, and a reload without preparing loses the 10", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a feed grows 10 -> 20 under the guard's preparation, again under a scroll, and a reload without preparing loses the 10", { timeout: 120_000 }, async () => {
   const copy = await frozenCopy();
   const page = await session(copy.url);
   try {

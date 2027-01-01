@@ -15,7 +15,7 @@
  *
  * The identification is DOM-side because an unnamed node has, by definition, no name to identify it by.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { DOM_CENSUS_EXPRESSION } from "./browser-session.ts";
 

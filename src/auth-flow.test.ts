@@ -4,12 +4,11 @@
 // The interpreter is driven here over a FAKE browser (a small in-memory site), so every decision it makes — what it
 // refuses, what it says, what it never records — is tested on Linux with no browser. `auth-flow-cdp.test.ts` runs
 // the real CDP driver against a real Chromium.
-import { rs } from "@rstest/core";
 // A11-1086: the code's own waits run on the stand-in clock, not on real seconds.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

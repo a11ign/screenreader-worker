@@ -7,11 +7,10 @@
  * every run, the load event in most. One navigation per browser: a second one in the same browser did not reproduce the loss.
  * SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rs } from "@rstest/core";
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it. Below Linux's ephemeral range.
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 10_000)); });
@@ -45,7 +44,7 @@ async function site() {
   };
 }
 
-test("leaving a page that holds its main thread still hears the load event and where the redirect ended", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("leaving a page that holds its main thread still hears the load event and where the redirect ended", { timeout: 90_000 }, async () => {
   const web = await site();
   const browser = await launch(web.busyUrl, CDP_PORT);
   try {

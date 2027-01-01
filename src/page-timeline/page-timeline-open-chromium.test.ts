@@ -3,7 +3,7 @@
  * first script, and end it where the page is never reached. No screen reader runs here.
  * SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -12,7 +12,6 @@ import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it.
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(40_000 + (process.pid % 20_000)); });
@@ -25,7 +24,8 @@ import { createPageTimeline } from "./recorder.ts";
 import * as standInTimers from "../stand-in-clock.ts" with { rstest: "importActual" };
 import type { PageTimeline } from "./record.ts";
 
-const opts = { skip: SKIP || process.platform === "win32", timeout: 120_000 };
+const opts = { timeout: 120_000 };
+const browserTest = test.skipIf(Boolean(SKIP || process.platform === "win32"));
 const PAGE = "<!doctype html><button id=b>go</button><script>setTimeout(function first() { b.after(document.createElement('p')); }, 200);</script>";
 
 async function withChromium(run: (app: typeof BROWSERS.edge) => Promise<ChildProcess | null>) {
@@ -67,7 +67,7 @@ function recording() {
 const diag = { mark: () => undefined };
 
 for (const frozen of [false, true]) {
-  test(`${frozen ? "openFrozenPage" : "openPage"} starts the timeline before the page's own script, whose timer it records`, opts, async () => {
+  browserTest(`${frozen ? "openFrozenPage" : "openPage"} starts the timeline before the page's own script, whose timer it records`, opts, async () => {
     const page = await served();
     const { marks, recorder } = recording();
     try {
@@ -91,7 +91,7 @@ for (const frozen of [false, true]) {
   });
 }
 
-test("a page that opens a dialog on load has its timeline written, bounded, before the browser closes", opts, async () => {
+browserTest("a page that opens a dialog on load has its timeline written, bounded, before the browser closes", opts, async () => {
   const page = await dialogPage();
   const { marks, recorder } = recording();
   const order: string[] = [];

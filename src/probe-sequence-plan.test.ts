@@ -6,7 +6,7 @@
  * the model below is `collectByType`'s list shape, pure, built from vitacost's own heading record's shape: 105
  * headings, the backward walk meeting the forward one at `prevCount` 89 on one pass and 70 on the other.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { probeSequencePlan } from "./capture-pure.ts";
 

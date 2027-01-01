@@ -24,7 +24,7 @@
  * Reads `capture-probes.ts`, not `capture-core.ts`: both call sites this guards
  * (`rescanFormFieldsAfterSubmit`, `probeConfiguredForm`) live there since the 2026-09-05 split.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

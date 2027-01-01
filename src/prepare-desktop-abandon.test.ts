@@ -21,7 +21,7 @@
  * PowerShell child would change the capture's own timing and failure surface and wants a live capture to
  * validate; a fence is testable offline, which is the whole point of this file.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { prepareDesktop, desktopCachesForTest } from "./desktop-prepare.ts";

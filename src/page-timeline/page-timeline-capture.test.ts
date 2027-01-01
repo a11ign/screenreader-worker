@@ -3,9 +3,8 @@
  * closes, on success and on failure, and with the option off it makes no DevTools call. The capture's phases run for real
  * over a stubbed page, screen reader and probes; the DevTools socket is the only recorder.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as capturePure from "../capture-pure.ts" with { rstest: "importActual" };
 
 import { captureWithNvda } from "../capture-core.ts";

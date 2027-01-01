@@ -12,7 +12,7 @@
  *                                           first sweep's own `focusInFrame` -- true, false, or null
  *   `observed.<channel>.heldBy`             any sweep that started inside a frame: `complete: false`, naming it
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

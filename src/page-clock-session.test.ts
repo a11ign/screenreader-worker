@@ -1,6 +1,5 @@
 // A11-985: the session of a held capture makes the move each call's input is owed, for either backend.
-import { test } from "node:test";
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { createDiagnostics } from "./capture-pure.ts";

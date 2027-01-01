@@ -6,7 +6,7 @@
 // nothing about Edge. This repo's corpus is 2,122 captures taken with the old list, and "it still looks
 // right" is the standard of proof that let a dead remedy pass three green capture-checks — so the Edge
 // command line is asserted in full, in order, against a literal.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
   ALL_BROWSER_IMAGES, BROWSERS, CAPTURE_WINDOW, CAPTURE_WINDOW_SIZE, DEFAULT_BROWSER, MAGNIFY_FEATURE,

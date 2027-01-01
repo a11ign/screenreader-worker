@@ -7,9 +7,8 @@
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";

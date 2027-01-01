@@ -5,7 +5,7 @@
 // sweep's first field was the W3C's embedded YouTube player, its name shares the task's word, and activating
 // it replaced the tab with youtube.com. The capture then pressed Search, Subscribe and YouTube Home there, and
 // the report attributed youtube.com's evidence to w3.org.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

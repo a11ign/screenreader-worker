@@ -8,12 +8,11 @@
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
-import { after, test } from "node:test";
+import { rs, afterAll, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 
 // eslint-disable-next-line max-lines-per-function -- one fake page and screen reader, which `rs.hoisted` needs in one closure
 const world = rs.hoisted(() => {
@@ -740,7 +739,7 @@ test("`runProbeSequence` runs the comparison and then the presses, after both re
 const install = mkdtempSync(join(tmpdir(), "own-nvda-"));
 writeFileSync(join(install, "nvda.exe"), "");
 process.env.A11Y_OWN_NVDA_DIR = install;
-after(() => rmSync(install, { recursive: true, force: true }));
+afterAll(() => rmSync(install, { recursive: true, force: true }));
 
 /** A capture read by `backend`, on a page that had just scrolled when the first press asked. */
 async function pressed(backend: "guidepup" | "own", pressAtOnce = false) {

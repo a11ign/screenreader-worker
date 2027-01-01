@@ -6,7 +6,7 @@
 // while this file keeps passing, because the string it checks lives here rather than there. The fix is
 // twofold — capture-core tags faults with codes (capture-faults.ts), and the test below drives the
 // real gate instead of a paraphrase of it.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { isLocallyRecoverable } from "./worker-recovery.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";

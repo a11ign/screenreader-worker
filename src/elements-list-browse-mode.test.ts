@@ -13,11 +13,10 @@
  * must NOT restore after its walk, since `probeDialogEscape` runs next and relies on the focus mode the
  * walk leaves (an anchor there would dismiss the dialog it observes).
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { rs } from "@rstest/core";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => {

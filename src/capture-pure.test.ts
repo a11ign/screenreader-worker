@@ -4,7 +4,7 @@
  * Fixtures are the diagnostics shapes from `smoke-w12.json` (26200) and `smoke-w6.json` (22631), as quoted in
  * `.acceptance/agent~captures-on-windows-26200-5697.md`. Each control pins one way the gate must NOT fire.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { createDiagnostics, failIfCaptureIsOnWrongWindow, spokenTitleCarries } from "./capture-pure.ts";

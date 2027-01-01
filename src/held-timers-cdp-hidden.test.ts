@@ -1,9 +1,8 @@
 // A HELD PAGE AGAINST A REAL CHROMIUM (A11-974, A11-985): a page that is hidden while its clock is moved (A11-988).
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import * as hold from "./held-timers.ts";
 import { pause, pay, press, site, withHeld, type Held, type Mark } from "./held-timers-harness.ts";
@@ -36,7 +35,7 @@ async function withNewTab(body: (held: Held) => Promise<void>) {
 
 const openTab = (page: Cdp) => page.send("Target.createTarget", { url: "about:blank" });
 
-test("a link that opens a new tab: the hidden page's move is paid within its ceiling, and the key call returns", { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP_FULL))("a link that opens a new tab: the hidden page's move is paid within its ceiling, and the key call returns", { timeout: 60_000 }, async () => {
   await withNewTab(async ({ page, end }) => {
     await page.evaluate("document.getElementById('away').focus()");
     const session = withPageClock({ act: () => press(page, "Enter", 13, "\r") } as unknown as ScreenReaderSession, hold.heldMoves);
@@ -56,7 +55,7 @@ test("a link that opens a new tab: the hidden page's move is paid within its cei
   });
 });
 
-test("a page hidden in the middle of a move ends it in time, whatever the page says of document.hidden", { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP_FULL))("a page hidden in the middle of a move ends it in time, whatever the page says of document.hidden", { timeout: 60_000 }, async () => {
   await withNewTab(async ({ page, end }) => {
     await page.evaluate("Object.defineProperty(Document.prototype, 'hidden', { get: () => false }); 0");
     await page.evaluate("addEventListener('visibilitychange', () => { window.hiddenAt = performance.now(); })");
@@ -97,7 +96,7 @@ for (const [why, script] of [
   ["silent", `{ ${BUSY} setTimeout(() => busy(7000), 50); }`],
   ["slow", `{ ${BUSY} (function chain() { setTimeout(() => { busy(20); chain(); }, 1); })(); }`],
 ]) {
-  test(`a hidden page that is ${why} past the ceiling is still void, and the mark says why`, { skip: SKIP_FULL, timeout: 60_000 }, async () => {
+  test.skipIf(Boolean(SKIP_FULL))(`a hidden page that is ${why} past the ceiling is still void, and the mark says why`, { timeout: 60_000 }, async () => {
     const mark = await hiddenMoveOver(script);
     assert.deepEqual([mark.void, mark.voidReasons], [true, ["ceiling"]]);
     const [{ realMs, ...ceiling }] = mark.ceilings;

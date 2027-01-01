@@ -5,7 +5,7 @@
 // outside: a readiness gate once deleted the h1 announcement from every page and every check stayed
 // green because the phrase COUNT had not moved. And the silence rule added here is new, so the
 // existing rules need a regression net proving the refactor around it changed nothing.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { phraseAction } from "./capture-pure.ts";
 

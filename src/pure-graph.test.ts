@@ -17,7 +17,7 @@
  * The property is about the whole GRAPH, not the direct import: a test could import a pure-looking module that
  * imports `capture-core` two hops down, and the failure would look identical.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";

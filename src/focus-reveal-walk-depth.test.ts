@@ -24,7 +24,7 @@
  * real box lands where this fake says it lands stays on #1865 and stays `orchestrator`'s to report. Both
  * are wanted; neither substitutes for the other.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { walkToReveal } from "./capture-probes.ts";

@@ -1,5 +1,5 @@
 // A11-1126: the pace made from two kept captures. Made-up captures: a second load, a typed run, a mark only one reader has.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

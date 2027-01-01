@@ -1,5 +1,5 @@
 /** What is read from NVDA's own log at a freeze. The log's shape is NVDA 2026.3.2's (`watchdog.py`, `logHandler.py`). */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

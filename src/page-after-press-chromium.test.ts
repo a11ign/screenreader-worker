@@ -1,10 +1,9 @@
 // A11-1049: THE BROWSER'S SIGNAL over a real Chromium and the real browser-session (CDP): what moves the page's revision,
 // and when the page says it is busy. SKIPS, WITH ITS REASON, where no Chromium is installed, as the A11-737 tests do.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rs } from "@rstest/core";
 
 import { watchPageAfterPress } from "./page-after-press.ts";
 import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
@@ -29,7 +28,7 @@ const PAGES: Record<string, string> = {
   "/about": "<title>About</title><h1>About</h1><script>setTimeout(() => document.querySelector('h1').textContent = 'About us', 200)</script>",
 };
 
-test("the watch sees a navigation, a change from a timer, a route change, and nothing for a press that does nothing", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the watch sees a navigation, a change from a timer, a route change, and nothing for a press that does nothing", { timeout: 90_000 }, async () => {
   let held: ServerResponse | null = null;
   const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html" });

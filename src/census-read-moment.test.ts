@@ -17,7 +17,7 @@
  * `censusBeforeNavigating`. The other half does not need to: `createDiagnostics` now lives in
  * `capture-pure.ts` and is driven directly, which is the point of moving it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

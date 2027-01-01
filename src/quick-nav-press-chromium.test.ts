@@ -6,8 +6,7 @@
  * A11-918's page has headings between the field and the cursor, and its NVDA moves its cursor to the field. No NVDA and no speech claim.
  * Skips, with its reason, where no Chromium starts.
  */
-import { rs } from "@rstest/core";
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { collectByType, guardedSweepIo, sweepInDirection, typeInWindow, walkSweep, type CollectSeams } from "./capture-probes.ts";
@@ -193,7 +192,7 @@ async function collectHeadings(page: Page) {
 
 const HEADINGS_BACKWARD = ["Weather, heading", "Food, heading", "Animals, heading", "Stickers, heading"];
 
-test("the page without the focus call: the list the sweep reads", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the page without the focus call: the list the sweep reads", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async (page) => {
     const { out, result } = await sweepBackward(page);
     assert.deepEqual(out, HEADINGS_BACKWARD);
@@ -201,7 +200,7 @@ test("the page without the focus call: the list the sweep reads", { skip: SKIP, 
   });
 });
 
-test("a field that takes focus after the guard's read gets no letter, and the list is the same", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a field that takes focus after the guard's read gets no letter, and the list is the same", { timeout: 60_000 }, async () => {
   await onFixture("", async (page) => {
     const { out, result } = await sweepBackward(page);
     assert.equal(await fieldValue(page.cdp), "", "no letter in the field");
@@ -211,14 +210,14 @@ test("a field that takes focus after the guard's read gets no letter, and the li
   });
 });
 
-test("control: with no key listener (worker 0.30.4) the letter is typed into the field", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("control: with no key listener (worker 0.30.4) the letter is typed into the field", { timeout: 60_000 }, async () => {
   await onFixture("", async (page) => {
     await sweepBackward(page, null);
     assert.equal(await fieldValue(page.cdp), "H");
   });
 });
 
-test("a focus in mid-sweep that takes the cursor to the field loses no heading (A11-918)", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a focus in mid-sweep that takes the cursor to the field loses no heading (A11-918)", { timeout: 90_000 }, async () => {
   let untouched: string[] = [];
   await onFixture("?nofocus", async (page) => { untouched = (await collectHeadings(page)).list; }, "focus-mid-sweep");
   await onFixture("", async (page) => {
@@ -232,7 +231,7 @@ test("a focus in mid-sweep that takes the cursor to the field loses no heading (
   }, "focus-mid-sweep");
 });
 
-test("a field that takes focus each time the scroll arrives at the top loses no heading (A11-981)", { skip: SKIP, timeout: 150_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a field that takes focus each time the scroll arrives at the top loses no heading (A11-981)", { timeout: 150_000 }, async () => {
   let untouched: string[] = [];
   await onFixture("?nofocus", async (page) => { untouched = (await collectHeadings(page)).list; }, "focus-at-each-top");
   await onFixture("", async (page) => {
@@ -262,7 +261,7 @@ const FOCUS_A_BUTTON = `(() => {
   });
 })()`;
 
-test("a button the page focuses after a scroll loses no heading (A11-1080)", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a button the page focuses after a scroll loses no heading (A11-1080)", { timeout: 90_000 }, async () => {
   // One page load: the untouched page's list is the four headings the first test of this file reads.
   await onFixture("?nofocus", async (page) => {
     await page.cdp.evaluate(FOCUS_A_BUTTON);
@@ -279,7 +278,7 @@ test("a button the page focuses after a scroll loses no heading (A11-1080)", { s
 /** What the page's `input` and `keydown` listeners saw, installed after the worker's, as a page's own would be. */
 const SEEN = "window.seen = []; addEventListener('keydown', (e) => window.seen.push(e.key), true)";
 
-test("armed: a printable key is cancelled; Escape, Tab, Ctrl+letter and an untrusted key are not", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("armed: a printable key is cancelled; Escape, Tab, Ctrl+letter and an untrusted key are not", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async ({ cdp, watch }) => {
     await cdp.evaluate(`${SEEN}; document.getElementById('q').focus()`);
     await watch.setKeyCancel(true);
@@ -300,7 +299,7 @@ test("armed: a printable key is cancelled; Escape, Tab, Ctrl+letter and an untru
   });
 });
 
-test("a key sent inside a typing window reaches the field although the listener was armed", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a key sent inside a typing window reaches the field although the listener was armed", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async ({ cdp, watch }) => {
     await cdp.evaluate("document.getElementById('q').focus()");
     await watch.setKeyCancel(true);
@@ -310,7 +309,7 @@ test("a key sent inside a typing window reaches the field although the listener 
   });
 });
 
-test("a key in a same-origin frame is cancelled", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a key in a same-origin frame is cancelled", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async ({ cdp, watch }) => {
     await awaited(cdp, `new Promise((resolve) => { const frame = document.createElement("iframe");
       frame.onload = () => resolve(true); frame.srcdoc = "<input id=inner>"; document.body.append(frame); })`);
@@ -323,7 +322,7 @@ test("a key in a same-origin frame is cancelled", { skip: SKIP, timeout: 60_000 
   });
 });
 
-test("a document loaded mid-sweep is covered from the next arming", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a document loaded mid-sweep is covered from the next arming", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async ({ cdp, watch, url }) => {
     await watch.setKeyCancel(true);
     await cdp.send("Page.navigate", { url: `${url}&again` });
@@ -338,7 +337,7 @@ test("a document loaded mid-sweep is covered from the next arming", { skip: SKIP
   });
 });
 
-test("input typed into a document loaded after the watch was installed is reported", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("input typed into a document loaded after the watch was installed is reported", { timeout: 60_000 }, async () => {
   await onFixture("?nofocus", async ({ cdp, watch, url }) => {
     await cdp.send("Page.navigate", { url: `${url}&again` });
     await until("the new document", 10_000, () => cdp.evaluate("location.search.endsWith('again') && document.readyState === 'complete'").catch(() => false));

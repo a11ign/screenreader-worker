@@ -2,7 +2,7 @@
 // preparation give the same page, the same blocked list, and the lazy section loaded in both.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, exactly as `auth-flow-cdp.test.ts` does.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -11,7 +11,6 @@ import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { rs } from "@rstest/core";
 // A11-1086: the 10 s idle bound is waited out on the stand-in clock, at its real value.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
@@ -140,7 +139,7 @@ async function runOnce(url: string, afterPrepare?: (browserPort: number) => Prom
   }
 }
 
-test("two captures of one frozen page agree: same page text, same blocked list, lazy content loaded", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("two captures of one frozen page agree: same page text, same blocked list, lazy content loaded", { timeout: 120_000 }, async () => {
   const copy = await frozenCopy();
   try {
     const first = await runOnce(copy.url);
@@ -172,7 +171,7 @@ const blockedMark = (run: { marks: { event: string; detail?: Record<string, unkn
   navigationsBlocked: { origin: string; path: string; frame: string }[]; targets: { attached: number; byType: Record<string, number> };
 };
 
-test("a frame and a worker reaching another host are blocked and counted, and no error page is left in the frame", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a frame and a worker reaching another host are blocked and counted, and no error page is left in the frame", { timeout: 120_000 }, async () => {
   const copy = await frozenCopy();
   try {
     const frameDocuments: string[] = [];
@@ -202,7 +201,7 @@ test("a frame and a worker reaching another host are blocked and counted, and no
   }
 });
 
-test("a page that sets top.location to another host stays on the frozen page, and the attempt is recorded", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that sets top.location to another host stays on the frozen page, and the attempt is recorded", { timeout: 120_000 }, async () => {
   const copy = await frozenCopy();
   try {
     const run = await runOnce(`${copy.url}leaves-on-load.html`);
@@ -239,7 +238,7 @@ async function halfLoading() {
   };
 }
 
-test("a reload interrupted by a navigation leaves nothing in flight: the next preparation goes idle (A11-943)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a reload interrupted by a navigation leaves nothing in flight: the next preparation goes idle (A11-943)", { timeout: 120_000 }, async () => {
   const web = await halfLoading();
   const browser = await launch("127.0.0.1");
   const marks: { event: string; detail?: Record<string, unknown> }[] = [];
@@ -295,7 +294,7 @@ async function idleOf(url: string) {
   return marks.find((m) => m.event === "frozenPage")!.detail!.idle as { waitedMs: number; timedOut: boolean };
 }
 
-test("a page that runs a worker goes idle: the worker's own script does not stay in flight (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that runs a worker goes idle: the worker's own script does not stay in flight (A11-1046)", { timeout: 120_000 }, async () => {
   const web = await workerPage();
   try {
     assert.equal((await idleOf(web.url)).timedOut, false);
@@ -304,7 +303,7 @@ test("a page that runs a worker goes idle: the worker's own script does not stay
   }
 });
 
-test("a stream that never ends does not hold the idle wait (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a stream that never ends does not hold the idle wait (A11-1046)", { timeout: 120_000 }, async () => {
   const web = await workerPage();
   try {
     assert.equal((await idleOf(`${web.url}?events`)).timedOut, false);
@@ -313,7 +312,7 @@ test("a stream that never ends does not hold the idle wait (A11-1046)", { skip: 
   }
 });
 
-test("a request that outlasted a whole idle wait is not waited for again in the same capture (A11-1046)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a request that outlasted a whole idle wait is not waited for again in the same capture (A11-1046)", { timeout: 120_000 }, async () => {
   const web = await workerPage();
   const browser = await launch("127.0.0.1");
   const marks: { event: string; detail?: Record<string, unknown> }[] = [];

@@ -9,7 +9,7 @@
  * template literal, so this runs the very string the page receives (#969's lesson, applied here from the
  * start). It runs against a synthetic DOM, the way `dom-census-expression.test.ts` runs `domCensus`.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

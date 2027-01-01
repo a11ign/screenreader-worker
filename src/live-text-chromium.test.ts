@@ -2,10 +2,9 @@
 // up: it says the page's own words before every answer, as ours did on the pages this was found on. No speech claim.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start.
-import { after, before, test } from "node:test";
+import { rs, afterAll, beforeAll, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { rs } from "@rstest/core";
 
 import { installDocumentWatches, readLiveTexts, readLiveTextSnapshot } from "./browser-session.ts";
 import { connect, fixturePage, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
@@ -24,13 +23,13 @@ let browser: Awaited<ReturnType<typeof launch>>;
 let site: Awaited<ReturnType<typeof fixturePage>>;
 let page: Cdp;
 
-before(async () => {
+beforeAll(async () => {
   if (SKIP) return;
   site = await fixturePage("live-text", "endless.html");
   browser = await launch(site.url, world.port);
   page = await connect(world.port);
 });
-after(async () => {
+afterAll(async () => {
   page?.close();
   await browser?.stop();
   await site?.close();
@@ -48,7 +47,7 @@ const changes = (id: string, texts: string) => page.send("Runtime.evaluate", { a
 /** A region nobody else writes to, so what is asserted of it is this test's own. */
 const addRegion = (inner: string) => page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<div role="log" id="own">${inner}</div>')`);
 
-test("each document gets a log of its own", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("each document gets a log of its own", { timeout: 60_000 }, async () => {
   for (const document of ["first", "second"]) {
     await load();
     await installDocumentWatches();
@@ -59,7 +58,7 @@ test("each document gets a log of its own", { skip: SKIP, timeout: 60_000 }, asy
   assert.ok(!(await readLiveTexts()).includes("said in the first document"));
 });
 
-test("a full log drops its oldest text, counts what it dropped, and says how long ago each region changed", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a full log drops its oldest text, counts what it dropped, and says how long ago each region changed", { timeout: 60_000 }, async () => {
   await load();
   await installDocumentWatches();
   await addRegion("");
@@ -71,7 +70,7 @@ test("a full log drops its oldest text, counts what it dropped, and says how lon
   assert.ok(own.agesMs.length > 1 && own.agesMs.every((age, i) => age >= 0 && (i === 0 || age <= own.agesMs[i - 1]! + 1)), "oldest first");
 });
 
-test("the changed element's own words are in the log beside its region's", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the changed element's own words are in the log beside its region's", { timeout: 60_000 }, async () => {
   await load();
   await installDocumentWatches();
   await addRegion("<p>Basket</p><p id=\"count\">0</p>");
@@ -80,7 +79,7 @@ test("the changed element's own words are in the log beside its region's", { ski
   assert.ok(texts.includes("2 items") && texts.includes("Basket2 items"), JSON.stringify(texts));
 });
 
-test("where no page text stands as an element of its own, the log holds what the one before it held", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("where no page text stands as an element of its own, the log holds what the one before it held", { timeout: 60_000 }, async () => {
   const before = readFileSync(new URL("./fixtures/live-text/log-before-a11-1122.txt", import.meta.url), "utf8");
   const run = async (install: () => Promise<unknown>) => {
     await load();
@@ -134,7 +133,7 @@ async function regionChangedTwice(): Promise<void> {
   await until("two more changes", 5_000, async () => (await readLiveTextSnapshot())!.changes >= from + 2);
 }
 
-test("our reader types into the field and operates all four controls, and nothing it records is the page's", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("our reader types into the field and operates all four controls, and nothing it records is the page's", { timeout: 90_000 }, async () => {
   await load();
   await installDocumentWatches();
   const addon = madeUpNvda();

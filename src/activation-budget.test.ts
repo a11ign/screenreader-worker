@@ -12,7 +12,7 @@
  * throws at module load where no screen reader exists — so everything decidable lives here and the wiring
  * is guarded by reading the source, the `activation-gates.test.ts` exemption.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import {

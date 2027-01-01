@@ -3,7 +3,7 @@
  * NVDA's own rule for the two modes: Escape does not leave a focus mode turned on with NVDA+Space.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { askByModeSound, modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type ModeSoundSeams, type ProbeExit, type SoundAsk } from "./browse-mode-proof.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";

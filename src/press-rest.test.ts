@@ -1,5 +1,5 @@
 // A11-969: the rest before a press: how long it waits for a scroll to end, and what it tallies. Who rests is in `press-last.test.ts`.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createDiagnostics } from "./capture-pure.ts";
 import { atOwnPace } from "./own-nvda/pace.ts";

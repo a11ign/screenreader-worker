@@ -1,7 +1,7 @@
 // Frozen-page mode, the half that needs no browser (A11-697): the request field, the launch switch, the block
 // decision, the record, the prelude run twice in `node:vm`, the preparation loops, and that a request without the
 // field gets the launch arguments it always got.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import vm from "node:vm";

@@ -5,9 +5,8 @@
  * What check B's 18114 records lacked was NOT these marks: their error is the FLEET's own wait ("did not finish within 620000 ms",
  * `CAPTURE_CLIENT_TIMEOUT_MS` in screenreader-fleet), longer than this worker's hard timeout, so no answer reached the fleet at all.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 

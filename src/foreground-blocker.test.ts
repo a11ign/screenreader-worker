@@ -9,7 +9,7 @@
 // The predicate is pure and lives apart from the PowerShell that feeds it, which is the only reason any
 // of this is testable off Windows -- the same split that makes `chooseProbe` and `failIfScreenReaderIsMute`
 // testable.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 // A `.mjs` module with JSDoc types, imported from a `.ts` test exactly as the worker's other tests do —

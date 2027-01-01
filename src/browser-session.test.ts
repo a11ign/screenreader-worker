@@ -2,7 +2,7 @@
 // Navigating the wrong one silently does nothing to the visible window, and the capture then reads the
 // PREVIOUS page while every check passes. That is the evidence-rot failure mode this repo has hit
 // before, so target selection is pure and tested.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { choosePageTarget, reusableArgs, CDP_PORT, setExpectedPageUrl, expectedPageUrlForTest }
   from "./browser-session.ts";

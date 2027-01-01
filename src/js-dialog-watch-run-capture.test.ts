@@ -9,9 +9,8 @@
  * The answer is not the end of the capture: `runCapture` then ends its browser. The test waits for that too (A11-894), or a
  * fault there ends the test worker only when the host is slow enough for the file still to be running.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { dialogPage, launch, MESSAGE, navigate, SKIP } from "./js-dialog-chromium-harness.ts";
@@ -42,7 +41,7 @@ import { runCapture } from "./server.ts";
 const cleanedUp = () => world.marks.some((m) => m.event === "browserClosed")
   && (process.platform === "win32" || world.marks.some((m) => m.event === "browserQuit" && m.error === "spawn cmd ENOENT"));
 
-test("runCapture answers 500 page-js-dialog within 30 s, with the jsDialog mark, and ends the watch", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("runCapture answers 500 page-js-dialog within 30 s, with the jsDialog mark, and ends the watch", { timeout: 90_000 }, async () => {
   const page = await dialogPage();
   const browser = await launch();
   world.port = browser.port;

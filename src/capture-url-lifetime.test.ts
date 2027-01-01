@@ -23,7 +23,7 @@
  * makes and for the reason it gives -- a statement's presence is a syntactic property, and the mutation
  * this row specifies (restore the module-level binding) is itself syntactic.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

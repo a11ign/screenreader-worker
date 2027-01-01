@@ -27,7 +27,7 @@
  * `landedVerdict` takes its reader, its clock and its sleep, exactly as `file-version-memo.test.ts` drives
  * an injected `stat`/`read` to test Windows behaviour off Windows.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 // capture-pure, not capture-core — see known-gaps §12: capture-core imports guidepup, which throws at

@@ -5,8 +5,7 @@
  */
 import { strict as assert } from "node:assert";
 import { setTimeout as sleep } from "node:timers/promises";
-import test from "node:test";
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 
 import { ANCHOR_QUIET, collectByType, type CollectSeams } from "./capture-probes.ts";
 import { waitForQuietBuffer, type BufferQuietBounds } from "./buffer-quiet.ts";

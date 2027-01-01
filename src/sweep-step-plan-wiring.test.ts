@@ -2,7 +2,7 @@
  * A11-763: a sweep under a step plan ends on its count, so two passes at different paces read the same rows.
  * `sweepInDirection` is driven through its `SweepIo` seam with a scripted page of `PAGE` links.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { activationBudgetFor, collectByType, MAX_SWEEP_STEPS, noteOverrun, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
 

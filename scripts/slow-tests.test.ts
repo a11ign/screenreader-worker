@@ -1,6 +1,6 @@
 // no-token: none -- reads this repository's committed ci.yml, judges made-up run reports, and commits into a temporary git repository.
 /** A11-1086: a test over 5 s fails CI unless the list names it with a reason, and the list only shrinks. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -1,6 +1,7 @@
 /** The sweep's walk decision (A11-695), driven through the real `walkSweep` and `sweepInDirection` over a modelled page. */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { MAX_SWEEP_STEPS, sweepInDirection, walkSweep } from "./capture-probes.ts";
 

@@ -1,5 +1,5 @@
 /** A Tab-walk stop NVDA does not answer is recorded as unread and the walk goes on (A11-726). */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { UNREAD_RUN_LIMIT, emptyWalkReason, newWalkState, nextWalkStep, runTabWalk, type WalkPress, type WalkSeams, type WalkState } from "./tab-walk.ts";
 import { focusWalkTruncated } from "./capture-pure.ts";

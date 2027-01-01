@@ -17,7 +17,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { sweepStepFromSpeech, MAX_CONSECUTIVE_REPEATS } from "./capture-pure.ts";
 import { collectPhrase, MAX_SWEEP_STEPS, spendTrip, splitByDirection, sweepInDirection, walkBothDirections } from "./capture-probes.ts";

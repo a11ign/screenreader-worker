@@ -1,6 +1,6 @@
 // A11-691: an abandoned capture holds the worker until its orphan has ended. Runs on Linux with fake attempts and
 // a fake clock: `server.ts` needs guidepup, so the handler's decision lives in `abandoned-capture.ts`.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createAttemptTracker, createWorkerRelease, endFrozenAttempt, isAbandonment, releaseAfterCapture, type LastAbandoned, type SettleResult } from "./abandoned-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";

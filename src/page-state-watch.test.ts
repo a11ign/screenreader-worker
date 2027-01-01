@@ -1,5 +1,5 @@
 // What the page's answer is read as (A11-1046). No browser: the page's own side is in `page-state-watch-chromium.test.ts`.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { readPageSinceLoad } from "./page-state-watch.ts";

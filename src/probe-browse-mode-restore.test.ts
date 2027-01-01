@@ -20,7 +20,7 @@
  * `restoreBrowseMode` in several comments, and a previous unit shipped a test whose bare `indexOf` stayed
  * non-negative after the call was mutated away for exactly that reason.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

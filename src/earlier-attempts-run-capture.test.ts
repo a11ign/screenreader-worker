@@ -7,9 +7,8 @@
  * there ends the test worker after the file has finished, in a failure that names no test. `endCaptureBrowser` is the real one, wrapped only
  * to record its marks, which otherwise go to the worker log.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 import { FAULT } from "./capture-faults.ts";

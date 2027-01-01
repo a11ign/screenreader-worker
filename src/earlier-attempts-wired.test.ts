@@ -1,5 +1,5 @@
 /** A11-801: the server sets a failed attempt aside before the retry and answers with the field, success and failure. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

@@ -13,7 +13,7 @@
  *   - the RECORD side: `focusInFrameOf` (`capture-pure.ts`), nested into the sweep's own `observed` entry at
  *     the one call site every sweep reaches (`collectByType`).
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

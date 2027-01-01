@@ -15,7 +15,7 @@
  * `frameNavigated` we saw" without them and the objection returns wearing a new event name — which is why
  * each of the four rules below has its own case rather than being covered incidentally by a happy path.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { choosePageTarget } from "./browser-session.ts";

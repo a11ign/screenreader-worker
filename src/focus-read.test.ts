@@ -1,5 +1,5 @@
 /** A focus read that degrades (A11-726), driven by fakes: no NVDA. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFocusOrUnread } from "./focus-read.ts";
 import { withTimeout } from "./capture-setup.ts";

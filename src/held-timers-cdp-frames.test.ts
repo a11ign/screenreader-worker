@@ -5,7 +5,7 @@
 // takes over 4 s of real time, and nothing here is about the network. `-cdp` and `-walks` run the whole guard.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { DEFAULT_FROZEN_CLOCK } from "./frozen-page.ts";
@@ -73,7 +73,7 @@ const COUNTS = [false, [], undefined];
 
 // A 0x0 frame of this kind is still given frames by Chromium, so it is not one of these.
 for (const kind of ["none", "below"]) {
-  test(`a frame that is not rendered (${kind}) does not hold up the opening or an input`, { skip: SKIP, timeout: 60_000 }, async () => {
+  test.skipIf(Boolean(SKIP))(`a frame that is not rendered (${kind}) does not hold up the opening or an input`, { timeout: 60_000 }, async () => {
     await held(`unrendered.html#${kind}`, async ({ input, end }) => {
       await input();
       const mark = await end();
@@ -83,7 +83,7 @@ for (const kind of ["none", "below"]) {
   });
 }
 
-test("a frame that is rendered after all gets frames again, and what is told with a frame is told", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a frame that is rendered after all gets frames again, and what is told with a frame is told", { timeout: 60_000 }, async () => {
   await held("unrendered.html#below", async ({ page, input, end }) => {
     const seen = async () => (await page.evaluate("seen")) as number;
     await input();
@@ -98,7 +98,7 @@ test("a frame that is rendered after all gets frames again, and what is told wit
   });
 });
 
-test("a frame whose scripts cannot run does not hold up the opening or an input", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a frame whose scripts cannot run does not hold up the opening or an input", { timeout: 60_000 }, async () => {
   await held("no-scripts.html", async ({ input, end }) => {
     await input();
     const mark = await end();
@@ -107,7 +107,7 @@ test("a frame whose scripts cannot run does not hold up the opening or an input"
   });
 });
 
-test("what the preparation of a reloaded document causes is not unprompted", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("what the preparation of a reloaded document causes is not unprompted", { timeout: 60_000 }, async () => {
   await held("on-scroll.html", async ({ page, reload, prepare, end }) => {
     await reload();
     await prepare(async () => {
@@ -121,14 +121,14 @@ test("what the preparation of a reloaded document causes is not unprompted", { s
   });
 });
 
-test("the same changes after the preparation are a page that kept changing", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the same changes after the preparation are a page that kept changing", { timeout: 60_000 }, async () => {
   await held("on-scroll.html", async ({ page, end }) => {
     await page.evaluate("fill()");
     assert.deepEqual((await end()).voidReasons, ["keptChanging"]);
   });
 });
 
-test("one long task of the page's own, 3 s of it, is paid without a ceiling", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("one long task of the page's own, 3 s of it, is paid without a ceiling", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page, input, end }) => {
     await page.evaluate("setTimeout(() => { const at = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - at < 3000); }, 50)");
     await input();
@@ -137,7 +137,7 @@ test("one long task of the page's own, 3 s of it, is paid without a ceiling", { 
   });
 });
 
-test("a timer that is due again each time the clock creeps does not keep an input's move from starting", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a timer that is due again each time the clock creeps does not keep an input's move from starting", { timeout: 60_000 }, async () => {
   await held("spinning-timer.html", async ({ page, input, end }) => {
     await page.evaluate("void setTimeout(turn, 0)");
     await input();
@@ -145,7 +145,7 @@ test("a timer that is due again each time the clock creeps does not keep an inpu
   });
 });
 
-test("what the clock crept past runs before a zero delay asked for after it, in the order it fell due, and no more", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("what the clock crept past runs before a zero delay asked for after it, in the order it fell due, and no more", { timeout: 60_000 }, async () => {
   await held("spinning-timer.html", async ({ page }) => {
     await page.evaluate("window.order = []; const after = (name, ms) => setTimeout(() => order.push(name), ms); after('second', 20); after('first', 10); after('not due', 10000); for (let i = 0; i < 50000; i++) performance.now(); void after('zero', 0)");
     await until("the zero delay", 5_000, async () => (await page.evaluate("order.includes('zero')")) === true);
@@ -155,7 +155,7 @@ test("what the clock crept past runs before a zero delay asked for after it, in 
 });
 
 // What the page reports, not the verdict: a move that reaches its ceiling takes 5 s, and held-timers.test.ts has which reason it gets.
-test("a page reports its frame callbacks piled up over the limit, and no longer once they are cancelled or run", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page reports its frame callbacks piled up over the limit, and no longer once they are cancelled or run", { timeout: 60_000 }, async () => {
   const ask = (count: number, then = "") => `window.ids = Array.from({ length: ${count} }, () => requestAnimationFrame(() => {})); ${then}`;
   const cases = [
     { script: ask(1_000), piled: false, piles: 0 },

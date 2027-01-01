@@ -1,8 +1,7 @@
 // A11-1126: where a probe looks at the page and then presses at once, a paced capture waits BEFORE the look. The real probes
 // run over a fake NVDA and a fake page; the pace's wait is a stand-in that says where it was taken.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as pace from "./pace.ts" with { rstest: "importActual" };
 import * as standInTimers from "../stand-in-clock.ts" with { rstest: "importActual" };
 import { anchorWith } from "../capture-setup.ts" with { rstest: "importActual" };

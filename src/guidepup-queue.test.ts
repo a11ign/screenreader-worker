@@ -1,5 +1,5 @@
 /** A11-1117: which action guidepup's queue is on, and the wait for it. A made-up guidepup: no NVDA. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { guidepupSession, QueueHeldError, untilQueueFree, type GuidepupNvda } from "./guidepup-session.ts";

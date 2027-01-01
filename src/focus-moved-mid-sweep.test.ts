@@ -3,9 +3,8 @@
  * `walkSweep` and `guardedSweepIo`, over a modelled page: NVDA's browse cursor is at an item, and a page that focuses a
  * button moves the cursor to it and says it. No key is cancelled. No NVDA and no speech claim.
  */
-import { rs } from "@rstest/core";
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { rs, test } from "@rstest/core";
 
 import { collectByType, guardedSweepIo, sweepInDirection, walkSweep, type CollectSeams } from "./capture-probes.ts";
 import { focusMoveWatch, type CancelledKey, type FocusDescriptor, type FocusMove } from "./browse-mode-guard.ts";

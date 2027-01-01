@@ -1,7 +1,7 @@
 /**
  * A11-1061: the worker as a process, with a fake guidepup: what `/health` tells as `recentErrors`, and that a restart keeps it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

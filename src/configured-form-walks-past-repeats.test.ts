@@ -5,9 +5,8 @@
  * wiring and not what NVDA says on a real page. The fake answers "no next form field" past its last control, as NVDA
  * does, and counts the presses of the next-field key.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
 import { runConfiguredForm } from "./capture-probes.ts";

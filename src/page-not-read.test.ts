@@ -1,5 +1,5 @@
 /** A capture that read nothing of its page fails (A11-1076, A11-1073). No browser, no NVDA: the browser's answer is scripted. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { faultCode } from "./capture-faults.ts";

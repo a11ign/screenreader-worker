@@ -1,6 +1,6 @@
 // Parsing `tasklist` output decides what we believe is using the guest's memory — and that number is
 // about to decide whether we build a custom Windows image. Worth being sure it is read correctly.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { parseTasklistMemory } from "./diagnostics.ts";
 

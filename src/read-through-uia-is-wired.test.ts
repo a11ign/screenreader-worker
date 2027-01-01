@@ -1,5 +1,5 @@
 /** The check is only a check if the capture runs it. Read from the source, as `structure-self-check-is-wired.test.ts` does. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

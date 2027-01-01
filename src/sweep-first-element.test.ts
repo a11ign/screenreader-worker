@@ -3,8 +3,7 @@
  * over a modelled page where, unlike a caret above the page, `Control+Home` puts the caret ON its first line.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 
 import { collectByType, MAX_SWEEP_STEPS, walkSweep, type CollectSeams } from "./capture-probes.ts";
 

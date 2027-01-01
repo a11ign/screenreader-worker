@@ -2,7 +2,7 @@
  * THE SELF-CHECK IS ONLY A CHECK IF THE CAPTURE RUNS IT (A11-711). Read from the source, like
  * `activation-budget-is-wired.test.ts`: `capture-core.ts` imports guidepup, so no test can run the capture.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

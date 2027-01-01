@@ -1,7 +1,7 @@
 // What the profile pruner deletes. This is the riskiest thing in the worker: delete the wrong path and
 // every capture on that guest silently gains Edge's first-run welcome surface as phantom page content.
 // So the decision of WHAT to remove is a pure function, and these are its boundaries.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { prunablePaths, reportBrowserPolicyDrift } from "./browser-profile.ts";
 

@@ -26,7 +26,7 @@
  * **The two directions are tested separately below**, because a test asserting only that a changed stamp
  * changes the key passes with the adoption inverted — and that inversion is the expensive one.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { profileIdentity, readOrStampProfileIdentity, ADOPTED_PROFILE, USED_MARKER, STAMP_FILE,
   ORIGIN_FILE, ORIGIN_ADOPTED, ORIGIN_FRESH, originDisagreement }
