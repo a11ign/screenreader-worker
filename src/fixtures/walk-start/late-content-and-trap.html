@@ -32,7 +32,8 @@
 <button>No thanks</button>
 </div>
 <script>
-  // On its first load in a browsing session the page adds most of its links after it has settled; on later loads it has them at once.
+  // On its first load in a browsing session the page adds most of its links after it has settled; on later loads it has them at once. A test
+  // that does not need the wait to outlast a capture's settling names a shorter one with `?lateMs=`.
   const late = document.getElementById("late");
   const addLinks = () => {
     for (let i = 1; i <= 160; i += 1) {
@@ -43,7 +44,7 @@
     }
   };
   if (sessionStorage.getItem("seen")) addLinks();
-  else setTimeout(addLinks, 8000);
+  else setTimeout(addLinks, Number(new URLSearchParams(location.search).get("lateMs") || 8000));
   sessionStorage.setItem("seen", "1");
   // The dialog takes focus on load and keeps Tab among its own buttons.
   const buttons = [...document.querySelectorAll("[role=dialog] button")];

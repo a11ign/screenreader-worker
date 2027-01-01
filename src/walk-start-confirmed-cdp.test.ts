@@ -22,10 +22,10 @@ import type { Evaluate, UseFixture } from "./walk-start-confirmed-cdp.types.ts";
 
 const PAGE = readFileSync(join(import.meta.dirname, "fixtures", "walk-start", "late-content-and-trap.html"));
 
-async function onFixture(use: UseFixture) {
+async function onFixture(lateMs: number, use: UseFixture) {
   const site = await serveFixture();
   try {
-    await inBrowser(site.url, use);
+    await inBrowser(`${site.url}?lateMs=${lateMs}`, use);
   } finally {
     await site.close();
   }
@@ -74,7 +74,7 @@ async function stopsBeforeFocused(evaluate: Evaluate, focus: string) {
 }
 
 test("the fixture counts fewer stops on its first load than after a reload", { skip: SKIP, timeout: 90_000 }, async () => {
-  await onFixture(async (evaluate) => {
+  await onFixture(1_500, async (evaluate) => {
     assert.equal(await countReaches(18), 18, "as the first load settles");
     assert.equal(await countReaches(178), 178, "once the late links are in");
     await evaluate("location.reload()");
@@ -83,7 +83,7 @@ test("the fixture counts fewer stops on its first load than after a reload", { s
 });
 
 test("the stops before the first stop, a footer link and a dialog button; none for a place that is no stop", { skip: SKIP, timeout: 90_000 }, async () => {
-  await onFixture(async (evaluate) => {
+  await onFixture(0, async (evaluate) => {
     await countReaches(178);
     const before = (id: string) => stopsBeforeFocused(evaluate, `document.getElementById("${id}").focus()`);
     assert.equal(await before("skip"), 0);
