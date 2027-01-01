@@ -75,6 +75,7 @@ import { DEFAULT_BACKEND, ownNvdaInstall, readingWith, type ScreenReaderBackend 
 import { watchPageChanges } from "./page-changes.ts";
 import { readLiveTextSnapshot } from "./browser-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
+import type { BottomCheck, LineEndRequest, NextLineAnswer } from "./capture-setup.types.ts";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -1867,6 +1868,7 @@ async function readPageInOrder({ steps, navStrategy, deadline, diag, silentAtSta
 
   const tracker = { seen: new Set<string>(), previous: null as string | null, repeated: 0, wrapRun: 0, silentRun: 0, silentAtStart };
   let stopReason = "maxSteps", firstStepError = null;
+  const bottom: BottomCheck = { mayAsk: navStrategy !== "object", asked: 0, isExpected: false, diag };
   for (let i = 0; i < steps; i++) {
     if (Date.now() > deadline) { stopReason = "deadline"; break; }
     let phrase;
@@ -1877,12 +1879,65 @@ async function readPageInOrder({ steps, navStrategy, deadline, diag, silentAtSta
       stopReason = "stepError";
       break;
     }
-    const action = phraseAction(phrase, transcript.length, tracker);
+    const action = await lineEndAction({ phrase, heard: transcript.length, tracker, bottom });
     if (action === "keep") transcript.push(phrase);
     else if (action !== "skip") { stopReason = action; break; }
   }
-  diag.mark("readThrough", { count: transcript.length, stopReason, firstStepError });
+  diag.mark("readThrough", { count: transcript.length, stopReason, firstStepError, endAsked: bottom.asked });
   return transcript;
+}
+
+/**
+ * `phraseAction`, and where equal lines cannot say whether this is the bottom, NVDA's own answer (A11-1244). `phrase`,
+ * `heard` and `tracker` are `phraseAction`'s; `bottom` is what NVDA was asked. After it said "Bottom", the same line once
+ * more is the last line; another one means "Bottom" was the page's word. The object read keeps the words' answer.
+ */
+async function lineEndAction({ phrase, heard, tracker, bottom }: LineEndRequest): Promise<string> {
+  if (bottom.isExpected && phrase === tracker.previous) return "repeatBottom";
+  if (phrase) Object.assign(bottom, { isExpected: false });
+  const action = phraseAction(phrase, heard, tracker);
+  return action === "repeatBottom" && bottom.mayAsk ? askIfBottom(tracker, bottom) : action;
+}
+
+/** Asks NVDA, counting it on `bottom`, and starts `tracker`'s repeat count again where the read goes on. */
+async function askIfBottom(tracker: LineEndRequest["tracker"], bottom: BottomCheck): Promise<string> {
+  Object.assign(bottom, { asked: bottom.asked + 1 });
+  const answer = await askForNextLine(bottom.diag);
+  if (answer === "unanswered") return "repeatUnconfirmed";
+  Object.assign(tracker, { repeated: 0 });
+  Object.assign(bottom, { isExpected: answer === "bottom" });
+  return "skip";
+}
+
+/**
+ * NVDA's answer to "is there a line after this one?", marked on `diag` where it fails. Down arrow on the last line speaks
+ * that line again, as it does before an equal one, so the words cannot tell. The review cursor's next line says "Bottom"
+ * first when there is none; it moves that cursor alone, which the next caret move brings back.
+ */
+async function askForNextLine(diag: Diag): Promise<NextLineAnswer> {
+  try {
+    return nextLineAnswer(await saidByReviewingNextLine());
+  } catch (error) {
+    diag.mark("reviewNextLine", { error: errMsg(error) });
+    return "unanswered";
+  }
+}
+
+function nextLineAnswer(said: string): NextLineAnswer {
+  if (!said) return "unanswered";
+  return /^bottom\b/i.test(said) ? "bottom" : "more";
+}
+
+async function saidByReviewingNextLine(): Promise<string> {
+  const { length } = await reviewSpeechLog();
+  await withTimeout(nvda.perform(nvda.keyboardCommands.moveToNextLineInReview), NAV_TIMEOUT_MS, "reviewNextLine");
+  await waitForSpeechQuiet("reviewNextLine");
+  const phrases = await reviewSpeechLog();
+  return phrases.slice(length).join(" ").trim();
+}
+
+async function reviewSpeechLog(): Promise<string[]> {
+  return (await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "reviewNextLine")) || [];
 }
 
 // `nvda.next()` moves then reads, so the very first item must be read in place

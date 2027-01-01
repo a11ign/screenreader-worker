@@ -51,7 +51,7 @@ const OPTIONS = { skip: SKIP, timeout: 60_000 };
 test("an aria-modal dialog with the rest inert: focus goes from body to its first link", OPTIONS, async () => {
   await withPage("aria-inert", async (cdp) => {
     const { entry, after } = await enter(cdp);
-    assert.deepEqual([entry.sealed, entry.entered, entry.moved, entry.name], [true, true, true, "Cookie consent"]);
+    assert.deepEqual([entry.sealed, entry.entered, entry.moved, entry.name, entry.sealedAfter], [true, true, true, "Cookie consent", true]);
     assert.deepEqual([after.tag, after.text, after.inside], ["A", "privacy", true]);
     assert.equal(entry.focused, "a privacy");
   });
@@ -100,7 +100,7 @@ test("a button focused inside is left where it is", OPTIONS, async () => {
   await withPage("native", async (cdp) => {
     await cdp.evaluate("document.getElementById('accept').focus()");
     const { entry, after } = await enter(cdp);
-    assert.deepEqual([entry.sealed, entry.entered, entry.moved], [true, true, false]);
+    assert.deepEqual([entry.sealed, entry.entered, entry.moved, entry.sealedAfter], [true, true, false, true]);
     assert.equal(after.text, "Accept");
   });
 });
@@ -116,6 +116,7 @@ test("an aria-modal dialog over a live page is not sealed, and focus is not move
   await withPage("aria-live", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved, after.tag], [false, false, false, "BODY"]);
+    assert.equal(entry.sealedAfter, false);
   });
 });
 
@@ -124,6 +125,15 @@ test("a sealing dialog with nothing to focus is not entered, and says why", OPTI
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved, after.tag], [true, false, false, "BODY"]);
     assert.equal(entry.why, "nothing in the modal took focus");
+    assert.equal(entry.sealedAfter, true);
+  });
+});
+
+test("A11-1244: a modal that closes as focus moves into it is no longer sealed after the entry", OPTIONS, async () => {
+  await withPage("aria-inert", async (cdp) => {
+    await cdp.evaluate("document.getElementById('dlg').addEventListener('focusin', () => { document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert')); document.getElementById('dlg').remove(); })");
+    const entry = await enterSealedModal();
+    assert.deepEqual([entry.sealed, entry.entered, entry.sealedAfter, entry.why], [true, false, false, "the page was no longer sealed"]);
   });
 });
 
@@ -136,5 +146,5 @@ test("a page with no dialog is not sealed", OPTIONS, async () => {
 
 test("a page that cannot be read is `sealed: null`, never not sealed", { timeout: 60_000 }, async () => {
   const entry = await enterSealedModal();
-  assert.deepEqual([entry.sealed, entry.entered, entry.why], [null, false, "the page could not be read"]);
+  assert.deepEqual([entry.sealed, entry.entered, entry.why, entry.sealedAfter], [null, false, "the page could not be read", null]);
 });

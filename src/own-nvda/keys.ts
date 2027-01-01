@@ -20,6 +20,7 @@ const COMMAND_KEYS: Record<string, string> = {
   moveToNextGraphic: "g",
   moveToNextHeading: "h",
   moveToNextLandmark: "d",
+  moveToNextLineInReview: "numpad9",
   moveToNextLink: "k",
   moveToNextList: "l",
   moveToNextObject: "NVDA+numpad6",
