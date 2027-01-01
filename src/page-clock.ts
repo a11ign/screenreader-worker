@@ -138,17 +138,17 @@ const TIMERS_SOURCE = `  const waiting = new Map();
   // Answers whether the frame ran to its end: 'late' stops it, and what has not run goes on waiting.
   const runFrame = async (callbacks, { late = () => false, before = () => {} } = {}) => {
     const at = now;
-    let next = 0, firstOfTask = true;
+    let next = 0;
     const ran = await new Promise((resolve) => {
       frameTurn = (lastOfTask) => {
         while (next < callbacks.length && !waiting.has(callbacks[next].id)) next++;
         if (next === callbacks.length || late()) { resolve(next === callbacks.length); return false; }
         const { id, handler } = callbacks[next++];
-        before(firstOfTask);
-        firstOfTask = lastOfTask;
+        before();
         drop(id);
-        call(() => handler.call(globalThis, at));
+        // Before the callback: a page's own 'reportError' can throw out of it, and the frame must still go on.
         if (lastOfTask) frameChannel.port2.postMessage(0);
+        call(() => handler.call(globalThis, at));
         return true;
       };
       frameChannel.port2.postMessage(0);
@@ -360,11 +360,6 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       callbacks = 0;
     };
     const count = () => { callbacks += 1; tell(); };
-    // A frame's are told once for each of its tasks: a report for each of 50,000 would hold back the move's answer.
-    const countInFrame = (firstOfTask) => {
-      callbacks += 1;
-      if (firstOfTask) tell();
-    };
     // Runs what falls due up to 'edge'; 'false' at the move's ceiling.
     const runUpTo = async (edge) => {
       for (;;) {
@@ -373,9 +368,7 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
         if (late()) return false;
         now = Math.max(now, timer.due);
         if (isFrame(timer)) {
-          const ran = await runFrame(dueNow().filter(isFrame), { late, before: countInFrame });
-          tell();
-          if (!ran) return false;
+          if (!await runFrame(dueNow().filter(isFrame), { late, before: count })) return false;
         } else {
           count();
           await run(timer);

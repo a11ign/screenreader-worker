@@ -251,3 +251,26 @@ test("a pile too slow for the move's ceiling ends it as slow, and what has not r
     assert.equal(mark.documents[0].parked.frameLoops, 4000 - ran);
   });
 });
+
+test("each callback of a frame is told before it runs, for a document that goes in the middle of it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input, end }) => {
+    await page.evaluate("const other = document.createElement('iframe'); other.src = 'input.html'; document.body.append(other)");
+    const child = "document.querySelector('iframe').contentWindow";
+    await until("the frame", 10_000, async () => (await page.evaluate(`${child}.location.pathname === '/input.html' && ${child}.document.readyState === 'complete'`)) === true);
+    await input();
+    await page.evaluate(`${child}.eval("for (let i = 1; i <= 10; i++) requestAnimationFrame(() => { if (i === 5) frameElement.remove(); })")`);
+    await input();
+    const mark = await end();
+    assert.equal(mark.documents.at(-1).ranAfterInput, 5);
+  });
+});
+
+test("a throw that gets past the report of it does not stop the frame, or the moves after it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input, end }) => {
+    await page.evaluate(`window.ran = 0; window.reportError = () => { throw new Error('from reportError'); };
+      for (let i = 1; i <= 1500; i++) requestAnimationFrame(() => { ran++; if (i === 1000) throw new Error('one'); });`);
+    await input();
+    assert.equal(await page.evaluate("ran"), 1500);
+    assert.deepEqual(verdictOf(await end()), COUNTS);
+  });
+});

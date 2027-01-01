@@ -1,7 +1,7 @@
 // Real-page check for A11-974: node scripts/held-pages-check.ts <url> [<url>...] [--dump <dir>] [--press <pause ms>]
 // Does a page stand still under `frozenPage.holdTimers`? Each URL is opened STARTS times, each time in a NEW Chromium as a
 // capture does, and reloaded once. It prints a hash of the accessibility tree when the hold ended and WATCH_MS later, and
-// what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one.
+// what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one. With `--press`: one start, Enter on the first button, then Tabs; exit 1 if void.
 // Not part of `pnpm test`: it needs the page server. Linux Chromium without NVDA: it says nothing about what NVDA reads.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,7 +22,13 @@ const dumpAt = args.indexOf("--dump");
 const dump = dumpAt === -1 ? null : args.splice(dumpAt, 2)[1];
 if (dump) mkdirSync(dump, { recursive: true });
 const pressAt = args.indexOf("--press");
-const pressPauseMs = pressAt === -1 ? null : Number(args.splice(pressAt, 2)[1]);
+const pressPauseMs = pressAt === -1 ? null : pauseOf(args.splice(pressAt, 2)[1]);
+
+function pauseOf(text: string | undefined) {
+  const ms = Number(text);
+  if (Number.isNaN(ms)) throw new TypeError("--press needs the pause in milliseconds");
+  return ms;
+}
 
 async function oneStart(url: string, label: string) {
   return inNewBrowser(url, async ({ page, guard, end }) => {
