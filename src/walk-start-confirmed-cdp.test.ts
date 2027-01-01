@@ -74,7 +74,7 @@ async function stopsBeforeFocused(evaluate: Evaluate, focus: string) {
 }
 
 test("the fixture counts fewer stops on its first load than after a reload", { skip: SKIP, timeout: 90_000 }, async () => {
-  await onFixture(1_500, async (evaluate) => {
+  await onFixture(1500, async (evaluate) => {
     assert.equal(await countReaches(18), 18, "as the first load settles");
     assert.equal(await countReaches(178), 178, "once the late links are in");
     await evaluate("location.reload()");

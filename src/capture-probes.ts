@@ -4022,14 +4022,6 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page", failed };
 }
 
-/** What confirming a start does to the world. A test scripts it. */
-const LIVE_START_IO: StartIo = {
-  releaseFocus: resetFocusToDocumentStart,
-  toTop: (diag) => anchorToTop(startDialogHold("focusOrder", diag).shouldHold),
-  heard: heardByNow,
-  tabStopsBefore: readTabStopsBefore,
-};
-
 /**
  * The live start confirmation of one walk, marking on `diag`: the reader's cursor goes to the top as it did before the walk, never closing the
  * dialog the capture began in. What it says for the key tells a Control+Home that was lost from one that was undone later.
@@ -4079,6 +4071,14 @@ async function heardByNow(): Promise<string[] | null> {
     return null;
   }
 }
+
+/** What confirming a start does to the world. A test scripts it. */
+const LIVE_START_IO: StartIo = {
+  releaseFocus: resetFocusToDocumentStart,
+  toTop: (diag) => anchorToTop(startDialogHold("focusOrder", diag).shouldHold),
+  heard: heardByNow,
+  tabStopsBefore: readTabStopsBefore,
+};
 
 /**
  * Record whether focus was CONFINED to a ring smaller than the page's controls. Presses nothing.
