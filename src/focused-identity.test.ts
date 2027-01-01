@@ -16,6 +16,22 @@ afterEach(() => {
   globalThis.WebSocket = realWebSocket;
 });
 
+/**
+ * A page whose focused element is node 42 with a closed shadow root (A11-1257): `activeElement` is the reply that says what
+ * that root has focused, and `partName` the node name of that part.
+ */
+function stubShadowHost(activeElement: unknown, partName = "button") {
+  stubTargets(true);
+  const nodes = [{ backendNodeId: 42, shadowRoots: [{ backendNodeId: 7 }] }, { backendNodeId: 43, localName: partName }];
+  const replies = {
+    "Runtime.evaluate": () => ({ result: { value: { hasFocus: true, path: "", crossOrigin: false }, objectId: "host" } }),
+    "DOM.describeNode": () => ({ node: nodes.shift() }),
+    "DOM.resolveNode": () => ({ object: { objectId: "root" } }),
+    "Runtime.callFunctionOn": () => activeElement,
+  };
+  stubSocket({ opens: true, reply: (method) => replies[method as keyof typeof replies]() });
+}
+
 /** `/json/list` answers with one page target, or fails as a browser that is gone does. */
 function stubTargets(answers: boolean) {
   globalThis.fetch = (async () => {
@@ -81,32 +97,15 @@ test("focus on an element gives its identity, and the page answered", async () =
   });
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
 });
-
-/**
- * A page whose focused element is node 42 with a closed shadow root (node 7), where `inside` is what that root says has the
- * focus (A11-1257): an element, nothing, or a failed read.
- */
-function stubShadowHost(inside: { nodeName: string } | null | Error) {
-  stubTargets(true);
-  const host = { backendNodeId: 42, nodeName: "X-CONTROL", shadowRoots: [{ backendNodeId: 7 }] };
-  const part = { backendNodeId: 43, ...inside };
-  const activeElement = inside instanceof Error ? inside : { result: inside ? { objectId: "part" } : { subtype: "null", value: null } };
-  const replies: Record<string, (params: { objectId?: string }) => unknown> = {
-    "Runtime.evaluate": () => ({ result: { value: { hasFocus: true, path: "", crossOrigin: false }, objectId: "host" } }),
-    "DOM.describeNode": ({ objectId }) => ({ node: objectId === "host" ? host : part }),
-    "DOM.resolveNode": () => ({ object: { objectId: "root" } }),
-    "Runtime.callFunctionOn": () => activeElement,
-  };
-  stubSocket({ opens: true, reply: (method, params) => replies[method](params) });
-}
+const PART_FOCUSED = { result: { objectId: "part" } };
 
 test("focus on a part inside a shadow root names the host and the part", async () => {
-  stubShadowHost({ nodeName: "BUTTON" });
+  stubShadowHost(PART_FOCUSED);
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42>43", pageAnswered: true });
 });
 
 test("a shadow root with nothing focused leaves the host's identity as it was", async () => {
-  stubShadowHost(null);
+  stubShadowHost({ result: { subtype: "null", value: null } });
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
 });
 
@@ -116,6 +115,6 @@ test("a failed read of the inside gives no identity, never the host alone, and k
 });
 
 test("a frame inside a shadow root gives no identity", async () => {
-  stubShadowHost({ nodeName: "IFRAME" });
+  stubShadowHost(PART_FOCUSED, "iframe");
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
 });

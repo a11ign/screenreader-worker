@@ -2382,10 +2382,10 @@
       "count": 14
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 56
+      "count": 55
     },
     "clean-code/max-block-statements": {
-      "count": 36
+      "count": 35
     },
     "clean-code/no-flag-argument": {
       "count": 2
@@ -2433,7 +2433,7 @@
       "count": 1
     },
     "unicorn/name-replacements": {
-      "count": 13
+      "count": 12
     },
     "unicorn/no-await-expression-member": {
       "count": 21
