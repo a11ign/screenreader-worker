@@ -93,7 +93,7 @@ test("probeFocusOrder's walk resets DOM focus itself, immediately before the fir
 test("probeFocusContext resets DOM focus before its Tab walk, not just its own caret", () => {
   const body = functionBody("probeFocusContext");
   const resetAt = body.indexOf("resetFocusToDocumentStart()");
-  const loopAt = body.indexOf("for (; stops < FOCUS_CONTEXT_STOPS");
+  const loopAt = body.indexOf("walkToContextChange(");
   assert.ok(resetAt >= 0, "probeFocusContext must call resetFocusToDocumentStart -- the same §43 fix");
   assert.ok(loopAt >= 0, "the Tab-walk loop marker moved -- update this test to find the walk, not to pass");
   assert.ok(resetAt < loopAt,
@@ -176,6 +176,7 @@ const MAY_START_ANYWHERE: Record<string, string> = {
 /** A walk whose reset is performed by its caller, named with the caller that performs it. */
 const RESET_BY_CALLER: Record<string, string> = {
   walkToReveal: "probeFocusReveal",
+  walkToContextChange: "probeFocusContext",
 };
 
 test("#1205: every Tab-walking probe is accounted for -- the population is derived, not typed", () => {

@@ -2446,6 +2446,8 @@ export type SealedModalEntry = {
   name: string | null;
   focused: string | null;
   why: string;
+  /** Whether the page was still sealed when read after the entry (A11-1244): `false` no longer, or never; `null` unread. */
+  sealedAfter: boolean | null;
 };
 
 type SealedModalState = { sealed: boolean; inside: boolean; name: string | null; focused: string | null };
@@ -2477,11 +2479,11 @@ async function focusIsClear(): Promise<boolean> {
 export async function enterSealedModal(): Promise<SealedModalEntry> {
   const unmoved = { entered: false, moved: false, name: null, focused: null };
   const before = await readSealedModal();
-  if (!before) return { ...unmoved, sealed: null, why: "the page could not be read" };
-  if (!before.sealed) return { ...unmoved, sealed: false, focused: before.focused, why: "no modal seals the page" };
+  if (!before) return { ...unmoved, sealed: null, sealedAfter: null, why: "the page could not be read" };
+  if (!before.sealed) return { ...unmoved, sealed: false, sealedAfter: false, focused: before.focused, why: "no modal seals the page" };
   const clear = await focusIsClear();
   if (before.inside && clear) {
-    return { sealed: true, entered: true, moved: false, name: before.name, focused: before.focused, why: "focus was already inside" };
+    return { sealed: true, sealedAfter: true, entered: true, moved: false, name: before.name, focused: before.focused, why: "focus was already inside" };
   }
   let moved = false;
   try {
@@ -2491,7 +2493,7 @@ export async function enterSealedModal(): Promise<SealedModalEntry> {
   }
   const after = await readSealedModal();
   const entered = after?.sealed === true && after.inside;
-  return { sealed: true, entered, moved, name: after?.name ?? before.name, focused: after?.focused ?? null, why: whyAfterMove(after, moved) };
+  return { sealed: true, sealedAfter: after?.sealed ?? null, entered, moved, name: after?.name ?? before.name, focused: after?.focused ?? null, why: whyAfterMove(after, moved) };
 }
 
 /** Why the entry ended as it did, from the read back after the move. */
@@ -2505,23 +2507,37 @@ function whyAfterMove(after: SealedModalState | null, moved: boolean): string {
 const TABBABLE_SELECTOR = "a[href],area[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),summary,iframe,[contenteditable=true],[tabindex]:not([tabindex^='-'])";
 
 /**
- * How many elements match the walk's selector (A11-666), hidden ones included. A CHANGE DETECTOR, not a count of stops:
+ * Page side: every element `selector` finds in `root` and in the open shadow roots under it, nested ones too (A11-1244). A
+ * closed root is not seen by any page script.
+ */
+const DEEP_MATCHES_SOURCE = `function deepMatches(root, selector) {
+  const found = [...root.querySelectorAll(selector)];
+  for (const host of root.querySelectorAll("*")) if (host.shadowRoot) found.push(...deepMatches(host.shadowRoot, selector));
+  return found;
+}`;
+
+/**
+ * How many elements match the walk's selector (A11-666), hidden ones and those in open shadow roots included. A CHANGE DETECTOR, not a count of stops:
  * the walk-start reload compares it with its value at load (A11-762), and a control that only scrolling reveals (a
  * back-to-top button) must not read as a changed page. `tabStopCount` answers what Tab can reach. Null when unreadable.
  */
 export async function tabbableCount(): Promise<number | null> {
-  return pageNumber(`document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)}).length`);
+  return pageNumber(`(${DEEP_MATCHES_SOURCE})(document, ${JSON.stringify(TABBABLE_SELECTOR)}).length`);
 }
 
 /**
  * The walk's tab stops, as the page counts them: the census's `TAB_STOP_SOURCE` over the walk's wider selector (A11-892).
  * An `<area>` and a control in a `<canvas>`'s fallback content have no box yet take Tab, so they are counted as the
- * selector finds them.
+ * selector finds them. An `[inert]` host takes out what is in its shadow root too, which `closest` there cannot see.
  */
 export const TAB_STOP_COUNT_EXPRESSION = `(() => {
   const tabStop = ${TAB_STOP_SOURCE};
-  return [...document.querySelectorAll(${JSON.stringify(TABBABLE_SELECTOR)})]
-    .filter((el) => el.localName === "area" || el.closest("canvas") || tabStop(el)).length;
+  const inInertHost = (el) => {
+    const host = el.getRootNode().host;
+    return Boolean(host) && (Boolean(host.closest("[inert]")) || inInertHost(host));
+  };
+  return (${DEEP_MATCHES_SOURCE})(document, ${JSON.stringify(TABBABLE_SELECTOR)})
+    .filter((el) => !inInertHost(el) && (el.localName === "area" || el.closest("canvas") || tabStop(el))).length;
 })()`;
 
 /** How many elements Tab can reach: says an empty walk's page has none. Null when unreadable. */

@@ -147,8 +147,8 @@ export function newWalkState(): WalkState {
 export function nextWalkStep(state: WalkState, { phrase, unread, inPage, identity, pageAnswered }: WalkObservation): WalkStep {
   // A browser that does not answer has no page to be in: whatever NVDA read is another window (A11-692).
   if (!pageAnswered) return { record: false, end: "browser-lost" };
-  if (inPage === false) return { record: false, end: "left-page", leftPageBy: "cdp" };
-  if (browserUiControl(phrase)) return { record: false, end: "left-page", leftPageBy: "phrase" };
+  const left = leftPageBy(phrase, inPage);
+  if (left) return { record: false, end: "left-page", leftPageBy: left };
   const unanswered = answeredStep(state, { phrase, unread, identity });
   if (unanswered) return unanswered;
 
@@ -173,6 +173,15 @@ export function nextWalkStep(state: WalkState, { phrase, unread, inPage, identit
     return { record: false, end: "cycled" };
   }
   return { record: true, end: null };
+}
+
+/**
+ * Which signal says a Tab left the page, or null: still in it. `inPage` is the browser's own answer; `phrase` is the backstop
+ * for the browser's controls, as NVDA names them.
+ */
+export function leftPageBy(phrase: string, inPage: boolean | null): "cdp" | "phrase" | null {
+  if (inPage === false) return "cdp";
+  return browserUiControl(phrase) ? "phrase" : null;
 }
 
 /** A stop NVDA did not answer: listed apart from the read ones, ending the walk when it is the first element again (still listed) or the third in a row. */

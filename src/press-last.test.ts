@@ -618,6 +618,27 @@ test("focus-first, the page stayed empty: the sweeps after the walk do not read 
 // Counts that match at the walk, so the first load is the one each of these names.
 const whyOf = (result: Awaited<ReturnType<typeof capture>>, channel: string) => (result.observed as Record<string, { why?: string }>)[channel]?.why ?? "";
 
+const KEY_PROBES = { probeDialog: true, probeTyping: true, probeFocusContext: true, probeFocusReveal: true, probeNavigation: true };
+const KEY_CHANNELS = ["typedFeedback", "dialogEscape", "focusContext", "routeChange", "focusReveal"];
+const CRASHED = "the page never answered: its renderer crashed while it loaded";
+
+test("A11-1244: a renderer crash on the reload after a walk that left the page is the reason no key probe ran", async () => {
+  const loadThrows = captureFault(FAULT.PAGE_NEVER_ANSWERED, CRASHED);
+  const result = await capture({ toolbarAtEnd: true, loadThrows }, KEY_PROBES);
+  for (const channel of KEY_CHANNELS) assert.equal(whyOf(result, channel), `the page could not be loaded again after the walk left it: ${CRASHED}`, channel);
+});
+
+test("A11-1244: a clean reload that leaves the keyboard lost still says the document did not hold it", async () => {
+  const result = await capture({ toolbarAtEnd: true, loadLeavesKeyboard: true }, KEY_PROBES);
+  for (const channel of KEY_CHANNELS) assert.match(whyOf(result, channel), /did not hold the keyboard/, channel);
+});
+
+test("A11-1244: a failed load that replaced no page, with the keyboard back, still allows keys", async () => {
+  const result = await capture({ toolbarAtEnd: true, frontGivesKeyboard: true, navigationFails: true }, { probeArrows: true });
+  assert.equal(result.marks("keyboardReturn")[0]?.by, "bringToFront");
+  assert.doesNotMatch(whyOf(result, "arrowNavigation"), /could not be loaded|keyboard/);
+});
+
 test("an empty page before the presses: nothing is pressed or route-probed, and both say why", async () => {
   const result = await captureWithAReloadBeforeTheWalk({ emptyLoads: 99 }, { probeNavigation: true, probeTyping: true }, 0);
   assert.equal(result.marks("pressStartReload")[0]!.stayedEmpty, true);

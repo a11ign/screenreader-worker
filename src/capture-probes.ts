@@ -62,7 +62,7 @@ import { readFocusOrUnread } from "./focus-read.ts";
 import { modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type ModeSoundSeams, type PageFocus, type ProbeExit } from "./browse-mode-proof.ts";
 import { untilQueueFree } from "./guidepup-session.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
-import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, repeatingRun, walkFailureMessage, type DocumentStart, type WalkSeams } from "./tab-walk.ts";
+import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, repeatingRun, walkFailureMessage, leftPageBy, type DocumentStart, type WalkSeams } from "./tab-walk.ts";
 import type { BeginTry, StartIo, StartSeams } from "./tab-walk.types.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { withNewDocument } from "./route-document.ts";
@@ -85,6 +85,7 @@ import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { keyboardReturnMarker, markedReloadSeams, type AfterStep, type MarkStep } from "./keyboard-return-steps.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
+import type { ContextWalk, ContextWalkRequest } from "./capture-probes.types.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { BEFORE_FIRST_SWEEP, refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
@@ -899,8 +900,9 @@ const pageTakesKeys = (walk: WalkRecord) => !(walk.keysBlocked ?? walk.notWalked
  * (A11-1046). Brought forward first, the load is one nothing has focused.
  *
  * Marked `keyboardReturn`: `by` is `bringToFront` where bringing the window forward gave the keyboard back, `reload` where the
- * load did without it. `keysBlocked` says why no key may be pressed: the page does not say it holds the keyboard after all of it,
- * or the load did not leave the page that was asked for.
+ * load did without it. `keysBlocked` says why no key may be pressed: the load failed and did not leave the page that was asked
+ * for, or, with no such failure, the page does not say it holds the keyboard after all of it. The load's own error comes before
+ * the keyboard (A11-1244): a crashed renderer holds none, and the crash is the reason.
  *
  * Every step is marked before it starts (`keyboardReturnStep`, A11-1183), so a browser that ends here names the call it ended in.
  */
@@ -924,9 +926,9 @@ async function takeKeyboardBack({ diag, prepare, afterStep }: { diag: Diag; prep
     if (await holdsKeyboard("keyboardAskedLast")) by = "bringToFront";
   }
   diag.mark("keyboardReturn", { by, reload });
-  if (!by) return { keysBlocked: NO_KEYBOARD };
-  if (reload.reloaded && reload.error) return { keysBlocked: `the page could not be loaded again after the walk left it: ${reload.error}` };
-  return {};
+  const isLoadTheReason = reload.reloaded || !by;
+  if (isLoadTheReason && reload.error) return { keysBlocked: `the page could not be loaded again after the walk left it: ${reload.error}` };
+  return by ? {} : { keysBlocked: NO_KEYBOARD };
 }
 
 /** A load removes the page's dialog watch and its log, and the sweeps and the Tab walk filled it: take the log first (A11-808). */
@@ -4755,7 +4757,8 @@ const BARE_PAGE_WHY_START = "the page held 0 tab stops when the route-change pro
  * A11-1020: why the page in front of the route-change probe is not the page that loaded, or `null`. A page with no link and
  * no tab stop, where the load had some, is bare: its "no link" says nothing about the site. A count that could not be read
  * proves nothing. Tab stops decide, not the link read, which sees no link inside a frame; the count includes the frame.
- * Neither sees into a shadow root: the count is the one the load and the reloads are judged by (A11-943).
+ * The link read does not see into a shadow root; the count does (A11-1244), and is the one the load and the reloads are
+ * judged by (A11-943).
  */
 async function whyPageIsBare(firstLink: FirstLinkRead, diag: Diag): Promise<string | null> {
   if (!firstLink.read || firstLink.link !== null) return null;
@@ -5577,45 +5580,18 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
     const startedFrom = await reportFocusedControlWithRetry(interaction);
     const focusReset = focusResetOutcome(await resetFocusToDocumentStart());
     const titleBefore = await titleBeforeKey(diag);
-    // WALK THE TAB ORDER, do not press Tab once.
-    //
-    // The first version pressed once and every one of its 28 corpus cases came back BLIND. The reason is
-    // this file's own most-repeated lesson: the FIRST focusable thing on a page is almost never the
-    // control you mean. `page()` gives every corpus page furniture — a skip link, a nav list — so one Tab
-    // lands there and the field's `focus` handler never runs. `capture-real-pages` records the same fact
-    // about `probeNavigation`: "on essentially every real page the first link IS the skip link".
-    //
-    // Walking is also the truer reading of the criterion. 3.2.1 is about ANY control that changes context
-    // on focus, not about the first one, so stopping at one stop would under-report by construction.
-    let control = "";
-    let titleAfter = titleBefore;
-    let stops = 0;
-    const swallowed: string[] = [];
-    const reached = new Set<string>();
-    for (; stops < FOCUS_CONTEXT_STOPS; stops += 1) {
-      await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusContext").catch((e) => { swallowed.push(errMsg(e)); });
-      // Retry for the reason its sibling in `probeFocusReveal` does: this is a loop of up to eight pure
-      // reads, `reportFocusedControl` throws on a timeout at a measured 1 in 20, and a throw abandons the
-      // whole walk rather than one stop. Found 2026-09-05 by review of the reveal probe, which had the
-      // identical shape -- a remedy that reached one call site when the behaviour reaches several.
-      const focused = await reportFocusedControlWithRetry(interaction);
-      if (!focused) break;
-      control = focused;
-      reached.add(focused);
-      titleAfter = await currentTitle(diag);
-      // Stop at the FIRST change. Carrying on would report the last control rather than the one that
-      // moved the user, and the evidence has to name which control did it.
-      if (titleAfter !== titleBefore) break;
-    }
+    const { control, titleAfter, stops, swallowed, reached, leftPage } = await walkToContextChange({ interaction, diag, titleBefore });
+    const leftAt = leftPage && { leftPage };
+    const noControlWhy = leftPage ? "focus left the page at the first Tab" : "nothing focusable on this page";
     if (!control) {
       // NOTHING FOCUSABLE is not "the context did not change" — nothing was focused, so the question was
       // never asked. Nulls, for the reason every absence in this file is a null rather than an empty
       // string: an empty title reads as a title that stayed the same, which is the conformant answer.
-      mark({ focused: false, why: "nothing focusable on this page", startedFrom, focusReset, ...failedBy("focusContext", swallowed[0]) });
+      mark({ focused: false, why: noControlWhy, startedFrom, focusReset, ...leftAt, ...failedBy("focusContext", swallowed[0]) });
       return { focused: false, control: "", titleBefore: null, titleAfter: null };
     }
     // Every read the same, with keys that failed: no Tab is shown to have moved focus (A11-1122).
-    mark({ focused: true, control, stops, titleBefore, titleAfter, startedFrom, focusReset, ...(swallowed.length ? { swallowed } : {}),
+    mark({ focused: true, control, stops, titleBefore, titleAfter, startedFrom, focusReset, ...leftAt, ...(swallowed.length ? { swallowed } : {}),
       ...failedBy("focusContext", swallowed[0], reached.size < 2 && titleBefore === titleAfter) });
     return { focused: true, control, titleBefore, titleAfter };
   } catch (e) {
@@ -5629,6 +5605,46 @@ export async function probeFocusContext({ interaction, deadline, diag, prepare, 
   } finally {
     await restoreBrowseMode("focusContext", diag, escape.shouldHold);
   }
+}
+
+/**
+ * `probeFocusContext`'s Tabs, up to `FOCUS_CONTEXT_STOPS`: to the first that changes the title, or to where focus leaves the
+ * page (A11-1244). `control` and `titleAfter` are the last stop IN the page, `""` and `titleBefore` where there was none.
+ * `stops` is the index of the Tab the walk ended at. In `request`, `interaction` takes the reads' errors and `diag` the title's mark.
+ *
+ * WALK THE TAB ORDER, do not press Tab once. The first version pressed once and every one of its 28 corpus cases came back
+ * BLIND: the FIRST focusable thing on a page is almost never the control you mean. `page()` gives every corpus page
+ * furniture — a skip link, a nav list — so one Tab lands there and the field's `focus` handler never runs.
+ * `capture-real-pages` records the same fact about `probeNavigation`: "on essentially every real page the first link IS the
+ * skip link". Walking is also the truer reading of 3.2.1, which is about ANY control that changes context on focus.
+ */
+async function walkToContextChange(request: ContextWalkRequest): Promise<ContextWalk> {
+  const walk: ContextWalk = { control: "", titleAfter: request.titleBefore, stops: 0, leftPage: null, swallowed: [], reached: new Set() };
+  for (; walk.stops < FOCUS_CONTEXT_STOPS; walk.stops += 1) {
+    await withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusContext").catch((error) => { walk.swallowed.push(errMsg(error)); });
+    if (!(await takeContextStop(walk, request))) break;
+  }
+  return walk;
+}
+
+/**
+ * Reads where the last Tab of `walk` landed and answers whether to press another: not once the title differs from
+ * `titleBefore`, as reporting a later control would name one that did not move the user. `interaction` and `diag` are the walk's. The browser's own
+ * controls follow the page's last stop and NVDA reads them like any other, so the page is asked whether it still has focus.
+ *
+ * The read is retried for the reason its sibling in `probeFocusReveal` is: this is a loop of up to eight pure reads,
+ * `reportFocusedControl` throws on a timeout at a measured 1 in 20, and a throw abandons the whole walk rather than one stop.
+ */
+async function takeContextStop(walk: ContextWalk, { interaction, diag, titleBefore }: ContextWalkRequest): Promise<boolean> {
+  const focused = await reportFocusedControlWithRetry(interaction);
+  const { inPage } = await focusedElementIdentity();
+  const leftPage = leftPageBy(focused, inPage);
+  Object.assign(walk, { leftPage });
+  if (!focused || leftPage) return false;
+  walk.reached.add(focused);
+  const titleAfter = await currentTitle(diag);
+  Object.assign(walk, { control: focused, titleAfter });
+  return titleAfter === titleBefore;
 }
 
 /**
