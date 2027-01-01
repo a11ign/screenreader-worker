@@ -49,7 +49,7 @@ import {
   guardedAdvance, decideEscape, fillInFocusMode, DEEP_ACTIVE_ELEMENT_EXPRESSION,
   type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
 } from "./configured-walk-focus.ts";
-import { escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
+import { currentModeOf, escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
@@ -2178,7 +2178,7 @@ export async function collectByType(commands: { prev: object; next: object; }, c
   const scopeAt = await seams.pageState(`sweep:${ctx.label}`, ctx.diag);
   // A11-702: browse mode with focus out of any field is checked, and marked, BEFORE this sweep's first key.
   const sweepIo = await seams.sweepIo(`sweep:${ctx.label}`, ctx.diag);
-  const sweepHold = startDialogHold(`sweep:${ctx.label}`, ctx.diag);
+  const sweepHold = housekeepingHold(`sweep:${ctx.label}`, ctx.diag);
   await seams.installLiveTextLog();
   const startedAt = Date.now();
   const before = ctx.trips.count;
@@ -2402,10 +2402,20 @@ const LIVE_BROWSE_MODE_IO: GuardIo = {
   get keys() { return inputWatch; }, // installed after this object is made, and per capture
 };
 
-/** The start-dialog rule (`pre-walk-dialog-state.ts`) at one place, marked `escapeHeld` each time it holds. */
-function startDialogHold(where: string, diag: Diag, readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor) {
+/** The start-dialog rule (`pre-walk-dialog-state.ts`) at `where`, over `reads`, marked `escapeHeld` on `diag` each time it holds. */
+function startDialogHold(where: string, diag: Diag, reads: EscapeHoldReads = liveEscapeReads()) {
   // `?? []`: a test's diag may only `mark`, and a capture with no record of a start dialog holds nothing.
-  return escapeHoldFor(diag.entries ?? [], liveEscapeReads(readFocus), (fields) => diag.mark("escapeHeld", { where, ...fields }));
+  return escapeHoldFor(diag.entries ?? [], reads, (fields) => diag.mark("escapeHeld", { where, ...fields }));
+}
+
+/**
+ * A11-1243: the hold of the sweeps and the Tab walk's start (`where`, marked on `diag`), whose Escape only puts NVDA back in
+ * browse mode: the start-dialog rule over `readFocus`, and held from an NVDA that is in browse mode already, unless a probe
+ * left a modal open.
+ */
+function housekeepingHold(where: string, diag: Diag, readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor) {
+  const browse = { current: currentModeOf(nvda), closesProbeModal: true };
+  return startDialogHold(where, diag, { ...liveEscapeReads(readFocus), browse });
 }
 
 /** The live page reads of the start-dialog rule. */
@@ -2423,7 +2433,7 @@ async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
   spokenBaseline = io.spokenMode === liveSpokenMode
     ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
     : 0;
-  const hold = startDialogHold(where, diag, holdReadFocus);
+  const hold = housekeepingHold(where, diag, holdReadFocus);
   const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold }, undefined, options);
   diag.mark("browseModeCheck", { where, ...check });
   return {
@@ -2781,7 +2791,8 @@ async function establishBrowseMode(diag: Diag): Promise<boolean> {
   const { keyboardLost } = await runBrowseModeCheck("establishBrowseMode", diag, LIVE_BROWSE_MODE_IO, { requireKeyboard: true });
   if (keyboardLost) return false; // A11-882: every remedy below is a key, and it would go to the browser's own controls
   const [escapeFocusMode, ...others] = BROWSE_MODE_REMEDIES;
-  const escaped = await startDialogHold("establishBrowseMode", diag).pressUnlessHeld(() => escapeFocusMode().catch(() => undefined));
+  const hold = housekeepingHold("establishBrowseMode", diag);
+  const escaped = await hold.pressUnlessHeld(() => escapeFocusMode().catch(() => undefined));
   for (const remedy of others) await remedy().catch(() => undefined);
   // AND THE CARET, because a known state is a MODE AND A POSITION — but the position has to be the one the
   // PIPELINE ALREADY ESTABLISHES, not one chosen by intuition. `Control+Home` was tried first and made
@@ -2803,7 +2814,7 @@ async function establishBrowseMode(diag: Diag): Promise<boolean> {
   // the state the pipeline already had rather than on a new one.
   await pressCaretToEnd();
   diag.mark("establishBrowseMode", { applied: others.length + (escaped ? 2 : 1), caretAnchored: true });
-  return escaped; // `false` too when the Escape was held for a dialog: NVDA may then still be in focus mode
+  return hold.held() === 0; // `false` when the Escape was held for a dialog: NVDA may then still be in focus mode
 }
 
 /** The caret half of `establishBrowseMode`: `Control+End`, then wait for the speech to settle. */
@@ -3450,7 +3461,7 @@ async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "dea
     // The share is taken BEFORE the anchor, so the ~3s an anchor costs is charged to the type that needs it.
     const deadline = budget.take(label);
     // See EXTRA_SWEEPS: only a sweep whose elements can CONTAIN an earlier sweep's pays for the anchor.
-    const anchorFirst = "anchorFirst" in sweep && sweep.anchorFirst ? () => anchorToTop(startDialogHold(`sweep:${label}`, rest.diag).shouldHold) : undefined;
+    const anchorFirst = "anchorFirst" in sweep && sweep.anchorFirst ? () => anchorToTop(housekeepingHold(`sweep:${label}`, rest.diag).shouldHold) : undefined;
     await anchorFirst?.();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
       { ...rest, restart: anchorFirst, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, census: censusCountOf(label as SweepLabel, plan.census) } : {}) });
@@ -3907,7 +3918,7 @@ function throwWalkRefusal(refusal: ReturnType<typeof walkRefusal>) {
  * round the page, or that may have begun mid-page, is not a reading of its tab order and is returned `failed`.
  */
 async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, leftOpen, walkStartReload }: { deadline: number; abandonsAtMs?: number | undefined; diag: Diag; controlsOnPage: number; leftOpen: string[] | undefined; walkStartReload: WalkStartReload; }) {
-  await anchorToTop(startDialogHold("focusOrder", diag).shouldHold);
+  await anchorToTop(housekeepingHold("focusOrder", diag).shouldHold);
   // WHERE DID THIS WALK START FROM? — architecture-audit.md §43, and `probe-side-effects.md`'s finding
   // that this probe has the identical exposure `probeFocusReveal` was fixed for.
   //
@@ -4077,7 +4088,7 @@ async function heardByNow(): Promise<string[] | null> {
 /** What confirming a start does to the world. A test scripts it. */
 const LIVE_START_IO: StartIo = {
   releaseFocus: resetFocusToDocumentStart,
-  toTop: (diag) => anchorToTop(startDialogHold("focusOrder", diag).shouldHold),
+  toTop: (diag) => anchorToTop(housekeepingHold("focusOrder", diag).shouldHold),
   heard: heardByNow,
   tabStopsBefore: readTabStopsBefore,
 };

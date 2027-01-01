@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>page-settle</title>
+<body>
+<h1>Ticker</h1>
+<p id="live">0</p>
+<a href="#a">one</a>
+<script>
+  // Text that changes for ever in a structure that does not.
+  let n = 0;
+  setInterval(() => { document.getElementById("live").textContent = "typed " + (n += 1); }, 100);
+</script>
+</body>
+</html>

@@ -504,4 +504,11 @@
  * A bump: a v69 capture may hold a browser control as `focusContext.control`, a read cut short at four equal lines, and a
  * tab-stop count without shadow roots.
  */
-export const CAPTURE_PROTOCOL_VERSION = 70;
+/**
+ * 70 -> 71, A11-1243: a page is settled when its structure and tab-stop count have not changed for 1,500 ms (at most 12 s),
+ * where two equal censuses 400 ms apart were enough; and a housekeeping Escape is not sent while our NVDA is in browse mode,
+ * where NVDA passed it to the page (`docs/page-as-opened-a11-1243.md`).
+ *
+ * A bump: a v70 capture may have read a half-drawn page, or a page that had acted on an Escape no person pressed.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 71;

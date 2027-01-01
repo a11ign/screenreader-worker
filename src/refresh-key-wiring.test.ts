@@ -25,6 +25,7 @@ rs.mock("./browser-session.ts", () => ({
   pageHoldsKeyboard: async () => true,
   bringPageToFront: async () => ({ ok: true }),
   documentOrigin: async () => (world.origins.length > 1 ? world.origins.shift()! : world.origins[0]!),
+  tabbableCount: async () => 1,
   structuralCensus: async () => { world.settleReads += 1; return { heading: 1, landmark: 1, link: 1, formControl: 1, graphic: 0 }; },
 }));
 

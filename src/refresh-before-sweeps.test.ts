@@ -92,6 +92,7 @@ rs.mock("./browser-session.ts", () => ({
   bringPageToFront: async () => ({ ok: true }),
   documentOrigin: async () => world.origin,
   structuralCensus: async () => ({ heading: 1, landmark: 1, link: 1, formControl: 1, graphic: 0 }),
+  tabbableCount: async () => 1,
   domCensus: async () => ({ heading: 1, focusFrame: world.frame }),
   restoreTopDocumentFocus: async () => ({ blurred: true }),
   readOpenDialog: async () => ({ open: world.dialog, name: world.dialog ? "consent" : null }),

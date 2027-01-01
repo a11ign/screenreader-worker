@@ -39,7 +39,6 @@ import { snapshotWindows } from "./window-snapshot.ts";
 import {
   heardOnlyBlank,
   linesHeard,
-  censusShape,
   createDiagnostics,
   lastMark,
   phraseAction,
@@ -55,7 +54,7 @@ import {
 import {
   readOpenDialog,
   currentPageUrl, navigateExisting, waitForPageTarget, forgetLaunchPage, navigationOutcome, reusableArgs,
-  browserAnswers, closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility,
+  browserAnswers, closeBrowserOverCdp, structuralCensus, bringPageToFront, setExpectedPageUrl, documentTitle, CDP_PORT, endCaptureUrls, documentOrigin, pageHoldsKeyboard, pageVisibility, tabbableCount,
 } from "./browser-session.ts";
 import {
   heardRefreshed, hearingFor, LOAD_LISTEN_MS, NVDA_LOADING_RE, NVDA_REFRESHED_RE, pressRefreshKey, REFRESH_ANSWER_MS,
@@ -63,7 +62,8 @@ import {
 import { DEBUG_LEVEL, listsNvda, markNvdaStartStages, NVDA_LIST_ARGS, timed, untilNvdaGone } from "./start-timing.ts";
 import { probeWindowOwner, dismissForegroundBlocker, listBrowserWindows } from "./desktop-dialogs.ts";
 import { replaceStaleScreenReader, type ForegroundAnswer } from "./stale-screen-reader.ts";
-import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { currentModeOf, escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { waitForStillPage } from "./page-settle.ts";
 import { guidepupSession } from "./guidepup-session.ts";
 import { heldMoves } from "./held-timers.ts";
 import { withPageClock, type HeldCall } from "./page-clock-session.ts";
@@ -1023,14 +1023,8 @@ async function waitForBufferReady(diag: Diag, budgetMs: number = BUFFER_READY_BU
   return { ready: false, sawLoading, refreshed: false };
 }
 
-/** Between two reads of the tree. A poll INTERVAL, not a guess at how long rendering takes. */
-const SETTLE_POLL_MS = 400;
-
-/** The ceiling. A page still changing after this is captured as it stands, and the mark says so. */
-const SETTLE_BUDGET_MS = 6000;
-
 /**
- * Wait until the page STOPS CHANGING, not until it looks finished.
+ * Wait until the page STOPS CHANGING, not until it looks finished (the rule: `page-settle.ts`).
  *
  * The URL guard proves the browser is showing the right address. It says nothing about whether that
  * document has rendered, and for a client-rendered page the address is correct immediately while the DOM
@@ -1039,49 +1033,12 @@ const SETTLE_BUDGET_MS = 6000;
  * announcements of navigation and a census of `heading=0`, while its published HTML carries FORTY
  * headings. That produced two WCAG findings against a page that has none of those faults.
  *
- * SETTLED, never "has content". Waiting for a heading would hang for the whole budget on a page that
- * genuinely has none — which is exactly what `1.3.1:no-headings` exists to catch — and this repo's rule
- * is that a check must never reject evidence whose absence is the finding. Two consecutive identical
- * reads of the tree mean the DOM has stopped moving, whatever it contains.
- *
- * It costs nothing where nothing was wrong: a server-rendered page is already settled, so the first two
- * reads agree and this returns after one interval.
+ * MARKED on both exits, so "settled at once" and "never ran" can never be the same silence, and a page that never
+ * settles is described (`settled: false`) and captured as it stands, not refused.
  */
 /** @param {Diag} diag */
 export async function waitForPageToSettle(diag: Diag) {
-  const startedAt = Date.now();
-  let previous = null;
-  let reads = 0;
-  while (Date.now() - startedAt < SETTLE_BUDGET_MS) {
-    const census = await structuralCensus();
-    reads += 1;
-    // A FAILED CENSUS IS NOT A READING, and it used to be treated as one. `structuralCensus` answers
-    // `{ error }` when CDP does not reply -- truthy, so the guard below let it through, and reading four
-    // absent fields off it produced the string `"undefined/undefined/undefined/undefined"`. Two failures
-    // in a row therefore compared EQUAL and this returned "settled" having learnt nothing.
-    //
-    // The cost is exactly what this function exists to prevent: it is the only non-speech wait in the
-    // file, added because speech settles just as happily on a shell as on a page -- the Met Office
-    // warnings page captured as `"blank"` with a census of heading=0 against forty in its HTML, and two
-    // WCAG findings against a page that has neither. A census that cannot answer skipping the wait puts
-    // that back. Found by typechecking this file, not by a failing capture: the outcome of the bug is
-    // "we stopped waiting", which looks like success.
-    const shape = censusShape(census);
-    if (shape !== null && shape === previous) {
-      // MARKED whether or not it had to wait, so "settled immediately" and "never ran" can never be the
-      // same silence — the `refreshBrowseBuffer` rule, which sat inert while green results vouched for it.
-      diag.mark("pageSettled", { reads, waitedMs: Date.now() - startedAt, shape });
-      return;
-    }
-    previous = shape;
-    await sleep(SETTLE_POLL_MS);
-  }
-  // Still moving. Captured as it stands rather than failed: a page that never settles is a real thing
-  // (a ticker, a live feed), and refusing it would reject evidence rather than describe it.
-  // `settled: false` covers two different things and now says which. A page still moving is a real thing
-  // (a ticker, a live feed) and is captured as it stands; a census that never answered means nobody
-  // asked, and reading the second as the first is how "we could not tell" becomes "it kept changing".
-  diag.mark("pageSettled", { reads, waitedMs: Date.now() - startedAt, settled: false, sawCensus: previous !== null });
+  diag.mark("pageSettled", await waitForStillPage({ census: structuralCensus, tabbable: tabbableCount, now: Date.now, sleep }));
 }
 
 /** @param {string} url @param {Diag} diag */
@@ -2130,7 +2087,8 @@ export async function anchorToTop(holdEscape?: () => Promise<boolean>) {
 
 /** A11-820: an anchor made to recover a read. It never closes the dialog the capture began in: see `pre-walk-dialog-state.ts`. */
 async function anchorToRecover(diag: Diag, where: "documentWait" | "returnToPage" | "readThroughRetry") {
-  const hold = escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: "anyFocus" },
+  const browse = { current: currentModeOf(nvda), closesProbeModal: false };
+  const hold = escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: "anyFocus", browse },
     (fields) => diag.mark("escapeHeld", { where, ...fields }));
   await anchorToTop(hold.shouldHold);
 }
