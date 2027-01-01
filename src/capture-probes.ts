@@ -50,6 +50,7 @@ import {
   type EscapeDecision, type FillSeams, type GuardedAdvance, type ModeMemory, type TypedLatch,
 } from "./configured-walk-focus.ts";
 import { currentModeOf, escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
+import type { HoldAt } from "./pre-walk-dialog-state.types.ts";
 import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
@@ -2378,6 +2379,8 @@ type GuardIo = BrowseModeIo & {
   readSettled?: ReadSettledFocus; readDocumentOrigin?: () => Promise<number | null>;
   /** The page's key listener (A11-915); `null` or absent when there is none, and then keys are pressed unguarded by it. */
   keys?: KeyListener | null;
+  /** A11-1243: what holds the Escape of a re-check mid-walk. The sweeps' own is not a probe's, which is the default. */
+  holdOf?: HoldAt;
 };
 
 async function readDocumentOrigin(): Promise<number | null> {
@@ -2418,6 +2421,12 @@ function housekeepingHold(where: string, diag: Diag, readFocus: () => Promise<Fo
   return startDialogHold(where, diag, { ...liveEscapeReads(readFocus), browse });
 }
 
+/**
+ * The hold of a probe's own check, after its restore or before its key (`where`, marked on `diag`, reading `readFocus`): the
+ * start-dialog rule alone. Its Escape is sent in browse mode too, where it may close what the probe opened.
+ */
+const probeHold: HoldAt = (where, diag, readFocus) => startDialogHold(where, diag, liveEscapeReads(readFocus));
+
 /** The live page reads of the start-dialog rule. */
 function liveEscapeReads(readFocus: () => Promise<FocusDescriptor> = readFocusDescriptor): EscapeHoldReads {
   return { readOpen: readOpenDialog, readFocus };
@@ -2429,11 +2438,11 @@ export async function checkBrowseMode(where: string, diag: Diag, io: BrowseModeI
 }
 
 async function runBrowseModeCheck(where: string, diag: Diag, io: BrowseModeIo,
-  { holdReadFocus = io.readFocus, ...options }: BrowseModeOptions & { holdReadFocus?: BrowseModeIo["readFocus"] } = {}) {
+  { holdReadFocus = io.readFocus, holdOf = housekeepingHold, ...options }: BrowseModeOptions & { holdReadFocus?: BrowseModeIo["readFocus"]; holdOf?: HoldAt } = {}) {
   spokenBaseline = io.spokenMode === liveSpokenMode
     ? await withTimeout(nvda.spokenPhraseLog(), QUERY_TIMEOUT_MS, "browseModeCheck").then((log: unknown[] | null) => (log || []).length, () => null)
     : 0;
-  const hold = housekeepingHold(where, diag, holdReadFocus);
+  const hold = holdOf(where, diag, holdReadFocus);
   const check = await ensureBrowseMode({ ...io, holdEscape: hold.shouldHold }, undefined, options);
   diag.mark("browseModeCheck", { where, ...check });
   return {
@@ -2473,7 +2482,7 @@ function keyGuard(where: string, diag: Diag, io: GuardIo) {
     // The start dialog's hold keeps the read made AT ONCE: it asks where the Escape would land now (A11-820), and a
     // field the dialog takes back a moment later must not be what lets that Escape through to close it.
     const again = await runBrowseModeCheck(`${where}:keyBlocked`, diag, { ...io, readFocus: () => read(true) },
-      { holdReadFocus: io.readFocus });
+      { holdReadFocus: io.readFocus, holdOf: io.holdOf ?? probeHold });
     // A field with the focus took NVDA's cursor with it (A11-918), and a frame we cannot see into is taken to have done the
     // same (A11-980). A read that failed says nothing about where the focus is, so it is no sign of that.
     const toField = found === "types" || focus?.crossOrigin === true;
@@ -2514,7 +2523,7 @@ export async function guardedSweepIo(where: string, diag: Diag, io: GuardIo = LI
   // must still hold its Escape and refuse the sweep's keys, which moving focus off the field would hide.
   const remedyHeld = sealedModalName(diag.entries ?? []) !== null;
   const modal = await stayInSealedModal(where, diag);
-  const mayPress = keyGuard(where, diag, io);
+  const mayPress = keyGuard(where, diag, { ...io, holdOf: housekeepingHold });
   // A11-1080: this check's reads are what a later read is compared with, so focus that is there at the start is no move.
   let established = await checkBrowseMode(where, diag, { ...io, readFocus: async () => mayPress.seen(await io.readFocus()) });
   let rebase = false;
@@ -2776,7 +2785,7 @@ async function restoreFocusBeforeSweeps(state: Record<string, Untyped> | null, f
  * NOTHING IS PRESSED, and `false` is answered, when the document does not hold the keyboard (A11-882): a key would go to the browser.
  *
  * Otherwise BOTH RUNGS, unconditionally, because neither is trusted and there is nothing to test them against here.
- * Escape is NVDA's own route out; `moveToContainingBrowseModeDocument` is the remedy for a caret sitting in
+ * Escape is NVDA's own route out, held where NVDA says it is in browse mode already (A11-1243); `moveToContainingBrowseModeDocument` is the remedy for a caret sitting in
  * a separate tree interceptor, which is what a dialog produces. The reactive path tests each by whether the
  * next step still echoes; a precondition has no next step yet, so it applies the ladder and MARKS it.
  *

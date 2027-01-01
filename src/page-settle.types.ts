@@ -14,7 +14,7 @@ export type Still = { shape: string; tabbable: number; since: number };
 /** One read of the page; a `null` is a part that could not be read. */
 export type ShapeRead = { shape: string | null; tabbable: number | null; since: number };
 
-/** What a wait has seen so far. */
+/** What a wait has seen so far. `isCensusSeen`: a whole shape, census and tab stops, was read once. */
 export type SettleWatch = { startedAt: number; reads: number; still: Still | null; isCensusSeen: boolean; tabbable: number | null };
 
 /** The `pageSettled` mark's fields. */

@@ -1,4 +1,5 @@
 import type { FocusDescriptor } from "./browse-mode-guard.ts";
+import type { CaptureDiagnostics } from "./capture-pure.ts";
 import type { DialogAtStart } from "./dialog-at-start.ts";
 import type { ReadingMode } from "./screen-reader-session.ts";
 
@@ -30,3 +31,6 @@ export type BrowseModeHoldReads = {
 export type CaptureMarks = readonly { event?: string; [key: string]: unknown }[];
 
 export type RecordHold = (fields: Record<string, unknown>) => void;
+
+/** Makes the hold of one place: its name for the mark, the capture's marks, and the focus read. */
+export type HoldAt = (where: string, diag: CaptureDiagnostics, readFocus: () => Promise<FocusDescriptor>) => EscapeHold;

@@ -53,7 +53,7 @@ rs.mock("./browser-session.ts", () => ({
 }));
 
 import type { BrowseModeIo } from "./browse-mode-guard.ts";
-import { checkBrowseMode, collectByType, type CollectSeams,guardedSweepIo, probeFocusContext, runProbeSequence, startSeams } from "./capture-probes.ts";
+import { checkBrowseMode, collectByType, type CollectSeams,guardedSweepIo, landOnControl, probeFocusContext, runProbeSequence, startSeams } from "./capture-probes.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import type { dialogAtStartFrom } from "./pre-walk-dialog-state.ts";
 
@@ -131,6 +131,14 @@ test("the walk's start goes to the top with no Escape in browse mode", async () 
   await startSeams(diag, []).cursorToTop();
   assert.deepEqual(world.state.keys, ["Control+Home"]);
   assert.deepEqual(holds().map((mark) => mark.where), ["focusOrder"]);
+});
+
+test("the check before a probe's landing key sends its Escape in browse mode", async () => {
+  const { diag, holds } = reset();
+  const page = fieldPage();
+  await landOnControl({ to: {}, label: "typing", interaction: {}, diag, io: page.io });
+  assert.equal(page.state.escapes, 1);
+  assert.deepEqual(holds(), []);
 });
 
 test("a probe's own Escapes are sent in browse mode, as before", async () => {

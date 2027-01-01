@@ -43,7 +43,7 @@ async function readAfter(watch: SettleWatch, seams: SettleSeams): Promise<Settle
     startedAt: watch.startedAt,
     reads: watch.reads + 1,
     still: stillAfter(watch.still, { shape, tabbable, since: seams.now() }),
-    isCensusSeen: watch.isCensusSeen || shape !== null,
+    isCensusSeen: watch.isCensusSeen || (shape !== null && tabbable !== null),
     tabbable: tabbable ?? watch.tabbable,
   };
 }

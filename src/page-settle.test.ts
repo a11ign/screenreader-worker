@@ -105,6 +105,11 @@ test("a census that never answers ends at the ceiling and says nothing was seen"
   assert.deepEqual("settled" in mark && [mark.settled, mark.sawCensus, mark.tabbable, mark.stillMs], [false, false, null, 0]);
 });
 
+test("a tab-stop count that is never readable says no shape was seen, not that the page kept changing", async () => {
+  const mark = await settle(() => [3, null]);
+  assert.deepEqual("settled" in mark && [mark.settled, mark.sawCensus], [false, false]);
+});
+
 test("a page with nothing on it settles, and is not waited for to grow something", async () => {
   const mark = await settle(() => [0, 0]);
   assert.equal("shape" in mark && mark.shape, "0/0/0/0");
