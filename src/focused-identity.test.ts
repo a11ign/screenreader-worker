@@ -16,6 +16,22 @@ afterEach(() => {
   globalThis.WebSocket = realWebSocket;
 });
 
+/**
+ * A page whose focused element is node 42 with a closed shadow root (A11-1257): `activeElement` is the reply that says what
+ * that root has focused, `partName` the node name of that part and `partId` the id DevTools gives it (null: none).
+ */
+function stubShadowHost(activeElement: unknown, partName = "button", partId: number | null = 43) {
+  stubTargets(true);
+  const nodes = [{ backendNodeId: 42, shadowRoots: [{ backendNodeId: 7 }] }, { backendNodeId: partId ?? undefined, localName: partName }];
+  const replies = {
+    "Runtime.evaluate": () => ({ result: { value: { hasFocus: true, path: "", crossOrigin: false }, objectId: "host" } }),
+    "DOM.describeNode": () => ({ node: nodes.shift() }),
+    "DOM.resolveNode": () => ({ object: { objectId: "root" } }),
+    "Runtime.callFunctionOn": () => activeElement,
+  };
+  stubSocket({ opens: true, reply: (method) => replies[method as keyof typeof replies]() });
+}
+
 /** `/json/list` answers with one page target, or fails as a browser that is gone does. */
 function stubTargets(answers: boolean) {
   globalThis.fetch = (async () => {
@@ -80,4 +96,33 @@ test("focus on an element gives its identity, and the page answered", async () =
       : method === "Runtime.evaluate" ? { result: { value: { hasFocus: true, path: "", crossOrigin: false }, objectId: "o1" } } : {},
   });
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
+});
+
+const PART_FOCUSED = { result: { objectId: "part" } };
+
+test("focus on a part inside a shadow root names the host and the part", async () => {
+  stubShadowHost(PART_FOCUSED);
+  assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42>43", pageAnswered: true });
+});
+
+test("a shadow root with nothing focused leaves the host's identity as it was", async () => {
+  stubShadowHost({ result: { subtype: "null", value: null } });
+  assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
+});
+
+test("a failed read of the inside gives no identity, never the host alone, and keeps inPage", async () => {
+  stubShadowHost(new Error("Cannot find context with specified id"));
+  assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
+});
+
+for (const frame of ["iframe", "frame"]) {
+  test(`a <${frame}> inside a shadow root gives no identity`, async () => {
+    stubShadowHost(PART_FOCUSED, frame);
+    assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
+  });
+}
+
+test("a focused part DevTools names no node for gives no identity, never the host alone", async () => {
+  stubShadowHost(PART_FOCUSED, "button", null);
+  assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
 });

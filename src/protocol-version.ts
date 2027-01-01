@@ -504,4 +504,10 @@
  * A bump: a v69 capture may hold a browser control as `focusContext.control`, a read cut short at four equal lines, and a
  * tab-stop count without shadow roots.
  */
-export const CAPTURE_PROTOCOL_VERSION = 70;
+/**
+ * 70 -> 71, A11-1257: the Tab walk names a stop by the part that has the focus, through closed and browser-made shadow roots
+ * too, where every stop inside a media, date or time control or a closed component had the same name.
+ *
+ * A bump: a v70 capture may hold a walk cut short inside a control, marked `stalled`.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 71;
