@@ -18,11 +18,11 @@ afterEach(() => {
 
 /**
  * A page whose focused element is node 42 with a closed shadow root (A11-1257): `activeElement` is the reply that says what
- * that root has focused, and `partName` the node name of that part.
+ * that root has focused, `partName` the node name of that part and `partId` the id DevTools gives it (null: none).
  */
-function stubShadowHost(activeElement: unknown, partName = "button") {
+function stubShadowHost(activeElement: unknown, partName = "button", partId: number | null = 43) {
   stubTargets(true);
-  const nodes = [{ backendNodeId: 42, shadowRoots: [{ backendNodeId: 7 }] }, { backendNodeId: 43, localName: partName }];
+  const nodes = [{ backendNodeId: 42, shadowRoots: [{ backendNodeId: 7 }] }, { backendNodeId: partId ?? undefined, localName: partName }];
   const replies = {
     "Runtime.evaluate": () => ({ result: { value: { hasFocus: true, path: "", crossOrigin: false }, objectId: "host" } }),
     "DOM.describeNode": () => ({ node: nodes.shift() }),
@@ -115,7 +115,14 @@ test("a failed read of the inside gives no identity, never the host alone, and k
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
 });
 
-test("a frame inside a shadow root gives no identity", async () => {
-  stubShadowHost(PART_FOCUSED, "iframe");
+for (const frame of ["iframe", "frame"]) {
+  test(`a <${frame}> inside a shadow root gives no identity`, async () => {
+    stubShadowHost(PART_FOCUSED, frame);
+    assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
+  });
+}
+
+test("a focused part DevTools names no node for gives no identity, never the host alone", async () => {
+  stubShadowHost(PART_FOCUSED, "button", null);
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
 });
