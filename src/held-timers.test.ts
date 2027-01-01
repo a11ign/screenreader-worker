@@ -206,7 +206,12 @@ test("a report of a move that is no positive number moves nothing", () => {
 function frozenWindow(before = "", globals: object = {}) {
   const reports: { kind: string; ms?: number; ran?: number }[] = [];
   const listeners: Record<string, (() => void)[]> = {};
-  const page = createContext({ hidden: false, [HELD_BINDING]: (payload: string) => reports.push(JSON.parse(payload)) });
+  const onBinding = (payload: string) => {
+    const message = JSON.parse(payload);
+    if (message.kind === "ask") page[PAGE_KEY].word(message.seq, "go");
+    else reports.push(message);
+  };
+  const page = createContext({ hidden: false, [HELD_BINDING]: onBinding });
   runInContext(`
     globalThis.Document = class { get hidden() { return globalThis.hidden; } };
     globalThis.Event = class { get timeStamp() { return 0; } };

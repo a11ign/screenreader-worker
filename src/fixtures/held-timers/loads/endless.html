@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Loads with no end</title>
+<p id="at"></p>
+<script>
+// The hash says which: a stream, a long poll, a body nobody reads, or a poll that asks again as soon as it is answered.
+const kind = location.hash.slice(1);
+let turns = 0;
+setInterval(() => { turns += 1; }, 100);
+if (kind === "unread") setTimeout(() => fetch("answer").then((reply) => { window.kept = reply; }), 150);
+if (kind === "stream") new EventSource("stream");
+if (kind === "long-poll") fetch("never?token=not-to-be-kept");
+const poll = () => fetch("answer?poll").then(poll);
+if (kind === "poll") setTimeout(poll, 150);
+</script>

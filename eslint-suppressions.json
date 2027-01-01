@@ -7504,7 +7504,7 @@
       "count": 9
     },
     "unicorn/no-return-array-push": {
-      "count": 3
+      "count": 2
     },
     "unicorn/no-unnecessary-await": {
       "count": 1
@@ -9809,7 +9809,7 @@
       "count": 2
     },
     "unicorn/numeric-separators-style": {
-      "count": 13
+      "count": 12
     },
     "unicorn/prefer-await": {
       "count": 1

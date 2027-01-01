@@ -64,8 +64,8 @@ test("a typed text's bound grows with its length only while a page is held", () 
 
 test("an activation's bound grows by two of the longest input moves only while a page is held", () => {
   assert.equal(actBoundMs(5_000, () => null), 5_000);
-  assert.equal(LONGEST_INPUT_MOVE_MS, 5_500);
-  assert.equal(actBoundMs(5_000, movesInto([])), 16_000);
+  assert.equal(LONGEST_INPUT_MOVE_MS, 15_500);
+  assert.equal(actBoundMs(5_000, movesInto([])), 36_000);
 });
 
 test("a held page's key call outlasts a caller's shorter bound, and is still bounded; a free one is not given longer (A11-1104)", async () => {
@@ -76,14 +76,14 @@ test("a held page's key call outlasts a caller's shorter bound, and is still bou
     return withTimeout(session.press("Tab"), 6_000, "tab").then(String, (error: Error) => error.message);
   };
   for (const [takesMs, held, expected] of [
-    [11_000, true, "pressed"],
-    [18_000, true, "tab timed out after 17000ms"],
+    [31_000, true, "pressed"],
+    [38_000, true, "tab timed out after 37000ms"],
     [7_000, false, "tab timed out after 6000ms"],
   ] as const) {
     rs.useFakeTimers();
     try {
       const result = bounded(takesMs, held);
-      await rs.advanceTimersByTimeAsync(20_000);
+      await rs.advanceTimersByTimeAsync(40_000);
       assert.equal(await result, expected);
     } finally { rs.useRealTimers(); }
   }
