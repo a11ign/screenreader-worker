@@ -9,7 +9,7 @@ import type { End, Question, Spent, Waiting } from "./held-loads-harness.types.t
 import { createHeldRecord, createPageClock, HELD_BINDING, OPENING_CEILING_MS, OPENING_MS, REPEATS_HELD } from "./held-timers.ts";
 import { PAGE_KEY, pageClockSource } from "./page-clock.ts";
 
-const openedSeven = () => ({ method: "Runtime.bindingCalled", params: { name: HELD_BINDING, executionContextId: 7, payload: JSON.stringify({ kind: "document" }) } });
+const documentOpened = () => ({ method: "Runtime.bindingCalled", params: { name: HELD_BINDING, executionContextId: 7, payload: JSON.stringify({ kind: "document" }) } });
 
 test("with nothing open the clock goes; a load holds it, and its end says to look again, once", faked(async () => {
   const held = gateOver();
@@ -190,7 +190,7 @@ test("the limit is for all the time the clock stands: loads that keep ending spe
 test("a report the page makes up under the binding's name is ignored, not thrown", () => {
   const asked: unknown[] = [];
   const record = createHeldRecord({ ask: (_contextId, question) => { asked.push(question); }, input: () => {}, activated: () => {}, loaded: () => {} });
-  record.handle(openedSeven());
+  record.handle(documentOpened());
   for (const payload of ['{"kind":"ask"', '{"kind":"ask"}', '{"kind":"ask","media":7}']) {
     record.handle({ method: "Runtime.bindingCalled", params: { name: HELD_BINDING, executionContextId: 7, payload } });
   }
@@ -243,7 +243,7 @@ const AT_REST = { ceiling: false, movedMs: 100, spunMs: 0, waiting: { intervals:
 function clockThatWaits() {
   const spent: Spent = { now: 0, waited: 0, ceilings: [] };
   const record = createHeldRecord();
-  record.handle(openedSeven());
+  record.handle(documentOpened());
   const clock = createPageClock({
     record, now: () => spent.now, sleep: async () => {}, flush: async () => {},
     gate: { begin: () => {}, waitedMs: () => spent.waited },

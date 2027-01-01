@@ -164,6 +164,25 @@ read one page clock. It starts at `frozenPage.clock` and stands still until the 
 | for each input the page sees, however long the reader takes between them | 1,000 ms |
 | for a document nobody prepares (opened by a link or the route probe), after its `load` | 2,000 ms |
 
+**Loads (A11-1264).** Before its clock goes to a later time, and before a move ends, a page asks the worker. While a
+load the page can act on is open, the clock stands; when one has ended, what it causes happens first, at the same page
+time. So a page acts on a load at one page time however long the load takes.
+
+| load | the clock stands |
+|---|---|
+| document, script, style, image, font, `XMLHttpRequest`, a worker's requests | until its end |
+| `fetch` from the page | until its response; after that only while the page reads a body (`text`, `json`, a reader, `instantiateStreaming`) |
+| `<video>` and `<audio>` | until the first frame, an error, or the element asks for no more (`preload`); a `play()` until it is answered |
+| `EventSource`, `WebSocket`, beacons, preflights, prefetches, the manifest | never |
+| an XHR or `fetch` path asked for over 10 times at one page time | no longer, until the clock has moved |
+
+The wait has a limit, 10 s: for one load, and for all that the clock stands in one preparation or one input, whatever the
+page goes on loading. A load still open then is given up: it is named in the mark and, if an XHR, a `fetch` or a media
+element, not waited for again in that capture. A giving up does not void the capture. Addresses are compared without
+their query, so a path asked for with many different queries counts as one. The page sees this: the media and body-read
+methods and `Audio` are wrapped. Events from a worker or a frame in another process can be missed, and media inside a
+shadow root is seen only once the page calls `load`, `play` or sets `src`.
+
 A zero delay runs without the clock moving; one started by a timer's callback is at least 1 ms later, and an interval
 turn at least 4 ms. A script that spins on a standing clock gets 1 ms per 1,000 reads (`spunMs`); what such a creep
 makes due runs in the next move, not at once. The browser itself is never paused. At every 100 ms of a move, a CSS
@@ -182,8 +201,9 @@ origin) has no frames either, and its timers are slowed. A document that gets no
 task at each later slice, and waits for frames again once the one it asked for arrives; the 100 ms are counted on the
 real clock through a `MessageChannel`, which is not slowed there. A document whose scripts cannot run (a sandboxed frame
 without `allow-scripts`) can be asked but never calls back: its clock is set forward and the move answers at once.
-A key call of a held capture is given at least 17 s (its own 6 s and two of the longest input moves), so a slow move
-does not cut it off.
+A key call of a held capture is given at least 37 s (its own 6 s and two of the longest input moves, each of which can
+wait for loads), so a slow move does not cut it off. A typed character is allowed 500 ms, so a field whose every
+character loads something for longer than that can run past its bound.
 
 **An input** is one trusted key press (held keys and a modifier alone are none), or a trusted click, `input` or focus with
 no key down, whose events that arrive together are one. The page's own `focus()` and `autofocus` are none, nor is the
@@ -196,7 +216,7 @@ The clock stands still during the scroll pass, so lazy content that a scroll han
 not brought in (what an `IntersectionObserver` or the browser loads is).
 
 **Not on the clock:** workers, frames in another process, `requestIdleCallback`, loops over `postMessage`, video, and what
-a network message moves by itself.
+a network message moves by itself (a load is waited for; a socket's or stream's messages are not).
 
 **The mark, `timersHeld`,** written when the guard closes. For each document of the main frame and its same-process
 frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what still waits on its clock
@@ -207,7 +227,9 @@ what it had (A11-1012; past a move's first 1,000 frame callbacks they are counte
 that loads after the first preparation is watched from its `load`; a later preparation starts its watch again and clears
 its `unprompted` changes, so what the preparation itself causes is not counted. For the
 capture: `clock` (`beforeReadingMs`, `perInputMs`, `inputs`, `movedMs`), `void` and `voidReasons`, and the counts of
-workers and out-of-process frames. Each document's `hidden` is its last report; `visibility` (`count`, and the first 20 in
+workers and out-of-process frames. `loads`: `waitedMs` (real time the clock stood for loads), `givenUp` (a `count`,
+and the first 20 in `first`: `type`, `origin`, `path`, `openMs`; never a query) and `endless` (a count of
+`EventSource` and `WebSocket`). Each document's `hidden` is its last report; `visibility` (`count`, and the first 20 in
 `first`, each `hidden` and `atEpochMs`, the document's first report first) says when it changed (A11-990), at the time the
 worker received it, and `markedAtEpochMs` is the mark's own time on that clock, so each change can be placed among the
 marks' `atMs`. **A capture with `void: true` is not to be counted:** a move reached its real-time
