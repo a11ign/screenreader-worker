@@ -18,7 +18,7 @@ import {
   CDP_PORT, endCaptureUrls, focusedElementIdentity, openPageSession, readTabStopsBefore, setExpectedPageUrl, tabbableCount,
 } from "./browser-session.ts";
 import { launch, SKIP } from "./js-dialog-chromium-harness.ts";
-import type { Evaluate, UseFixture } from "./tab-walk.types.ts";
+import type { Evaluate, UseFixture } from "./walk-start-confirmed-cdp.types.ts";
 
 const PAGE = readFileSync(join(import.meta.dirname, "fixtures", "walk-start", "late-content-and-trap.html"));
 

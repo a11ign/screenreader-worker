@@ -54,3 +54,9 @@ test("the dialogWatch mark says how the frames were watched, the reload's frames
   await finishDialogWatch(diag, 10_000, async () => ({ entries: [entry], targetMatch: "matched", frames: { watched: 3, failed: 0, error: null } }));
   assert.deepEqual(marks[0].frames, { watched: 5, failed: 1, error: "first" });
 });
+
+test("a press that only tried the walk's start is no step of the walk (A11-1220)", async () => {
+  const { diag } = diagnostics([{ event: "dialogWatchInstall" }, { event: "walkPresses", pressTimes: [10_000, 11_000, 12_000, 13_000], walkEndedAtMs: 14_000, rejectedPresses: 2 }]);
+  const events = await finishDialogWatch(diag, 0, async () => ({ entries: [entry], targetMatch: "matched" }));
+  assert.equal(events?.[0]?.step, 1);
+});

@@ -315,9 +315,9 @@ export interface WalkResult {
  * A browser-UI phrase (Edge's own toolbar spoke) is the page's real end and ends it at once.
  */
 export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
-  const empty = newWalkState();
+  const unwalked = newWalkState();
   const result: WalkResult = {
-    state: empty, stops: empty.stops, startConfirmed: null, rejectedPresses: 0, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
+    state: unwalked, stops: unwalked.stops, startConfirmed: null, rejectedPresses: 0, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
     pressTimes: [], walkEndedAtMs: null,
   };
   const seams = withPressLimits(rawSeams, result.pressTimes);

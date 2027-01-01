@@ -15,12 +15,6 @@ export interface StartTry { said: string | null; phrase: string; before: number 
 
 export interface StartConfirmed { confirmed: boolean; tries: StartTry[] }
 
-/** An expression evaluated on a test's page, and its value. */
-export type Evaluate = (expression: string) => Promise<unknown>;
-
-/** What a test does with its fixture's page. */
-export type UseFixture = (evaluate: Evaluate) => Promise<void>;
-
 /** Everything a start confirmation does to the world, beside the walk's own seams. */
 export interface StartIo {
   releaseFocus: () => Promise<unknown>;

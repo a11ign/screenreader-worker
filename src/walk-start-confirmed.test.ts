@@ -182,6 +182,6 @@ test("wiring: an unconfirmed start reaches observed.focusOrder as a failed obser
   assert.match(message, /not confirmed after 3 tries/);
 
   const probes = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
-  assert.match(probes, /walkStartReload\.reloaded \? startSeams\(diag, swallowed\) : undefined/, "the seam is given after a reload alone");
+  assert.match(probes, /newStartSeams = \(\) => \(walkStartReload\.reloaded \? startSeams\(diag, swallowed\) : undefined/, "the seam is given after a reload alone");
   assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed, emptyReason \}\)/);
 });

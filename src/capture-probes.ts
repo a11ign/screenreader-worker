@@ -3923,9 +3923,9 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   // a different count is page state, an equal count with different lengths is the walk.
   const tabbableAtStart = await tabbableCount();
   const swallowed: string[] = []; // A11-1122: Tab presses that failed, which the walk goes on past
-  const confirmStart = () => (walkStartReload.reloaded ? startSeams(diag, swallowed) : undefined);
+  const newStartSeams = () => (walkStartReload.reloaded ? startSeams(diag, swallowed) : undefined);
   const walkOrFault = async () => {
-    try { return await walkTabOrder(limitAt, (state) => pressTabAndObserve(state, scrollSettle, swallowed), confirmStart()); } catch (error) {
+    try { return await walkTabOrder(limitAt, (state) => pressTabAndObserve(state, scrollSettle, swallowed), newStartSeams()); } catch (error) {
       diag.mark("focusWalkFault", { code: (error as { code?: string }).code ?? null, tabbableAtStart, walkMs: Date.now() - walkStartedAt, walkedUrl });
       throw error;
     }
