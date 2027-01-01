@@ -285,7 +285,7 @@ test("a pile of frame callbacks is all counted, without a report for each (A11-1
   runInContext("for (let i = 0; i < 5000; i++) requestAnimationFrame(() => {})", page);
   await advance(1000);
   const moved = reports.filter((r) => r.kind === "moved");
-  assert.equal(moved.reduce((all, r) => all + r.ran!, 0), 5000);
+  assert.equal(moved.reduce((all, r) => all + Number(r.ran), 0), 5000);
   assert.ok(moved.length < 1100, `${moved.length} reports`);
 });
 
