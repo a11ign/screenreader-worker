@@ -1,13 +1,14 @@
-// Real-page check for A11-974: node scripts/held-pages-check.ts <url> [<url>...] [--dump <dir>] [--press <pause ms>]
+// Real-page check for A11-974: node scripts/held-pages-check.ts <url> [<url>...] [--dump <dir>] [--press <pause ms>] [--one-tree] [--fixtures]
 // Does a page stand still under `frozenPage.holdTimers`? Each URL is opened STARTS times, each time in a NEW Chromium as a
 // capture does, and reloaded once. It prints a hash of the accessibility tree when the hold ended and WATCH_MS later, and
-// what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one. With `--press`: one start, Enter on the first button, then Tabs; exit 1 if void.
+// what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one. With `--one-tree`: first loads and reloads must give one hash together, and a URL stops at its second. `--fixtures` adds the small pages of each kind of load. With `--press`: one start, Enter on the first button, then Tabs; exit 1 if void.
 // Not part of `pnpm test`: it needs the page server. Linux Chromium without NVDA: it says nothing about what NVDA reads.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "../src/frozen-page.ts";
+import { loadSite } from "../src/held-loads-harness.ts";
 import { heldMoves, type HeldDocument } from "../src/held-timers.ts";
 import { press, type Mark } from "../src/held-timers-harness.ts";
 import { connect, launch, until, type Cdp, type Json } from "../src/js-dialog-chromium-harness.ts";
@@ -15,32 +16,35 @@ import { connect, launch, until, type Cdp, type Json } from "../src/js-dialog-ch
 const STARTS = 5;
 const WATCH_MS = 10_000;
 const TABS = 7;
+/** The delays of `--fixtures`, one after another: each load of a small page is answered at a different time. */
+const DELAYS_MS = [0, 700, 40, 400, 150, 900, 5, 550, 250, 80];
+const FIXTURES = ["script", "fetch", "xhr", "media", "slow-body", "chain"];
+
 const KEYS: readonly [string, number, string?][] = [["Enter", 13, "\r"], ...Array.from({ length: TABS }, (): [string, number] => ["Tab", 9])];
 
 const args = process.argv.slice(2);
 const dumpAt = args.indexOf("--dump");
 const dump = dumpAt === -1 ? null : args.splice(dumpAt, 2)[1];
 if (dump) mkdirSync(dump, { recursive: true });
+const oneTreeAt = args.indexOf("--one-tree");
+const isOneTree = oneTreeAt !== -1;
+if (isOneTree) args.splice(oneTreeAt, 1);
+const fixturesAt = args.indexOf("--fixtures");
+if (fixturesAt !== -1) args.splice(fixturesAt, 1, ...(await fixtureUrls()));
 const pressAt = args.indexOf("--press");
 const pressPauseMs = pressAt === -1 ? null : pauseOf(args.splice(pressAt, 2)[1]);
+
+/** The small pages of `--fixtures`, served by a site of this run's own. */
+async function fixtureUrls() {
+  let served = 0;
+  const { url } = await loadSite(() => DELAYS_MS[served++ % DELAYS_MS.length] ?? 0);
+  return FIXTURES.map((name) => `${url}${name}.html`);
+}
 
 function pauseOf(text: string | undefined) {
   const ms = Number(text);
   if (Number.isNaN(ms)) throw new TypeError("--press needs the pause in milliseconds");
   return ms;
-}
-
-async function oneStart(url: string, label: string) {
-  return inNewBrowser(url, async ({ page, guard, end }) => {
-    const first = await readTwice(page, `${label}-load`);
-    await page.evaluate("window.before = true");
-    await page.send("Page.reload");
-    await loaded(page);
-    await guard.prepare();
-    const reload = await readTwice(page, `${label}-reload`);
-    const { verdict, documents } = await end();
-    return { first, reload, verdict, documents: documents.filter((d) => d.wait !== "notWaited") };
-  });
 }
 
 /** With `--press`: Enter on the first button of `url`, then the Tabs. Answers whether the capture is void. */
@@ -116,6 +120,26 @@ function hashKept(text: string, label: string) {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
+const isSplit = (runs: Parameters<typeof hashesOf>[0]) => hashesOf(runs).size > 1;
+
+/** Every hash of `runs`, first loads and reloads alike. */
+function hashesOf(runs: readonly Awaited<ReturnType<typeof oneStart>>[]) {
+  return new Set(runs.flatMap(({ first, reload }) => [first.at, first.later, reload.at, reload.later]));
+}
+
+async function oneStart(url: string, label: string) {
+  return inNewBrowser(url, async ({ page, guard, end }) => {
+    const first = await readTwice(page, `${label}-load`);
+    await page.evaluate("window.before = true");
+    await page.send("Page.reload");
+    await loaded(page);
+    await guard.prepare();
+    const reload = await readTwice(page, `${label}-reload`);
+    const { verdict, documents } = await end();
+    return { first, reload, verdict, documents: documents.filter((d) => d.wait !== "notWaited") };
+  });
+}
+
 async function readTwice(page: Cdp, label: string): Promise<{ at: string; later: string }> {
   const at = hashKept(await tree(page), `${label}-at`);
   await new Promise((resolve) => setTimeout(resolve, WATCH_MS));
@@ -135,15 +159,17 @@ for (const url of args) {
     continue;
   }
   const runs: Awaited<ReturnType<typeof oneStart>>[] = [];
-  for (let start = 1; start <= STARTS; start++) {
-    const run = await oneStart(url, `${new URL(url).port}-${start}`);
+  for (let start = 1; start <= STARTS && !(isOneTree && isSplit(runs)); start++) {
+    const run = await oneStart(url, `${new URL(url).port}-${FIXTURES.findIndex((name) => url.endsWith(`/${name}.html`))}-${start}`);
     runs.push(run);
     console.log(`${url} start ${start}: load ${run.first.at}/${run.first.later} reload ${run.reload.at}/${run.reload.later} ${run.verdict}`);
     for (const document of run.documents) console.log(`    ${summary(document)}`);
   }
   const distinct = (pick: (run: (typeof runs)[number]) => { at: string; later: string }) => new Set(runs.flatMap((run) => [pick(run).at, pick(run).later])).size;
   const [firsts, reloads] = [distinct((run) => run.first), distinct((run) => run.reload)];
-  if (firsts !== 1 || reloads !== 1) failed = true;
-  console.log(`${url}: ${firsts} hash(es) over ${STARTS} first loads, ${reloads} over ${STARTS} reloads`);
+  const hasMoved = firsts !== 1 || reloads !== 1;
+  const isNotOne = isOneTree && isSplit(runs);
+  if (hasMoved || isNotOne) failed = true;
+  console.log(`${url}: ${firsts} hash(es) over ${runs.length} first loads, ${reloads} over ${runs.length} reloads, ${hashesOf(runs).size} over both`);
 }
 process.exit(failed ? 1 : 0);

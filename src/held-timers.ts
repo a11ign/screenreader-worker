@@ -634,7 +634,13 @@ class LoadBook {
     "Target.detachedFromTarget": (event: Untyped) => this.endWhere((load) => load.session === event.sessionId),
   }));
 
-  constructor(private readonly now: HeldGuardSeams["now"], private readonly limitMs: number) {}
+  private readonly now: HeldGuardSeams["now"];
+  private readonly limitMs: number;
+
+  constructor(now: HeldGuardSeams["now"], limitMs: number) {
+    this.now = now;
+    this.limitMs = limitMs;
+  }
 
   handle({ method, params, sessionId }: Untyped) {
     this.handlers.get(method)?.(params ?? {}, sessionId ?? "");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { type Context,createContext, runInContext } from "node:vm";
 
 import { test } from "@rstest/core";
@@ -277,4 +278,13 @@ test("in the page, time at the gate does not count towards the move's ceiling, a
   runInContext("setTimeout(() => seen.push('later'), 50)", page);
   const result = await page[PAGE_KEY].advance(100, 2000, false);
   assert.deepEqual([result.ceiling, ran], [false, ["zero", "later"]]);
+});
+
+/** Imports `module` as the guest does: it runs `src` with Node's own type stripping, which refuses syntax the test runner compiles. */
+const importInPlainNode = (module: string) =>
+  execFileSync(process.execPath, ["--input-type=module", "-e", `await import("./src/${module}")`], { stdio: "pipe" });
+
+test("the worker's own Node can load the hold and the page's clock", () => {
+  assert.doesNotThrow(() => importInPlainNode("held-timers.ts"));
+  assert.doesNotThrow(() => importInPlainNode("page-clock-session.ts"));
 });
