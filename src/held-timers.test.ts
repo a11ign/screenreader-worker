@@ -217,7 +217,19 @@ function frozenWindow(before = "", globals: object = {}) {
       dispatchEvent() { this.listener(); }
     };
     globalThis.MessageChannel = class {
-      constructor() { this.port1 = {}; this.port2 = { postMessage: () => later(() => this.port1.onmessage()) }; }
+      constructor() {
+        const listeners = [];
+        this.port1 = { addEventListener: (type, listener) => listeners.push(listener), start: () => {} };
+        this.port2 = { postMessage: () => later(async () => {
+          this.port1.onmessage?.();
+          let stopped = false;
+          for (const listener of listeners) {
+            if (stopped) break;
+            listener({ stopImmediatePropagation: () => { stopped = true; } });
+            await null;
+          }
+        }) };
+      }
     };
   `, page);
   Object.assign(page, {

@@ -26,6 +26,10 @@ const FRAME_MS = 16;
 const SPIN_READS = 1_000;
 /** Over this many frame callbacks waiting at once, a document's have piled up: a move that does not end is theirs. */
 export const FRAMES_PILED_OVER = 1_000;
+/** How many of one frame's callbacks run in one real task. */
+export const FRAME_CALLBACKS_PER_TASK = 1_000;
+/** The longest a move waits for a media load to end, in real time. */
+export const MEDIA_WAIT_MAX_MS = 1_000;
 
 /** The function each document reports through (`Runtime.addBinding`). */
 export const HELD_BINDING = "__a11yHeldReport";
@@ -99,28 +103,70 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     if (waiting.get(id)?.type === "frameLoops") countFrames(-1);
     waiting.delete(id);
   };
-  const run = async (timer) => {
-    if (timer.every) timer.due += timer.every; else drop(timer.id);
+  const call = (callback) => {
     running = executing = true;
     try {
-      if (timer.type === "frameLoops") timer.handler.call(globalThis, now);
-      else if (typeof timer.handler === "function") timer.handler.apply(globalThis, timer.args);
-      else (0, eval)(String(timer.handler));
+      callback();
     } catch (error) {
       reportError(error);
     } finally {
       executing = false;
     }
+  };
+  const afterCallbacks = async () => {
     await realTask();
     running = false;
+  };
+  const run = async (timer) => {
+    if (timer.every) timer.due += timer.every; else drop(timer.id);
+    call(() => {
+      if (typeof timer.handler === "function") timer.handler.apply(globalThis, timer.args);
+      else (0, eval)(String(timer.handler));
+    });
+    await afterCallbacks();
+  };
+  // A frame's callbacks (A11-1251), as Chromium's 'ExecuteFrameCallbacks' runs them: those due, in one pass, in the order
+  // asked, with one timestamp; what is asked for meanwhile waits for the next frame. Each has a listener's turn of one
+  // message, for the browser settles its promises before the next listener. The listeners are a fixed set: Chromium
+  // compares a new one with all before it. A longer frame goes on in the next message.
+  let frameTurn = () => false;
+  const frameChannel = new MessageChannel();
+  for (let turn = 1; turn <= ${FRAME_CALLBACKS_PER_TASK}; turn++) frameChannel.port1.addEventListener("message", (event) => {
+    if (!frameTurn(turn === ${FRAME_CALLBACKS_PER_TASK})) event.stopImmediatePropagation();
+  });
+  frameChannel.port1.start();
+  const isFrame = (timer) => timer.type === "frameLoops";
+  const dueNow = () => [...waiting.values()].filter((timer) => timer.due <= now).sort((a, b) => a.due - b.due || a.id - b.id);
+  // Answers whether the frame ran to its end: 'late' stops it, and what has not run goes on waiting.
+  const runFrame = async (callbacks, { late = () => false, before = () => {} } = {}) => {
+    const at = now;
+    let next = 0, firstOfTask = true;
+    const ran = await new Promise((resolve) => {
+      frameTurn = (lastOfTask) => {
+        while (next < callbacks.length && !waiting.has(callbacks[next].id)) next++;
+        if (next === callbacks.length || late()) { resolve(next === callbacks.length); return false; }
+        const { id, handler } = callbacks[next++];
+        before(firstOfTask);
+        firstOfTask = lastOfTask;
+        drop(id);
+        call(() => handler.call(globalThis, at));
+        if (lastOfTask) frameChannel.port2.postMessage(0);
+        return true;
+      };
+      frameChannel.port2.postMessage(0);
+    });
+    await afterCallbacks();
+    return ran;
   };
   // What is due without the clock moving: a zero delay, also while the page loads, and before it whatever else is due.
   // Only what is due when it starts: on a page that spins on the clock more falls due as it runs, and a run that never
   // ended would hold every move behind it.
   const pump = () => exclusively(async () => {
     pumping = false;
-    const due = [...waiting.values()].filter((timer) => timer.due <= now).sort((a, b) => a.due - b.due || a.id - b.id);
-    for (const timer of due) if (waiting.has(timer.id)) await run(timer);
+    const due = dueNow();
+    for (const timer of due) {
+      if (waiting.has(timer.id)) await (isFrame(timer) ? runFrame(due.filter(isFrame)) : run(timer));
+    }
   });
   const add = (type, delay, handler, args, every) => {
     const id = nextId++;
@@ -146,6 +192,68 @@ const TIMERS_SOURCE = `  const waiting = new Map();
       : add("frameLoops", (Math.floor(now / ${FRAME_MS}) + 1) * ${FRAME_MS} - now, handler, []);
     globalThis.cancelAnimationFrame = (id) => { drop(Number(id)); };
   }
+`;
+
+/**
+ * A page acts on a media load's end, which comes in real time, while its timers run on the held clock: which is first
+ * would differ from reading to reading. So the clock does not pass a load that is under way (A11-1251).
+ */
+const MEDIA_SOURCE = `  const loading = new Set(), ended = new WeakSet(), givenUp = new WeakSet(), deadlines = new WeakMap();
+  let loadEnded = () => {};
+  const isMedia = (node) => Boolean(globalThis.HTMLMediaElement) && node instanceof HTMLMediaElement;
+  addEventListener("loadstart", (event) => {
+    if (!isMedia(event.target)) return;
+    ended.delete(event.target);
+    loading.add(event.target);
+  }, true);
+  const endLoad = (media) => {
+    ended.add(media);
+    loading.delete(media);
+    loadEnded();
+  };
+  // 'suspend' is an end only where no data follows it: Chromium also sends it before the data of a file it has whole.
+  const rests = (media) => media.readyState > 0 || media.preload === "none";
+  // The browser's event and not 'networkState', which changes before the page hears of it. A load whose last 'source'
+  // child fails ends on that child, and leaves the element at NETWORK_NO_SOURCE.
+  for (const type of ["error", "abort", "emptied", "suspend", "loadeddata"]) addEventListener(type, ({ target }) => {
+    if (isMedia(target)) {
+      if (type === "suspend" && !rests(target)) return;
+      // Only a load that got somewhere earns the next one a new limit: a page that retries a failing one has one.
+      if (type === "suspend" || type === "loadeddata") { deadlines.delete(target); givenUp.delete(target); }
+      endLoad(target);
+    } else if (isMedia(target.parentNode) && target.localName === "source" && target.parentNode.networkState === 3) {
+      endLoad(target.parentNode);
+    }
+  }, true);
+  const loadsUnderWay = () => {
+    // 'loadstart' is a task of its own, which may not have run yet.
+    for (const media of document.querySelectorAll?.("video, audio") ?? []) {
+      if (media.networkState === 2 && !ended.has(media)) loading.add(media);
+    }
+    return [...loading].filter((media) => media.isConnected && !givenUp.has(media));
+  };
+  const endOrDeadline = (ms) => new Promise((resolve) => {
+    const guard = real.setTimeout(resolve, ms);
+    loadEnded = () => { real.clearTimeout(guard); resolve(); };
+  });
+  // Waits for what is under way, each load up to its limit, and answers whether there was anything to wait for.
+  const mediaLoads = async (late) => {
+    let waited = false;
+    for (let loads; !late() && (loads = loadsUnderWay()).length > 0;) {
+      waited = true;
+      for (const media of loads) if (!deadlines.has(media)) deadlines.set(media, realNow() + ${MEDIA_WAIT_MAX_MS});
+      const over = loads.filter((media) => deadlines.get(media) <= realNow());
+      for (const media of over) {
+        givenUp.add(media);
+        send({ kind: "mediaGivenUp" });
+      }
+      if (over.length) continue;
+      await endOrDeadline(Math.min(...loads.map((media) => deadlines.get(media))) - realNow());
+      // The page's own listeners for the event that ended it come after ours, in the same task.
+      await realTask();
+    }
+    return waited;
+  };
 `;
 
 /**
@@ -307,12 +415,38 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     // The worker counts from these, not from the answer: a document replaced during the move never gives one (A11-1012).
     // Sent before each callback, so what the page shows after a callback is never ahead of what the worker was told.
     let told = from, callbacks = 0;
+    const late = () => realNow() - started > ceilingMs;
     const tell = () => {
       const at = Math.min(now, end), ran = forInput ? callbacks : 0;
       if (at === told && !ran) return;
       send({ kind: "moved", ms: at - told, ran });
       told = at;
       callbacks = 0;
+    };
+    const count = () => { callbacks += 1; tell(); };
+    // A frame's are told once for each of its tasks: a report for each of 50,000 would hold back the move's answer.
+    const countInFrame = (firstOfTask) => {
+      callbacks += 1;
+      if (firstOfTask) tell();
+    };
+    // Runs what falls due up to 'edge'; 'false' at the move's ceiling.
+    const runUpTo = async (edge) => {
+      for (;;) {
+        const timer = earliest(edge);
+        // What a load's end makes the page do may fall due first, so the next is picked again.
+        if ((timer ? timer.due : edge) > now && await mediaLoads(late) && !late()) continue;
+        if (!timer) return true;
+        if (late()) return false;
+        now = Math.max(now, timer.due);
+        if (isFrame(timer)) {
+          const ran = await runFrame(dueNow().filter(isFrame), { late, before: countInFrame });
+          tell();
+          if (!ran) return false;
+        } else {
+          count();
+          await run(timer);
+        }
+      }
     };
     try {
       if (!scriptsRun()) {
@@ -322,13 +456,7 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
         return ended(false);
       }
       for (let edge = Math.min(end, from + ${SLICE_MS}); ; edge = Math.min(end, edge + ${SLICE_MS})) {
-        for (let timer; (timer = earliest(edge));) {
-          if (realNow() - started > ceilingMs) return ended(true);
-          now = Math.max(now, timer.due);
-          callbacks += 1;
-          tell();
-          await run(timer);
-        }
+        if (!await runUpTo(edge)) return ended(true);
         now = Math.max(now, edge);
         tell();
         settleAnimations();
@@ -362,5 +490,5 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
 /** Runs in every new document, BEFORE the runaway-interval rule wraps the timers, so that rule still sees the page's own callbacks. */
 export function pageClockSource(clock: string): string {
   return `(() => {
-${clockSource(clock)}${TIMERS_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
+${clockSource(clock)}${TIMERS_SOURCE}${MEDIA_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
 }
