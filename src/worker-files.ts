@@ -199,7 +199,7 @@ export const WORKER_FILES = [
   "windows-trim.ts",
   "window-title.ts",
   "page-targets.ts",
-  "browser-session.ts",
+  "browser-session.ts", "browser-session.types.ts",
   "browsers.ts",
   "pointer.ts",
   // ADR 0038's login interpreter and CDP driver. `capture-core.ts` and `server.ts` import it, so a guest without
