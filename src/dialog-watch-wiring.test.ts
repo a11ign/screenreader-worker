@@ -35,7 +35,7 @@ test("a page with no dialog is [] and a collect that throws is null with the err
 });
 
 test("protocol 68, and the guest gets the three files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
-  assert.equal(CAPTURE_PROTOCOL_VERSION, 68);
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 69);
   assert.ok(WORKER_FILES.includes("capture-events.ts") && WORKER_FILES.includes("dialog-watch.ts"));
   assert.ok(WORKER_FILES.includes("dialog-frame-watch.ts"));
 });

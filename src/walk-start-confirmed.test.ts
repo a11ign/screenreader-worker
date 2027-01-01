@@ -1,0 +1,144 @@
+/**
+ * A walk after a reload confirms its start (A11-1220), driven through `runTabWalk` over a scripted page, so no NVDA or browser is needed.
+ * The scripted reader moves from its own cursor, as NVDA's browse mode does: a cursor key that does not arrive leaves it mid-page.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { FAULT } from "./capture-faults.ts";
+import { recordProbeFailures } from "./capture-probes.ts";
+import {
+  nextWalkStep, runTabWalk, START_TRIES, walkFailureMessage, type WalkSeams, type WalkState,
+} from "./tab-walk.ts";
+import type { StartSeams } from "./tab-walk.types.ts";
+
+const PAGE = 6;
+
+/**
+ * A page of tab stops 0..5. `landings` is where each try's Tab lands (null: an element whose place cannot be read); after the last one
+ * the walk goes on from there, round the page. `kind`: "unconfirmed" gives the walk no start seams, "silent" reads every stop as silence.
+ */
+function scripted(landings: (number | null)[], kind: "confirming" | "unconfirmed" | "silent" = "confirming") {
+  const events: string[] = [];
+  let pos = 0;
+  let next = 0;
+  let clock = 0;
+  const press = async (state: WalkState) => {
+    events.push("press");
+    clock += 1;
+    if (next >= 0) { pos = landings[next] ?? 40; next = -1 - next; } else pos = (pos + 1) % PAGE;
+    const phrase = kind === "silent" ? "" : `stop ${pos}, link`;
+    return { ...nextWalkStep(state, { phrase, inPage: true, identity: `|${pos}`, pageAnswered: true }), phrase };
+  };
+  const cursor: StartSeams = {
+    cursorToTop: async () => {
+      events.push("cursor");
+      if (next < 0) next = -next;
+      return "heading, level 1";
+    },
+    tabStopsBefore: async () => (pos === 40 ? null : pos),
+  };
+  const seams: WalkSeams = {
+    press, now: () => clock,
+    startAtDocument: async () => { events.push("reset"); return { reset: {}, heldBefore: null, heldAfter: null }; },
+    restartAtDocumentStart: async () => {},
+    firstStopRead: async () => null,
+    confirmLeftPage: async () => ({ tabbableAfter: null, focus: null }),
+    retryFromLastStop: press,
+    ...(kind !== "unconfirmed" && { confirmStart: cursor }),
+  };
+  return { seams, events };
+}
+
+const NO_LIMIT = Infinity;
+const presses = (events: string[]) => events.filter((event) => event === "press").length;
+const oneLap = (from: number) => Array.from({ length: PAGE }, (_, i) => `stop ${(from + i) % PAGE}, link`);
+
+test("the first tab stop is accepted after one try", async () => {
+  const page = scripted([0]);
+  const walk = await runTabWalk(page.seams, NO_LIMIT);
+  assert.deepEqual(walk.startConfirmed, { confirmed: true, tries: [{ said: "heading, level 1", phrase: "stop 0, link", before: 0 }] });
+  assert.deepEqual(walk.stops, oneLap(0));
+  assert.equal(walk.rejectedPresses, 0);
+});
+
+test("a later element is accepted after two tries land on it", async () => {
+  const walk = await runTabWalk(scripted([1, 1]).seams, NO_LIMIT);
+  assert.equal(walk.startConfirmed?.confirmed, true);
+  assert.equal(walk.startConfirmed?.tries.length, 2);
+  assert.deepEqual(walk.stops, oneLap(1), "the rejected try added no stop, and the same element twice did not end the walk");
+  assert.equal(walk.rejectedPresses, 1);
+  assert.equal(walk.pressTimes.length, 1 + walk.stops.length + 1, "every press is stamped: the rejected one, each stop and the returning one");
+});
+
+test("footer, then top, then top: the walk is from the top with no footer stop in it", async () => {
+  const walk = await runTabWalk(scripted([4, 1, 1]).seams, NO_LIMIT);
+  assert.equal(walk.startConfirmed?.confirmed, true);
+  assert.deepEqual(walk.startConfirmed?.tries.map((entry) => entry.before), [4, 1, 1]);
+  assert.deepEqual(walk.stops, oneLap(1));
+});
+
+test("three different landings are not confirmed, and the walk goes on from the last", async () => {
+  const walk = await runTabWalk(scripted([4, 2, 3]).seams, NO_LIMIT);
+  assert.equal(walk.startConfirmed?.confirmed, false);
+  assert.equal(walk.startConfirmed?.tries.length, START_TRIES);
+  assert.deepEqual(walk.stops, oneLap(3));
+});
+
+test("a place that cannot be read is tried again", async () => {
+  const walk = await runTabWalk(scripted([null, 0]).seams, NO_LIMIT);
+  assert.deepEqual(walk.startConfirmed?.tries.map((entry) => entry.before), [null, 0]);
+  assert.equal(walk.startConfirmed?.confirmed, true);
+});
+
+test("a silent first stop confirms nothing", async () => {
+  const walk = await runTabWalk(scripted([2, 2, 2], "silent").seams, NO_LIMIT);
+  assert.equal(walk.startConfirmed?.confirmed, false);
+  assert.equal(walk.stop, "silent");
+});
+
+test("without the seam there is one press and no cursor key", async () => {
+  const page = scripted([4], "unconfirmed");
+  const walk = await runTabWalk(page.seams, NO_LIMIT, 1);
+  assert.equal(walk.startConfirmed, null);
+  assert.equal(presses(page.events), 1);
+  assert.ok(!page.events.includes("cursor"));
+});
+
+test("each try is the cursor key, then the reset, then the Tab directly", async () => {
+  const page = scripted([4, 1, 1]);
+  await runTabWalk(page.seams, NO_LIMIT, 1);
+  assert.deepEqual(page.events, ["cursor", "reset", "press", "cursor", "reset", "press", "cursor", "reset", "press"]);
+});
+
+test("the clock is read before each try", async () => {
+  const page = scripted([4, 2, 3]);
+  await assert.rejects(runTabWalk(page.seams, 0), { code: FAULT.FOCUS_WALK_DEADLINE });
+  assert.equal(presses(page.events), 1);
+});
+
+test("a start that was not confirmed fails the walk, except on a page with no tab stop", () => {
+  const startConfirmed = { confirmed: false, tries: [] };
+  const base = { stop: "cycled" as const, swallowed: [], startConfirmed, emptyReason: null };
+  assert.match(walkFailureMessage(base) ?? "", /start was not confirmed/);
+  assert.equal(walkFailureMessage({ ...base, startConfirmed: { confirmed: true, tries: [] } }), null);
+  assert.equal(walkFailureMessage({ ...base, startConfirmed: null }), null);
+  assert.equal(walkFailureMessage({ ...base, emptyReason: "no-tabbable" }), null);
+  assert.equal(walkFailureMessage({ ...base, stop: "cap", swallowed: ["tab timed out"] }), "tab timed out");
+});
+
+test("wiring: an unconfirmed start reaches observed.focusOrder as a failed observation", async () => {
+  const walk = await runTabWalk(scripted([4, 2, 3]).seams, NO_LIMIT);
+  const message = String(walkFailureMessage({ stop: walk.stop, swallowed: [], startConfirmed: walk.startConfirmed, emptyReason: null }));
+  const observed = { focusOrder: { asked: true } };
+  recordProbeFailures({ observed, interaction: {}, pressFailed: undefined, walkFailed: { step: "the Tab walk", message },
+    walkedStops: walk.stops.length, formsAsked: false, postSubmitFields: [] });
+  assert.deepEqual(observed.focusOrder, { asked: true, complete: false, failed: { step: "the Tab walk", message } });
+  assert.match(message, /not confirmed after 3 tries/);
+
+  const probes = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
+  assert.match(probes, /walkStartReload\.reloaded \? startSeams\(diag\) : undefined/, "the seam is given after a reload alone");
+  assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed, emptyReason \}\)/);
+});

@@ -2626,22 +2626,38 @@ export async function focusedElementIdentity(): Promise<{ inPage: boolean | null
 }
 
 /**
- * Page side, run on the last recorded stop's element (A11-710): how many rendered, non-inert tabbable elements follow it in tab
- * order (positive `tabindex` first, then document order). Null when the element is not one `TABBABLE_SELECTOR` finds, so the
- * walk is never told "nothing ahead" about a page this read cannot see into (shadow roots, cross-origin frames).
+ * Page side: the rendered, non-inert elements `selector` finds in `doc`, in tab order (positive `tabindex` first, then document
+ * order). The one rule for both counts below.
  */
-export const TABBABLE_AFTER_FUNCTION = `function (selector) {
-  const el = this;
+const TAB_ORDER_SOURCE = `(doc, selector) => {
   const rendered = (e) => {
     if (e.closest("[inert]")) return false;
     const style = getComputedStyle(e);
     return style.visibility !== "hidden" && style.display !== "none" && e.getClientRects().length > 0;
   };
   const index = (e) => { const n = parseInt(e.getAttribute("tabindex"), 10); return Number.isNaN(n) ? 0 : n; };
-  const all = Array.prototype.filter.call(el.ownerDocument.querySelectorAll(selector), rendered);
+  const all = Array.prototype.filter.call(doc.querySelectorAll(selector), rendered);
   const positive = all.filter((e) => index(e) > 0).sort((a, b) => index(a) - index(b));
-  const order = positive.concat(all.filter((e) => index(e) <= 0));
-  const at = order.indexOf(el);
+  return positive.concat(all.filter((e) => index(e) <= 0));
+}`;
+
+/**
+ * Page side, run on an element (A11-1220): how many rendered tab stops come before it. Null when the element is not one
+ * `TABBABLE_SELECTOR` finds, as `TABBABLE_AFTER_FUNCTION` answers.
+ */
+export const TABBABLE_BEFORE_FUNCTION = `function (selector) {
+  const at = (${TAB_ORDER_SOURCE})(this.ownerDocument, selector).indexOf(this);
+  return at < 0 ? null : at;
+}`;
+
+/**
+ * Page side, run on the last recorded stop's element (A11-710): how many rendered, non-inert tabbable elements follow it in tab
+ * order (positive `tabindex` first, then document order). Null when the element is not one `TABBABLE_SELECTOR` finds, so the
+ * walk is never told "nothing ahead" about a page this read cannot see into (shadow roots, cross-origin frames).
+ */
+export const TABBABLE_AFTER_FUNCTION = `function (selector) {
+  const order = (${TAB_ORDER_SOURCE})(this.ownerDocument, selector);
+  const at = order.indexOf(this);
   return at < 0 ? null : order.length - 1 - at;
 }`;
 
@@ -2675,7 +2691,10 @@ function topDocumentNodeId(identity: string | null): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** One short-lived CDP socket on the page target, for the two walk reads below. Never throws: `null` when it could not be used. */
+/** One CDP command on an open page socket. */
+type PageSend = Parameters<Parameters<typeof withPageSocket<number | null>>[0]>[0];
+
+/** One short-lived CDP socket on the page target, for the walk reads below. Never throws: `null` when it could not be used. */
 async function withPageSocket<T>(use: (send: (method: string, params: object) => Promise<any>) => Promise<T>): Promise<T | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
   try {
     const target = await pageTarget();
@@ -2697,21 +2716,31 @@ async function withPageSocket<T>(use: (send: (method: string, params: object) =>
   }
 }
 
+/** Rendered tab stops before the element a recorded stop's `identity` names (A11-1220); null when that cannot be read. */
+export async function readTabStopsBefore(identity: string | null): Promise<number | null> {
+  return withPageSocket((send) => countTabStopsAt(send, identity, TABBABLE_BEFORE_FUNCTION));
+}
+
 /** What the page says when its document has lost focus (A11-710): where focus sits, and how many tabbable elements follow the last stop. */
 export async function readLeftPageEvidence(lastIdentity: string | null) {
   const read = await withPageSocket(async (send) => {
     const focus = (await send("Runtime.evaluate", { expression: LEFT_PAGE_FOCUS_EXPRESSION, returnByValue: true }))?.result?.value ?? null;
-    const nodeId = topDocumentNodeId(lastIdentity);
-    if (nodeId === null) return { focus, tabbableAfter: null };
-    const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
-    if (!objectId) return { focus, tabbableAfter: null };
-    const counted = await send("Runtime.callFunctionOn", {
-      objectId, functionDeclaration: TABBABLE_AFTER_FUNCTION, arguments: [{ value: TABBABLE_SELECTOR }], returnByValue: true,
-    });
-    const value = counted?.result?.value;
-    return { focus, tabbableAfter: typeof value === "number" ? value : null };
+    return { focus, tabbableAfter: await countTabStopsAt(send, lastIdentity, TABBABLE_AFTER_FUNCTION) };
   });
   return read ?? { focus: null, tabbableAfter: null };
+}
+
+/** Over `send`, what `countFunction` counts for the element `identity` names; null when it is in a frame or cannot be resolved. */
+async function countTabStopsAt(send: PageSend, identity: string | null, countFunction: string): Promise<number | null> {
+  const nodeId = topDocumentNodeId(identity);
+  if (nodeId === null) return null;
+  const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
+  if (!objectId) return null;
+  const counted = await send("Runtime.callFunctionOn", {
+    objectId, functionDeclaration: countFunction, arguments: [{ value: TABBABLE_SELECTOR }], returnByValue: true,
+  });
+  const value = counted?.result?.value;
+  return typeof value === "number" ? value : null;
 }
 
 /** Put DOM focus back on the last recorded stop, out of the F55 focus-event log (A11-710). True when the element took focus. */
