@@ -484,28 +484,16 @@
     }
   },
   "scripts/held-pages-check.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
     "clean-code/ai-no-inline-comments": {
       "count": 5
     },
-    "clean-code/jsdoc-names-every-parameter": {
-      "count": 1
-    },
     "clean-code/max-block-statements": {
-      "count": 3
-    },
-    "clean-code/stepdown-order": {
       "count": 2
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 2
-    },
-    "max-depth": {
       "count": 1
     },
-    "max-lines-per-function": {
+    "max-depth": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -2946,7 +2934,7 @@
       "count": 6
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 1320
+      "count": 1304
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 22
@@ -2955,7 +2943,7 @@
       "count": 503
     },
     "clean-code/max-block-statements": {
-      "count": 65
+      "count": 64
     },
     "clean-code/name-length-matches-scope": {
       "count": 15
@@ -2991,7 +2979,7 @@
       "count": 101
     },
     "max-depth": {
-      "count": 12
+      "count": 10
     },
     "max-lines": {
       "count": 1
@@ -3009,7 +2997,7 @@
       "count": 1
     },
     "unicorn/catch-error-name": {
-      "count": 28
+      "count": 27
     },
     "unicorn/consistent-boolean-name": {
       "count": 54
@@ -3024,7 +3012,7 @@
       "count": 13
     },
     "unicorn/name-replacements": {
-      "count": 68
+      "count": 67
     },
     "unicorn/no-await-expression-member": {
       "count": 13

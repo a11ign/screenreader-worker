@@ -496,4 +496,12 @@
  *
  * A bump: a v68 capture may hold a walk that began mid-page after a reload.
  */
-export const CAPTURE_PROTOCOL_VERSION = 69;
+/**
+ * 69 -> 70, A11-1244: `focusContext` stops where focus leaves the page; the line read asks NVDA whether repeated lines are
+ * the bottom; tab stops in open shadow roots are counted; a failed reload is the reason kept keys are blocked; a modal
+ * entry records `sealedAfter`.
+ *
+ * A bump: a v69 capture may hold a browser control as `focusContext.control`, a read cut short at four equal lines, and a
+ * tab-stop count without shadow roots.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 70;

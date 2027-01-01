@@ -83,10 +83,33 @@ test("A11-848: a native modal's counted links behind it are taken off, so the re
   assert.throws(() => failIfStructureSweepsSkipped({ links: [] }, diag), /4 links are behind an open modal dialog.*its own 1 headings and 2 links are reachable/);
 });
 
-test("A11-848: a sealing modal with no rendered heading or link of its own has none to find, so its empty structure passes", () => {
+test("A11-1244: a sealing modal with no heading or link of its own fails when nothing was read, as a native modal does", () => {
   const diag = createDiagnostics([
     { event: "pageState", heading: 0, link: 0, behindModal: { heading: 0, link: 2, linkCounted: 0 } },
     { event: "sweep", type: "link", found: 0, prevStop: "exhausted" },
   ]);
-  assert.doesNotThrow(() => failIfStructureSweepsSkipped({ links: [] }, diag));
+  assert.throws(() => failIfStructureSweepsSkipped({ links: [] }, diag), /all of them sealed off/);
+});
+
+const sealedEmpty = (behindModal: object | null, { link = 0, formFields = [] as string[] } = {}) => {
+  const diag = createDiagnostics([
+    { event: "pageState", heading: 0, link, behindModal },
+    { event: "sweep", type: "link", found: 0, prevStop: "exhausted" },
+  ]);
+  return () => failIfStructureSweepsSkipped({ links: [], formFields }, diag);
+};
+const INERT_SEAL = { heading: 0, link: 4, linkCounted: 0 };
+
+test("A11-1244: an aria-modal seal with the rest inert and nothing read fails, as a native modal does", () => {
+  assert.throws(sealedEmpty(INERT_SEAL), /the page has headings or links, all of them sealed off, but the structure is empty.*4 links are behind/);
+});
+
+test("A11-1244: the same page with the dialog's button read passes, and no modal and no counts passes", () => {
+  assert.doesNotThrow(sealedEmpty(INERT_SEAL, { formFields: ["Accept, button"] }));
+  assert.doesNotThrow(sealedEmpty(null));
+  assert.doesNotThrow(sealedEmpty({ heading: 0, link: 0, linkCounted: 0 }));
+});
+
+test("A11-1244: the native shape, its links counted, still fails", () => {
+  assert.throws(sealedEmpty({ heading: 0, link: 4, linkCounted: 4 }, { link: 4 }), /the page has 0 headings and 4 links/);
 });

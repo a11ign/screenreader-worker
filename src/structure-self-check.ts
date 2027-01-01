@@ -9,7 +9,8 @@
  * the two cannot share a module across repositories, so each is pinned by the same v0.22.5-shaped fixture):
  *
  * - HAS STRUCTURE: the first `pageState` mark (the DOM census taken before the first probe) carries a numeric
- *   `heading > 0` or `link > 0`. A census that failed (`{ error: "not counted" }`) or is absent is UNKNOWN,
+ *   `heading > 0` or `link > 0`, or a `behindModal.heading > 0` or `behindModal.link > 0` (A11-1244: an `[inert]` seal
+ *   takes what it hides out of `heading` and `link`). A census that failed (`{ error: "not counted" }`) or is absent is UNKNOWN,
  *   and never fails a capture: "not counted" is not "has structure".
  * - ALL SWEEPS SKIPPED: at least one `sweep` mark, and every one has `prevStop === "browseModeNotEstablished"`.
  * - STRUCTURE EMPTY: every list in `structure` is empty.
@@ -61,6 +62,10 @@ function modalReason(census: Census): string {
     + `${census.link - behind.linkCounted} links are reachable.`;
 }
 
+/** What is behind a modal (`behindModal`) is the page's `heading` and `link` structure too, so both kinds of seal answer alike. */
+const hasHeadingOrLink = ({ heading, link, behindModal }: Census) =>
+  heading > 0 || link > 0 || (behindModal !== null && (behindModal.heading > 0 || behindModal.link > 0));
+
 const structureTotal = (structure: Record<string, unknown[]>) =>
   Object.values(structure).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
 
@@ -73,7 +78,7 @@ export function failIfStructureSweepsSkipped(structure: Record<string, unknown[]
   const entries = diag.entries as DiagEntry[];
   const census = censusOf(entries);
   const sweeps = entries.filter((entry) => entry.event === "sweep");
-  const hasStructure = census !== null && (census.heading > 0 || census.link > 0);
+  const hasStructure = census !== null && hasHeadingOrLink(census);
   const allSweepsSkipped = sweeps.length > 0 && sweeps.every((sweep) => sweep.prevStop === SKIPPED_STOP);
   const found = structureTotal(structure);
   diag.mark("structureSelfCheck", { checked: true, hasStructure, allSweepsSkipped, structureFound: found, behindModal: census?.behindModal ?? null });
@@ -81,7 +86,9 @@ export function failIfStructureSweepsSkipped(structure: Record<string, unknown[]
   const why = allSweepsSkipped
     ? `all ${sweeps.length} structure sweeps stopped ${SKIPPED_STOP}` + (found === 0 ? " and the structure is empty" : "")
     : "the structure is empty";
+  const counted = census.heading > 0 || census.link > 0
+    ? `the page has ${census.heading} headings and ${census.link} links` : "the page has headings or links, all of them sealed off";
   throw captureFault(FAULT.STRUCTURE_SWEEPS_SKIPPED,
-    `the page has ${census.heading} headings and ${census.link} links, but ${why}. Failing the capture rather than `
+    `${counted}, but ${why}. Failing the capture rather than `
     + `saving an empty structure that would agree with any other empty one.` + modalReason(census));
 }

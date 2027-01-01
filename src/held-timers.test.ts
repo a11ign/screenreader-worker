@@ -216,7 +216,19 @@ function frozenWindow(before = "", globals: object = {}) {
       dispatchEvent() { this.listener(); }
     };
     globalThis.MessageChannel = class {
-      constructor() { this.port1 = {}; this.port2 = { postMessage: () => later(() => this.port1.onmessage()) }; }
+      constructor() {
+        const listeners = [];
+        this.port1 = { addEventListener: (type, listener) => listeners.push(listener), start: () => {} };
+        this.port2 = { postMessage: () => later(async () => {
+          this.port1.onmessage?.();
+          let stopped = false;
+          for (const listener of listeners) {
+            if (stopped) break;
+            listener({ stopImmediatePropagation: () => { stopped = true; } });
+            await null;
+          }
+        }) };
+      }
     };
   `, page);
   Object.assign(page, {
@@ -264,6 +276,16 @@ test("the page reports the time it has moved before any callback can show it (A1
   assert.deepEqual(seen.map(([ms]) => ms), [250, 2_000, 2_000]);
   assert.deepEqual(movedByThen(), [2_000, 3]);
   assert.ok(reports.filter((r) => r.kind === "moved").every((r) => r.ms! > 0 || r.ran! > 0), "nothing is sent for nothing");
+});
+
+test("a pile of frame callbacks is all counted, without a report for each (A11-1251)", async () => {
+  const { page, reports, advance, visibility } = frozenWindow();
+  visibility(true);
+  runInContext("for (let i = 0; i < 5000; i++) requestAnimationFrame(() => {})", page);
+  await advance(1000);
+  const moved = reports.filter((r) => r.kind === "moved");
+  assert.equal(moved.reduce((all, r) => all + Number(r.ran), 0), 5000);
+  assert.ok(moved.length < 1100, `${moved.length} reports`);
 });
 
 test("an opening's callbacks are not reported as run after an input", async () => {

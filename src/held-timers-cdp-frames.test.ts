@@ -172,3 +172,105 @@ test.skipIf(Boolean(SKIP))("a page reports its frame callbacks piled up over the
     });
   }
 });
+
+test("frames asked by real tasks wait while the clock stands, and the next move runs the pile in one pass", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("asks-for-frames.html", async ({ page, input, end }) => {
+    await page.evaluate("askFromTasks(true)");
+    await until("a pile far over the limit", 10_000, async () => ((await page.evaluate("asked")) as number) > 20_000);
+    assert.equal(await page.evaluate("ran"), 0, "none runs while the clock stands");
+    const before = (await page.evaluate("asked")) as number;
+    await input();
+    await page.evaluate("askFromTasks(false)");
+    assert.ok(await page.evaluate(`stamps.filter((at) => at === stamps[0]).length >= ${before}`), "one timestamp for all that waited");
+    const mark = await end();
+    assert.deepEqual(verdictOf(mark), COUNTS);
+    assert.equal(mark.documents[0].movedMs, 4000);
+  });
+});
+
+test("a frame that is not rendered runs its pile by the same rule", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("asks-for-frames.html", async ({ page, input, end }) => {
+    const child = "document.querySelector('iframe').contentWindow";
+    await page.evaluate("const other = document.createElement('iframe'); other.style.display = 'none'; other.src = 'asks-for-frames.html'; document.body.append(other)");
+    await until("the frame", 10_000, async () => (await page.evaluate(`Boolean(${child}.askFromTasks)`)) === true);
+    await input();
+    await page.evaluate(`${child}.askFromTasks(true)`);
+    await until("a pile far over the limit", 10_000, async () => ((await page.evaluate(`${child}.asked`)) as number) > 5000);
+    assert.equal(await page.evaluate(`${child}.ran`), 0);
+    await input();
+    await page.evaluate(`${child}.askFromTasks(false)`);
+    assert.ok(((await page.evaluate(`${child}.ran`)) as number) > 5000);
+    assert.deepEqual(verdictOf(await end()), COUNTS);
+  });
+});
+
+test("inside one frame: the order asked, promises between callbacks, a cancel, a throw, and the next frame", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input }) => {
+    await page.evaluate(`window.seen = []; window.at = {};
+      let cancelled;
+      requestAnimationFrame((now) => {
+        at.first = now;
+        seen.push("first");
+        Promise.resolve().then(() => seen.push("promise"));
+        cancelAnimationFrame(cancelled);
+        requestAnimationFrame((later) => { at.next = later; seen.push("next frame"); });
+      });
+      cancelled = requestAnimationFrame(() => seen.push("cancelled"));
+      requestAnimationFrame(() => { throw new Error("one callback's own"); });
+      requestAnimationFrame((now) => { at.last = now; seen.push("last"); });`);
+    await input();
+    assert.deepEqual(await page.evaluate("seen"), ["first", "promise", "last", "next frame"]);
+    const { first, last, next } = await page.evaluate("at") as Record<string, number>;
+    assert.deepEqual([last - first, next - first], [0, 16]);
+  });
+});
+
+test("timers and frames due at different times keep their order", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input }) => {
+    await page.evaluate("window.seen = []; setTimeout(() => seen.push('12 ms'), 12); requestAnimationFrame(() => seen.push('frame at 8 ms')); setTimeout(() => seen.push('4 ms'), 4)");
+    await input();
+    assert.deepEqual(await page.evaluate("seen"), ["4 ms", "frame at 8 ms", "12 ms"]);
+  });
+});
+
+test("a frame the clock crept past runs at a zero delay, with its timestamp", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page }) => {
+    await page.evaluate("window.seen = []; requestAnimationFrame((at) => seen.push(typeof at)); for (let i = 0; i < 50_000; i++) performance.now(); setTimeout(() => seen.push('zero'), 0)");
+    await until("the zero delay", 5000, async () => ((await page.evaluate("seen.length")) as number) === 2);
+    assert.deepEqual(await page.evaluate("seen"), ["number", "zero"]);
+  });
+});
+
+test("a pile too slow for the move's ceiling ends it there, and what has not run goes on waiting", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page }) => {
+    await page.evaluate("window.ran = 0; for (let i = 0; i < 4000; i++) requestAnimationFrame(() => { const at = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - at < 3); ran++; })");
+    const answer = await page.send("Runtime.evaluate", { expression: "__a11yHeld.advance(1000, 500, true)", awaitPromise: true, returnByValue: true });
+    const moved = answer.result.value as Json;
+    const ran = (await page.evaluate("ran")) as number;
+    assert.ok(ran > 0 && ran < 4000, `ran ${ran}`);
+    assert.deepEqual([moved.ceiling, moved.waiting.frameLoops], [true, 4000 - ran]);
+  });
+});
+
+test("each callback of a frame is told before it runs, for a document that goes in the middle of it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input, end }) => {
+    await page.evaluate("const other = document.createElement('iframe'); other.src = 'input.html'; document.body.append(other)");
+    const child = "document.querySelector('iframe').contentWindow";
+    await until("the frame", 10_000, async () => (await page.evaluate(`${child}.location.pathname === '/input.html' && ${child}.document.readyState === 'complete'`)) === true);
+    await input();
+    await page.evaluate(`${child}.eval("for (let i = 1; i <= 10; i++) requestAnimationFrame(() => { if (i === 5) frameElement.remove(); })")`);
+    await input();
+    const mark = await end();
+    assert.equal(mark.documents.at(-1).ranAfterInput, 5);
+  });
+});
+
+test("a throw that gets past the report of it does not stop the frame, or the moves after it", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page, input, end }) => {
+    await page.evaluate(`window.ran = 0; window.reportError = () => { throw new Error('from reportError'); };
+      for (let i = 1; i <= 1500; i++) requestAnimationFrame(() => { ran++; if (i === 1000) throw new Error('one'); });`);
+    await input();
+    assert.equal(await page.evaluate("ran"), 1500);
+    assert.deepEqual(verdictOf(await end()), COUNTS);
+  });
+});

@@ -141,8 +141,11 @@ load, to show that the crash is read. Refused beside `auth` and `formState`.
   `nvda.start()`, or NVDA reads an empty/unfocused context.
 - **Read the current item first.** `nvda.next()` moves *then* reads, so capture
   `itemText()` once at the top or the first heading is skipped.
-- **Stop at the bottom.** "Read next" re-announces the last item forever on short
-  pages; stop after a few identical consecutive phrases.
+- **Stop at the bottom, and ask NVDA where it is.** "Read next" re-announces the last
+  item forever, but equal lines in a row sound the same. After a few identical phrases the
+  line read moves the review cursor to the next line (numpad 9): "Bottom" and one more
+  identical step end it `repeatBottom`, other words carry it on, and no answer ends it
+  `repeatUnconfirmed`. The object read still stops on the identical phrases.
 - **OpenSSH via Windows Update can hang.** Installing OpenSSH with
   `Add-WindowsCapability` may stall on Windows Update; installing the
   Win32-OpenSSH release from GitHub is the reliable path.
