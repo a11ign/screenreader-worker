@@ -177,11 +177,6 @@ that is due, in the order asked, with one timestamp, promises settling between t
 waits for the next frame. Up to 1,000 run in one real task, and a longer frame goes on in the next, until the move's
 ceiling.
 
-**Media (A11-1251).** Before a move takes the clock to a later time, it waits until each `video` or `audio` load that has
-started has ended, by the browser's event: `error`, `abort`, `emptied`, `loadeddata`, or `suspend` where no data follows.
-A load is waited for up to 1 s of real time, once, and a page that starts a failing load again keeps the same limit.
-Not seen: an element that is in no document (`new Audio()`) or is in a shadow root.
-
 **Where a move cannot wait (A11-1104).** A frame Chromium does not render (`display: none`, far off screen in another
 origin) has no frames either, and its timers are slowed. A document that gets no frame within 100 ms waits for one real
 task at each later slice, and waits for frames again once the one it asked for arrives; the 100 ms are counted on the
@@ -223,8 +218,7 @@ so if any of them met such a document), or one document made over 1,000 unprompt
 (`keptChanging`). `ceilings`, present only when there is one, says why, for the first 20: `path` and `input` (counted
 from 1; `null` for an opening, and both `null` where the opening ran out over several moves), `why` (`slow`: callbacks
 were still due; `silent`: the page did not answer), `realMs`, `hidden` and, only where the callbacks had piled up,
-`framesPiled`. Each document says `framesPiled` too, as it last reported, and `mediaGivenUp`, the media loads the clock
-passed because they outlasted their limit. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
+`framesPiled`. Each document says `framesPiled` too, as it last reported. A capture counts as held **only by this mark**: a worker that predates the option ignores it silently.
 
 `node scripts/held-pages-check.ts <url>...` shows on a real page whether it stands still.
 

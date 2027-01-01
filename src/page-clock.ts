@@ -27,9 +27,7 @@ const SPIN_READS = 1_000;
 /** Over this many frame callbacks waiting at once, a document's have piled up: a move that does not end is theirs. */
 export const FRAMES_PILED_OVER = 1_000;
 /** How many of one frame's callbacks run in one real task. */
-export const FRAME_CALLBACKS_PER_TASK = 1_000;
-/** The longest a move waits for a media load to end, in real time. */
-export const MEDIA_WAIT_MAX_MS = 1_000;
+export const FRAME_CALLBACKS_PER_TASK = 1000;
 
 /** The function each document reports through (`Runtime.addBinding`). */
 export const HELD_BINDING = "__a11yHeldReport";
@@ -192,68 +190,6 @@ const TIMERS_SOURCE = `  const waiting = new Map();
       : add("frameLoops", (Math.floor(now / ${FRAME_MS}) + 1) * ${FRAME_MS} - now, handler, []);
     globalThis.cancelAnimationFrame = (id) => { drop(Number(id)); };
   }
-`;
-
-/**
- * A page acts on a media load's end, which comes in real time, while its timers run on the held clock: which is first
- * would differ from reading to reading. So the clock does not pass a load that is under way (A11-1251).
- */
-const MEDIA_SOURCE = `  const loading = new Set(), ended = new WeakSet(), givenUp = new WeakSet(), deadlines = new WeakMap();
-  let loadEnded = () => {};
-  const isMedia = (node) => Boolean(globalThis.HTMLMediaElement) && node instanceof HTMLMediaElement;
-  addEventListener("loadstart", (event) => {
-    if (!isMedia(event.target)) return;
-    ended.delete(event.target);
-    loading.add(event.target);
-  }, true);
-  const endLoad = (media) => {
-    ended.add(media);
-    loading.delete(media);
-    loadEnded();
-  };
-  // 'suspend' is an end only where no data follows it: Chromium also sends it before the data of a file it has whole.
-  const rests = (media) => media.readyState > 0 || media.preload === "none";
-  // The browser's event and not 'networkState', which changes before the page hears of it. A load whose last 'source'
-  // child fails ends on that child, and leaves the element at NETWORK_NO_SOURCE.
-  for (const type of ["error", "abort", "emptied", "suspend", "loadeddata"]) addEventListener(type, ({ target }) => {
-    if (isMedia(target)) {
-      if (type === "suspend" && !rests(target)) return;
-      // Only a load that got somewhere earns the next one a new limit: a page that retries a failing one has one.
-      if (type === "suspend" || type === "loadeddata") { deadlines.delete(target); givenUp.delete(target); }
-      endLoad(target);
-    } else if (isMedia(target.parentNode) && target.localName === "source" && target.parentNode.networkState === 3) {
-      endLoad(target.parentNode);
-    }
-  }, true);
-  const loadsUnderWay = () => {
-    // 'loadstart' is a task of its own, which may not have run yet.
-    for (const media of document.querySelectorAll?.("video, audio") ?? []) {
-      if (media.networkState === 2 && !ended.has(media)) loading.add(media);
-    }
-    return [...loading].filter((media) => media.isConnected && !givenUp.has(media));
-  };
-  const endOrDeadline = (ms) => new Promise((resolve) => {
-    const guard = real.setTimeout(resolve, ms);
-    loadEnded = () => { real.clearTimeout(guard); resolve(); };
-  });
-  // Waits for what is under way, each load up to its limit, and answers whether there was anything to wait for.
-  const mediaLoads = async (late) => {
-    let waited = false;
-    for (let loads; !late() && (loads = loadsUnderWay()).length > 0;) {
-      waited = true;
-      for (const media of loads) if (!deadlines.has(media)) deadlines.set(media, realNow() + ${MEDIA_WAIT_MAX_MS});
-      const over = loads.filter((media) => deadlines.get(media) <= realNow());
-      for (const media of over) {
-        givenUp.add(media);
-        send({ kind: "mediaGivenUp" });
-      }
-      if (over.length) continue;
-      await endOrDeadline(Math.min(...loads.map((media) => deadlines.get(media))) - realNow());
-      // The page's own listeners for the event that ended it come after ours, in the same task.
-      await realTask();
-    }
-    return waited;
-  };
 `;
 
 /**
@@ -433,8 +369,6 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     const runUpTo = async (edge) => {
       for (;;) {
         const timer = earliest(edge);
-        // What a load's end makes the page do may fall due first, so the next is picked again.
-        if ((timer ? timer.due : edge) > now && await mediaLoads(late) && !late()) continue;
         if (!timer) return true;
         if (late()) return false;
         now = Math.max(now, timer.due);
@@ -490,5 +424,5 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
 /** Runs in every new document, BEFORE the runaway-interval rule wraps the timers, so that rule still sees the page's own callbacks. */
 export function pageClockSource(clock: string): string {
   return `(() => {
-${clockSource(clock)}${TIMERS_SOURCE}${MEDIA_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
+${clockSource(clock)}${TIMERS_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
 }

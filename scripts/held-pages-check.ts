@@ -2,8 +2,6 @@
 // Does a page stand still under `frozenPage.holdTimers`? Each URL is opened STARTS times, each time in a NEW Chromium as a
 // capture does, and reloaded once. It prints a hash of the accessibility tree when the hold ended and WATCH_MS later, and
 // what the `timersHeld` mark says, with `movedMs` and `void`. Exit 1 unless every first load of a URL gives one hash and every reload gives one.
-// With `--press` it opens each URL once instead, presses Enter on the page's first button and then Tab TABS times, with
-// that real pause before each, and prints what each move took, the tree's hash after it and the verdict (A11-1251).
 // Not part of `pnpm test`: it needs the page server. Linux Chromium without NVDA: it says nothing about what NVDA reads.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -17,6 +15,7 @@ import { connect, launch, until, type Cdp, type Json } from "../src/js-dialog-ch
 const STARTS = 5;
 const WATCH_MS = 10_000;
 const TABS = 7;
+const KEYS: readonly [string, number, string?][] = [["Enter", 13, "\r"], ...Array.from({ length: TABS }, (): [string, number] => ["Tab", 9])];
 
 const args = process.argv.slice(2);
 const dumpAt = args.indexOf("--dump");
@@ -25,54 +24,8 @@ if (dump) mkdirSync(dump, { recursive: true });
 const pressAt = args.indexOf("--press");
 const pressPauseMs = pressAt === -1 ? null : Number(args.splice(pressAt, 2)[1]);
 
-/** What a reader could meet: the role, name and value of every node the tree does not ignore, in order. */
-async function tree(page: Cdp): Promise<string> {
-  const { nodes } = await page.send("Accessibility.getFullAXTree");
-  return (nodes as Json[]).filter((node) => !node.ignored)
-    .map((node) => [node.role?.value, node.name?.value ?? "", node.value?.value ?? ""].join(" | ")).join("\n");
-}
-
-const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
-
-async function readTwice(page: Cdp, label: string): Promise<{ at: string; later: string }> {
-  const hashOf = (text: string, when: string) => {
-    if (dump) writeFileSync(join(dump, `${label}-${when}.txt`), text);
-    return hash(text);
-  };
-  const at = hashOf(await tree(page), "at");
-  await new Promise((resolve) => setTimeout(resolve, WATCH_MS));
-  return { at, later: hashOf(await tree(page), "later") };
-}
-
-const loaded = (page: Cdp) => until("the page to load", 60_000, async () =>
-  (await page.evaluate("!window.before && location.protocol.startsWith('http') && document.readyState === 'complete'").catch(() => false)) === true);
-
-/** A new browser with `url` open and prepared, and its `timersHeld` mark once `end` has closed the guard. */
-async function opened(url: string) {
-  const browser = await launch("about:blank", undefined, [resolverRuleSwitch(new URL(url).hostname), "--window-size=1920,1080"]);
-  const marks: { event: string; detail?: Json }[] = [];
-  try {
-    const guard = await openFrozenGuard({ port: browser.port, host: new URL(url).hostname, clock: DEFAULT_FROZEN_CLOCK, holdTimers: true, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
-    const page = await connect(browser.port);
-    await page.send("Page.navigate", { url });
-    await loaded(page);
-    await guard.prepare();
-    const end = async () => {
-      await guard.close();
-      page.close();
-      const held = marks.find((mark) => mark.event === "timersHeld")!.detail;
-      return { held, verdict: `void ${held.void} ${held.voidReasons.join(",")}`, documents: held.documents as HeldDocument[] };
-    };
-    return { browser, page, guard, end };
-  } catch (error) {
-    await browser.stop();
-    throw error;
-  }
-}
-
 async function oneStart(url: string, label: string) {
-  const { browser, page, guard, end } = await opened(url);
-  try {
+  return inNewBrowser(url, async ({ page, guard, end }) => {
     const first = await readTwice(page, `${label}-load`);
     await page.evaluate("window.before = true");
     await page.send("Page.reload");
@@ -81,34 +34,90 @@ async function oneStart(url: string, label: string) {
     const reload = await readTwice(page, `${label}-reload`);
     const { verdict, documents } = await end();
     return { first, reload, verdict, documents: documents.filter((d) => d.wait !== "notWaited") };
+  });
+}
+
+/** With `--press`: Enter on the first button of `url`, then the Tabs. Answers whether the capture is void. */
+async function isVoidAfterKeys(url: string) {
+  return inNewBrowser(url, async ({ page, end }) => {
+    await page.evaluate("document.querySelector('button').focus()");
+    for (const [index, key] of KEYS.entries()) {
+      console.log(`${url} input ${index + 1} ${await pressed(page, key, `${new URL(url).port}-${pressPauseMs}-${index}`)}`);
+    }
+    return reported(url, await end());
+  });
+}
+
+/** Prints the verdict on `url` from what its capture ended with, and answers whether it is void. */
+function reported(url: string, { held, verdict, documents }: Awaited<ReturnType<typeof ended>>) {
+  const piles = documents.reduce((all, d) => all + d.framePiles, 0);
+  console.log(`${url} ${verdict}, ceilings ${held.ceilings?.length ?? 0}, frame piles ${piles}`);
+  return held.void as boolean;
+}
+
+/**
+ * One key of `page` after the pause, its move paid as the worker pays it: what the move took and the tree's hash after it,
+ * the tree kept as `label`. The `key` is its name, its `code` and the `text` it types.
+ */
+async function pressed(page: Cdp, [key, code, text]: [string, number, string?], label: string) {
+  await new Promise((resolve) => setTimeout(resolve, pressPauseMs ?? 0));
+  const started = Date.now();
+  await press(page, key, code, text);
+  await heldMoves()?.pay();
+  const ms = Date.now() - started;
+  return `${key}: ${ms} ms, tree ${hashKept(await tree(page), label)}`;
+}
+
+/** `body` in a new browser of its own, as a capture has, with `url` prepared. */
+async function inNewBrowser<T>(url: string, body: (open: Awaited<ReturnType<typeof prepared>>) => Promise<T>) {
+  const browser = await launch("about:blank", undefined, [resolverRuleSwitch(new URL(url).hostname), "--window-size=1920,1080"]);
+  try {
+    return await body(await prepared(browser.port, url));
   } finally {
     await browser.stop();
   }
 }
 
-/** Enter on the first button, then the Tabs, each input's move paid as the worker pays it. */
-async function pressThrough(url: string, pauseMs: number) {
-  const { browser, page, end } = await opened(url);
-  try {
-    await page.evaluate("document.querySelector('button').focus()");
-    const keys = [["Enter", 13, "\r"], ...Array.from({ length: TABS }, () => ["Tab", 9])] as [string, number, string?][];
-    for (const [index, [key, code, text]] of keys.entries()) {
-      await new Promise((resolve) => setTimeout(resolve, pauseMs));
-      const started = Date.now();
-      await press(page, key, code, text);
-      await heldMoves()!.pay();
-      const ms = Date.now() - started;
-      const after = await tree(page);
-      if (dump) writeFileSync(join(dump, `${new URL(url).port}-${pauseMs}-${index}.txt`), after);
-      console.log(`${url} input ${index + 1} ${key}: ${ms} ms, tree ${hash(after)}`);
-    }
-    const { held, verdict, documents } = await end();
-    console.log(`${url} ${verdict} ceilings ${held.ceilings?.length ?? 0}, media given up ${documents.reduce((all, d) => all + d.mediaGivenUp, 0)}`);
-    return held.void as boolean;
-  } finally {
-    await browser.stop();
-  }
+/** The guard on the page of the browser at `port`, with `url` loaded and prepared. */
+async function prepared(port: number, url: string) {
+  const marks: { event: string; detail?: Json }[] = [];
+  const guard = await openFrozenGuard({ port, host: new URL(url).hostname, clock: DEFAULT_FROZEN_CLOCK, holdTimers: true, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
+  const page = await connect(port);
+  await page.send("Page.navigate", { url });
+  await loaded(page);
+  await guard.prepare();
+  return { page, guard, end: async () => ended(guard, page, marks) };
 }
+
+/** Closes the `guard` and its `page`, and answers what the `timersHeld` mark among `marks` says. */
+async function ended(guard: Awaited<ReturnType<typeof openFrozenGuard>>, page: Cdp, marks: readonly { event: string; detail?: Json }[]) {
+  await guard.close();
+  page.close();
+  const held = marks.find((mark) => mark.event === "timersHeld")?.detail as Json;
+  return { held, verdict: `void ${held.void} ${held.voidReasons.join(",")}`, documents: held.documents as HeldDocument[] };
+}
+
+/** What a reader could meet: the role, name and value of every node the tree does not ignore, in order. */
+async function tree(page: Cdp): Promise<string> {
+  const { nodes } = await page.send("Accessibility.getFullAXTree");
+  return (nodes as Json[]).filter((node) => !node.ignored)
+    .map((node) => [node.role?.value, node.name?.value ?? "", node.value?.value ?? ""].join(" | ")).join("\n");
+}
+
+/** The short hash of a tree's `text`; with `--dump` the tree itself is written as `label`. */
+function hashKept(text: string, label: string) {
+  if (dump) writeFileSync(join(dump, `${label}.txt`), text);
+  return createHash("sha256").update(text).digest("hex").slice(0, 12);
+}
+
+async function readTwice(page: Cdp, label: string): Promise<{ at: string; later: string }> {
+  const at = hashKept(await tree(page), `${label}-at`);
+  await new Promise((resolve) => setTimeout(resolve, WATCH_MS));
+  return { at, later: hashKept(await tree(page), `${label}-later`) };
+}
+
+const loaded = (page: Cdp) => until("the page to load", 60_000, async () =>
+  (await page.evaluate("!window.before && location.protocol.startsWith('http') && document.readyState === 'complete'").catch(() => false)) === true);
 
 const summary = (d: HeldDocument) => `${d.path} ${d.wait} moved ${d.movedMs}ms waiting i${d.parked.intervals}/c${d.parked.chains}/f${d.parked.frameLoops}/t${d.parked.timeouts}`
   + ` unprompted ${d.changes.unprompted.count}${d.changes.unprompted.first.map((c) => ` [+${c.msAfterHold}ms ${c.kind} ${c.attribute ?? ""} ${c.element}${c.text ? " text" : ""}]`).slice(0, 4).join("")}`;
@@ -116,7 +125,7 @@ const summary = (d: HeldDocument) => `${d.path} ${d.wait} moved ${d.movedMs}ms w
 let failed = false;
 for (const url of args) {
   if (pressPauseMs !== null) {
-    if (await pressThrough(url, pressPauseMs)) failed = true;
+    failed = await isVoidAfterKeys(url) || failed;
     continue;
   }
   const runs: Awaited<ReturnType<typeof oneStart>>[] = [];

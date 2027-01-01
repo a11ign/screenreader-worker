@@ -173,20 +173,18 @@ test("a page reports its frame callbacks piled up over the limit, and no longer 
   }
 });
 
-// ONE FRAME IS ONE PASS (A11-1251): from every side of the rule.
-
 test("frames asked by real tasks wait while the clock stands, and the next move runs the pile in one pass", { skip: SKIP, timeout: 60_000 }, async () => {
   await held("asks-for-frames.html", async ({ page, input, end }) => {
     await page.evaluate("askFromTasks(true)");
     await until("a pile far over the limit", 10_000, async () => ((await page.evaluate("asked")) as number) > 20_000);
     assert.equal(await page.evaluate("ran"), 0, "none runs while the clock stands");
-    const before = await page.evaluate("asked") as number;
+    const before = (await page.evaluate("asked")) as number;
     await input();
     await page.evaluate("askFromTasks(false)");
     assert.ok(await page.evaluate(`stamps.filter((at) => at === stamps[0]).length >= ${before}`), "one timestamp for all that waited");
     const mark = await end();
     assert.deepEqual(verdictOf(mark), COUNTS);
-    assert.equal(mark.documents[0].movedMs, 4_000);
+    assert.equal(mark.documents[0].movedMs, 4000);
   });
 });
 
@@ -195,13 +193,13 @@ test("a frame that is not rendered runs its pile by the same rule", { skip: SKIP
     const child = "document.querySelector('iframe').contentWindow";
     await page.evaluate("const other = document.createElement('iframe'); other.style.display = 'none'; other.src = 'asks-for-frames.html'; document.body.append(other)");
     await until("the frame", 10_000, async () => (await page.evaluate(`Boolean(${child}.askFromTasks)`)) === true);
-    await input(); // its opening is over once an input's move has run in it
+    await input();
     await page.evaluate(`${child}.askFromTasks(true)`);
-    await until("a pile far over the limit", 10_000, async () => ((await page.evaluate(`${child}.asked`)) as number) > 5_000);
+    await until("a pile far over the limit", 10_000, async () => ((await page.evaluate(`${child}.asked`)) as number) > 5000);
     assert.equal(await page.evaluate(`${child}.ran`), 0);
     await input();
     await page.evaluate(`${child}.askFromTasks(false)`);
-    assert.ok(((await page.evaluate(`${child}.ran`)) as number) > 5_000);
+    assert.ok(((await page.evaluate(`${child}.ran`)) as number) > 5000);
     assert.deepEqual(verdictOf(await end()), COUNTS);
   });
 });
@@ -237,8 +235,8 @@ test("timers and frames due at different times keep their order", { skip: SKIP, 
 
 test("a frame the clock crept past runs at a zero delay, with its timestamp", { skip: SKIP, timeout: 60_000 }, async () => {
   await held("input.html", async ({ page }) => {
-    await page.evaluate("window.seen = []; requestAnimationFrame((at) => seen.push(typeof at)); for (let i = 0; i < 50000; i++) performance.now(); setTimeout(() => seen.push('zero'), 0)");
-    await until("the zero delay", 5_000, async () => ((await page.evaluate("seen.length")) as number) === 2);
+    await page.evaluate("window.seen = []; requestAnimationFrame((at) => seen.push(typeof at)); for (let i = 0; i < 50_000; i++) performance.now(); setTimeout(() => seen.push('zero'), 0)");
+    await until("the zero delay", 5000, async () => ((await page.evaluate("seen.length")) as number) === 2);
     assert.deepEqual(await page.evaluate("seen"), ["number", "zero"]);
   });
 });
@@ -250,66 +248,6 @@ test("a pile too slow for the move's ceiling ends it as slow, and what has not r
     const ran = await page.evaluate("ran") as number;
     const mark = await end();
     assert.deepEqual([mark.voidReasons, mark.ceilings[0].why], [["framesPiledUp"], "slow"]);
-    assert.equal(mark.documents[0].parked.frameLoops, 4_000 - ran);
-  });
-});
-
-// THE CLOCK DOES NOT PASS A MEDIA LOAD THAT IS UNDER WAY (A11-1251).
-
-const orderOf = async (page: Cdp) => await page.evaluate("order") as string[];
-const givenUpOf = (mark: Json) => mark.documents.map((d: Json) => d.mediaGivenUp);
-
-for (const [how, url, options, ended] of [
-  ["a load that fails late", "late.mp4", "{}", "error"],
-  ["a load that fails late on its source child", "late.mp4", "{ asSource: true }", "error"],
-  ["a load that succeeds late", "late.wav", "{}", "loaded"],
-] as const) {
-  test(`${how} ends before a timer that is due after it started`, { skip: SKIP, timeout: 60_000 }, async () => {
-    await held("media-load.html", async ({ page, input, end }) => {
-      await page.evaluate(`void load("${url}", ${options})`);
-      await input();
-      assert.deepEqual(await orderOf(page), [ended, "timer"]);
-      const mark = await end();
-      assert.deepEqual([...verdictOf(mark), givenUpOf(mark)], [...COUNTS, [0]]);
-    });
-  });
-}
-
-test("a load that never ends is given up on once, and counted", { skip: SKIP, timeout: 60_000 }, async () => {
-  await held("media-load.html", async ({ page, input, end }) => {
-    await page.evaluate("void load('never.mp4')");
-    const started = Date.now();
-    await input();
-    const first = Date.now() - started;
-    assert.ok(first >= 1_000 && first < 4_000, `waited ${first} ms`);
-    assert.deepEqual(await orderOf(page), ["timer"]);
-    await input();
-    assert.ok(Date.now() - started - first < 900, "not waited for again");
-    const mark = await end();
-    assert.deepEqual([...verdictOf(mark), givenUpOf(mark)], [...COUNTS, [1]]);
-  });
-});
-
-test("a failing load the page starts again at once has one limit, not one for each try", { skip: SKIP, timeout: 60_000 }, async () => {
-  await held("media-load.html", async ({ page, input, end }) => {
-    await page.evaluate("void load('late.mp4', { retry: true })");
-    await input();
-    assert.equal((await orderOf(page)).at(-1), "error", "the page still tries");
-    assert.ok((await orderOf(page)).includes("timer"), "and the clock went on");
-    const mark = await end();
-    assert.deepEqual([...verdictOf(mark), givenUpOf(mark)], [...COUNTS, [1]]);
-  });
-});
-
-test("an element that loaded has a new limit for its next load", { skip: SKIP, timeout: 60_000 }, async () => {
-  await held("media-load.html", async ({ page, input, end }) => {
-    await page.evaluate("window.video = load('late.wav')");
-    await input();
-    for (const next of [2, 3, 4, 5]) {
-      await page.evaluate(`video.src = "late.wav?${next}"; video.load()`);
-      await input();
-    }
-    assert.equal((await orderOf(page)).filter((what) => what === "loaded").length, 5);
-    assert.deepEqual(givenUpOf(await end()), [0], "five loads of 300 ms each are over one limit in sum");
+    assert.equal(mark.documents[0].parked.frameLoops, 4000 - ran);
   });
 });

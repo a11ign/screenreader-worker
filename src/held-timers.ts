@@ -80,8 +80,6 @@ export type HeldDocument = {
   framesPiled: boolean;
   /** How many times they passed it: a pile that came and went during a move still counts for that move. */
   framePiles: number;
-  /** Media loads that outlasted the move's wait for them, and that it then passed. */
-  mediaGivenUp: number;
   /** Every report of it, the document's first one first, each at the time the WORKER got it: the page's clock is held. */
   visibility: { count: number; first: { hidden: boolean; atEpochMs: number }[] };
 };
@@ -101,7 +99,7 @@ export type Ceiling = {
 };
 
 const emptyDocument = (origin: string, path: string, hidden: boolean, atEpochMs: number): HeldDocument => ({
-  origin, path, hidden, wait: "notWaited", framesPiled: false, framePiles: 0, mediaGivenUp: 0,
+  origin, path, hidden, wait: "notWaited", framesPiled: false, framePiles: 0,
   visibility: { count: 1, first: [{ hidden, atEpochMs }] },
   parked: { intervals: 0, chains: 0, frameLoops: 0, timeouts: 0, delays: [] },
   ranAfterInput: 0,
@@ -140,7 +138,6 @@ function note(record: HeldDocument, message: Untyped, { contextId, now, events }
   } else if (message.kind === "moved") noteMoved(record, message);
   else if (message.kind === "visibility") noteVisibility(record, message.hidden === true, now());
   else if (message.kind === "frames") noteFrames(record, message.piled === true);
-  else if (message.kind === "mediaGivenUp") record.mediaGivenUp += 1;
   else if (message.kind === "watching") record.changes.unprompted = { count: 0, first: [] };
   else if (message.kind === "activated") events?.activated();
   else if (message.kind === "loaded") events?.loaded(contextId);
