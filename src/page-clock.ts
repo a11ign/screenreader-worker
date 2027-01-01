@@ -116,7 +116,12 @@ const GATE_SOURCE = `  const Media = globalThis.HTMLMediaElement;
   // An element with no source (empty, or none it can use) or with an error waits for nothing.
   const isLoading = (el) => !el.error && el.networkState !== Media.NETWORK_EMPTY && el.networkState !== Media.NETWORK_NO_SOURCE
     && (playing.has(el) || (el.readyState < Media.HAVE_CURRENT_DATA && !idleForGood(el)));
-  const loadingMedia = () => Media ? [...new Set([...document.querySelectorAll("video, audio"), ...noted])].filter(isLoading) : [];
+  // One that is not in the document and waits for nothing is let go: its next load, play or source notes it again.
+  const loadingMedia = () => {
+    if (!Media) return [];
+    for (const el of noted) if (!isLoading(el)) noted.delete(el);
+    return [...new Set([...document.querySelectorAll("video, audio"), ...noted])].filter(isLoading);
+  };
   const ask = (elements) => new Promise((resolve) => {
     const seq = ++asked;
     const done = (verdict, waitedMs) => {

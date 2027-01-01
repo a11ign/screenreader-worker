@@ -41,6 +41,12 @@ async function fixtureUrls() {
   return FIXTURES.map((name) => `${url}${name}.html`);
 }
 
+/** What `--dump` calls the trees of one `start` of `url`: the small pages of one site share its port. */
+function labelOf(url: string, start: number) {
+  const name = FIXTURES.find((fixture) => url.endsWith(`/${fixture}.html`));
+  return [new URL(url).port, name, start].filter(Boolean).join("-");
+}
+
 function pauseOf(text: string | undefined) {
   const ms = Number(text);
   if (Number.isNaN(ms)) throw new TypeError("--press needs the pause in milliseconds");
@@ -160,7 +166,7 @@ for (const url of args) {
   }
   const runs: Awaited<ReturnType<typeof oneStart>>[] = [];
   for (let start = 1; start <= STARTS && !(isOneTree && isSplit(runs)); start++) {
-    const run = await oneStart(url, `${new URL(url).port}-${FIXTURES.findIndex((name) => url.endsWith(`/${name}.html`))}-${start}`);
+    const run = await oneStart(url, labelOf(url, start));
     runs.push(run);
     console.log(`${url} start ${start}: load ${run.first.at}/${run.first.later} reload ${run.reload.at}/${run.reload.later} ${run.verdict}`);
     for (const document of run.documents) console.log(`    ${summary(document)}`);

@@ -192,9 +192,19 @@ export function createHeldRecord(events?: HeldEvents, now: () => number = Date.n
 
 /** Whether a binding's report, its `executionContextId` and `payload`, is a document's question before its clock goes on, handed to `events` if it is. */
 function isQuestion({ executionContextId, payload }: Untyped, events?: HeldEvents) {
-  if (!String(payload).startsWith('{"kind":"ask"')) return false;
-  events?.ask?.(executionContextId, questionOf(JSON.parse(payload)));
-  return true;
+  const question = questionIn(String(payload));
+  if (question) events?.ask?.(executionContextId, question);
+  return question !== null;
+}
+
+/** The question in a binding's `payload`, or null: the page can call the binding too, with anything. */
+function questionIn(payload: string) {
+  const message = payload.startsWith('{"kind":"ask"') ? parsedOrNull(payload) : null;
+  return Array.isArray(message?.media) ? questionOf(message) : null;
+}
+
+function parsedOrNull(text: string) {
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 type Send = (method: string, params?: object) => Promise<Untyped>;
@@ -474,7 +484,7 @@ const ENDLESS_TYPES = new Set(["EventSource", "WebSocket"]);
 const UNTOLD_TYPES = new Set(["Ping", "Prefetch", "Preflight", "CSPViolationReport", "Manifest"]);
 const REPEATABLE_TYPES = new Set(["XHR", "Fetch"]);
 
-const askedMedia = (element: Untyped) => ({ id: Number(element.id), url: String(element.url) });
+const askedMedia = (element: Untyped) => ({ id: Number(element?.id), url: String(element?.url) });
 
 /** What a document asks before its clock goes on, out of its report, `message`. */
 const questionOf = (message: Untyped) => ({
@@ -497,7 +507,8 @@ const loadGateState = ({ now, send }: Pick<HeldGuardSeams, "now" | "send">, limi
 /**
  * The page's question before its clock goes to a later time (A11-1264). "go": nothing it can act on is open and nothing
  * has ended since it last asked. "again": a load ended, so what it causes has still to happen at the present time. While
- * loads are open and none ends, the question waits, `limitMs` at most for a load and for a whole preparation or input.
+ * loads are open and none ends, the question waits, `limitMs` at most for a load. The clock stands for `limitMs` at
+ * most in a whole preparation or input, between questions too: after that the answer is "go", whatever the page loads.
  * `seams` are the worker's clock and the session the answer goes back on.
  */
 export function createLoadGate(seams: Pick<HeldGuardSeams, "now" | "send">, limitMs = LOAD_LIMIT_MS) {
@@ -505,10 +516,16 @@ export function createLoadGate(seams: Pick<HeldGuardSeams, "now" | "send">, limi
   return {
     handle: (message: Untyped) => onSessionEvent(gate, message),
     ask: (contextId: number, question: ReturnType<typeof questionOf>) => ask(gate, contextId, question),
-    begin: () => { gate.atBeginMs = waitedMs(gate); },
+    begin: () => begin(gate),
     waitedMs: () => waitedMs(gate),
     closingReport: () => closingReport(gate),
   };
+}
+
+/** A preparation or an input has the whole limit of the `gate`: what the clock stood for before it is not counted to it. */
+function begin(gate: ReturnType<typeof loadGateState>) {
+  stopWaiting(gate);
+  Object.assign(gate, { atBeginMs: gate.totalMs, since: gate.asking.size > 0 ? gate.now() : undefined });
 }
 
 /** Every session's events, `message`, reach the `gate`: a worker and a frame in another process load for the page too. */
@@ -523,6 +540,7 @@ function ask(gate: ReturnType<typeof loadGateState>, contextId: number, question
   gate.book.reads(contextId, question);
   gate.book.media(contextId, question.media);
   gate.asking.set(contextId, pendingOf(question.seq, gate.now()));
+  Object.assign(gate, { since: gate.since ?? gate.now() });
   settle(gate);
 }
 
@@ -530,6 +548,7 @@ function ask(gate: ReturnType<typeof loadGateState>, contextId: number, question
 function closingReport(gate: ReturnType<typeof loadGateState>) {
   gate.asking.clear();
   settle(gate);
+  stopWaiting(gate);
   return { waitedMs: Math.round(waitedMs(gate)), ...gate.book.report() };
 }
 
@@ -539,7 +558,6 @@ function settle(gate: ReturnType<typeof loadGateState>) {
   if (gate.asking.size > 0) giveUpWhatIsDue(gate);
   for (const [contextId, pending] of gate.asking) answerIfDue(gate, contextId, pending);
   if (gate.asking.size > 0) waitForLimit(gate);
-  else stopWaiting(gate);
 }
 
 function giveUpWhatIsDue(gate: ReturnType<typeof loadGateState>) {
@@ -549,12 +567,20 @@ function giveUpWhatIsDue(gate: ReturnType<typeof loadGateState>) {
 
 function answerIfDue(gate: ReturnType<typeof loadGateState>, contextId: number, { seq, askedAt }: ReturnType<typeof pendingOf>) {
   const hasEnded = gate.book.ends() > (gate.endsSeen.get(contextId) ?? 0);
-  if (!hasEnded && gate.book.size() > 0) return;
+  const isSpent = leftMs(gate) <= 0;
+  if (!isSpent && !hasEnded && gate.book.size() > 0) return;
   gate.asking.delete(contextId);
   gate.endsSeen.set(contextId, gate.book.ends());
-  if (!hasEnded) gate.book.moved();
-  const word = `${seq}, "${hasEnded ? "again" : "go"}", ${gate.now() - askedAt}`;
+  const isAgain = hasEnded && !isSpent;
+  if (!isAgain) goOn(gate);
+  const word = `${seq}, "${isAgain ? "again" : "go"}", ${gate.now() - askedAt}`;
   answer(gate, contextId, `globalThis.${PAGE_KEY}?.word(${word})`);
+}
+
+/** The `gate` lets the clock go to a later time: it stands no longer unless another document still asks. */
+function goOn(gate: ReturnType<typeof loadGateState>) {
+  gate.book.moved();
+  if (gate.asking.size === 0) stopWaiting(gate);
 }
 
 /** `send`s the `expression` to the document `contextId`; one that went while it waited cannot be told. */
@@ -565,7 +591,7 @@ function answer({ send }: ReturnType<typeof loadGateState>, contextId: number, e
 function waitForLimit(gate: ReturnType<typeof loadGateState>) {
   const untilLimitMs = Math.min(leftMs(gate), gate.book.nextLimitMs());
   const timer = setTimeout(() => settle(gate), Math.max(1, untilLimitMs));
-  Object.assign(gate, { timer, since: gate.since ?? gate.now() });
+  Object.assign(gate, { timer });
 }
 
 function stopWaiting(gate: ReturnType<typeof loadGateState>) {
@@ -584,10 +610,12 @@ function leftMs(gate: ReturnType<typeof loadGateState>) {
 function forget(gate: ReturnType<typeof loadGateState>, contextId: number) {
   gate.asking.delete(contextId);
   gate.book.forget(contextId);
+  if (gate.asking.size === 0) stopWaiting(gate);
 }
 
 function forgetAll(gate: ReturnType<typeof loadGateState>) {
   for (const contextId of gate.asking.keys()) forget(gate, contextId);
+  stopWaiting(gate);
 }
 
 /** One load from the moment `since`, on the `session` and in the frame and document its `event` names. */

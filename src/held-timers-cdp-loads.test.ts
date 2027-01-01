@@ -47,9 +47,9 @@ for (const kind of ["script", "fetch", "xhr", "media", "slow-body", "chain"]) {
   });
 }
 
-/** What the mark says of a page whose load, of this `kind`, has no end, and how far its own interval got; one is given up after `loadLimitMs`. */
-async function endless(kind: string, loadLimitMs: number) {
-  const copy = await loadSite(() => 0);
+/** What the mark says of a page whose load, of this `kind`, has no end, and how far its own interval got; one is given up after `loadLimitMs`, and each is answered after `delayMs`. */
+async function endless(kind: string, loadLimitMs: number, delayMs = 0) {
+  const copy = await loadSite(() => delayMs);
   const seen: Seen = {};
   try {
     await withLoadHold(async ({ page, load, end }) => {
@@ -85,4 +85,9 @@ browserTest("a long poll is given up at the limit, the mark says so without its 
 browserTest("a poll that asks again as soon as it is answered does not hold the page still", { timeout: 60_000 }, async () => {
   const { mark, turns } = await endless("poll", 5000);
   assert.deepEqual([turns, mark.void, mark.loads.givenUp.count], [30, false, 0]);
+});
+
+browserTest("scripts that each bring the next do not stall the clock past the limit", { timeout: 60_000 }, async () => {
+  const { mark, turns } = await endless("scripts", 500, 20);
+  assert.deepEqual([turns, mark.void, mark.ceilings], [30, false, undefined]);
 });
