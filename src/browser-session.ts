@@ -2588,8 +2588,9 @@ async function pageNumber(expression: string): Promise<number | null> {
  * own scripts see (through open shadow roots and same-origin frames). Where the focus is further inside it, in a
  * closed or a browser-made shadow root (a media or a date control), it is `<frame path>|<host id>><part id>`, with the
  * innermost part (A11-1257), so that the walk tells the control's stops apart. null where it cannot be named exactly: in
- * a cross-origin frame, in a frame inside a closed or browser-made shadow root, and where reading the inside fails. Never throws: a failed read
- * is { inPage: null, identity: null, pageAnswered }, which the walk treats as unknown while the page answered.
+ * a cross-origin frame, in a frame inside a closed or browser-made shadow root, and where reading the inside fails.
+ * Never throws: a failed read is { inPage: null, identity: null, pageAnswered }, which the walk treats as unknown while
+ * the page answered.
  */
 export const FOCUS_IDENTITY_EXPRESSION = `(() => {
   const path = [];

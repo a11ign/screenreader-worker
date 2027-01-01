@@ -97,6 +97,7 @@ test("focus on an element gives its identity, and the page answered", async () =
   });
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
 });
+
 const PART_FOCUSED = { result: { objectId: "part" } };
 
 test("focus on a part inside a shadow root names the host and the part", async () => {
