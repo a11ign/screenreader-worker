@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "../src/frozen-page.ts";
 import { heldMoves, type HeldDocument } from "../src/held-timers.ts";
-import { press } from "../src/held-timers-harness.ts";
+import { press, type Mark } from "../src/held-timers-harness.ts";
 import { connect, launch, until, type Cdp, type Json } from "../src/js-dialog-chromium-harness.ts";
 
 const STARTS = 5;
@@ -48,7 +48,7 @@ async function isVoidAfterKeys(url: string) {
   });
 }
 
-/** Prints the verdict on `url` from what its capture ended with, and answers whether it is void. */
+/** Prints the verdict on `url` from what its capture ended with (`held`, `verdict`, `documents`), and answers whether it is void. */
 function reported(url: string, { held, verdict, documents }: Awaited<ReturnType<typeof ended>>) {
   const piles = documents.reduce((all, d) => all + d.framePiles, 0);
   console.log(`${url} ${verdict}, ceilings ${held.ceilings?.length ?? 0}, frame piles ${piles}`);
@@ -80,7 +80,7 @@ async function inNewBrowser<T>(url: string, body: (open: Awaited<ReturnType<type
 
 /** The guard on the page of the browser at `port`, with `url` loaded and prepared. */
 async function prepared(port: number, url: string) {
-  const marks: { event: string; detail?: Json }[] = [];
+  const marks: Mark[] = [];
   const guard = await openFrozenGuard({ port, host: new URL(url).hostname, clock: DEFAULT_FROZEN_CLOCK, holdTimers: true, diag: { mark: (event, detail) => marks.push({ event, detail }) } });
   const page = await connect(port);
   await page.send("Page.navigate", { url });
@@ -90,14 +90,14 @@ async function prepared(port: number, url: string) {
 }
 
 /** Closes the `guard` and its `page`, and answers what the `timersHeld` mark among `marks` says. */
-async function ended(guard: Awaited<ReturnType<typeof openFrozenGuard>>, page: Cdp, marks: readonly { event: string; detail?: Json }[]) {
+async function ended(guard: Awaited<ReturnType<typeof openFrozenGuard>>, page: Cdp, marks: readonly Mark[]) {
   await guard.close();
   page.close();
   const held = marks.find((mark) => mark.event === "timersHeld")?.detail as Json;
   return { held, verdict: `void ${held.void} ${held.voidReasons.join(",")}`, documents: held.documents as HeldDocument[] };
 }
 
-/** What a reader could meet: the role, name and value of every node the tree does not ignore, in order. */
+/** What a reader of `page` could meet: the role, name and value of every node the tree does not ignore, in order. */
 async function tree(page: Cdp): Promise<string> {
   const { nodes } = await page.send("Accessibility.getFullAXTree");
   return (nodes as Json[]).filter((node) => !node.ignored)
