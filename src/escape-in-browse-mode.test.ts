@@ -143,6 +143,36 @@ describe("a capture by our NVDA", () => {
     expect(keys).not.toContain("escape");
     expect(held).toMatchObject([{ where: "firstAnchor", escapeHeldInBrowseMode: true }]);
   });
+
+  /** A capture that starts in focus mode, where the page does not hear an Escape. */
+  async function captureFromFocusMode(at: { isFieldFocused: boolean; hasModalOpened: boolean }) {
+    Object.assign(world, at);
+    fake().mode = "focus";
+    const read = answering("Some text", HOME);
+    fake().reply = (key) => {
+      if (key === "escape" || key === "nvda+space") fake().mode = "browse";
+      return read(key);
+    };
+    return capture();
+  }
+
+  test("in focus mode with no modal, presses the first anchor's Escape though focus reads clear", async () => {
+    const { keys, held } = await captureFromFocusMode({ isFieldFocused: false, hasModalOpened: false });
+    expect(keys[0]).toBe("escape");
+    expect(held).toEqual([]);
+  });
+
+  test("in focus mode with a modal from the wait and a field focused, presses the Escape", async () => {
+    const { keys, held } = await captureFromFocusMode({ isFieldFocused: true, hasModalOpened: true });
+    expect(keys[0]).toBe("escape");
+    expect(held).toEqual([]);
+  });
+
+  test("in focus mode with a modal from the wait and focus clear, holds for that dialog", async () => {
+    const { keys, held } = await captureFromFocusMode({ isFieldFocused: false, hasModalOpened: true });
+    expect(keys[0]).toBe("control+home");
+    expect(held).toMatchObject([{ where: "firstAnchor", escapeHeldForDialogOfTheWait: true }]);
+  });
 });
 
 const dialog = (name: string | null) => ({ open: name !== null, name });
