@@ -193,15 +193,18 @@ function firstAnchorHold(diag: Diag, modalOpenedInWait: boolean): () => Promise<
   };
 }
 
-/** A11-743: the Tab walk's clock, from the last `walkPresses` mark; `null` when no walk ran. */
+/**
+ * A11-743: the Tab walk's clock, from the last `walkPresses` mark of `entries`; `null` when no walk ran. A press that only tried the start
+ * (A11-1220) is no step of the walk, so it is left out and a dialog is not counted past it.
+ */
 function walkClockFrom(entries: readonly object[]) {
-  type Mark = { event?: string; pressTimes?: number[]; walkEndedAtMs?: number | null; installed?: boolean };
+  type Mark = { event?: string; pressTimes?: number[]; walkEndedAtMs?: number | null; rejectedPresses?: number; installed?: boolean };
   const all = entries as Mark[];
   // Only the walks after this attempt's install: the diagnostics sink is shared by a capture's retries, and an earlier attempt's walk is not this one's clock.
   const installedAt = all.map((entry) => entry.event).lastIndexOf("dialogWatchInstall");
   const marks = all.slice(installedAt + 1).filter((entry) => entry.event === "walkPresses");
   const last = marks[marks.length - 1];
-  return last?.pressTimes ? { pressTimes: last.pressTimes, walkEndedAtMs: last.walkEndedAtMs ?? null } : null;
+  return last?.pressTimes ? { pressTimes: last.pressTimes.slice(last.rejectedPresses ?? 0), walkEndedAtMs: last.walkEndedAtMs ?? null } : null;
 }
 
 /**

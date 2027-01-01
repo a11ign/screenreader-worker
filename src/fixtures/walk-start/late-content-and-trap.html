@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Late content and a dialog that keeps Tab</title>
+</head>
+<body>
+<a href="#main" id="skip">Skip to main content</a>
+<nav id="links">
+<a href="#l1">Early link 1</a>
+<a href="#l2">Early link 2</a>
+<a href="#l3">Early link 3</a>
+<a href="#l4">Early link 4</a>
+<a href="#l5">Early link 5</a>
+<a href="#l6">Early link 6</a>
+<a href="#l7">Early link 7</a>
+<a href="#l8">Early link 8</a>
+<a href="#l9">Early link 9</a>
+<a href="#l10">Early link 10</a>
+<a href="#l11">Early link 11</a>
+<a href="#l12">Early link 12</a>
+</nav>
+<main id="main"><h1>Orders</h1><div id="late"></div></main>
+<footer>
+<a href="#terms" id="footer-link">Terms</a>
+<a href="#privacy">Privacy</a>
+</footer>
+<div role="dialog" aria-modal="true" aria-labelledby="welcome">
+<h2 id="welcome">Welcome</h2>
+<button id="close">Close</button>
+<button>Take me there</button>
+<button>No thanks</button>
+</div>
+<script>
+  // On its first load in a browsing session the page adds most of its links after it has settled; on later loads it has them at once. A test
+  // that does not need the wait to outlast a capture's settling names a shorter one with `?lateMs=`.
+  const late = document.getElementById("late");
+  const addLinks = () => {
+    for (let i = 1; i <= 160; i += 1) {
+      const link = document.createElement("a");
+      link.href = "#item" + i;
+      link.textContent = "Item " + i + " ";
+      late.append(link);
+    }
+  };
+  if (sessionStorage.getItem("seen")) addLinks();
+  else setTimeout(addLinks, Number(new URLSearchParams(location.search).get("lateMs") || 8000));
+  sessionStorage.setItem("seen", "1");
+  // The dialog takes focus on load and keeps Tab among its own buttons.
+  const buttons = [...document.querySelectorAll("[role=dialog] button")];
+  document.querySelector("[role=dialog]").addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    event.preventDefault();
+    const next = buttons.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
+    buttons[(next + buttons.length) % buttons.length].focus();
+  });
+  addEventListener("load", () => buttons[0].focus());
+</script>
+</body>
+</html>

@@ -83,7 +83,7 @@ export const WORKER_FILES = [
   // Whether a sweep has found its place again after a cancelled key (A11-918); `capture-probes.ts` imports it. Guidepup-free.
   "sweep-place.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
-  "tab-walk.ts",
+  "tab-walk.ts",  "tab-walk.types.ts",
   // A11-726: a focus read that degrades to "unread", and a navigation load that does not need the load event. `capture-probes.ts` and
   // `browser-session.ts` import them, so the guest runs them. Guidepup-free.
   "focus-read.ts",

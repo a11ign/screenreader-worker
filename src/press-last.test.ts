@@ -238,6 +238,7 @@ rs.mock("./browser-session.ts", () => {
         : params.expression?.startsWith("(window.__a11ignCancelKeys") ? true : { installed: true, framesNotWatched: 0 } } }),
     }),
     FOCUS_RESTORE_EXPRESSION: "",
+    readTabStopsBefore: async () => 0,
     readLeftPageEvidence: async () => ({ focus: "document", tabbableAfter: world.state.tabbableAhead }),
     refocusStop: async () => { world.state.refocuses += 1; await world.state.onRefocus?.(); },
   };

@@ -490,4 +490,10 @@
  *
  * A bump: a v67 capture by our NVDA may hold "" for a key that NVDA answered late.
  */
-export const CAPTURE_PROTOCOL_VERSION = 68;
+/**
+ * 68 -> 69, A11-1220: a Tab walk after a reload confirms its start (the reader's cursor and the browser's focus start both at
+ * the top) before it records a stop, and a start it cannot confirm makes `focusOrder` a failed observation.
+ *
+ * A bump: a v68 capture may hold a walk that began mid-page after a reload.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 69;

@@ -6,10 +6,11 @@
  * No imports from the NVDA side, so a test can drive them without NVDA or Edge.
  */
 import { FAULT, captureFault } from "./capture-faults.ts";
-import { pacedHeldMs, pacedWait } from "./own-nvda/pace.ts";
 import {
   CAPTURE_HARD_TIMEOUT_DEFAULT_MS, DEFAULT_BUDGET_MS, FOCUS_CYCLE_CONFIRM, WORST_CASE_STARTUP_MS, focusOrderCycled,
 } from "./capture-pure.ts";
+import { pacedHeldMs, pacedWait } from "./own-nvda/pace.ts";
+import type { ConfirmingSeams, StartConfirmed, StartSeams, WalkBounds, WalkLoop, WalkOutcome } from "./tab-walk.types.ts";
 
 /** Presses Tab at most this many times. The walk's length is decided by the page and by this cap, never by the clock (A11-710). */
 export const MAX_TAB_STOPS = 150;
@@ -243,6 +244,9 @@ export interface LeftPageEvidence {
 
 export type WalkPress = WalkStep & { phrase: string; unread?: boolean };
 
+/** The most tries a walk after a reload makes to confirm its start (A11-1220). */
+export const START_TRIES = 3;
+
 /** Everything the walk does to the world. A test scripts these; `walkTabOrder` (capture-probes.ts) wires the live ones. */
 export interface WalkSeams {
   /** Tab once, then say what NVDA said and where focus is, folded into `state` by `nextWalkStep`. */
@@ -261,6 +265,11 @@ export interface WalkSeams {
   confirmLeftPage: (state: WalkState) => Promise<LeftPageEvidence>;
   /** Focus the last recorded stop and press Tab once more. */
   retryFromLastStop: (state: WalkState) => Promise<WalkPress>;
+  /**
+   * Given only for a walk after a reload (A11-1220): the reader's cursor may then be left mid-page, and its Tab goes on from the cursor, so the
+   * start is confirmed before a stop is recorded.
+   */
+  confirmStart?: StartSeams;
 }
 
 /** What the walk's final reset found and left: who held focus when it ran (`heldBefore`) and who held it after (`heldAfter`; `null` is the document). */
@@ -279,6 +288,10 @@ export interface WalkResult {
   lastPhrase: string | null;
   startCheck: { inPage: boolean | null; retried: boolean };
   walkBeganInside: boolean | null;
+  /** Null when the walk did not have to confirm its start. */
+  startConfirmed: StartConfirmed | null;
+  /** How many of `pressTimes`, from the front, were tries at the start whose stops the walk did not keep. */
+  rejectedPresses: number;
   /** `seams.now()` immediately before each Tab press the walk sent (the retry press included), so a dialog seen at time t is placed at a step (A11-743). */
   pressTimes: number[];
   /** `seams.now()` when the walk ended; `null` when it threw. */
@@ -302,16 +315,17 @@ export interface WalkResult {
  * A browser-UI phrase (Edge's own toolbar spoke) is the page's real end and ends it at once.
  */
 export async function runTabWalk(rawSeams: WalkSeams, limitAt: number, maxStops: number = MAX_TAB_STOPS): Promise<WalkResult> {
-  const state = newWalkState();
+  const unwalked = newWalkState();
   const result: WalkResult = {
-    state, stops: state.stops, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
+    state: unwalked, stops: unwalked.stops, startConfirmed: null, rejectedPresses: 0, stop: "cap", lastPhrase: null, startCheck: { inPage: null, retried: false }, walkBeganInside: null, documentStart: null,
     pressTimes: [], walkEndedAtMs: null,
   };
   const seams = withPressLimits(rawSeams, result.pressTimes);
   let recovered = 0;
   for (let i = 0; i < maxStops; i += 1) {
-    if (seams.now() > limitAt) throw walkDeadlineFault(state.stops.length, maxStops);
-    let step = await (i === 0 ? firstTab(seams, state, result) : seams.press(state));
+    if (seams.now() > limitAt) throw walkDeadlineFault(result.state.stops.length, maxStops);
+    let step = await (i === 0 ? walkStart(seams, result, { limitAt, maxStops }) : seams.press(result.state));
+    const { state } = result;
     if (i === 0 && !step.end) result.walkBeganInside = await seams.firstStopRead();
     if (endedByCdpLeftPage(step, state)) {
       const evidence = await seams.confirmLeftPage(state);
@@ -377,6 +391,97 @@ async function answeredInTime(press: Promise<WalkPress>, state: WalkState, press
 /** Called before each key a press sends: one the walk gave up on must not type into the screen reader of the capture after it. */
 export function stopIfAbandoned(state: WalkState): void {
   if (state.abandoned) throw captureFault(FAULT.FOCUS_WALK_DEADLINE, "the Tab walk gave up on this press");
+}
+
+type StartAttempt = Awaited<ReturnType<typeof tryStart>>;
+
+/**
+ * The walk's first stop, within `limitAt` and `maxStops` of `bounds`, folded into `result`. Without `confirmStart` on `seams`, one Tab from
+ * the document start. With it (A11-1220), each try puts the reader's cursor at the top before that Tab, and the start is confirmed when no tab
+ * stop comes before the landing element, or when two tries in a row land on the same one. Two and not "the first tab stop": a reader may rightly
+ * begin a little below it, and a cursor that was not reset moves on, so a wrong start does not repeat. Each try has a `WalkState` of its own;
+ * only the last one's goes on into the walk.
+ */
+async function walkStart(seams: WalkSeams, result: WalkResult, bounds: WalkBounds): Promise<WalkPress> {
+  const { confirmStart } = seams;
+  if (!confirmStart) return firstTab(seams, result.state, result);
+  return confirmedStart({ ...seams, confirmStart }, result, bounds);
+}
+
+/** `walkStart`'s tries, for `seams` that confirm the start, within `bounds`, until one is kept in `result`. */
+async function confirmedStart(seams: ConfirmingSeams, result: WalkResult, bounds: WalkBounds): Promise<WalkPress> {
+  const tries: StartAttempt[] = [];
+  for (;;) {
+    tries.push(await tryStart(seams, result, bounds));
+    if (isLastTry(tries)) return keepLastTry(result, tries);
+  }
+}
+
+/** One try: the cursor to the top, then the first Tab of `seams` into a walk of its own, its press stamped in `result`, unless `limitAt` of the bounds has passed (`maxStops` is named in that fault). */
+async function tryStart(seams: ConfirmingSeams, result: WalkResult, { limitAt, maxStops }: WalkBounds) {
+  if (seams.now() > limitAt) throw walkDeadlineFault(0, maxStops);
+  const rejectedPresses = result.pressTimes.length;
+  Object.assign(result, { startCheck: { inPage: null, retried: false } });
+  const state = newWalkState();
+  const said = await seams.confirmStart.cursorToTop();
+  const step = await firstTab(seams, state, result);
+  const identity = landedOn(state);
+  const before = await seams.confirmStart.tabStopsBefore(identity);
+  return { state, step, identity, rejectedPresses, record: { said, phrase: step.phrase, before } };
+}
+
+/** The last of `tries` confirms the start, is the `START_TRIES`th, or found the browser lost. */
+function isLastTry(tries: readonly StartAttempt[]): boolean {
+  return isAtStart(tries) || tries.length === START_TRIES || tries.at(-1)?.step.end === "browser-lost";
+}
+
+/** No tab stop comes before where the last of `tries` landed, or it landed where the one before it did. */
+function isAtStart(tries: readonly StartAttempt[]): boolean {
+  const last = tries.at(-1);
+  return last?.record.before === 0 || (typeof last?.identity === "string" && last.identity === tries.at(-2)?.identity);
+}
+
+/** The walk goes on from the last of `tries`: its state and press become `result`'s, with what every try read. */
+function keepLastTry(result: WalkResult, tries: readonly StartAttempt[]): WalkPress {
+  const { state, step, rejectedPresses } = tries.at(-1) as StartAttempt;
+  const startConfirmed = { confirmed: isAtStart(tries), tries: tries.map(({ record }) => record) };
+  Object.assign(result, { state, stops: state.stops, rejectedPresses, startConfirmed });
+  return step;
+}
+
+/** The identity of the element the first Tab of `state` landed on, read or unread. */
+function landedOn(state: WalkState): string | null {
+  return state.identities[0] ?? state.unread[0]?.identity ?? null;
+}
+
+/**
+ * The smallest run of elements the walk of `identities` ended up repeating, when it made at least two full laps of it (A11-1220). A stop with no
+ * identity matches none. It is a record only: it ends no walk and drops no stop, since going round is what a page that keeps focus in a dialog does.
+ */
+export function repeatingRun(identities: readonly (string | null)[]): WalkLoop | null {
+  for (let length = 1; 2 * length <= identities.length; length += 1) {
+    const run = runOfLength(identities, length);
+    if (run.laps >= 2) return run;
+  }
+  return null;
+}
+
+/** The tail of `identities` that repeats every `length` stops: where it begins and how many full laps it makes. */
+function runOfLength(identities: readonly (string | null)[], length: number): WalkLoop {
+  let firstAt = identities.length - length;
+  while (firstAt > 0 && identities[firstAt - 1] !== null && identities[firstAt - 1] === identities[firstAt - 1 + length]) firstAt -= 1;
+  return { length, firstAt, laps: Math.floor((identities.length - firstAt) / length) };
+}
+
+/**
+ * Why the walk is no reading of the page's tab order, or null when it is one: a Tab press in `swallowed` that failed in a walk whose `stop` says
+ * it did not get round (A11-1122), or a start that `startConfirmed` says could not be confirmed (A11-1220).
+ */
+export function walkFailureMessage({ stop, swallowed, startConfirmed }: WalkOutcome): string | null {
+  const [firstSwallowed] = swallowed;
+  if (firstSwallowed !== undefined && stop !== "cycled") return firstSwallowed;
+  if (!startConfirmed || startConfirmed.confirmed) return null;
+  return `the walk's start was not confirmed after ${startConfirmed.tries.length} tries, so it may have begun mid-page`;
 }
 
 /** The walk's first Tab, asserted to land inside the page: when it does not, bring the window forward, reset and Tab again once. */

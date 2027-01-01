@@ -34,8 +34,8 @@ test("a page with no dialog is [] and a collect that throws is null with the err
   assert.deepEqual(broken.marks, [{ event: "dialogWatch", entryCount: null, dropped: 0, targetMatch: null, error: "socket closed", frames: null }]);
 });
 
-test("protocol 68, and the guest gets the three files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
-  assert.equal(CAPTURE_PROTOCOL_VERSION, 68);
+test("protocol 69, and the guest gets the three files (the capture's own wiring is run in dialog-watch-capture-core.test.ts)", () => {
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 69);
   assert.ok(WORKER_FILES.includes("capture-events.ts") && WORKER_FILES.includes("dialog-watch.ts"));
   assert.ok(WORKER_FILES.includes("dialog-frame-watch.ts"));
 });
@@ -53,4 +53,10 @@ test("the dialogWatch mark says how the frames were watched, the reload's frames
   const { marks, diag } = diagnostics([{ event: "dialogWatchCarried", entries: [], frames: { watched: 2, failed: 1, error: "first" } }]);
   await finishDialogWatch(diag, 10_000, async () => ({ entries: [entry], targetMatch: "matched", frames: { watched: 3, failed: 0, error: null } }));
   assert.deepEqual(marks[0].frames, { watched: 5, failed: 1, error: "first" });
+});
+
+test("a press that only tried the walk's start is no step of the walk (A11-1220)", async () => {
+  const { diag } = diagnostics([{ event: "dialogWatchInstall" }, { event: "walkPresses", pressTimes: [10_000, 11_000, 12_000, 13_000], walkEndedAtMs: 14_000, rejectedPresses: 2 }]);
+  const events = await finishDialogWatch(diag, 0, async () => ({ entries: [entry], targetMatch: "matched" }));
+  assert.equal(events?.[0]?.step, 1);
 });
