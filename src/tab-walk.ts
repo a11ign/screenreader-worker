@@ -421,6 +421,7 @@ async function confirmedStart(seams: ConfirmingSeams, result: WalkResult, bounds
 async function tryStart(seams: ConfirmingSeams, result: WalkResult, { limitAt, maxStops }: WalkBounds) {
   if (seams.now() > limitAt) throw walkDeadlineFault(0, maxStops);
   const rejectedPresses = result.pressTimes.length;
+  Object.assign(result, { startCheck: { inPage: null, retried: false } });
   const state = newWalkState();
   const said = await seams.confirmStart.cursorToTop();
   const step = await firstTab(seams, state, result);

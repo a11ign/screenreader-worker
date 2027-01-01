@@ -91,5 +91,8 @@ test("the stops before the first stop, a footer link and a dialog button; none f
     assert.equal(await before("close"), 175);
     assert.equal(await stopsBeforeFocused(evaluate, "document.activeElement.blur()"), null);
     assert.equal(await readTabStopsBefore("0|5"), null, "an element in a frame");
+    await evaluate(`document.body.prepend(document.createElement("div")); document.body.firstChild.attachShadow({ mode: "open" }).innerHTML = "<a href=#x>In a shadow root</a>"`);
+    assert.equal(await before("skip"), null, "a stop the count cannot see may come before it");
+    assert.equal(await before("footer-link"), 173, "a count above none stands");
   });
 });

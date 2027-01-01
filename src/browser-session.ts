@@ -2643,11 +2643,15 @@ const TAB_ORDER_SOURCE = `(doc, selector) => {
 
 /**
  * Page side, run on an element (A11-1220): how many rendered tab stops come before it. Null when the element is not one
- * `TABBABLE_SELECTOR` finds, as `TABBABLE_AFTER_FUNCTION` answers.
+ * `TABBABLE_SELECTOR` finds, as `TABBABLE_AFTER_FUNCTION` answers, and where "none before" cannot be said: a shadow root ahead of it holds
+ * what the selector does not see.
  */
 export const TABBABLE_BEFORE_FUNCTION = `function (selector) {
   const at = (${TAB_ORDER_SOURCE})(this.ownerDocument, selector).indexOf(this);
-  return at < 0 ? null : at;
+  if (at !== 0) return at < 0 ? null : at;
+  const unseen = Array.prototype.some.call(this.ownerDocument.querySelectorAll("*"),
+    (host) => host.shadowRoot && (host.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING));
+  return unseen ? null : 0;
 }`;
 
 /**

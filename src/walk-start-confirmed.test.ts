@@ -8,11 +8,11 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { FAULT } from "./capture-faults.ts";
-import { recordProbeFailures } from "./capture-probes.ts";
+import { recordProbeFailures, startSeams } from "./capture-probes.ts";
 import {
   nextWalkStep, runTabWalk, START_TRIES, walkFailureMessage, type WalkSeams, type WalkState,
 } from "./tab-walk.ts";
-import type { StartSeams } from "./tab-walk.types.ts";
+import type { StartIo, StartSeams } from "./tab-walk.types.ts";
 
 const PAGE = 6;
 
@@ -129,6 +129,49 @@ test("a start that was not confirmed fails the walk, except on a page with no ta
   assert.equal(walkFailureMessage({ ...base, stop: "cap", swallowed: ["tab timed out"] }), "tab timed out");
 });
 
+/** A reader whose log gains one phrase for each cursor key, and what was done to it, in order. */
+function scriptedStartIo() {
+  const done: string[] = [];
+  const log: string[] = ["before the walk"];
+  const io: StartIo = {
+    releaseFocus: async () => { done.push("release"); },
+    toTop: async () => { done.push("toTop"); log.push("", `top ${log.length}`); },
+    heard: async () => [...log],
+    tabStopsBefore: async () => 0,
+  };
+  return { io, done };
+}
+
+test("the first try keeps focus as it is; a later one takes it off the last landing before the cursor key", async () => {
+  const { io, done } = scriptedStartIo();
+  const seams = startSeams({ mark: () => {} } as never, [], io);
+  assert.equal(await seams.cursorToTop(), "top 1", "what was said for this key alone");
+  await seams.cursorToTop();
+  assert.deepEqual(done, ["toTop", "release", "toTop"]);
+});
+
+test("a key a rejected try lost does not fail the walk; one lost before the start is kept", async () => {
+  const swallowed = ["lost before the walk"];
+  const seams = startSeams({ mark: () => {} } as never, swallowed, scriptedStartIo().io);
+  await seams.cursorToTop();
+  swallowed.push("lost in the first try");
+  await seams.cursorToTop();
+  assert.deepEqual(swallowed, ["lost before the walk"]);
+});
+
+test("the start check is the kept try's, not a rejected one's", async () => {
+  const page = scripted([4, 1, 1]);
+  let presses = 0;
+  const press = page.seams.press;
+  page.seams.press = async (state) => {
+    presses += 1;
+    const step = await press(state);
+    return presses === 1 ? { ...step, end: "left-page" as const } : step;
+  };
+  const walk = await runTabWalk(page.seams, NO_LIMIT, 1);
+  assert.equal(walk.startCheck.retried, false);
+});
+
 test("wiring: an unconfirmed start reaches observed.focusOrder as a failed observation", async () => {
   const walk = await runTabWalk(scripted([4, 2, 3]).seams, NO_LIMIT);
   const message = String(walkFailureMessage({ stop: walk.stop, swallowed: [], startConfirmed: walk.startConfirmed, emptyReason: null }));
@@ -139,6 +182,6 @@ test("wiring: an unconfirmed start reaches observed.focusOrder as a failed obser
   assert.match(message, /not confirmed after 3 tries/);
 
   const probes = readFileSync(resolve(import.meta.dirname, "capture-probes.ts"), "utf8");
-  assert.match(probes, /walkStartReload\.reloaded \? startSeams\(diag\) : undefined/, "the seam is given after a reload alone");
+  assert.match(probes, /walkStartReload\.reloaded \? startSeams\(diag, swallowed\) : undefined/, "the seam is given after a reload alone");
   assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed, emptyReason \}\)/);
 });

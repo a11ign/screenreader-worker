@@ -63,7 +63,7 @@ import { modeSoundQuestion, proveBrowseMode, type BrowseModeProofSeams, type Mod
 import { untilQueueFree } from "./guidepup-session.ts";
 import { settledFocusExpression, type ReadSettledFocus, type SettledRead } from "./settled-focus.ts";
 import { TRAP_REPEATS, newWalkState, nextWalkStep, emptyWalkReason, walkRefusal, runTabWalk, walkLimitAt, stopIfAbandoned, repeatingRun, walkFailureMessage, type DocumentStart, type WalkSeams } from "./tab-walk.ts";
-import type { StartSeams } from "./tab-walk.types.ts";
+import type { BeginTry, StartIo, StartSeams } from "./tab-walk.types.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { withNewDocument } from "./route-document.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
@@ -3923,9 +3923,9 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   // a different count is page state, an equal count with different lengths is the walk.
   const tabbableAtStart = await tabbableCount();
   const swallowed: string[] = []; // A11-1122: Tab presses that failed, which the walk goes on past
-  const confirmStart = walkStartReload.reloaded ? startSeams(diag) : undefined;
+  const confirmStart = () => (walkStartReload.reloaded ? startSeams(diag, swallowed) : undefined);
   const walkOrFault = async () => {
-    try { return await walkTabOrder(limitAt, (state) => pressTabAndObserve(state, scrollSettle, swallowed), confirmStart); } catch (error) {
+    try { return await walkTabOrder(limitAt, (state) => pressTabAndObserve(state, scrollSettle, swallowed), confirmStart()); } catch (error) {
       diag.mark("focusWalkFault", { code: (error as { code?: string }).code ?? null, tabbableAtStart, walkMs: Date.now() - walkStartedAt, walkedUrl });
       throw error;
     }
@@ -3996,20 +3996,51 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page", failed };
 }
 
+/** What confirming a start does to the world. A test scripts it. */
+const LIVE_START_IO: StartIo = {
+  releaseFocus: resetFocusToDocumentStart,
+  toTop: (diag) => anchorToTop(startDialogHold("focusOrder", diag).shouldHold),
+  heard: heardByNow,
+  tabStopsBefore: readTabStopsBefore,
+};
+
 /**
- * The live start confirmation, marking on `diag`: the reader's cursor goes to the top as it did before the walk, never closing the dialog the
- * capture began in. What it says for the key tells a Control+Home that was lost from one that was undone later.
+ * The live start confirmation of one walk, marking on `diag`: the reader's cursor goes to the top as it did before the walk, never closing the
+ * dialog the capture began in. What it says for the key tells a Control+Home that was lost from one that was undone later.
+ *
+ * From the second try on, focus is first taken off what the last Tab landed on: the start dialog's Escape is not held while focus is in a field.
+ * The keys in `swallowed` that a rejected try lost are dropped with it, since none of its stops is in the walk.
  */
-function startSeams(diag: Diag): StartSeams {
+export function startSeams(diag: Diag, swallowed: string[], io: StartIo = LIVE_START_IO): StartSeams {
+  const beginTry = tryBeginner(swallowed, io);
   return {
     cursorToTop: async () => {
-      const before = await heardByNow();
-      await anchorToTop(startDialogHold("focusOrder", diag).shouldHold);
-      const after = await heardByNow();
-      return before && after ? after.slice(before.length).filter(Boolean).join(" | ") : null;
+      await beginTry();
+      return saidForCursorKey(diag, io);
     },
-    tabStopsBefore: readTabStopsBefore,
+    tabStopsBefore: io.tabStopsBefore,
   };
+}
+
+/** Called as each try begins: from the second on, drops what the rejected one left in `swallowed` and, through `io`, its focus. */
+function tryBeginner(swallowed: string[], io: StartIo): BeginTry {
+  let lostBefore: number | null = null;
+  return async () => {
+    if (lostBefore === null) {
+      lostBefore = swallowed.length;
+      return;
+    }
+    swallowed.splice(lostBefore);
+    await io.releaseFocus();
+  };
+}
+
+/** What the reader said while `io` took its cursor to the top, marking on `diag`: "" for nothing, null when its log cannot be read. */
+async function saidForCursorKey(diag: Diag, io: StartIo): Promise<string | null> {
+  const before = await io.heard();
+  await io.toTop(diag);
+  const after = await io.heard();
+  return before && after ? after.slice(before.length).filter(Boolean).join(" | ") : null;
 }
 
 /** Every phrase the reader has said so far; null when its log cannot be read. */

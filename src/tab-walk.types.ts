@@ -1,4 +1,5 @@
 /** The shapes of the Tab walk's confirmed start and of the run it repeats (A11-1220). Types only, so nothing here runs. */
+import type { CaptureDiagnostics } from "./capture-pure.ts";
 import type { EmptyReason, WalkSeams, WalkStop } from "./tab-walk.ts";
 
 /** What confirming a walk's start needs beside the walk's own seams. */
@@ -19,6 +20,17 @@ export type Evaluate = (expression: string) => Promise<unknown>;
 
 /** What a test does with its fixture's page. */
 export type UseFixture = (evaluate: Evaluate) => Promise<void>;
+
+/** Everything a start confirmation does to the world, beside the walk's own seams. */
+export interface StartIo {
+  releaseFocus: () => Promise<unknown>;
+  toTop: (diag: CaptureDiagnostics) => Promise<unknown>;
+  heard: () => Promise<string[] | null>;
+  tabStopsBefore: StartSeams["tabStopsBefore"];
+}
+
+/** Called as a try at the start begins. */
+export type BeginTry = () => Promise<void>;
 
 /** The seams of a walk that confirms its start. */
 export type ConfirmingSeams = WalkSeams & Required<Pick<WalkSeams, "confirmStart">>;
