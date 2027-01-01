@@ -96,15 +96,27 @@ beforeEach(() => {
 });
 afterEach(() => heartbeat.forEach((timer) => clearInterval(timer)));
 
+const answering = (downArrow: string, otherwise: string) => (key: string) => says([key === "downarrow" ? downArrow : otherwise]);
+const HOME = "heading, level 1, Home";
+
+/** One capture that starts in focus mode, where the page does not hear an Escape, in the world `at` describes. */
+async function captureFromFocusMode(at: Pick<typeof world, "isFieldFocused" | "hasModalOpened">) {
+  Object.assign(world, at);
+  fake().mode = "focus";
+  const read = answering("Some text", HOME);
+  fake().reply = (key) => {
+    if (key === "escape" || key === "nvda+space") fake().mode = "browse";
+    return read(key);
+  };
+  return capture();
+}
+
 /** One capture, the keys it sent, and its `escapeHeld` marks. */
 async function capture() {
   const result = await captureWithNvda("http://127.0.0.1/", { screenReaderBackend: "own" });
   const marks = result.diagnostics as Parameters<typeof dialogAtStartFrom>[0];
   return { keys: fake().keys, held: marks.filter((mark) => mark.event === "escapeHeld") };
 }
-
-const answering = (downArrow: string, otherwise: string) => (key: string) => says([key === "downarrow" ? downArrow : otherwise]);
-const HOME = "heading, level 1, Home";
 
 describe("a capture by our NVDA", () => {
   test("in browse mode sends the page no Escape, from the document gate to the end of the read-through", async () => {
@@ -143,18 +155,6 @@ describe("a capture by our NVDA", () => {
     expect(keys).not.toContain("escape");
     expect(held).toMatchObject([{ where: "firstAnchor", escapeHeldInBrowseMode: true }]);
   });
-
-  /** A capture that starts in focus mode, where the page does not hear an Escape. */
-  async function captureFromFocusMode(at: { isFieldFocused: boolean; hasModalOpened: boolean }) {
-    Object.assign(world, at);
-    fake().mode = "focus";
-    const read = answering("Some text", HOME);
-    fake().reply = (key) => {
-      if (key === "escape" || key === "nvda+space") fake().mode = "browse";
-      return read(key);
-    };
-    return capture();
-  }
 
   test("in focus mode with no modal, presses the first anchor's Escape though focus reads clear", async () => {
     const { keys, held } = await captureFromFocusMode({ isFieldFocused: false, hasModalOpened: false });

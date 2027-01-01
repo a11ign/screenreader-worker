@@ -3,10 +3,9 @@
  * Skips, with its reason, where no Chromium can start.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 
 import { structuralCensus, tabbableCount } from "./browser-session.ts";
 import { connect, fixturePage, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
@@ -42,23 +41,23 @@ async function settledAt(url: string, port: number): Promise<PageSettled> {
 
 const shapeOf = (mark: PageSettled) => ("shape" in mark ? mark.shape.split("/").slice(0, 2).join("/") : null);
 
-test("content a timer draws 450 ms after load is waited for", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("content a timer draws 450 ms after load is waited for", { timeout: 60_000 }, async () => {
   const mark = await settled("timer-after-load.html");
   assert.deepEqual([shapeOf(mark), mark.tabbable], ["2/2", 2]);
 });
 
-test("a second burst 1,000 ms after the first is waited for", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a second burst 1,000 ms after the first is waited for", { timeout: 60_000 }, async () => {
   const mark = await settled("two-bursts.html");
   assert.deepEqual([shapeOf(mark), mark.tabbable], ["3/0", 2]);
 });
 
-test("text that changes for ever in a still structure settles, short of the ceiling", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("text that changes for ever in a still structure settles, short of the ceiling", { timeout: 60_000 }, async () => {
   const mark = await settled("text-for-ever.html");
   assert.deepEqual([shapeOf(mark), "settled" in mark], ["1/1", false]);
   assert.ok(mark.waitedMs < 6000, `waited ${mark.waitedMs} ms`);
 });
 
-test("a page with no heading at all settles", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page with no heading at all settles", { timeout: 60_000 }, async () => {
   const mark = await settled("no-heading.html");
   assert.deepEqual([shapeOf(mark), "settled" in mark], ["0/0", false]);
 });

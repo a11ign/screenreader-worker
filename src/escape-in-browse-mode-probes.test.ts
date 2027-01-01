@@ -4,9 +4,8 @@
  * reader and the browser are stubbed. No NVDA runs here.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 
 import type { anchorToTop as actualAnchorToTop } from "./capture-setup.ts";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
