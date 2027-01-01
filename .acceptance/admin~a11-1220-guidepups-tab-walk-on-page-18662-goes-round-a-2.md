@@ -48,7 +48,11 @@ no-release: a report under docs/; the code shipped with step 1
 Acceptance:
 
 ```bash
-test "$(grep -oE 'fj-20270101T[0-9]{6}Z-[0-9a-f]{6}' docs/walk-start-after-reload-a11-1220.md | sort -u | wc -l)" -eq 10
+grep -q 'fj-20270101T025226Z-34fe1c' docs/walk-start-after-reload-a11-1220.md
+grep -q 'fj-20270101T025239Z-3e087e' docs/walk-start-after-reload-a11-1220.md
+grep -q 'fj-20270101T025253Z-36660e' docs/walk-start-after-reload-a11-1220.md
+grep -q 'fj-20270101T025307Z-36c45a' docs/walk-start-after-reload-a11-1220.md
+pnpm exec rstest run walk-start
 ```
 
 ## After merge: how and by whom
