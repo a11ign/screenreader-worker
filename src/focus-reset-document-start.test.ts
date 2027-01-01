@@ -2,7 +2,7 @@
  * The focus reset puts the walk at the document start on EVERY pass, whether or not a modal dialog is open (A11-724, the Owner's 04:45 decision).
  * Run in `node:vm` over a fake document: the anchor goes in body's first child, never in a dialog.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 

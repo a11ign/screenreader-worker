@@ -484,28 +484,16 @@
     }
   },
   "scripts/held-pages-check.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
     "clean-code/ai-no-inline-comments": {
       "count": 5
     },
-    "clean-code/jsdoc-names-every-parameter": {
-      "count": 1
-    },
     "clean-code/max-block-statements": {
-      "count": 3
-    },
-    "clean-code/stepdown-order": {
       "count": 2
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 2
-    },
-    "max-depth": {
       "count": 1
     },
-    "max-lines-per-function": {
+    "max-depth": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -1318,7 +1306,7 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/catch-error-name": {
       "count": 2
@@ -2382,10 +2370,10 @@
       "count": 14
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 56
+      "count": 55
     },
     "clean-code/max-block-statements": {
-      "count": 36
+      "count": 35
     },
     "clean-code/no-flag-argument": {
       "count": 2
@@ -2433,7 +2421,7 @@
       "count": 1
     },
     "unicorn/name-replacements": {
-      "count": 13
+      "count": 12
     },
     "unicorn/no-await-expression-member": {
       "count": 21
@@ -6244,9 +6232,6 @@
     "clean-code/stepdown-order": {
       "count": 1
     },
-    "clean-code/test-asserts": {
-      "count": 1
-    },
     "clean-code/ts-types-in-types-file": {
       "count": 3
     },
@@ -7495,7 +7480,7 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-boolean-name": {
       "count": 5
@@ -11596,7 +11581,7 @@
       "count": 5
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-boolean-name": {
       "count": 4

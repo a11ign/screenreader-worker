@@ -2,7 +2,7 @@
  * The Tab walk's decisions (A11-666), driven over stops taken from the fleet's committed records of six dev
  * pages (ports 18105, 18121, 18125, 18130, 18143, 18160) and over the page-side scripts as the page gets them.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {

@@ -3,7 +3,7 @@
 // This is the space.com sequence apart from the native dialog. The control run answers the retry with 200 and is not refused.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, exactly as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -130,7 +130,7 @@ async function endOutcome(url: string): Promise<NavigationOutcome> {
   }
 }
 
-test("a served page that leaves for an address that drops the connection ends on chrome-error://, and is refused", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a served page that leaves for an address that drops the connection ends on chrome-error://, and is refused", { timeout: 60_000 }, async () => {
   const page = await leavingPage("drop");
   try {
     const outcome = await endOutcome(page.url);
@@ -141,7 +141,7 @@ test("a served page that leaves for an address that drops the connection ends on
   }
 });
 
-test("control: the same page whose retry is served 200 is not refused", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("control: the same page whose retry is served 200 is not refused", { timeout: 60_000 }, async () => {
   const page = await leavingPage("serve");
   try {
     const outcome = await endOutcome(page.url);

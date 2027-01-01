@@ -1,5 +1,5 @@
 /** A11-801: a kept NVDA that names the taskbar while the page's window is in front is replaced, once, on evidence. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createDiagnostics } from "./capture-pure.ts";
 import { retakeFromForeignWindow, type ForegroundIo } from "./capture-setup.ts";

@@ -42,7 +42,7 @@
  * it means editing the feature-extraction regex, which bumps `FEATURE_SCHEMA_VERSION` and needs a retrain to
  * validate, not a change to make beside an unrelated audit.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { CONTAINER_ROLES } from "@a11ign/evidence";

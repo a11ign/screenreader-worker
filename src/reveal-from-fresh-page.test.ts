@@ -8,9 +8,8 @@ import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActua
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { rs, test } from "@rstest/core";
 import { readFileSync } from "node:fs";
-import { rs } from "@rstest/core";
 
 import { probeFocusReveal } from "./capture-probes.ts";
 import { pressRefreshKey } from "./browse-buffer-refresh.ts";

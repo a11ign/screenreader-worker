@@ -3,9 +3,8 @@
  * survives both probes, and a modal a probe opened is still closed. Only the seams are stubbed (the screen reader, the browser reads); the
  * probes, `restoreBrowseMode`, `anchorWith` and the hold run as in production.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => {

@@ -10,7 +10,7 @@
  * What stays worth testing here is everything this file still controls: absence-vs-zero, the bound, and
  * the target-suspect gate it shares with the census (`focus-target-suspect-parity.test.ts`).
  */
-import { test as focusEventTest } from "node:test";
+import { test as focusEventTest } from "@rstest/core";
 import focusEventAssert from "node:assert/strict";
 import { focusEventVerdict, shouldInstallFocusEventListenerEarly } from "./capture-pure.ts";
 

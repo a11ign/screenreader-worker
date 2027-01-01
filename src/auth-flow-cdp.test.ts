@@ -7,7 +7,7 @@
 // `auth-flow.test.ts` cannot show, and this one does, is that the real protocol calls do what the interpreter assumes
 // they do: `Accessibility.getFullAXTree` names controls the way the flow addresses them, `Input.insertText` lands in
 // a focused password field and reaches the server, and `Storage.clearDataForOrigin` really ends a session.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,7 +16,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 
 import { openCdpDriver, purgeSession, runSteps, signIn, validateAuthRequest, withLoadedState } from "./auth-flow.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
@@ -197,7 +196,7 @@ const LOGIN = (extra: object[] = []) => [
 ];
 const ENV = { APP_USER: FAKE_USER, APP_PASSWORD: FAKE_SECRET };
 
-test("a real login over CDP: text inserted into a password field reaches the server, and the session works", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a real login over CDP: text inserted into a password field reaches the server, and the session works", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {
@@ -214,7 +213,7 @@ test("a real login over CDP: text inserted into a password field reaches the ser
   } finally { await browser.stop(); await web.close(); }
 });
 
-test("THE PURGE ENDS THE SESSION: after purgeSession the same protected page sends the browser to the login", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("THE PURGE ENDS THE SESSION: after purgeSession the same protected page sends the browser to the login", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {
@@ -250,7 +249,7 @@ const stateRequest = (origin: string, session: string, expect = { kind: "heading
   return { url, plan };
 };
 
-test("A REAL SAVED STATE over CDP: the cookie and the localStorage entry reach the signed-in page, and no form login is performed", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("A REAL SAVED STATE over CDP: the cookie and the localStorage entry reach the signed-in page, and no form login is performed", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {
@@ -274,7 +273,7 @@ test("A REAL SAVED STATE over CDP: the cookie and the localStorage entry reach t
   } finally { await browser.stop(); await web.close(); }
 });
 
-test("A REAL EXPIRED STATE over CDP ends auth-state-expired, and the form login it replaced was never tried", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("A REAL EXPIRED STATE over CDP ends auth-state-expired, and the form login it replaced was never tried", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {
@@ -295,7 +294,7 @@ test("A REAL EXPIRED STATE over CDP ends auth-state-expired, and the form login 
   } finally { await browser.stop(); await web.close(); }
 });
 
-test("a wrong password is expect-not-met; an unaddressable control is unbindable-field; a redirect off-origin is left-origin", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a wrong password is expect-not-met; an unaddressable control is unbindable-field; a redirect off-origin is left-origin", { timeout: 90_000 }, async () => {
   const idp = await otherOrigin();
   const web = await site(idp.origin);
   const browser = await launch();
@@ -312,7 +311,7 @@ test("a wrong password is expect-not-met; an unaddressable control is unbindable
   } finally { await browser.stop(); await web.close(); await idp.close(); }
 });
 
-test("choose, check and fill act on REAL controls, observed at the server", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("choose, check and fill act on REAL controls, observed at the server", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {
@@ -330,7 +329,7 @@ test("choose, check and fill act on REAL controls, observed at the server", { sk
   } finally { await browser.stop(); await web.close(); }
 });
 
-test("a literal typed into a real password field is auth-literal-secret, and is never inserted", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a literal typed into a real password field is auth-literal-secret, and is never inserted", { timeout: 60_000 }, async () => {
   const web = await site();
   const browser = await launch();
   try {

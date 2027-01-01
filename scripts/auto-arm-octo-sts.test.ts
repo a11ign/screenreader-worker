@@ -12,7 +12,7 @@
  *     so which events reach which job is read off the file and not off its text.
  *   - THE GUARD: no workflow in this repository declares `pull_request_target`, so a new copy of the trigger is red in the pull request that adds it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

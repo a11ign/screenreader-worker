@@ -10,7 +10,7 @@
  * capture rather than in either fix: the ways to fail to reach a page are open-ended, and what they have
  * in common is the page you get instead.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 // capture-core is plain .mjs; it runs under bare node on the worker.

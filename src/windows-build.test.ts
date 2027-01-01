@@ -8,7 +8,7 @@
  * exercises the function the worker ships and not a copy. The WIRING is read off the source. That a real guest
  * answers with its real UBR is a fleet reading, and it is `orchestrator`'s.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";

@@ -14,7 +14,7 @@
  * OUTCOME of that request -- Edge clamps it to the display work area -- and they are what CONFIRMS the pin on a
  * real capture rather than what identifies it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripComments } from "@a11ign/toolchain/lib/source-text";

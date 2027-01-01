@@ -13,7 +13,7 @@
  * The CLI keeps `probe-forms` OFF, and the asymmetry is the point: a workflow tests your own application,
  * while the CLI can be aimed at any URL on the internet. Both defaults are exercised below.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { probeKindFor } from "./capture-pure.ts";

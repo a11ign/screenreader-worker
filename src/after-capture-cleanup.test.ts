@@ -6,7 +6,7 @@
  * CDP calls (`closeSurplusTabs`, against a stub endpoint) and the WIRING, read off `server.ts` as
  * `busy-claim.test.ts` does because `server.ts` needs guidepup. That a real Edge exits is the fleet's reading.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createBrowserGuard } from "./browser-guard.ts";

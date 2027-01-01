@@ -7,7 +7,7 @@
  *
  * These pin the other end of it: a code that is not a code, and a message that is really a code.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { captureFault, faultCode, FAULT } from "./capture-faults.ts";

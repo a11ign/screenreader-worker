@@ -6,7 +6,7 @@
  * there is one, every capture pays for guidepup's fallback — the WMI-and-`Get-Process` path that took 342
  * seconds on a real website and is the whole reason this module exists.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { activateScript, activateVerified, chooseActivation, parseActivation, type ActivationDeps } from "./window-focus.ts";

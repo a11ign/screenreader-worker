@@ -20,7 +20,7 @@
  * sentence made that look like a limitation to route around rather than the right tool for this claim, and
  * a test file arguing the opposite sat beside it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

@@ -4,7 +4,7 @@
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
 // `A11Y_LIVE_PAGE=<url>` adds a case that loads that page (18150's copy), runs the focus read and blur, and checks
 // its search field is still empty.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -165,7 +165,7 @@ async function served<T>(work: (url: string) => Promise<T>, held?: Promise<void>
   finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 
-test("a page is open only once it has loaded: a slow one already has its autofocused field", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("a page is open only once it has loaded: a slow one already has its autofocused field", { timeout: 60_000 }, async () => {
   // The rest of the page is released only AFTER the connection, so a slow browser start cannot let it load first.
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -177,7 +177,7 @@ test("a page is open only once it has loaded: a slow one already has its autofoc
   }, held);
 });
 
-test("a script that throws in the page fails the read instead of passing as done", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("a script that throws in the page fails the read instead of passing as done", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     try {
@@ -186,7 +186,7 @@ test("a script that throws in the page fails the read instead of passing as done
   });
 });
 
-test("the focus read sees the focused search field as typing, and after the blur it does not", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("the focus read sees the focused search field as typing, and after the blur it does not", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     try {
@@ -198,7 +198,7 @@ test("the focus read sees the focused search field as typing, and after the blur
   });
 });
 
-test("a trusted key outside a typing window is logged and fails the capture; inside one it is not", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("a trusted key outside a typing window is logged and fails the capture; inside one it is not", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     try {
@@ -222,7 +222,7 @@ test("a trusted key outside a typing window is logged and fails the capture; ins
   });
 });
 
-test("the watch survives a navigation: typing after it is still caught, and a typing window still allows", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("the watch survives a navigation: typing after it is still caught, and a typing window still allows", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     try {
@@ -242,7 +242,7 @@ test("the watch survives a navigation: typing after it is still caught, and a ty
   });
 });
 
-test("a key pressed while the field is focused is typed into it (the base behaviour); after the blur the same key is not", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("a key pressed while the field is focused is typed into it (the base behaviour); after the blur the same key is not", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     try {
@@ -259,7 +259,7 @@ test("a key pressed while the field is focused is typed into it (the base behavi
   });
 });
 
-test("LIVE: the real page's search field stays empty through the focus read and the blur", { skip: skip || (process.env.A11Y_LIVE_PAGE ? false : "A11Y_LIVE_PAGE not set"), timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip || (process.env.A11Y_LIVE_PAGE ? false : "A11Y_LIVE_PAGE not set")))("LIVE: the real page's search field stays empty through the focus read and the blur", { timeout: 60_000 }, async () => {
   const page = await open(process.env.A11Y_LIVE_PAGE!);
   try {
     await new Promise((r) => setTimeout(r, 3000));
@@ -277,7 +277,7 @@ test("LIVE: the real page's search field stays empty through the focus read and 
   } finally { await page.stop(); }
 });
 
-test("the focus read names the element: the same one again, another, a reload, a shadow root and a frame (A11-981)", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("the focus read names the element: the same one again, another, a reload, a shadow root and a frame (A11-981)", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     const identity = async (focus: string) => {
@@ -313,7 +313,7 @@ test("the focus read names the element: the same one again, another, a reload, a
   });
 });
 
-test("the focus read counts focus events and names the element wherever it moves (A11-1080)", { skip, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(skip))("the focus read counts focus events and names the element wherever it moves (A11-1080)", { timeout: 60_000 }, async () => {
   await served(async (url) => {
     const page = await open(url);
     const read = async (act: string) => {

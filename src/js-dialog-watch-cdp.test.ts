@@ -2,9 +2,8 @@
 // naming the dialog, and the dialog is not accepted.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
@@ -18,7 +17,7 @@ async function raceAgainstDialog(watch: ReturnType<typeof createJsDialogWatch>) 
   return { error, elapsedMs: Date.now() - startedAt };
 }
 
-test("a page that confirms on load fails the capture within 30 s, naming the dialog, and is not accepted", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that confirms on load fails the capture within 30 s, naming the dialog, and is not accepted", { timeout: 60_000 }, async () => {
   const page = await dialogPage();
   const browser = await launch();
   const marks: { event: string; info?: Record<string, unknown> }[] = [];
@@ -57,7 +56,7 @@ test("a page that confirms on load fails the capture within 30 s, naming the dia
 // `Page.javascriptDialogOpening` and has not been sent `Page.javascriptDialogClosed`. That client stays connected: a
 // launch with the page on the command line cannot show this in the headless shell, which with no client that enabled
 // `Page` answers `confirm()` with `false` by itself, leaving no dialog open.
-test("a dialog already open when the watch attaches is NOT re-reported by Chromium", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a dialog already open when the watch attaches is NOT re-reported by Chromium", { timeout: 60_000 }, async () => {
   const page = await dialogPage();
   const browser = await launch();
   const marks: { event: string; info?: Record<string, unknown> }[] = [];

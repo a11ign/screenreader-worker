@@ -1,5 +1,5 @@
 // A11-910: a profile whose last exit was a crash is recorded as clean before the launch, so Edge offers no restore.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";

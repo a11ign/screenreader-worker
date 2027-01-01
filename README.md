@@ -172,6 +172,11 @@ that opens a new tab) has no frames, so its move waits for one real task instead
 (`animationend`, frame-bound observers) waits there until the page
 is visible again, held or not.
 
+**Frames (A11-1251).** A frame callback asked for while the clock stands waits. The next frame of a move runs every one
+that is due, in the order asked, with one timestamp, promises settling between two of them; one asked for from then on
+waits for the next frame. Up to 1,000 run in one real task, and a longer frame goes on in the next, until the move's
+ceiling.
+
 **Where a move cannot wait (A11-1104).** A frame Chromium does not render (`display: none`, far off screen in another
 origin) has no frames either, and its timers are slowed. A document that gets no frame within 100 ms waits for one real
 task at each later slice, and waits for frames again once the one it asked for arrives; the 100 ms are counted on the
@@ -197,7 +202,7 @@ a network message moves by itself.
 frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what still waits on its clock
 (`parked`: intervals, chains, frame loops, single timeouts, the first 20 delays); `movedMs`, `inputs`, `spunMs`;
 `ranAfterInput` (callbacks run in inputs' moves), both counted as a move goes, so a document replaced before its move ends keeps
-what it had (A11-1012); and the DOM changes after the preparation, `unprompted` apart from
+what it had (A11-1012; past a move's first 1,000 frame callbacks they are counted once a task); and the DOM changes after the preparation, `unprompted` apart from
 `afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). A document
 that loads after the first preparation is watched from its `load`; a later preparation starts its watch again and clears
 its `unprompted` changes, so what the preparation itself causes is not counted. For the

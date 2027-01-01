@@ -9,7 +9,7 @@
  *
  * The lock script is copied byte-for-byte from the fleet repo. The fleet's own copy is not read by this test.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -104,7 +104,7 @@ function powershell(): string | null {
   return null;
 }
 
-test("minimise-own-console.ps1 runs, reports what it did, and never fails the launcher (A11-692)", { skip: powershell() === null ? "no PowerShell on this host" : false }, () => {
+test.skipIf(Boolean(powershell() === null ? "no PowerShell on this host" : false))("minimise-own-console.ps1 runs, reports what it did, and never fails the launcher (A11-692)", () => {
   const script = join(PACKAGE_ROOT, "launcher/minimise-own-console.ps1");
   // Where there is no Windows console API (this test's host may be Linux) the script must still report and exit 0:
   // the launcher runs it best-effort, so a throw here would be a worker that does not start.

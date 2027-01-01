@@ -3,7 +3,7 @@
  * A11-860: the Windows job does not start on a draft pull request, and `gate` still requires it everywhere else. `browser-tests` likewise (A11-978).
  * The gate's script is RUN with each result substituted, so what it accepts is read off the file and not off its text.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

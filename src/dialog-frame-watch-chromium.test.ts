@@ -2,7 +2,7 @@
 // them. `--site-per-process` with `localhost` against `127.0.0.1` puts the cross-site frame in another process, which is asserted.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { isDialogEvent, type DialogEvent } from "./capture-events.ts";
@@ -18,7 +18,8 @@ const { installDialogWatch, collectDialogWatch, openPageSession } = await import
 type Untyped = any;
 type Site = Awaited<ReturnType<typeof frameSite>>;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const OPTIONS = { skip: SKIP, timeout: 60_000 };
+const OPTIONS = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
 async function goTo(cdp: Cdp, url: string) {
   await cdp.send("Page.navigate", { url });
@@ -65,7 +66,7 @@ async function install() {
   return startedAtMs;
 }
 
-test("a dialog that opens 2 s after load in a same-site, a cross-site and a nested frame is recorded once each", OPTIONS, async () => {
+browserTest("a dialog that opens 2 s after load in a same-site, a cross-site and a nested frame is recorded once each", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const startedAtMs = await install();
     await addFrame(cdp, `${site.url}dialog.html?name=Same+site&after=2000`);
@@ -84,7 +85,7 @@ test("a dialog that opens 2 s after load in a same-site, a cross-site and a nest
   });
 });
 
-test("a dialog already open in a frame when the capture installs its watch has the trigger load", OPTIONS, async () => {
+browserTest("a dialog already open in a frame when the capture installs its watch has the trigger load", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     await addFrame(cdp, `${site.otherUrl}dialog.html?name=Early&after=0`);
     await pause(1000);
@@ -94,7 +95,7 @@ test("a dialog already open in a frame when the capture installs its watch has t
   });
 });
 
-test("a dialog in a frame nested in a cross-site frame that was already loaded is recorded", OPTIONS, async () => {
+browserTest("a dialog in a frame nested in a cross-site frame that was already loaded is recorded", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     await addFrame(cdp, `${site.otherUrl}nest.html?src=${encodeURIComponent(`${site.otherUrl}dialog.html?name=Deep&after=0`)}`);
     await pause(1000);
@@ -105,7 +106,7 @@ test("a dialog in a frame nested in a cross-site frame that was already loaded i
   });
 });
 
-test("a performance clock that is not the machine's still places the events of the page and of a frame", OPTIONS, async () => {
+browserTest("a performance clock that is not the machine's still places the events of the page and of a frame", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const anHourSlow = "{ const real = performance.now.bind(performance); performance.now = () => real() - 3600000; }";
     await cdp.evaluate(anHourSlow);
@@ -122,7 +123,7 @@ test("a performance clock that is not the machine's still places the events of t
   });
 });
 
-test("a report a frame's own script makes up is not an event unless it is well formed, and its name is cut", OPTIONS, async () => {
+browserTest("a report a frame's own script makes up is not an event unless it is well formed, and its name is cut", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     await addFrame(cdp, `${site.otherUrl}dialog.html`);
     await pause(800);
@@ -135,7 +136,7 @@ test("a report a frame's own script makes up is not an event unless it is well f
   });
 });
 
-test("a frame session that drops is said so, and the collect opens no further socket", OPTIONS, async () => {
+browserTest("a frame session that drops is said so, and the collect opens no further socket", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     let session: ReturnType<typeof openPageSession>;
     let sendsAfterDrop: number | null = null;
@@ -154,7 +155,7 @@ test("a frame session that drops is said so, and the collect opens no further so
   });
 });
 
-test("a frame preloaded while hidden records nothing, then opened when shown, then closed when hidden", OPTIONS, async () => {
+browserTest("a frame preloaded while hidden records nothing, then opened when shown, then closed when hidden", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const startedAtMs = await install();
     await addFrame(cdp, `${site.otherUrl}dialog.html?name=Preloaded&after=0`, { id: "offer", style: "display:none" });
@@ -171,7 +172,7 @@ test("a frame preloaded while hidden records nothing, then opened when shown, th
   });
 });
 
-test("a frame removed or navigated while its dialog is open gives dialogClosed", OPTIONS, async () => {
+browserTest("a frame removed or navigated while its dialog is open gives dialogClosed", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const startedAtMs = await install();
     await addFrame(cdp, `${site.otherUrl}dialog.html?name=Removed&after=0`, { id: "removed" });
@@ -187,7 +188,7 @@ test("a frame removed or navigated while its dialog is open gives dialogClosed",
   });
 });
 
-test("the capture's own reload (collect, navigate, install) keeps the events of both loads and closes nothing", OPTIONS, async () => {
+browserTest("the capture's own reload (collect, navigate, install) keeps the events of both loads and closes nothing", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const startedAtMs = await install();
     await addFrame(cdp, `${site.otherUrl}dialog.html?name=First+load&after=0`);
@@ -202,7 +203,7 @@ test("the capture's own reload (collect, navigate, install) keeps the events of 
   });
 });
 
-test("a Tab that enters the dialog of a cross-site frame sets focusMovedIn, at its step", OPTIONS, async () => {
+browserTest("a Tab that enters the dialog of a cross-site frame sets focusMovedIn, at its step", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const startedAtMs = await install();
     await addFrame(cdp, `${site.otherUrl}dialog.html?name=Offer`);
@@ -223,7 +224,7 @@ test("a Tab that enters the dialog of a cross-site frame sets focusMovedIn, at i
   });
 });
 
-test("with the frozen-page guard on, a frame in its own process is watched, not left paused, and times are the capture's", OPTIONS, async () => {
+browserTest("with the frozen-page guard on, a frame in its own process is watched, not left paused, and times are the capture's", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const guard = await openFrozenGuard({ port, host: "127.0.0.1", clock: "2020-01-01T00:00:00.000Z", diag: { mark: () => undefined } });
     try {
@@ -241,7 +242,7 @@ test("with the frozen-page guard on, a frame in its own process is watched, not 
   });
 });
 
-test("a frame session that fails leaves the top document's events and says why", OPTIONS, async () => {
+browserTest("a frame session that fails leaves the top document's events and says why", OPTIONS, async () => {
   await onTheShop(async (cdp, site) => {
     const broken = () => ({ ...openPageSession(), send: async () => { throw new Error("no session for frames"); } });
     const startedAtMs = Date.now();
@@ -255,7 +256,7 @@ test("a frame session that fails leaves the top document's events and says why",
   });
 });
 
-test("a page without frames records what it did before", OPTIONS, async () => {
+browserTest("a page without frames records what it did before", OPTIONS, async () => {
   await onTheShop(async (cdp) => {
     const startedAtMs = await install();
     await cdp.evaluate("document.body.insertAdjacentHTML('beforeend', \"<div role='dialog' aria-label='Top'>x</div>\")");
@@ -297,7 +298,7 @@ const LATE_SWAPS = [
 ] as const;
 
 for (const [what, src] of LATE_SWAPS) {
-  test(`a swap that arrives after the new document does not lose the dialog of ${what}`, OPTIONS, async () => {
+  browserTest(`a swap that arrives after the new document does not lose the dialog of ${what}`, OPTIONS, async () => {
     await onTheShop(async (cdp, site) => {
       const swap = lateSwap();
       const startedAtMs = Date.now();
@@ -340,7 +341,7 @@ const LATE_REPORTS = [
 ];
 
 for (const { what, src, frame, offByMs, open, ownProcess } of LATE_REPORTS) {
-  test(`a report that arrives late does not move the time or the step of the dialog of ${what}`, OPTIONS, async () => {
+  browserTest(`a report that arrives late does not move the time or the step of the dialog of ${what}`, OPTIONS, async () => {
     await onTheShop(async (cdp, site) => {
       await addFrame(cdp, src(site), frame);
       await pause(500);

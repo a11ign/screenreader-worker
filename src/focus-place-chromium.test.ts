@@ -5,9 +5,8 @@
 // What the page "had" is Chromium's IntersectionObserver, not the rule's own reckoning. No speech claim.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start.
-import { after, before, test } from "node:test";
+import { rs, afterAll, beforeAll, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { waitForScrollToSettle } from "./browser-session.ts";
 import { SCROLL_SETTLE_EXPRESSION } from "./clean-capture.ts";
@@ -29,13 +28,13 @@ const sites = new Map<string, Awaited<ReturnType<typeof fixturePage>>>();
 let browser: Awaited<ReturnType<typeof launch>>;
 let page: Cdp;
 
-before(async () => {
+beforeAll(async () => {
   if (SKIP) return;
   for (const name of PAGES) sites.set(name, await fixturePage("focus-place", `${name}.html`));
   browser = await launch(sites.get("slider")!.url, world.port);
   page = await connect(world.port);
 });
-after(async () => {
+afterAll(async () => {
   page?.close();
   await browser?.stop();
   for (const site of sites.values()) await site.close();
@@ -120,7 +119,7 @@ async function walk(staleAsks: number) {
   }
 }
 
-test("the key is pressed while the tree is behind, and the tree catching up is noted", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the key is pressed while the tree is behind, and the tree catching up is noted", { timeout: 90_000 }, async () => {
   const { atKey, steps, totals } = await walk(2);
   assert.deepEqual(atKey.filter((stop) => stop.tree !== stop.page).map((stop) => stop.id), ["leaves", "back"]);
   assert.equal(totals.asked, 5);
@@ -143,15 +142,15 @@ async function slides(code: string): Promise<{ named: string; offscreen: boolean
   return stops.slice(2);
 }
 
-test('a slider that asks for `code` "Tab" leaves its focused slide off screen', { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))('a slider that asks for `code` "Tab" leaves its focused slide off screen', { timeout: 60_000 }, async () => {
   assert.deepEqual(await slides("Tab"), [{ named: "second slide, code Tab", offscreen: true }, { named: "third slide, code Tab", offscreen: true }]);
 });
 
-test("the same slider, given a Tab with no `code`, shows its focused slide: the page stands differently", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the same slider, given a Tab with no `code`, shows its focused slide: the page stands differently", { timeout: 60_000 }, async () => {
   assert.deepEqual(await slides(""), [{ named: "second slide, code none", offscreen: false }, { named: "third slide, code none", offscreen: false }]);
 });
 
-test("the page's rule says off screen where Chromium does, for every way a box is or is not clipped", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the page's rule says off screen where Chromium does, for every way a box is or is not clipped", { timeout: 60_000 }, async () => {
   await load("clipping");
   await page.evaluate("document.getElementById('slot-scrolled').parentElement.parentElement.scrollLeft = 450");
   const ids = await page.evaluate("[...document.querySelectorAll('button[id]')].map((el) => el.id)") as string[];
@@ -167,13 +166,13 @@ test("the page's rule says off screen where Chromium does, for every way a box i
     ["below", "clipped", "fixed-held", "painted", "slotted", "static", "window-below", "window-left"]);
 });
 
-test("a box that only touches its clip's edge is off screen, as Chromium's empty intersection is", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a box that only touches its clip's edge is off screen, as Chromium's empty intersection is", { timeout: 60_000 }, async () => {
   await load("clipping");
   await page.evaluate(`(() => { const el = document.getElementById("clipped"); el.style.left = "200px"; el.focus({ preventScroll: true }); })()`);
   assert.equal((await page.evaluate(FOCUS_PLACE_EXPRESSION)).offscreen, true);
 });
 
-test("a body that scrolls by itself is named, and one whose overflow is the window's is not", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a body that scrolls by itself is named, and one whose overflow is the window's is not", { timeout: 60_000 }, async () => {
   await load("clipping");
   const read = async (html: string) => await page.evaluate(`(() => {
     document.documentElement.style.overflow = "${html}";
@@ -192,7 +191,7 @@ test("a body that scrolls by itself is named, and one whose overflow is the wind
   assert.deepEqual((await read("visible")).scrolled, []);
 });
 
-test("the focus is followed into an open root and to the active descendant, and what cannot be compared says why", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the focus is followed into an open root and to the active descendant, and what cannot be compared says why", { timeout: 60_000 }, async () => {
   await load("not-comparable");
   const watch = watchPageChanges();
   const at = async (focus: string) => {
@@ -217,7 +216,7 @@ test("the focus is followed into an open root and to the active descendant, and 
   }
 });
 
-test("the scroll wait also says where the focused element stands and what is scrolled, for either reader", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the scroll wait also says where the focused element stands and what is scrolled, for either reader", { timeout: 60_000 }, async () => {
   await load("slider");
   await page.evaluate("document.getElementById('leaves').focus()");
   await until("the slider", 5_000, async () => (await page.evaluate("document.getElementById('slider').scrollLeft")) === 1150);

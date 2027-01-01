@@ -9,9 +9,8 @@ import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActua
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
 import { guidepupSession, type GuidepupNvda } from "./guidepup-session.ts" with { rstest: "importActual" };
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 /** The made-up world's state, and how a test puts it back. */
 const made = rs.hoisted(() => {

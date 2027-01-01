@@ -1,5 +1,5 @@
 /** A11-1161: the watch beside a capture, over a stand-in DevTools port and look, with short times. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";

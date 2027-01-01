@@ -3,11 +3,10 @@
 // screen reader is stubbed: its activation is a click through CDP.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rs } from "@rstest/core";
 // A11-1086: the probe's own waits run on the stand-in clock.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
@@ -53,7 +52,7 @@ const PAGES: Record<string, string> = {
   "/about": "<title>About</title><h1>About</h1>",
 };
 
-test("dialogEvents keeps what the page showed before the link loaded a new document", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("dialogEvents keeps what the page showed before the link loaded a new document", { timeout: 90_000 }, async () => {
   const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(PAGES[req.url ?? "/"] ?? ""); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const browser = await launch("about:blank", world.state.port);

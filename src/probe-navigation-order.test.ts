@@ -20,7 +20,7 @@
  * above `crossCheckAgainstElementsList` names it too. A previous unit shipped a test whose `indexOf` stayed
  * non-negative after the call was mutated away, precisely because a doc comment mentioned the name.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

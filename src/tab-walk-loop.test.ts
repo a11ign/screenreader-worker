@@ -1,6 +1,7 @@
 /** The run a walk that goes round repeats (A11-1220). */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "@rstest/core";
 
 import { repeatingRun } from "./tab-walk.ts";
 

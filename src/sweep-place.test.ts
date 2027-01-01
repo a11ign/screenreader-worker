@@ -3,9 +3,8 @@
  * `collectByType`, `walkSweep` and `guardedSweepIo`, over a modelled page: NVDA's browse cursor is at an item, and a page
  * that takes the focus moves the cursor to the field it focused (the two `:19027` records). No NVDA and no speech claim.
  */
-import { rs } from "@rstest/core";
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { rs, test } from "@rstest/core";
 
 import { collectByType, guardedSweepIo, walkSweep, type CollectSeams } from "./capture-probes.ts";
 import { typingFieldIdentity, type CancelledKey, type FocusDescriptor } from "./browse-mode-guard.ts";

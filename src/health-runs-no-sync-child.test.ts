@@ -18,7 +18,7 @@
  * read off `server.ts`'s source. That the real endpoint answers in milliseconds on a real guest is
  * `orchestrator`'s to read on the fleet, the same way #2673's was.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

@@ -1,5 +1,5 @@
 /** The runaway-interval rule (A11-700), run in node:vm against a fake timer so no browser is needed. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { MAX_LIVE_INTERVALS_PER_CALLBACK, runawayIntervalRuleSource } from "./page-memory-rule.ts";

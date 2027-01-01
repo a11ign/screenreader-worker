@@ -1,5 +1,5 @@
 /** A11-1183: what is read from a crashed Edge's dump, over dumps built here and real folders. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

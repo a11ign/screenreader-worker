@@ -1,5 +1,5 @@
 /** `recordDocumentReady` (`capture-setup.ts`): the two marks written when the page is named (A11-752). */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createDiagnostics } from "./capture-pure.ts";
 import { recordDocumentReady } from "./capture-setup.ts";

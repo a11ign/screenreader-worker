@@ -2,7 +2,7 @@
 // removing Edge or the speech stack: a guest without them does not fail loudly, it produces empty
 // transcripts that look exactly like the NVDA mute faults this project has already spent days chasing.
 // So the keep-list precedence is asserted first and hardest.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -5,7 +5,7 @@
  * path never hovers", which is true of the hover trigger and settles neither of the other two bullets:
  * it covers "pointer hover OR KEYBOARD FOCUS", and we drive keyboard focus.
  */
-import { test as focusRevealTest } from "node:test";
+import { test as focusRevealTest } from "@rstest/core";
 import focusRevealAssert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

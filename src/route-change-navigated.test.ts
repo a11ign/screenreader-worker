@@ -6,7 +6,7 @@
  * pure module (`route-change-focus-after.test.ts`'s own reason) and the WIRING test below reads the probe
  * as text instead.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { routeChangeNavigated } from "./capture-pure.ts";

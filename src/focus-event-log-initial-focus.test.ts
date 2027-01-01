@@ -10,7 +10,7 @@
  * `activeElement` at the moment of install on a real page: that needs a capture, and is the recapture's
  * reading (`npm run corpus:focus-log-first-event` at protocol 22), routed to `orchestrator` on the row.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { INSTALL_FOCUS_EVENT_LOG_EXPRESSION } from "./browser-session.ts";

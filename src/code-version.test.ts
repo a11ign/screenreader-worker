@@ -16,7 +16,7 @@
 // nothing listening. `check-worker-code.mjs` runs its
 // check on import, so those two are read as TEXT. `worker-files.ts` is a bare constant and safe to import,
 // which is the point of it being its own module.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";

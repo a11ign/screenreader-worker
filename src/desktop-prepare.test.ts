@@ -13,7 +13,7 @@
  * dialog path already follows one function up, so this file exists to pin the SAME rule for the half that
  * was missing it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

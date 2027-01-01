@@ -7,10 +7,10 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
+
 
 rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 10_000)); });
 
@@ -73,7 +73,7 @@ async function stopsBeforeFocused(evaluate: Evaluate, focus: string) {
   return readTabStopsBefore(identity);
 }
 
-test("the fixture counts fewer stops on its first load than after a reload", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the fixture counts fewer stops on its first load than after a reload", { timeout: 90_000 }, async () => {
   await onFixture(1500, async (evaluate) => {
     assert.equal(await countReaches(18), 18, "as the first load settles");
     assert.equal(await countReaches(178), 178, "once the late links are in");
@@ -82,7 +82,7 @@ test("the fixture counts fewer stops on its first load than after a reload", { s
   });
 });
 
-test("the stops before the first stop, a footer link and a dialog button; none for a place that is no stop", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the stops before the first stop, a footer link and a dialog button; none for a place that is no stop", { timeout: 90_000 }, async () => {
   await onFixture(0, async (evaluate) => {
     await countReaches(178);
     const before = (id: string) => stopsBeforeFocused(evaluate, `document.getElementById("${id}").focus()`);

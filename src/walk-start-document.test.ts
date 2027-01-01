@@ -2,7 +2,7 @@
 // first Tab, is undone by the reset the walk runs immediately before that Tab. Where that reset sits is pinned in tab-probe-start-position.test.ts.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, exactly as `auth-flow-cdp.test.ts` does.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -141,7 +141,7 @@ async function walkStart(url: string) {
 }
 
 for (const [name, file] of [["a banner with dialog markup", "self-focusing-banner.html"], ["a banner with no dialog markup (18121 read open: false)", "self-focusing-div.html"]] as const) {
-  test(`${name}: it takes focus after an earlier reset, and the walk's own reset puts the first Tab on the document's first stop (A11-724)`, { skip: SKIP, timeout: 120_000 }, async () => {
+  test.skipIf(Boolean(SKIP))(`${name}: it takes focus after an earlier reset, and the walk's own reset puts the first Tab on the document's first stop (A11-724)`, { timeout: 120_000 }, async () => {
     const site = await fixtureServer();
     try {
       const start = await walkStart(`${site.base}${file}`);

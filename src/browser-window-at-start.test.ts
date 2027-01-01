@@ -1,5 +1,5 @@
 // A11-910: a browser window that is not the page's, at the start, refuses the capture by name.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { createDiagnostics } from "./capture-pure.ts";

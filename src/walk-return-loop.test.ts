@@ -2,7 +2,7 @@
  * A11-1183: the loop's time, its one crash and the shapes a request may ask. What a round does in a capture is `press-last.test.ts`'s; the answer of
  * a whole capture is `walk-return-loop-capture.test.ts`'s.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createDiagnostics } from "./capture-pure.ts";
 import { FAULT } from "./capture-faults.ts";

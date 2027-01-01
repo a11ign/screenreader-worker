@@ -20,7 +20,7 @@
  * Tested against a synthetic CDP tree because the real one needs a browser: the shape is what matters,
  * and `browser-session.ts` cannot be imported into a test that runs anywhere (it drives a live page).
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

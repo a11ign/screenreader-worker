@@ -1,5 +1,5 @@
 // A11-743: the pure half of the dialog watch: a page entry becomes a capture-relative event placed at a step by the walk's own clock.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { clockOffset, DIALOG_EVENT_LIMIT, dialogEventsFromWatch, sampleClockOffset, stepAt, type DialogWatchEntry } from "./dialog-watch.ts";
 import { isDialogEvent } from "./capture-events.ts";

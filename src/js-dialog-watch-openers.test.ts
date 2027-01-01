@@ -5,12 +5,11 @@
  * stubbed (`browser-session.ts`, the frozen guard), and every stub appends to one list, so the list IS the order the
  * watch is attached in relative to the launch, the guard and the navigation.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 
@@ -62,16 +61,17 @@ async function withStandInBrowser(run: (app: typeof BROWSERS.edge) => Promise<vo
     rmSync(root, { recursive: true, force: true });
   }
 }
-const opts = { skip: process.platform === "win32", timeout: 60_000 };
+const opts = { timeout: 60_000 };
+const browserTest = test.skipIf(process.platform === "win32");
 
-test("openFrozenPage opens the guard, then attaches the watch, THEN navigates", opts, async () => {
+browserTest("openFrozenPage opens the guard, then attaches the watch, THEN navigates", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never, jsDialogWatch: watch });
     assert.deepEqual(steps(), ["guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
   });
 });
 
-test("openFrozenPage without a watch is the order it always was", opts, async () => {
+browserTest("openFrozenPage without a watch is the order it always was", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never });
     assert.deepEqual(steps(), ["guard", "navigate", "forget"]);
@@ -81,7 +81,7 @@ test("openFrozenPage without a watch is the order it always was", opts, async ()
 const PAGE = "http://127.0.0.1:1/page";
 const WATCHED = [`attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
 
-test("a frozen open whose history reset is refused is marked with the URL, and the capture goes on", opts, async () => {
+browserTest("a frozen open whose history reset is refused is marked with the URL, and the capture goes on", opts, async () => {
   await withStandInBrowser(async (app) => {
     world.forgets = false;
     const opened = await openFrozenPage(PAGE, diag, { app, frozenPage: {} as never });
@@ -95,7 +95,7 @@ for (const [name, error] of [
   ["is refused", new Error("CDP listed no page target to navigate")],
   ["has no load event", new NavigationLoadTimeout("CDP: no Page.loadEventFired within 30000ms")],
 ] as const) {
-  test(`a frozen navigation that ${name} fails the open and asks for no history reset`, opts, async () => {
+  browserTest(`a frozen navigation that ${name} fails the open and asks for no history reset`, opts, async () => {
     await withStandInBrowser(async (app) => {
       world.navigate = async () => { throw error; };
       await assert.rejects(() => openFrozenPage(PAGE, diag, { app, frozenPage: {} as never }), error);
@@ -105,7 +105,7 @@ for (const [name, error] of [
   });
 }
 
-test("a launch opens a blank page, attaches the watch, THEN navigates, and NVDA+F5 is not pressed", opts, async () => {
+browserTest("a launch opens a blank page, attaches the watch, THEN navigates, and NVDA+F5 is not pressed", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openPage(PAGE, diag, { app, backend: "own", jsDialogWatch: watch });
     assert.deepEqual(steps(), WATCHED);
@@ -116,7 +116,7 @@ test("a launch opens a blank page, attaches the watch, THEN navigates, and NVDA+
   });
 });
 
-test("with no known executable the fallback launch is blank and watched too", opts, async () => {
+browserTest("with no known executable the fallback launch is blank and watched too", opts, async () => {
   await withStandInBrowser(async (app) => {
     // The edge preset, so its profile is under the test's own folder.
     await openPage(PAGE, diag, { app: { ...app, exes: () => [] }, jsDialogWatch: watch });
@@ -125,7 +125,7 @@ test("with no known executable the fallback launch is blank and watched too", op
   });
 });
 
-test("a load event that does not come is marked, and the capture goes on", opts, async () => {
+browserTest("a load event that does not come is marked, and the capture goes on", opts, async () => {
   await withStandInBrowser(async (app) => {
     world.navigate = async () => { throw new NavigationLoadTimeout("CDP: no Page.loadEventFired within 30000ms"); };
     const browser = await openPage(PAGE, diag, { app, jsDialogWatch: watch });
@@ -135,7 +135,7 @@ test("a load event that does not come is marked, and the capture goes on", opts,
   });
 });
 
-test("a page that never drew fails the open, and its browser is closed (A11-1073)", opts, async () => {
+browserTest("a page that never drew fails the open, and its browser is closed (A11-1073)", opts, async () => {
   await withStandInBrowser(async (app) => {
     world.navigate = async () => { throw captureFault(FAULT.PAGE_NEVER_DREW, "the page never drew"); };
     await assert.rejects(() => openPage(PAGE, diag, { app, jsDialogWatch: watch }), (error: Error) => faultCode(error) === "page-never-drew");
@@ -148,7 +148,7 @@ for (const [name, arrange] of [
   ["offers no page to navigate", () => { world.offersPage = false; }],
   ["refuses the navigation", () => { world.navigate = async () => { throw new Error("CDP listed no page target to navigate"); }; }],
 ] as const) {
-  test(`a launched browser that ${name} fails the capture and is closed`, opts, async () => {
+  browserTest(`a launched browser that ${name} fails the capture and is closed`, opts, async () => {
     await withStandInBrowser(async (app) => {
       arrange();
       await assert.rejects(() => openPage(PAGE, diag, { app, jsDialogWatch: watch }), /page (to|target)/);
@@ -157,7 +157,7 @@ for (const [name, arrange] of [
   });
 }
 
-test("the watch's dialog fails the open at once, without waiting for the load event", opts, async () => {
+browserTest("the watch's dialog fails the open at once, without waiting for the load event", opts, async () => {
   await withStandInBrowser(async (app) => {
     let dialog: (error: Error) => void = () => undefined;
     const failure = new Promise<never>((_resolve, reject) => { dialog = reject; });
@@ -167,7 +167,7 @@ test("the watch's dialog fails the open at once, without waiting for the load ev
   });
 });
 
-test("the login diagnostic's control run still ends with no buffer refresh, though the launch navigated", opts, async () => {
+browserTest("the login diagnostic's control run still ends with no buffer refresh, though the launch navigated", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openPage(PAGE, diag, { app, jsDialogWatch: watch });
     loginMarkOverride({ diag, env: { A11Y_DIAG_SKIP_LOGIN_MARK: "1" } }).markNavigated?.();

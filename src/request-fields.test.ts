@@ -1,8 +1,7 @@
 /** A11-1160: the published list of request fields is what the REAL `POST /capture` reads from a request, no more and no fewer. */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { rs } from "@rstest/core";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 

@@ -3,7 +3,8 @@
  * from it are the browser's to say. Skips, with its reason, where none can start.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "@rstest/core";
 
 import { connect, freePort, launch, SKIP } from "./js-dialog-chromium-harness.ts";
 import type { PageCheck } from "./shadow-tab-stops-chromium.types.ts";
@@ -14,7 +15,8 @@ const PORT = await freePort();
 process.env.A11Y_CDP_PORT = String(PORT);
 const { tabbableCount, tabStopCount } = await import("./browser-session.ts");
 
-const OPTIONS = { skip: SKIP, timeout: 60_000 };
+const OPTIONS = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
 /** `shadow(id, html)` puts `html` in an open shadow root of the element `id`, looked for in the document or in `within`. */
 const SHADOW = "const shadow = (id, html, within = document) => { const root = within.getElementById(id).attachShadow({ mode: 'open' }); root.innerHTML = html; return root; };";
@@ -39,22 +41,22 @@ const done = async () => undefined;
 
 const counts = async () => [await tabbableCount(), await tabStopCount()];
 
-test("controls in shadow roots, nested ones too, are counted", OPTIONS, async () => {
+browserTest("controls in shadow roots, nested ones too, are counted", OPTIONS, async () => {
   await withBody("<div id=host></div>", "const outer = shadow('host', '<a href=#a>a</a><button>b</button><div id=inner></div>'); shadow('inner', '<input>', outer);",
     async () => assert.deepEqual(await counts(), [3, 3]));
 });
 
-test("an inert host takes out the stops in its shadow root, however deep", OPTIONS, async () => {
+browserTest("an inert host takes out the stops in its shadow root, however deep", OPTIONS, async () => {
   await withBody("<div inert><div id=host></div></div><a href=#x>x</a>", "const outer = shadow('host', '<button>b</button><div id=inner></div>'); shadow('inner', '<input>', outer);",
     async () => assert.equal(await tabStopCount(), 1));
 });
 
-test("a page with no shadow root counts as it did", OPTIONS, async () => {
+browserTest("a page with no shadow root counts as it did", OPTIONS, async () => {
   await withBody("<a href=#a>a</a><button>b</button><button style='display:none'>c</button><div inert><input></div>", "",
     async () => assert.deepEqual(await counts(), [4, 2]));
 });
 
-test("a light-DOM banner that goes away leaves a page with stops: not stayed empty, not bare", OPTIONS, async () => {
+browserTest("a light-DOM banner that goes away leaves a page with stops: not stayed empty, not bare", OPTIONS, async () => {
   await withBody("<button id=banner>Accept</button><div id=host></div>", "shadow('host', '<a href=#a>a</a>');", async (cdp) => {
     const atLoad = { count: await tabbableCount(), url: "u" };
     await cdp.evaluate("document.getElementById('banner').remove()");

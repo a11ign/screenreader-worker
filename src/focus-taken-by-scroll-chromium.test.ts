@@ -4,7 +4,7 @@
  * The scroll and the read are ONE evaluation, so the page cannot get in first by luck. No NVDA and no speech claim.
  * Skips, with its reason, where no Chromium starts.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
@@ -44,7 +44,7 @@ async function pressH(cdp: Cdp) {
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "H" });
 }
 
-test("a read made at once after a scroll to the top says clear, and the next key is typed into the field", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a read made at once after a scroll to the top says clear, and the next key is typed into the field", { timeout: 60_000 }, async () => {
   await onFixture(async (cdp) => {
     await awaited(cdp, AWAY_FROM_TOP);
     const atOnce = await cdp.evaluate(`(${TO_TOP}, ${FOCUS_DESCRIPTOR_EXPRESSION})`) as FocusDescriptor;
@@ -55,7 +55,7 @@ test("a read made at once after a scroll to the top says clear, and the next key
   });
 });
 
-test("the settled read after the same scroll sees the field the page focused", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the settled read after the same scroll sees the field the page focused", { timeout: 60_000 }, async () => {
   await onFixture(async (cdp) => {
     const bottom = await awaited(cdp, AWAY_FROM_TOP) as string;
     assert.notEqual(bottom, "0,0", "the fixture scrolls");
@@ -69,7 +69,7 @@ test("the settled read after the same scroll sees the field the page focused", {
   });
 });
 
-test("a scroll that never comes to rest ends the wait at the ceiling", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a scroll that never comes to rest ends the wait at the ceiling", { timeout: 60_000 }, async () => {
   await onFixture(async (cdp) => {
     await cdp.evaluate(`(function keepScrolling(y) { window.scrollTo({ top: y, behavior: "instant" });
       requestAnimationFrame(() => keepScrolling(y === 100 ? 101 : 100)); })(100)`);

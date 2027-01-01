@@ -3,7 +3,7 @@
 // look at the window thread. The times are short; the real ones are asserted in `edge-freeze.test.ts`.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, and on Windows, which has no SIGSTOP.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,7 +11,6 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 
 import { calmPage, currentPageUrl, navigateExisting, tabbableCount } from "./browser-session.ts";
@@ -135,11 +134,12 @@ async function watchedCapture(
 }
 
 const skip = SKIP || (process.platform === "win32" ? "Windows has no SIGSTOP" : false);
-const opts = { skip, timeout: 90_000 };
+const opts = { timeout: 90_000 };
+const browserTest = test.skipIf(Boolean(skip));
 const stopBrowser = (child: unknown) => { (child as ChildProcess).kill("SIGSTOP"); };
 const frozenMarks = () => world.marks.filter((mark) => mark.event === "edgeFrozen");
 
-test("a browser stopped in the forced reload ends the capture as edge-frozen, with its mark", opts, async () => {
+browserTest("a browser stopped in the forced reload ends the capture as edge-frozen, with its mark", opts, async () => {
   await watchedCapture({ during: stopBrowser }, async (capture) => {
     const startedAt = Date.now();
     await assert.rejects(capture, { code: FAULT.EDGE_FROZEN });
@@ -149,7 +149,7 @@ test("a browser stopped in the forced reload ends the capture as edge-frozen, wi
   });
 });
 
-test("a browser killed during the silence is lost, not frozen", opts, async () => {
+browserTest("a browser killed during the silence is lost, not frozen", opts, async () => {
   const during = (child: unknown) => { stopBrowser(child); setTimeout(() => (child as ChildProcess).kill("SIGKILL"), 500); };
   await watchedCapture({ during }, async (capture) => {
     await assert.rejects(capture, { code: FAULT.BROWSER_LOST });
@@ -157,7 +157,7 @@ test("a browser killed during the silence is lost, not frozen", opts, async () =
   });
 });
 
-test("a browser killed during the look is lost, not frozen", opts, async () => {
+browserTest("a browser killed during the look is lost, not frozen", opts, async () => {
   const look = async (child: ChildProcess) => {
     const exited = new Promise((resolve) => child.once("exit", resolve));
     child.kill("SIGKILL");
@@ -170,7 +170,7 @@ test("a browser killed during the look is lost, not frozen", opts, async () => {
   });
 });
 
-test("a browser that goes on inside the limit marks nothing, and the capture is answered", opts, async () => {
+browserTest("a browser that goes on inside the limit marks nothing, and the capture is answered", opts, async () => {
   const during = (child: unknown) => { stopBrowser(child); setTimeout(() => (child as ChildProcess).kill("SIGCONT"), 700); };
   await watchedCapture({ during }, async (capture) => {
     assert.deepEqual((await capture).transcript, ["Title", "heading, Shop"]);
@@ -178,7 +178,7 @@ test("a browser that goes on inside the limit marks nothing, and the capture is 
   });
 });
 
-test("a page whose own script is busy marks nothing", opts, async () => {
+browserTest("a page whose own script is busy marks nothing", opts, async () => {
   const script = "<script>addEventListener('load', () => setTimeout(() => { const end = Date.now() + 1200; while (Date.now() < end); }, 0))</script>";
   // The page is busy for longer than the silence that would count.
   await watchedCapture({ during: null, script, silenceMs: 800 }, async (capture) => {

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { loadJob, rowsOf, scoredLists, table, type Entry, type Job } from "./clean-start-table.ts";
 

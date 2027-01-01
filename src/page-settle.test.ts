@@ -15,7 +15,7 @@
  * Found by typechecking `capture-core.ts`, not by a failing capture — the outcome of the bug is "we
  * stopped waiting", which looks like success from every angle this project measures.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { censusShape } from "./capture-pure.ts";

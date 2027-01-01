@@ -41,7 +41,7 @@
  * never read one — the absence of a measurement arriving as the measurement zero, #677's rule one probe
  * over.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

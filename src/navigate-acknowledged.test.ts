@@ -1,7 +1,6 @@
 /** A11-879: what `navigateExisting` makes of a load event that does not come, against a stand-in DevTools socket. */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import { endCaptureUrls, lastResolvedPageUrl, navigateExisting } from "./browser-session.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { FAULT, faultCode } from "./capture-faults.ts";

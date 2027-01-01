@@ -3,7 +3,7 @@
 //
 // POSITIVE CONTROL: a URI's algorithm, digits and period come back exactly; a bare seed defaults to SHA-1/6/30; the period reaches the code.
 // NEGATIVE CONTROL: hotp, a missing secret, MD5, digits=5, period=0, and a non-base32 value are each refused by NAME, with the value absent.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { parseTotpSecret } from "./otpauth.ts";

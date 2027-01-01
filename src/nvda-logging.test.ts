@@ -1,6 +1,6 @@
 // Editing nvda.ini decides whether NVDA starts at all, so a malformed edit is a dead worker. These are
 // the boundaries of the only function that writes to it.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

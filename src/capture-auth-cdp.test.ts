@@ -4,7 +4,7 @@
 //
 // `navigateExisting` reads `CDP_PORT` (9222) and takes no port argument, so this launches Chromium on that port and
 // SKIPS, with its reason, if there is no Chromium or the port is taken (a real worker, or another test).
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -143,7 +143,7 @@ const marksOf = () => {
   return { marks, diag: { mark: (event: string, detail?: Record<string, unknown>) => { marks.push({ event, detail }); } } };
 };
 
-test("beginAuthentication signs in, lands on the requested page, and end() destroys the session", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("beginAuthentication signs in, lands on the requested page, and end() destroys the session", { timeout: 60_000 }, async () => {
   const web = await site();
   const stop = await launch(`${web.origin}/orders`);
   try {
@@ -160,7 +160,7 @@ test("beginAuthentication signs in, lands on the requested page, and end() destr
   } finally { await stop(); await web.close(); }
 });
 
-test("a login that FAILS still ends the session: the purge runs and the failure is rethrown, unchanged", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a login that FAILS still ends the session: the purge runs and the failure is rethrown, unchanged", { timeout: 60_000 }, async () => {
   const web = await site();
   const stop = await launch(`${web.origin}/orders`);
   try {
@@ -175,7 +175,7 @@ test("a login that FAILS still ends the session: the purge runs and the failure 
   } finally { await stop(); await web.close(); }
 });
 
-test("a missing variable is found before the browser is driven at all", { skip: SKIP, timeout: 30_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a missing variable is found before the browser is driven at all", { timeout: 30_000 }, async () => {
   const web = await site();
   const stop = await launch(`${web.origin}/orders`);
   try {
@@ -187,7 +187,7 @@ test("a missing variable is found before the browser is driven at all", { skip: 
   } finally { await stop(); await web.close(); }
 });
 
-test("a purge that cannot run is RECORDED and does not throw: it runs in a finally and must not replace the capture's outcome", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a purge that cannot run is RECORDED and does not throw: it runs in a finally and must not replace the capture's outcome", { timeout: 60_000 }, async () => {
   const web = await site();
   const stop = await launch(`${web.origin}/orders`);
   const url = `${web.origin}/orders`;

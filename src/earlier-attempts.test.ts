@@ -1,5 +1,5 @@
 /** A11-801: a recovered capture's first `documentReady` is its own; the discarded attempt is kept under `earlierAttempts`. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { earlierAttemptsField, setAsideFailedAttempt, type EarlierAttempt } from "./earlier-attempts.ts";
 import { FAULT, captureFault } from "./capture-faults.ts";

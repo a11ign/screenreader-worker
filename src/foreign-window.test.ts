@@ -4,7 +4,7 @@
  * Both captures of nidirect.gov.uk read an Edge "Copilot" / "Microsoft 365 Copilot" window. Its title is neither
  * blank nor an error page and it is full of text, so `waitForDocument` accepted it as the document.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

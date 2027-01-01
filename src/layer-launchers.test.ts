@@ -16,7 +16,7 @@
  * on every worker and costs a recapture. It keeps its two literals and this file pins them equal to the
  * declaration, so a path still cannot change in one place.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

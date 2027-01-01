@@ -13,7 +13,8 @@
  * the accessibility tree is explicitly barred from being a model feature.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { censusFromAXTree, truncatedAnnouncements } from "./browser-session.ts";
 

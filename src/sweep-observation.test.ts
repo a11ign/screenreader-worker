@@ -8,7 +8,7 @@
  *
  * So these assert the three states are DISTINGUISHABLE, not that the helpers return something.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

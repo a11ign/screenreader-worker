@@ -1,7 +1,6 @@
 // A11-698: `captureWithNvda` itself marks `dialogAtStart`. Its own file, because the module mocks below are per file.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 

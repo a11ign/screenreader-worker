@@ -2,7 +2,7 @@
 // distinctions it has to keep straight, because collapsing any of them recreates a fault this project has
 // already paid for: "never heard of it" vs "still running", a failure's diagnosis vs a bare error, and
 // bounded memory vs dropping a capture that is still in flight.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import {

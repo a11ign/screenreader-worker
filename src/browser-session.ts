@@ -34,6 +34,7 @@
  */
 import { openCdpSocket } from "./cdp-calls.ts";
 import { setMaxListeners } from "node:events";
+import type { DomNode, TopDocumentNodes } from "./browser-session.types.ts";
 import type { LiveTextSnapshot } from "./page-speech.ts";
 import { ANCHOR_MARK, PAGE_WATCH_INSTALL_EXPRESSION, PAGE_WATCH_RESTORE_EXPRESSION } from "./page-state-watch.ts";
 import { samePath , resolvedNavigationUrl } from "./capture-pure.ts";
@@ -2583,10 +2584,13 @@ async function pageNumber(expression: string): Promise<number | null> {
  * Where does focus sit RIGHT NOW (A11-666)? Read over CDP after each Tab of the walk.
  *
  * inPage is document.hasFocus(): false exactly when focus has left the page's document and its frames for the
- * browser's own UI. identity is the deep active element's backendNodeId (through open shadow roots and
- * same-origin frames) plus the frame path; null inside a cross-origin frame, where it reaches only as far as
- * the frame element and so identifies nothing exactly. Never throws: a failed read is
- * { inPage: null, identity: null, pageAnswered }, which the walk treats as unknown while the page answered.
+ * browser's own UI. identity is `<frame path>|<host id>`: the backendNodeId of the deepest active element the page's
+ * own scripts see (through open shadow roots and same-origin frames). Where the focus is further inside it, in a
+ * closed or a browser-made shadow root (a media or a date control), it is `<frame path>|<host id>><part id>`, with the
+ * innermost part (A11-1257), so that the walk tells the control's stops apart. null where it cannot be named exactly: in
+ * a cross-origin frame, in a frame inside a closed or browser-made shadow root, and where reading the inside fails.
+ * Never throws: a failed read is { inPage: null, identity: null, pageAnswered }, which the walk treats as unknown while
+ * the page answered.
  */
 export const FOCUS_IDENTITY_EXPRESSION = `(() => {
   const path = [];
@@ -2615,30 +2619,91 @@ export async function focusedElementIdentity(): Promise<{ inPage: boolean | null
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
       pageAnswered = true;
-      const send = (id: number, method: string, params: object) => {
-        const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
-        socket.send(JSON.stringify({ id, method, params }));
-        return reply;
-      };
-      const flags = await send(1, "Runtime.evaluate", {
+      const send = pageSender(socket);
+      const flags = await send("Runtime.evaluate", {
         expression: `(() => { const r = ${FOCUS_IDENTITY_EXPRESSION}; return { hasFocus: r.hasFocus, path: r.path, crossOrigin: r.crossOrigin }; })()`,
         returnByValue: true,
       });
       const { hasFocus, path, crossOrigin } = flags?.result?.value ?? {};
       if (typeof hasFocus !== "boolean") return { inPage: null, identity: null, pageAnswered };
       if (!hasFocus || crossOrigin) return { inPage: hasFocus, identity: null, pageAnswered };
-      const element = await send(2, "Runtime.evaluate", { expression: `${FOCUS_IDENTITY_EXPRESSION}.el`, returnByValue: false });
+      const element = await send("Runtime.evaluate", { expression: `${FOCUS_IDENTITY_EXPRESSION}.el`, returnByValue: false });
       const objectId = element?.result?.objectId;
       if (!objectId) return { inPage: true, identity: null, pageAnswered };
-      const node = await send(3, "DOM.describeNode", { objectId });
-      const id = node?.node?.backendNodeId;
-      return { inPage: true, identity: typeof id === "number" ? `${path}|${id}` : null, pageAnswered };
+      const named = await nameElement(send, objectId);
+      return { inPage: true, identity: named === null ? null : `${path}|${named}`, pageAnswered };
     } finally {
       try { socket.close(); } catch (error) { void error; }
     }
   } catch {
     return { inPage: null, identity: null, pageAnswered };
   }
+}
+
+/** How many shadow roots deep a focused part is looked for. */
+const PART_DEPTH_LIMIT = 50;
+
+/** The name of the stop whose element `objectId` holds, asked over `send`; null when DevTools names no node for it. */
+async function nameElement(send: PageSend, objectId: string): Promise<string | null> {
+  const described = await send("DOM.describeNode", { objectId });
+  const host: DomNode | undefined = described?.node;
+  return typeof host?.backendNodeId === "number" ? nameWithin(send, host) : null;
+}
+
+/**
+ * The name of the stop whose element is `host`, asked over `send`: `<host id>`, or `<host id>><part id>` when the focus is
+ * further inside. Null when it cannot be named exactly or the inside cannot be read, never the host alone: every stop of
+ * that control would then look like the same element (A11-1257).
+ */
+async function nameWithin(send: PageSend, host: DomNode): Promise<string | null> {
+  try {
+    const part = await innermostFocused(send, host, PART_DEPTH_LIMIT);
+    return part ? partName(host, part) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The name of `part`, which had the focus inside `host` or is `host`; null for a frame, whose own focus is not followed. */
+function partName(host: DomNode, part: DomNode): string | null {
+  if (part === host) return String(host.backendNodeId);
+  return part.localName === "iframe" || part.localName === "frame" ? null : `${host.backendNodeId}>${part.backendNodeId}`;
+}
+
+/**
+ * The innermost element with the focus inside `node`, through shadow roots of every type; `node` itself when nothing inside
+ * has it, null below `rootsLeft` roots. Read over `send`.
+ */
+async function innermostFocused(send: PageSend, node: DomNode, rootsLeft: number): Promise<DomNode | null> {
+  const inner = await focusedInShadowRoot(send, node);
+  if (!inner) return node;
+  return rootsLeft > 0 ? innermostFocused(send, inner, rootsLeft - 1) : null;
+}
+
+/**
+ * The element with the focus in the shadow root of `node`; null when it has no root or nothing there has it. A page's
+ * scripts cannot see into a closed or a browser-made root; DevTools can, over `send`. Throws when the root cannot be read.
+ */
+async function focusedInShadowRoot(send: PageSend, node: DomNode): Promise<DomNode | null> {
+  const [root] = node.shadowRoots ?? [];
+  if (!root) return null;
+  const active = await activeElementOf(send, root);
+  return active.subtype === "null" ? null : describedNode(send, active.objectId);
+}
+
+/** What `document.activeElement` is to a page, for the shadow root `root`, read over `send`. */
+async function activeElementOf(send: PageSend, root: DomNode) {
+  const resolved = await send("DOM.resolveNode", { backendNodeId: root.backendNodeId });
+  const reply = await send("Runtime.callFunctionOn", { objectId: resolved?.object?.objectId, functionDeclaration: "function () { return this.activeElement; }" });
+  return reply?.result ?? {};
+}
+
+/** What DevTools says, over `send`, of the element `objectId` holds. Throws when it names no node. */
+async function describedNode(send: PageSend, objectId: string | undefined): Promise<DomNode> {
+  const described = await send("DOM.describeNode", { objectId });
+  const node = described?.node;
+  if (typeof node?.backendNodeId !== "number") throw new TypeError("the focused part of a shadow root could not be read");
+  return node;
 }
 
 /**
@@ -2691,7 +2756,7 @@ export const FOCUS_ELEMENT_QUIETLY_FUNCTION = `function () {
     if (onIn) document.addEventListener("focusin", onIn, true);
     if (onOut) document.addEventListener("focusout", onOut, true);
   }
-  return document.activeElement === this;
+  return this.matches(":focus");
 }`;
 
 const LEFT_PAGE_FOCUS_EXPRESSION = `(() => {
@@ -2705,14 +2770,29 @@ const LEFT_PAGE_FOCUS_EXPRESSION = `(() => {
   };
 })()`;
 
-/** The element a recorded stop's identity (`<frame path>|<backendNodeId>`) names, when it is in the top document. */
-function topDocumentNodeId(identity: string | null): number | null {
-  const match = identity === null ? null : /^\|(\d+)$/.exec(identity);
-  return match ? Number(match[1]) : null;
+/**
+ * The nodes a recorded stop's `identity` names, when they are in the top document: `host`, which the page's tab stops can be
+ * counted from, and `part`, which had the focus (the host itself when nothing inside it did).
+ */
+function topDocumentNodes(identity: string | null): TopDocumentNodes | null {
+  const match = identity === null ? null : /^\|(\d+)(?:>(\d+))?$/.exec(identity);
+  return match ? { host: Number(match[1]), part: Number(match[2] ?? match[1]) } : null;
 }
 
 /** One CDP command on an open page socket. */
 type PageSend = Parameters<Parameters<typeof withPageSocket<number | null>>[0]>[0];
+
+/** Sends commands over an open page `socket`, each under its own id, and gives each reply. */
+function pageSender(socket: WebSocket) {
+  if (socket instanceof EventTarget) setMaxListeners(0, socket);
+  let id = 0;
+  return (method: string, params: object) => {
+    id += 1;
+    const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
+    socket.send(JSON.stringify({ id, method, params }));
+    return reply;
+  };
+}
 
 /** One short-lived CDP socket on the page target, for the walk reads below. Never throws: `null` when it could not be used. */
 async function withPageSocket<T>(use: (send: (method: string, params: object) => Promise<any>) => Promise<T>): Promise<T | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP replies are untyped JSON
@@ -2721,13 +2801,7 @@ async function withPageSocket<T>(use: (send: (method: string, params: object) =>
     const socket = openCdpSocket(target.webSocketDebuggerUrl);
     try {
       await once(socket, "open", CDP_READY_TIMEOUT_MS);
-      let id = 0;
-      return await use((method, params) => {
-        id += 1;
-        const reply = waitForResult(socket, id, AX_TREE_TIMEOUT_MS);
-        socket.send(JSON.stringify({ id, method, params }));
-        return reply;
-      });
+      return await use(pageSender(socket));
     } finally {
       try { socket.close(); } catch (error) { void error; }
     }
@@ -2752,8 +2826,8 @@ export async function readLeftPageEvidence(lastIdentity: string | null) {
 
 /** Over `send`, what `countFunction` counts for the element `identity` names; null when it is in a frame or cannot be resolved. */
 async function countTabStopsAt(send: PageSend, identity: string | null, countFunction: string): Promise<number | null> {
-  const nodeId = topDocumentNodeId(identity);
-  if (nodeId === null) return null;
+  const nodeId = topDocumentNodes(identity)?.host;
+  if (nodeId === undefined) return null;
   const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
   if (!objectId) return null;
   const counted = await send("Runtime.callFunctionOn", {
@@ -2765,8 +2839,8 @@ async function countTabStopsAt(send: PageSend, identity: string | null, countFun
 
 /** Put DOM focus back on the last recorded stop, out of the F55 focus-event log (A11-710). True when the element took focus. */
 export async function refocusStop(identity: string | null): Promise<boolean> {
-  const nodeId = topDocumentNodeId(identity);
-  if (nodeId === null) return false;
+  const nodeId = topDocumentNodes(identity)?.part;
+  if (nodeId === undefined) return false;
   const took = await withPageSocket(async (send) => {
     const objectId = (await send("DOM.resolveNode", { backendNodeId: nodeId }))?.object?.objectId;
     if (!objectId) return false;

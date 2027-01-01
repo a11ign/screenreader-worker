@@ -1,5 +1,5 @@
 // A11-737: the JavaScript dialog watch, against a fake DevTools transport so a Linux test runs it without a browser.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { faultCode } from "./capture-faults.ts";

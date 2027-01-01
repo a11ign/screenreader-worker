@@ -7,7 +7,7 @@
 // speaks as separate phrases (both runs' `transcript[6]` is "search landmark, Search:, Search, edit, Search,"
 // and `transcript[7]` is "button, graphic, Submit Search"). The delta caught a different piece each time.
 // `after` is compared evidence, so the two runs read CHANGED with no code change.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

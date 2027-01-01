@@ -5,7 +5,7 @@
  * worker's own. No screen reader runs here, so this says nothing about what NVDA reads.
  * SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -14,7 +14,6 @@ import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 // A11-1086: the load bound is waited out on the stand-in clock, at its real value.
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
@@ -28,7 +27,8 @@ import { faultCode } from "./capture-faults.ts";
 import { createJsDialogWatch } from "./js-dialog-watch.ts";
 import { chromiumPath, connect, dialogPage, MESSAGE, SKIP } from "./js-dialog-chromium-harness.ts";
 
-const opts = { skip: SKIP || process.platform === "win32", timeout: 120_000 };
+const opts = { timeout: 120_000 };
+const browserTest = test.skipIf(Boolean(SKIP || process.platform === "win32"));
 type Mark = { event: string; info?: Record<string, unknown> };
 
 /** Chromium writes its profile until it has gone, so the folder is removed only after its exit. */
@@ -60,7 +60,7 @@ async function withChromium(run: (app: typeof BROWSERS.edge) => Promise<void>) {
   }
 }
 
-test("a page that confirms on load fails a cold launch within 30 s, naming the dialog, and is not answered", opts, async () => {
+browserTest("a page that confirms on load fails a cold launch within 30 s, naming the dialog, and is not answered", opts, async () => {
   const page = await dialogPage();
   const marks: Mark[] = [];
   const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
@@ -91,7 +91,7 @@ test("a page that confirms on load fails a cold launch within 30 s, naming the d
   });
 });
 
-test("a page showing content whose load event has not come after 30 s is marked and handed on", opts, async () => {
+browserTest("a page showing content whose load event has not come after 30 s is marked and handed on", opts, async () => {
   // The image is never answered, so the document is shown and its load event never fires.
   let imageAsked!: () => void;
   const loading = new Promise<void>((resolve) => { imageAsked = resolve; });
@@ -133,7 +133,7 @@ test("a page showing content whose load event has not come after 30 s is marked 
   });
 });
 
-test("a frozen page's Back control stays on the page: the launch's blank page is not in the history", opts, async () => {
+browserTest("a frozen page's Back control stays on the page: the launch's blank page is not in the history", opts, async () => {
   const server = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<h1>frozen</h1>"); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;

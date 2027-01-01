@@ -19,7 +19,7 @@
  * reader looking. The function moved into `capture-pure.ts` so a test can reach it at all — `capture-core`
  * imports guidepup, which throws at module load where no screen reader exists.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { recordWhatWasAsked } from "./capture-pure.ts";

@@ -5,7 +5,7 @@
 // the two outcomes either way (`claim`'s unknowns all sat at the ~300ms floor; `booking`'s did not), so
 // the fix cannot be "wait longer" alone -- it must also RECORD an unresolved read as such, so a finding
 // is never built on it either way, per this row's own Acceptance.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

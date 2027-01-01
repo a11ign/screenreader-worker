@@ -1,5 +1,5 @@
 // A11-867: which of the dialogs the frames report count as open, and what a watch that cannot be had says. No browser.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { DIALOG_EVENT_LIMIT, dialogEventsFromWatch, PAGE_CLOCK_EXPRESSION, type DialogWatchEntry } from "./dialog-watch.ts";

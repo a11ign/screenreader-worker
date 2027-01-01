@@ -1,7 +1,7 @@
 // Frozen-page mode, the half that needs no browser (A11-697): the request field, the launch switch, the block
 // decision, the record, the prelude run twice in `node:vm`, the preparation loops, and that a request without the
 // field gets the launch arguments it always got.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
@@ -223,5 +223,5 @@ test("off changes nothing: the prelude is byte for byte what it was, and no page
   for (const expression of ["1", settledFocusExpression(null, true)]) assert.equal(withRealTimers(expression), expression);
   assert.equal(functionWithRealTimers("function () {}"), "function () {}");
   assert.ok(!settledFocusExpression(null, true).includes("__a11yHeld"));
-  assert.equal(CAPTURE_PROTOCOL_VERSION, 71);
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 72);
 });

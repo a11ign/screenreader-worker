@@ -5,8 +5,7 @@
  * arrives; only the settled read sees it first.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
-import { rs } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 
 import type { BrowseModeIo, FocusDescriptor } from "./browse-mode-guard.ts";
 import { guardedSweepIo, KEY_NOT_PRESSED, landOnControl, recordLandingsNotMade, sweepInDirection } from "./capture-probes.ts";

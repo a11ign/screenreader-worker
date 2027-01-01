@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { LEAF_SWEEP_TYPES, forwardWalkAfter, shouldRecoverSilence } from "./sweep-walk-plan.ts";
 

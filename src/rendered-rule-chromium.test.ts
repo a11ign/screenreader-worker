@@ -2,7 +2,7 @@
 // so each answer is compared with `Accessibility.getFullAXTree` and with a real Tab press. An empty structure stands in for
 // what NVDA finds on a page with nothing to find; this test makes no speech claim. Skips, with its reason, where no
 // Chromium can start.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { DOM_CENSUS_EXPRESSION, PAGE_EXTENT_EXPRESSION, RENDERED_SOURCE, TAB_STOP_COUNT_EXPRESSION } from "./browser-session.ts";
@@ -40,7 +40,7 @@ async function censusAndExtent(cdp: Cdp) {
   return census;
 }
 
-test("a page whose only links are display: contents counts them, and an empty structure fails the self-check", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page whose only links are display: contents counts them, and an empty structure fails the self-check", { timeout: 60_000 }, async () => {
   await withPage("only-contents-links.html", async (cdp) => {
     const census = await censusAndExtent(cdp);
     assert.deepEqual([census.link, census.linkHidden], [2, 0]);
@@ -48,7 +48,7 @@ test("a page whose only links are display: contents counts them, and an empty st
   });
 });
 
-test("a page whose only headings are display: contents counts them, and an empty structure fails the self-check", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page whose only headings are display: contents counts them, and an empty structure fails the self-check", { timeout: 60_000 }, async () => {
   await withPage("only-contents-headings.html", async (cdp) => {
     const census = await censusAndExtent(cdp);
     assert.deepEqual([census.heading, census.headingHidden], [2, 0]);
@@ -56,7 +56,7 @@ test("a page whose only headings are display: contents counts them, and an empty
   });
 });
 
-test("a page whose only headings and links are visibility: hidden counts none, and its empty structure passes", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page whose only headings and links are visibility: hidden counts none, and its empty structure passes", { timeout: 60_000 }, async () => {
   await withPage("only-visibility-hidden.html", async (cdp) => {
     const census = await censusAndExtent(cdp);
     assert.deepEqual([census.heading, census.headingHidden, census.link, census.linkHidden], [0, 2, 0, 3]);
@@ -64,7 +64,7 @@ test("a page whose only headings and links are visibility: hidden counts none, a
   });
 });
 
-test("for each styling of a link, the rule answers what Chromium's accessibility tree holds", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("for each styling of a link, the rule answers what Chromium's accessibility tree holds", { timeout: 60_000 }, async () => {
   await withPage("link-rows.html", async (cdp) => {
     const rule: [string, boolean][] = await cdp.evaluate(
       `[...document.querySelectorAll("[data-row]")].map((el) => [el.dataset.row, (${RENDERED_SOURCE})(el)])`);
@@ -92,7 +92,7 @@ async function tabbedTo(cdp: Cdp): Promise<string[]> {
   throw new Error("Tab never left the page");
 }
 
-test("tabbable counts where Tab lands: not display: contents or visibility: hidden controls, and opacity: 0 ones", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("tabbable counts where Tab lands: not display: contents or visibility: hidden controls, and opacity: 0 ones", { timeout: 60_000 }, async () => {
   await withPage("tab-stops.html", async (cdp) => {
     const census = await cdp.evaluate(DOM_CENSUS_EXPRESSION);
     const stopCount = await cdp.evaluate(TAB_STOP_COUNT_EXPRESSION);

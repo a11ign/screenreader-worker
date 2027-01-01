@@ -10,7 +10,7 @@
 // 4. A `loginBlock` (a11ign#4998): the worker's screen loop wired into `signIn` over a scripted multi-screen identity provider, and the
 //    block's validation at the wire. The loop's own cases are `screen-loop.test.ts`; here is what the WIRING must hold: nothing typed into
 //    an undeclared origin, a value read from a NAMED variable at the moment it is typed, a fault from the closed list, no value in any mark.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -708,7 +708,7 @@ const browser = await launchChromium();
 const SKIP = "reason" in browser ? `Chromium cannot start here (${browser.reason}); the CDP driver's url() was NOT exercised` : undefined;
 console.log(SKIP === undefined ? "auth-flow-idp: real Chromium started, the CDP test runs" : `auth-flow-idp: SKIPPING the CDP test: ${SKIP}`);
 
-test("the CDP driver's url() is the page's full address, query and all, and moves with a navigation", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("the CDP driver's url() is the page's full address, query and all, and moves with a navigation", async () => {
   const site = createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html" });
     // One text field and no button: Enter in it is the only way this form submits (implicit submission), which `pressEnter` must do.

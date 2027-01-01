@@ -7,7 +7,7 @@
  *
  * The probe is driven through its `io`, so these run the real press-and-close sequence against a fake page.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
