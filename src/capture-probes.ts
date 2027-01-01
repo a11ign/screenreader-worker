@@ -4017,7 +4017,7 @@ async function probeFocusOrder({ deadline, abandonsAtMs, diag, controlsOnPage, l
   // on the focus mode and DOM focus this walk leaves behind: its first Escape pays NVDA's toll to leave focus
   // mode, and an anchor here would dismiss the dialog that probe exists to observe (its header: "ORDER IS
   // LOAD-BEARING"). `crossCheckAgainstElementsList` sets browse mode itself before it opens the list.
-  const message = walkFailureMessage({ stop, swallowed, startConfirmed: walk.startConfirmed, emptyReason });
+  const message = walkFailureMessage({ stop, swallowed, startConfirmed: walk.startConfirmed });
   const failed: ProbeFailure | undefined = message ? { step: "the Tab walk", message } : undefined;
   return { stops, emptyReason: emptyReason ?? undefined, beganInside: walkBeganInside, leftPage: stop === "left-page", failed };
 }

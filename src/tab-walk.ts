@@ -475,13 +475,12 @@ function runOfLength(identities: readonly (string | null)[], length: number): Wa
 
 /**
  * Why the walk is no reading of the page's tab order, or null when it is one: a Tab press in `swallowed` that failed in a walk whose `stop` says
- * it did not get round (A11-1122), or a start that `startConfirmed` says could not be confirmed (A11-1220). A page with no tab stop
- * (`emptyReason`) has no start to confirm.
+ * it did not get round (A11-1122), or a start that `startConfirmed` says could not be confirmed (A11-1220).
  */
-export function walkFailureMessage({ stop, swallowed, startConfirmed, emptyReason }: WalkOutcome): string | null {
+export function walkFailureMessage({ stop, swallowed, startConfirmed }: WalkOutcome): string | null {
   const [firstSwallowed] = swallowed;
   if (firstSwallowed !== undefined && stop !== "cycled") return firstSwallowed;
-  if (emptyReason === "no-tabbable" || !startConfirmed || startConfirmed.confirmed) return null;
+  if (!startConfirmed || startConfirmed.confirmed) return null;
   return `the walk's start was not confirmed after ${startConfirmed.tries.length} tries, so it may have begun mid-page`;
 }
 

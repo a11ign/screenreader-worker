@@ -144,15 +144,19 @@ test("the clock is read before each try", async () => {
   assert.equal(presses(page.events), 1);
 });
 
-test("a start that was not confirmed fails the walk, except on a page with no tab stop", () => {
+test("a start that was not confirmed fails the walk", () => {
   const startConfirmed = { confirmed: false, tries: [] };
-  const base = { stop: "cycled" as const, swallowed: [], startConfirmed, emptyReason: null };
+  const base = { stop: "cycled" as const, swallowed: [], startConfirmed };
   assert.match(walkFailureMessage(base) ?? "", /start was not confirmed/);
   assert.equal(walkFailureMessage({ ...base, startConfirmed: { confirmed: true, tries: [] } }), null);
   assert.equal(walkFailureMessage({ ...base, startConfirmed: null }), null);
   assert.equal(walkFailureMessage({ ...base, startConfirmed: null, swallowed: ["tab timed out"] }), null, "a walk that got round stands");
-  assert.equal(walkFailureMessage({ ...base, emptyReason: "no-tabbable" }), null);
   assert.equal(walkFailureMessage({ ...base, stop: "cap", swallowed: ["tab timed out"] }), "tab timed out");
+});
+
+test("a page with no tab stop is failed too when its start was not confirmed", () => {
+  const empty = { stop: "silent" as const, swallowed: [], startConfirmed: { confirmed: false, tries: [] }, emptyReason: "no-tabbable" };
+  assert.match(walkFailureMessage(empty) ?? "", /start was not confirmed/);
 });
 
 /** A reader whose log gains one phrase for each cursor key, and what was done to it, in order. */
@@ -200,7 +204,7 @@ test("the start check is the kept try's, not a rejected one's", async () => {
 
 test("wiring: an unconfirmed start reaches observed.focusOrder as a failed observation", async () => {
   const walk = await runTabWalk(scripted([4, 2, 3]).seams, NO_LIMIT);
-  const message = String(walkFailureMessage({ stop: walk.stop, swallowed: [], startConfirmed: walk.startConfirmed, emptyReason: null }));
+  const message = String(walkFailureMessage({ stop: walk.stop, swallowed: [], startConfirmed: walk.startConfirmed }));
   const observed = { focusOrder: { asked: true } };
   recordProbeFailures({ observed, interaction: {}, pressFailed: undefined, walkFailed: { step: "the Tab walk", message },
     walkedStops: walk.stops.length, formsAsked: false, postSubmitFields: [] });
@@ -212,5 +216,5 @@ test("wiring: an unconfirmed start reaches observed.focusOrder as a failed obser
   assert.match(probes, /\.\.\.\(confirmStart && \{ confirmStart \}\),/, "the walk takes the seam it is given");
   assert.match(probes, /pressTabAndObserve\(state, scrollSettle, swallowed\), newStartSeams\(\)\)/);
   assert.match(probes, /walkEndedAtMs: walk\.walkEndedAtMs, rejectedPresses: walk\.rejectedPresses \}\)/, "the dialog watch is told");
-  assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed, emptyReason \}\)/);
+  assert.match(probes, /walkFailureMessage\(\{ stop, swallowed, startConfirmed: walk\.startConfirmed \}\)/);
 });

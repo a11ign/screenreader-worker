@@ -1,6 +1,6 @@
 /** The shapes of the Tab walk's confirmed start and of the run it repeats (A11-1220). Types only, so nothing here runs. */
 import type { CaptureDiagnostics } from "./capture-pure.ts";
-import type { EmptyReason, WalkSeams, WalkStop } from "./tab-walk.ts";
+import type { WalkSeams, WalkStop } from "./tab-walk.ts";
 
 /** What confirming a walk's start needs beside the walk's own seams. */
 export interface StartSeams {
@@ -39,6 +39,4 @@ export interface WalkLoop { length: number; firstAt: number; laps: number }
 export interface WalkOutcome {
   stop: WalkStop;
   swallowed: readonly string[];
-  startConfirmed: StartConfirmed | null;
-  emptyReason: EmptyReason | null;
-}
+  startConfirmed: StartConfirmed | null;}
