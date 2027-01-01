@@ -168,7 +168,8 @@ restore is proven. In two (`0b22ba` on `a11y-worker-16`, `0d25f6` on `a11y-worke
 - The walk follows a new load of the page (`pressStartReload`), not a restore, and no mode question is asked between them.
   The route probe read the page's heading after it in both, so NVDA had a buffer.
 - The three guidepup captures of 18164 on 0.39.1 had no such error. Eight and three captures of a page that keeps talking
-  cannot say whether the rate differs. The cause is not traced, and the mark does not say what the error was.
+  cannot say whether the rate differs. The cause was traced afterwards: guidepup's wait for a quiet page ran out
+  ([A11-1122](live-text-a11-1122.md#the-two-causes)).
 
 The eight also differ among themselves in what the live region cuts into: two lost characters of the typing echo, and in
 one of the proof's two, a transcript line is cut short.

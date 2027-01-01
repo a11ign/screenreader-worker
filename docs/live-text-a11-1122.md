@@ -44,8 +44,25 @@ pair where an error of ours stopped a probe; a consumer reads that one. `activat
 `exhausted` only what the budget refused; fields never offered are `notReached`, with `notReachedWhy`. A `liveText` mark
 (`changes`, `dropped`) shows that the page was talking.
 
+A press walk can also end early with no error: `focusModeStuck`, `browseModeNotEstablished`, `placeLost` or `silent`. Where
+a field was then never offered, `observed` says `failed` too (A11-1219), with the walk's direction and the stop. The clock
+(`deadline`) stays `activationBudget`'s.
+
+## Still seen with guidepup, on 0.39.12
+
+Five guidepup captures of 18164, from A11-1132's records:
+
+| Capture | Walk back ended | Controls operated | What the record said |
+|---|---|---|---|
+| `fj-20261230T052458Z-05fd95` pass 1 | `error`, "press timed out after 6000ms" | 0 of 12 | `observed.stateChanges.failed`; `notReached: 12` |
+| `fj-20261229T235435Z-1f82a9` pass 2 | `focusModeStuck`, `prevStopPhrase: "i"` | 0; 11 of 12 not reached | only `activationBudget`'s `notReached: 11`; no `observed.stateChanges` |
+| the other three | `exhausted` | 7 changes each | nothing to say |
+
+The second row is what the rule above for a stop with no error changes.
+
 ## Limits
 
+- guidepup's press walk can still stop on a page that never rests. It now says so; it does not get further.
 - A region that pauses between two keys, or whose element is replaced at each change, is not seen as changing by itself.
   The same holds for keys sent closer together than two of its changes. The phrase is then what it was before.
 - On a page that never rests, a status message in the same region that does answer the key cannot be told apart, and is

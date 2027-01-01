@@ -793,6 +793,7 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
         loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
       }),
       walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended,
+        fieldsLeft: () => activation.unoffered(structure.formFields) > 0,
         failed: (failure) => { pressed.failed = failure; } }),
       reread: (rereadBy) => {
         // Read before the re-read, as `walk.leftOpen` is read before the walk: what the presses had left open by then.
@@ -1029,6 +1030,9 @@ function walkStartReloadSeams(diag: Diag, prepare: () => Promise<unknown>): Walk
 /** The stops that leave fields below them unread. `budget` and `cap` are not here: the sweep stopped at them too. */
 const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseModeNotEstablished", "placeLost", "silent"];
 
+/** Of those, the ones `observed` must be told of here (A11-1219): the clock is `activationBudget`'s, and an error tells it already. */
+const STOPS_OF_OURS = PRESS_WALK_CUT_SHORT.filter((why) => why !== "deadline" && why !== "error");
+
 /** A11-969: what the `pressWalk` mark adds of the rests taken during the walk; nothing for a capture that never rests. */
 function restsMark(): (() => { rests: RestTally }) | undefined {
   if (!restsBeforePress()) return undefined;
@@ -1038,11 +1042,12 @@ function restsMark(): (() => { rests: RestTally }) | undefined {
 
 /**
  * The form fields, walked once more from the document's end so that each can be pressed where the cursor stands on it.
- * Answers why the walk ended early, or `null`.
+ * Answers why the walk ended early, or `null`. A stop of ours is also told to `failed` (A11-1219), where `fieldsLeft` says a
+ * field was never offered: a stop after the last one lost nothing, and a walk that left the site was ended by the page.
  */
-export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended, failed, walk = collectByType }: {
+export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, ended, fieldsLeft, failed, walk = collectByType }: {
         offer: (phrase: string) => Promise<unknown>; stopsAt: number; plan: SweepStepPlan | undefined;
-        diag: Diag; trips: Trips; ended: () => boolean; failed: (failure: ProbeFailure) => void; walk?: typeof collectByType;
+        diag: Diag; trips: Trips; ended: () => boolean; fieldsLeft: () => boolean; failed: (failure: ProbeFailure) => void; walk?: typeof collectByType;
     }) {
   const K = nvda.keyboardCommands;
   const observed: Record<string, Observation> = {}; // the walk's own: it is no channel of the capture
@@ -1059,12 +1064,26 @@ export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, end
     }
     const stop = observed.press?.stop;
     const cut = [stop?.prev, stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why)));
+    tellOfStopOfOurs(observed.press, { offer, stopsAt, plan, diag, trips, ended, fieldsLeft, failed });
     return cut ? `the press walk ended early: ${cut}` : null;
   } catch (e) {
     diag.mark("pressWalkFailed", { error: errMsg(e) });
     failed({ step: "the press walk", message: errMsg(e) });
     return `the press walk failed: ${errMsg(e)}`;
   }
+}
+
+/** Tell `failed` of a stop of ours in `press`, unless `ended` or nothing is left: see `fieldsLeft`. */
+function tellOfStopOfOurs(press: Observation | undefined, { ended, fieldsLeft, failed }: Parameters<typeof walkFieldsToPress>[0]): void {
+  const stopped = pressWalkStopped(press);
+  if (stopped && !ended() && fieldsLeft()) failed(stopped);
+}
+
+/** The first direction of the press walk, as `press` records them, that a stop of ours ended, as `observed` says it. */
+function pressWalkStopped(press: Observation | undefined): ProbeFailure | undefined {
+  const [backward, forward] = [press?.stop?.prev, press?.stop?.next];
+  const [direction, why] = STOPS_OF_OURS.includes(String(backward)) ? ["backward", backward] : ["forward", forward];
+  return STOPS_OF_OURS.includes(String(why)) ? { step: `the press walk, ${direction}`, message: `ended early: ${why}` } : undefined;
 }
 
 /**
@@ -1201,7 +1220,7 @@ async function censusBeforeNavigating(diag: Diag): Promise<{
 export function activationBudgetFor({ formState, probeForms, deadline, interaction, task, pageUrl = null }: {
         formState: unknown; probeForms: boolean | undefined; deadline: number;
         interaction: Record<string, Untyped>; task: string | undefined; pageUrl?: string | null;
-    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; skipUnoffered: (phrases: readonly string[], why: string) => void; markInto: (diag: Diag) => void; } {
+    }): { onFormField: (phrase: string) => Promise<unknown>; capActivations: (plan: { activations: number }) => void; skipUnoffered: (phrases: readonly string[], why: string) => void; unoffered: (phrases: readonly string[]) => number; markInto: (diag: Diag) => void; } {
   // A11-763: under a step plan the budget is a COUNT, not a clock reading, so two passes of one page offer the same fields.
   let cap = (null as number | null);
   let stopsAt = (null as number | null);
@@ -1219,12 +1238,14 @@ export function activationBudgetFor({ formState, probeForms, deadline, interacti
     stopsAt = pressStopsAt(deadline);
     return stopsAt;
   };
+  const unoffered = (phrases: readonly string[]) => phrases.filter((phrase) => !considered.has(dedupeKey(phrase))).length;
   return {
+    unoffered,
     capActivations: (plan) => { cap = plan.activations; },
     // A11-808: the fields a press walk that was refused or cut short never reached. Said, never silent.
     skipUnoffered: (phrases, why) => {
       start();
-      notReached += phrases.filter((phrase) => !considered.has(dedupeKey(phrase))).length;
+      notReached += unoffered(phrases);
       notReachedWhy ??= why;
     },
     onFormField: (phrase: string) => {
