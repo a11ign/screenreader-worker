@@ -130,7 +130,7 @@ browserTest("a sealing dialog with nothing to focus is not entered, and says why
   });
 });
 
-test("A11-1244: a modal that closes as focus moves into it is no longer sealed after the entry", OPTIONS, async () => {
+browserTest("A11-1244: a modal that closes as focus moves into it is no longer sealed after the entry", OPTIONS, async () => {
   await withPage("aria-inert", async (cdp) => {
     await cdp.evaluate("document.getElementById('dlg').addEventListener('focusin', () => { document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert')); document.getElementById('dlg').remove(); })");
     const entry = await enterSealedModal();
