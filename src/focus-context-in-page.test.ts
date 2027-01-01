@@ -79,3 +79,9 @@ test("a page with more stops than the probe walks is read as before", async () =
   expect(mark).toMatchObject({ control: "Link 8, link, focused", stops: 8 });
   expect(mark).not.toHaveProperty("leftPage");
 });
+
+test("a stop NVDA says nothing of ends the walk and leaves the last one it named", async () => {
+  world.stops = ["One, link, focused", "", "Three, link, focused"];
+  const { mark } = await probe();
+  expect(mark).toMatchObject({ control: "One, link, focused", stops: 1 });
+});

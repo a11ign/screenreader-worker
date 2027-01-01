@@ -107,6 +107,7 @@ test("A11-1244: an aria-modal seal with the rest inert and nothing read fails, a
 test("A11-1244: the same page with the dialog's button read passes, and no modal and no counts passes", () => {
   assert.doesNotThrow(sealedEmpty(INERT_SEAL, { formFields: ["Accept, button"] }));
   assert.doesNotThrow(sealedEmpty(null));
+  assert.doesNotThrow(sealedEmpty({ heading: 0, link: 0, linkCounted: 0 }));
 });
 
 test("A11-1244: the native shape, its links counted, still fails", () => {
