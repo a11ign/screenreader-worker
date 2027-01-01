@@ -59,7 +59,10 @@ async function settle(at: PageAt) {
     census: async () => censusOf(page()),
     tabbable: async () => page()?.[1] ?? null,
     now: () => clock,
-    sleep: async (ms) => { clock += ms; },
+    sleep: async (ms) => {
+      clock += ms;
+      assert.ok(clock < 10 * SETTLE_BUDGET_MS, "the wait went on far past its ceiling");
+    },
   });
 }
 
