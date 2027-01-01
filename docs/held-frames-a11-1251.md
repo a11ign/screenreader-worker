@@ -30,6 +30,25 @@ Enter on the first button starts a React render loop that does not end. It runs 
 `requestAnimationFrame`. Until now each callback was a timer with a real task after it, so the page's tasks ran between
 two callbacks and the pile grew faster than it was run.
 
+## Measured
+
+Headless Chromium on Linux, **no NVDA**: nothing here says what a reader reads. Base is main (`56cb6a8`).
+
+18121, `node scripts/held-pages-check.ts http://192.168.1.108:18121/ --press <pause>` (Enter on the first button, then 7
+Tabs):
+
+| | pause 300 ms | pause 3 s |
+|---|---|---|
+| base | void `framesPiledUp`, 7 moves at their ceiling (about 5 s) | the same |
+| this change | not void, moves of 208 to 318 ms | not void, moves of 217 to 1,901 ms |
+
+The tree's hash is the same after every input in all four runs. The longer moves after longer pauses are React's own
+tasks, which run in real time and ask for more frames.
+
+18109, 18112, 18139 (`/home.html`) and 18173, the script without `--press`, 5 starts each: not void, one tree hash over
+first loads and one over reloads. On 18109 the reload's hash differs from the first load's, the same at every start, as
+in A11-1104.
+
 ## 18116: two trees over reloads, not mended
 
 **Left as it is.** One node, `Video | Unable to play media.`, is in the accessibility tree or not. Headless Chromium on
@@ -38,6 +57,7 @@ Linux, **no NVDA**, 5 reloads in each complete run:
 | code | reloads with the node / without, by run |
 |---|---|
 | main (`56cb6a8`) | 1 / 4, 1 / 4 |
+| this change (frames only) | 1 / 4, 5 / 0 |
 | with a wait for media loads added (tried, not kept) | 1 / 4, 5 / 0 |
 
 (Which of the two hashes has the node is the same in every run: `4e9c9a286c55` has it.)
