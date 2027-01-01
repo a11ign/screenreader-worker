@@ -15,12 +15,27 @@
  * Found by typechecking `capture-core.ts`, not by a failing capture — the outcome of the bug is "we
  * stopped waiting", which looks like success from every angle this project measures.
  */
-import { test } from "@rstest/core";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
-import { censusShape } from "./capture-pure.ts";
+import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
+import { censusShape, createDiagnostics } from "./capture-pure.ts";
+import { waitForPageToSettle } from "./capture-setup.ts";
 import { SETTLE_BUDGET_MS, waitForStillPage } from "./page-settle.ts";
 import type { Page, PageAt } from "./page-settle.types.ts";
+
+rs.mock("./browser-session.ts", () => ({
+  ...browserSession,
+  structuralCensus: async () => ({ heading: 2, link: 0, graphic: 0, landmark: 0 }),
+  tabbableCount: async () => 7,
+}));
+
+test("the capture's settle wait marks `pageSettled` with what the rule saw", async () => {
+  const diag = createDiagnostics();
+  await waitForPageToSettle(diag);
+  const mark = diag.entries.find((entry) => entry.event === "pageSettled");
+  assert.deepEqual([mark?.shape, mark?.tabbable], ["2/0/0/0", 7]);
+});
 
 test("an errored census is not comparable, so two failures never agree", () => {
   assert.equal(censusShape({ error: "CDP /json/list returned HTTP 500" }), null,
@@ -106,6 +121,11 @@ test("a shape that never rests ends at the ceiling, marked unsettled", async () 
 test("a census that never answers ends at the ceiling and says nothing was seen", async () => {
   const mark = await settle(() => null);
   assert.deepEqual("settled" in mark && [mark.settled, mark.sawCensus, mark.tabbable, mark.stillMs], [false, false, null, 0]);
+});
+
+test("reads that all fail after a first good one leave what that one saw on the unsettled mark", async () => {
+  const mark = await settle((ms) => (ms === 0 ? resting : null));
+  assert.deepEqual("settled" in mark && [mark.settled, mark.sawCensus, mark.tabbable], [false, true, 9]);
 });
 
 test("a tab-stop count that is never readable says no shape was seen, not that the page kept changing", async () => {
