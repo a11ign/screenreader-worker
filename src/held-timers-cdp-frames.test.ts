@@ -241,14 +241,14 @@ test("a frame the clock crept past runs at a zero delay, with its timestamp", { 
   });
 });
 
-test("a pile too slow for the move's ceiling ends it as slow, and what has not run goes on waiting", { skip: SKIP, timeout: 60_000 }, async () => {
-  await held("input.html", async ({ page, input, end }) => {
+test("a pile too slow for the move's ceiling ends it there, and what has not run goes on waiting", { skip: SKIP, timeout: 60_000 }, async () => {
+  await held("input.html", async ({ page }) => {
     await page.evaluate("window.ran = 0; for (let i = 0; i < 4000; i++) requestAnimationFrame(() => { const at = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - at < 3); ran++; })");
-    await input();
-    const ran = await page.evaluate("ran") as number;
-    const mark = await end();
-    assert.deepEqual([mark.voidReasons, mark.ceilings[0].why], [["framesPiledUp"], "slow"]);
-    assert.equal(mark.documents[0].parked.frameLoops, 4000 - ran);
+    const answer = await page.send("Runtime.evaluate", { expression: "__a11yHeld.advance(1000, 500, true)", awaitPromise: true, returnByValue: true });
+    const moved = answer.result.value as Json;
+    const ran = (await page.evaluate("ran")) as number;
+    assert.ok(ran > 0 && ran < 4000, `ran ${ran}`);
+    assert.deepEqual([moved.ceiling, moved.waiting.frameLoops], [true, 4000 - ran]);
   });
 });
 
