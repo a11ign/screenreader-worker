@@ -45,8 +45,9 @@ pair where an error of ours stopped a probe; a consumer reads that one. `activat
 (`changes`, `dropped`) shows that the page was talking.
 
 A press walk can also end early with no error: `focusModeStuck`, `browseModeNotEstablished`, `placeLost` or `silent`. Where
-a field was then never offered, `observed` says `failed` too (A11-1219), with the walk's direction and the stop. The clock
-(`deadline`) stays `activationBudget`'s.
+a field was then never offered, or the field sweep was itself cut short, `observed` says `failed` too (A11-1219), with the
+walk's direction and the stop. The clock (`deadline`) stays `activationBudget`'s. A field is matched by its words, as
+`notReached` counts it, so one that NVDA words differently on the second walk counts as never offered.
 
 ## Still seen with guidepup, on 0.39.12
 

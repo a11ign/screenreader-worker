@@ -17,7 +17,7 @@ import { rs } from "@rstest/core";
 const made = rs.hoisted(() => {
   const atStart = {
     fails: [] as string[], failsOnce: [] as string[], reveals: false, escapeSays: false, failEscapeAfterFocus: false, mute: false,
-    previous: "", echoes: [] as string[], failsLaterRows: false, rows: 0, tabs: 0, failsTabNumber: 0, retitles: false, tabFailed: false, changes: 0, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "",
+    previous: "", echoes: [] as string[], formMovesLeft: null as number | null, failsLaterRows: false, rows: 0, tabs: 0, failsTabNumber: 0, retitles: false, tabFailed: false, changes: 0, caret: -1, focus: -1, submitted: false, log: [] as string[], last: "",
   };
   const state = structuredClone(atStart);
   const elements = () => [
@@ -75,6 +75,7 @@ const world = rs.hoisted(() => {
         return say(`${focused?.say ?? "document"}, focused`);
       }
       if (state.echoes.includes(command)) return say("i");
+      if (command.endsWith(":formField") && state.formMovesLeft !== null && state.formMovesLeft-- <= 0) return say("i");
       if (command.includes(":")) move(command);
     },
     act: async () => { refuse("act"); state.submitted = true; say("document"); },
@@ -455,4 +456,18 @@ test("a capture whose press walk is stuck in focus mode does not read as no cont
   }
   const [budget] = result.marks("activationBudget") as PressMarks[];
   assert.ok((budget?.notReached ?? 0) > 0);
+});
+
+test("a press walk stuck after a field sweep that was itself stuck says so, although every swept field was offered", async () => {
+  world.reset();
+  world.state.formMovesLeft = 1;
+  const diag = createDiagnostics();
+  const mark = diag.mark.bind(diag);
+  diag.mark = (event, detail) => { mark(event, detail); if (event === "focusOrder") world.state.formMovesLeft = 1; };
+  diag.mark("tabbableAtLoad", { count: world.tabbable().length, url: world.URL });
+  const result = await navigateByStructureThenAudit({
+    deadline: Date.now() + 300_000, diag, checkReadDocument: async () => undefined, probeForms: true, probeFocus: true,
+  });
+  assert.deepEqual(result.structure.formFields, ["Search, button"], "positive control: the sweep read one field of three");
+  assert.equal((result.observed.stateChanges as Channel | undefined)?.failed?.message, "ended early: focusModeStuck");
 });

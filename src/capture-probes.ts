@@ -770,11 +770,12 @@ type Pressed = { leftOpen?: string[]; notRun?: string; failed?: ProbeFailure };
 /**
  * The press step (A11-808): LAST, after every reading, because a press changes the page. `formState` captures never run it.
  * `onStepPlan` is the sweep's plan, which caps the presses and which the press walk reads the same rows under.
+ * A field sweep that was itself cut short did not read every field, so offering all it read does not mean none is left.
  *
  * @param {any} ctx `probePasses`' own, and `results`, which it fills with the post-submit re-read.
  */
 function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEscape: unknown; arrowNavigation: unknown; typedFeedback: unknown }, walk: WalkRecord) {
-  const { structure, interaction, activation, task, probeForms, deadline, diag, trips, site } = ctx;
+  const { structure, observed, interaction, activation, task, probeForms, deadline, diag, trips, site } = ctx;
   const pressed: Pressed = {};
   let stepPlan: SweepStepPlan | undefined;
   const onStepPlan = (plan: SweepStepPlan) => {
@@ -793,7 +794,7 @@ function pressPass(ctx: Untyped, results: { postSubmitFields: string[]; dialogEs
         loadBeforeEveryProbe: ctx.loadBeforeEveryProbe, diag, prepare: ctx.prepare,
       }),
       walkFields: (stopsAt) => walkFieldsToPress({ offer: activation.onFormField, stopsAt, plan: stepPlan, diag, trips, ended: site.ended,
-        fieldsLeft: () => activation.unoffered(structure.formFields) > 0,
+        fieldsLeft: () => activation.unoffered(structure.formFields) > 0 || Boolean(cutShortStop(observed.formFields)),
         failed: (failure) => { pressed.failed = failure; } }),
       reread: (rereadBy) => {
         // Read before the re-read, as `walk.leftOpen` is read before the walk: what the presses had left open by then.
@@ -1033,6 +1034,11 @@ const PRESS_WALK_CUT_SHORT = ["deadline", "error", "focusModeStuck", "browseMode
 /** Of those, the ones `observed` must be told of here (A11-1219): the clock is `activationBudget`'s, and an error tells it already. */
 const STOPS_OF_OURS = PRESS_WALK_CUT_SHORT.filter((why) => why !== "deadline" && why !== "error");
 
+/** The stop of `walked`, in either direction, that left fields unread. */
+function cutShortStop(walked: Observation | undefined): string | undefined {
+  return [walked?.stop?.prev, walked?.stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why)));
+}
+
 /** A11-969: what the `pressWalk` mark adds of the rests taken during the walk; nothing for a capture that never rests. */
 function restsMark(): (() => { rests: RestTally }) | undefined {
   if (!restsBeforePress()) return undefined;
@@ -1062,9 +1068,8 @@ export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, end
       failed(observed.press.failed);
       return `the press walk failed: ${observed.press.failed.message}`;
     }
-    const stop = observed.press?.stop;
-    const cut = [stop?.prev, stop?.next].find((why) => PRESS_WALK_CUT_SHORT.includes(String(why)));
-    tellOfStopOfOurs(observed.press, { offer, stopsAt, plan, diag, trips, ended, fieldsLeft, failed });
+    const cut = cutShortStop(observed.press);
+    tellOfStopOfOurs(observed.press, { ended, fieldsLeft, failed });
     return cut ? `the press walk ended early: ${cut}` : null;
   } catch (e) {
     diag.mark("pressWalkFailed", { error: errMsg(e) });
@@ -1074,7 +1079,7 @@ export async function walkFieldsToPress({ offer, stopsAt, plan, diag, trips, end
 }
 
 /** Tell `failed` of a stop of ours in `press`, unless `ended` or nothing is left: see `fieldsLeft`. */
-function tellOfStopOfOurs(press: Observation | undefined, { ended, fieldsLeft, failed }: Parameters<typeof walkFieldsToPress>[0]): void {
+function tellOfStopOfOurs(press: Observation | undefined, { ended, fieldsLeft, failed }: Pick<Parameters<typeof walkFieldsToPress>[0], "ended" | "fieldsLeft" | "failed">): void {
   const stopped = pressWalkStopped(press);
   if (stopped && !ended() && fieldsLeft()) failed(stopped);
 }
