@@ -1,9 +1,8 @@
 // A11-743: `captureWithNvda` itself installs the dialog watch and returns what it collected. The capture's phases run for real over
 // a stubbed page, screen reader and probes; the watch's two page calls are the only recorders, so removing either production call
 // (the install in `runCapturePhases`, the collect and spread in `captureWithNvda`) turns a test here red.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" };
 
 import { captureWithNvda } from "./capture-core.ts";

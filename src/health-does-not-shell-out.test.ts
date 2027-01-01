@@ -13,7 +13,7 @@
  * not the shell-out -- is read off the source. That the real endpoint now answers in milliseconds on a real guest
  * is the fleet reading in the row's done-when 4, and it is `orchestrator`'s.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

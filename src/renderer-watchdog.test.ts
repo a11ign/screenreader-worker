@@ -3,7 +3,7 @@
  * `renderer-over-limit` (A11-650, Fix 3). A watchdog, not a JS heap flag: the flag bounds only V8's heap, and
  * would change every capture's browser command line, which this repo treats as evidence.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createBrowserGuard } from "./browser-guard.ts";

@@ -3,7 +3,7 @@
  * page reports each character when the test says so.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { INPUT_WATCH_BINDING, startInputWatch, unexpectedInput, type CdpLike } from "./browse-mode-guard.ts";
 import { typeInWindow } from "./capture-probes.ts";

@@ -12,7 +12,7 @@
  *
  * NOT SEEN HERE: a new press written straight into the sweep with `nvda` itself.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

@@ -3,7 +3,7 @@
  * The scenario is v0.22.11's own 18112 pass 1 (fj-20261219T041418Z-06c4e3): a sweep budget of 179 s, a heading sweep of 13 s and a landmark sweep of 8 s,
  * then a form-field sweep that ran to its cap in 114 s, a graphic sweep that took the rest, and nothing left for link, list and frame.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

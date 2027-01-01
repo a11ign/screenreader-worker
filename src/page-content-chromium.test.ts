@@ -1,6 +1,6 @@
 // A11-1076 / A11-1073: WHAT THE BROWSER SAYS IS THERE, AGAINST A REAL CHROMIUM, over a server that can stop in the middle of
 // a page. No speech claim. The Chromium tests skip, with their reason, where none can start.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -17,7 +17,8 @@ process.env.A11Y_CDP_PORT = String(PORT);
 const { navigateExisting, readPageContent } = await import("./browser-session.ts");
 
 const LOAD_LIMIT_MS = 3_000;
-const OPTIONS = { skip: SKIP, timeout: 60_000 };
+const OPTIONS = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
 const head = "<!doctype html><html lang=en><head><title>A page</title>";
 const whole = (body: string, extra = "") => `${head}${extra}</head><body>${body}</body></html>`;
@@ -50,14 +51,14 @@ for (const [name, page, held] of [
   ["sends six links and then stops (18606)", `${head}</head><body>${SIX_LINKS}`, true],
   ["is whole with an empty body and a deferred script that never arrives", whole("", "<script defer src=/never.js></script>"), false],
 ] as const) {
-  test(`a page that ${name} never drew`, OPTIONS, async () => {
+  browserTest(`a page that ${name} never drew`, OPTIONS, async () => {
     await load(page, held, async (outcome) => {
       assert.equal(faultCode(outcome), "page-never-drew", String(outcome));
     });
   });
 }
 
-test("a whole page with a picture that never arrives is the timeout it was (18114)", OPTIONS, async () => {
+browserTest("a whole page with a picture that never arrives is the timeout it was (18114)", OPTIONS, async () => {
   await load(whole(`<h1>Heading</h1><img src=/never.png alt="">`), false, async (outcome) => {
     assert.ok(outcome instanceof NavigationLoadTimeout, String(outcome));
   });
@@ -89,7 +90,7 @@ for (const [name, body, expected] of [
   ["draws only a background", `<div style="width:50px;height:50px;background:red"></div>`, answer(true, false)],
   ["holds an empty box of no height", "<div></div><span></span>", answer(false, false)],
 ] as const) {
-  test(`a page that ${name}`, OPTIONS, async () => {
+  browserTest(`a page that ${name}`, OPTIONS, async () => {
     await load(whole(body), false, async (outcome) => {
       assert.ok(!(outcome instanceof Error), String(outcome));
       assert.deepEqual(await readPageContent(), expected);
@@ -97,7 +98,7 @@ for (const [name, body, expected] of [
   });
 }
 
-test("an SVG document that draws is drawn, though it has no body", OPTIONS, async () => {
+browserTest("an SVG document that draws is drawn, though it has no body", OPTIONS, async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50"/></svg>`;
   await load(svg, false, async () => {
     assert.equal((await readPageContent())?.drawn, true);
@@ -105,7 +106,7 @@ test("an SVG document that draws is drawn, though it has no body", OPTIONS, asyn
 });
 
 // The ticket's rule: the page has content and only its title was heard. That the content IS the title does not excuse it.
-test("a title-only read of a page whose only text is its title is page-not-read (A11-1076)", OPTIONS, async () => {
+browserTest("a title-only read of a page whose only text is its title is page-not-read (A11-1076)", OPTIONS, async () => {
   await load(whole("<p>A page</p>"), false, async () => {
     const read = () => failIfPageNotRead(["A page"], createDiagnostics(), { pageTitle: "A page", addresses: [], read: readPageContent });
     await assert.rejects(read, (error) => faultCode(error) === "page-not-read");

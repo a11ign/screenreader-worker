@@ -1,5 +1,5 @@
 /** The refresh key is pressed only where NVDA can take it (A11-943). Scripted seams: no browser, no NVDA. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { captureFault, FAULT } from "./capture-faults.ts";

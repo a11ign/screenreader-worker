@@ -2,7 +2,7 @@
 // inside it, twice from an empty profile; a page with no modal dialog is walked from the document start as before.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, exactly as `auth-flow-cdp.test.ts` does.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -137,7 +137,7 @@ async function walkStart(url: string) {
   }
 }
 
-test("an aria-modal sign-up dialog with a script trap: open, and the walk still starts at the document (the skip link), on both runs (A11-724)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("an aria-modal sign-up dialog with a script trap: open, and the walk still starts at the document (the skip link), on both runs (A11-724)", { timeout: 120_000 }, async () => {
   const site = await fixtureServer();
   try {
     for (const run of [1, 2]) {
@@ -150,7 +150,7 @@ test("an aria-modal sign-up dialog with a script trap: open, and the walk still 
   } finally { await site.close(); }
 });
 
-test("a native showModal() dialog: open, the reset is at the document and the browser itself keeps Tab inside (the page is inert)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a native showModal() dialog: open, the reset is at the document and the browser itself keeps Tab inside (the page is inert)", { timeout: 120_000 }, async () => {
   const site = await fixtureServer();
   try {
     const start = await walkStart(`${site.base}native.html`);
@@ -161,7 +161,7 @@ test("a native showModal() dialog: open, the reset is at the document and the br
   } finally { await site.close(); }
 });
 
-test("a page with no modal dialog: the reset stays on the document and the first Tab is the skip link", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page with no modal dialog: the reset stays on the document and the first Tab is the skip link", { timeout: 120_000 }, async () => {
   const site = await fixtureServer();
   try {
     const start = await walkStart(`${site.base}none.html`);

@@ -3,9 +3,8 @@
  * worker's own focus read and `nextWalkStep`, with a different phrase for each stop. SKIPS, WITH ITS REASON, where no Chromium can start.
  */
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
 
-import { rs } from "@rstest/core";
+import { afterAll, rs, test } from "@rstest/core";
 
 import {
   endCaptureUrls, focusedElementIdentity, readLeftPageEvidence, readTabStopsBefore, refocusStop, setExpectedPageUrl,
@@ -21,7 +20,8 @@ const world = rs.hoisted(() => {
   return { port };
 });
 
-const OPTIONS = { skip: SKIP, timeout: 90_000 };
+const OPTIONS = { timeout: 90_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 const PRESS_LIMIT = 80;
 
 /** One browser for the file: a second one on the same port can find the port still held by the one just ended. */
@@ -29,7 +29,7 @@ const SITE = await fixturePage("tab-walk", "inner-parts.html");
 const BROWSER = SKIP ? null : await launch(SITE.url, world.port);
 const PAGE = BROWSER ? await connect(world.port) : null;
 
-after(async () => {
+afterAll(async () => {
   endCaptureUrls();
   PAGE?.close();
   await BROWSER?.stop();
@@ -111,7 +111,7 @@ const nestClosedRoots = (cdp: Cdp, depth: number) => cdp.evaluate(`(() => {
   inside.innerHTML = "<button>Deep</button>";
 })()`);
 
-test("a part many shadow roots down is named, and reading it leaves no listeners behind", OPTIONS, async () => {
+browserTest("a part many shadow roots down is named, and reading it leaves no listeners behind", OPTIONS, async () => {
   const warnings: string[] = [];
   const heard = (warning: Error) => { warnings.push(warning.name); };
   process.on("warning", heard);
@@ -134,16 +134,16 @@ const CASES: Record<string, string[]> = {
 };
 
 for (const [kind, controls] of Object.entries(CASES)) {
-  test(`the walk goes past the parts of: ${kind}`, OPTIONS, async () => {
+  browserTest(`the walk goes past the parts of: ${kind}`, OPTIONS, async () => {
     await onPage(kind, (cdp) => assertWalksPast(cdp, controls));
   });
 }
 
-test("the walk reaches the last link of the page that holds every such control", OPTIONS, async () => {
+browserTest("the walk reaches the last link of the page that holds every such control", OPTIONS, async () => {
   await onPage("", (cdp) => assertWalksPast(cdp, Object.values(CASES).flat()));
 });
 
-test("a date field whose page script refuses Tab still ends the walk stalled", OPTIONS, async () => {
+browserTest("a date field whose page script refuses Tab still ends the walk stalled", OPTIONS, async () => {
   await onPage("date", async (cdp) => {
     await cdp.evaluate("document.getElementById('date').addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); })");
     const { end, ids } = await walk(cdp);
@@ -153,7 +153,7 @@ test("a date field whose page script refuses Tab still ends the walk stalled", O
   });
 });
 
-test("a page that begins with a date field and goes round ends cycled at its first part", OPTIONS, async () => {
+browserTest("a page that begins with a date field and goes round ends cycled at its first part", OPTIONS, async () => {
   await onPage("date", async (cdp) => {
     await cdp.evaluate("document.getElementById('before').remove()");
     await cdp.evaluate(GO_ROUND_BY_ITS_OWN_HANDLER);
@@ -164,7 +164,7 @@ test("a page that begins with a date field and goes round ends cycled at its fir
   });
 });
 
-test("the tab stops before and after a part are those of the control that holds it", OPTIONS, async () => {
+browserTest("the tab stops before and after a part are those of the control that holds it", OPTIONS, async () => {
   await onPage("date", async (cdp) => {
     const part = await tabToSecondPart(cdp, "date");
     const host = part.slice(0, part.indexOf(">"));
@@ -178,7 +178,7 @@ test("the tab stops before and after a part are those of the control that holds 
 });
 
 for (const [kind, id] of [["date", "date"], ["video", "first-video"], ["closed", "closed"]] as const) {
-  test(`putting the focus back on a part goes on from that part: ${kind}`, OPTIONS, async () => {
+  browserTest(`putting the focus back on a part goes on from that part: ${kind}`, OPTIONS, async () => {
     await onPage(kind, async (cdp) => {
       const part = await tabToSecondPart(cdp, id);
       await cdp.evaluate("document.getElementById('after').focus()");

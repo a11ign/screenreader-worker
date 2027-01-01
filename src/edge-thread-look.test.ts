@@ -1,5 +1,5 @@
 /** A11-1161: what the look keeps of what its script prints, and that it ends in time and never throws. The script runs on Windows: see the Windows test. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { lookAtEdgeThread, lookScript, proveEdgeLook, readLook } from "./edge-thread-look.ts";
 

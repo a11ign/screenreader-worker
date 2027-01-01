@@ -1,5 +1,5 @@
 /** Which sweep changed the page (A11-782). Marks as the capture writes them: no browser, no NVDA. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { sweepGrowth } from "./sweep-growth.ts";
 

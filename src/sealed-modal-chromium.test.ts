@@ -1,7 +1,7 @@
 // A11-819: THE ENTRY INTO A SEALING MODAL AGAINST A REAL CHROMIUM. What `inert`, `showModal()` and `focus()` do is the
 // browser's to say, so `enterSealedModal` runs on real pages. No speech claim: what NVDA reads from inside is the box
 // check's. The Chromium tests skip, with their reason, where none can start.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { connect, fixturePage, freePort, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
@@ -46,9 +46,10 @@ async function enter(cdp: Cdp) {
   return { entry, after };
 }
 
-const OPTIONS = { skip: SKIP, timeout: 60_000 };
+const OPTIONS = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
-test("an aria-modal dialog with the rest inert: focus goes from body to its first link", OPTIONS, async () => {
+browserTest("an aria-modal dialog with the rest inert: focus goes from body to its first link", OPTIONS, async () => {
   await withPage("aria-inert", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved, entry.name, entry.sealedAfter], [true, true, true, "Cookie consent", true]);
@@ -57,14 +58,14 @@ test("an aria-modal dialog with the rest inert: focus goes from body to its firs
   });
 });
 
-test("a closed drawer that claims aria-modal and is inert does not hide the dialog that seals", OPTIONS, async () => {
+browserTest("a closed drawer that claims aria-modal and is inert does not hide the dialog that seals", OPTIONS, async () => {
   await withPage("inert-drawer", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.name, after.inside], [true, true, "Cookie consent", true]);
   });
 });
 
-test("a native modal with nothing focused: focus goes to the dialog itself", OPTIONS, async () => {
+browserTest("a native modal with nothing focused: focus goes to the dialog itself", OPTIONS, async () => {
   await withPage("native", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved], [true, true, true]);
@@ -72,7 +73,7 @@ test("a native modal with nothing focused: focus goes to the dialog itself", OPT
   });
 });
 
-test("a text field focused inside: focus moves to a link or button, not to the dialog", OPTIONS, async () => {
+browserTest("a text field focused inside: focus moves to a link or button, not to the dialog", OPTIONS, async () => {
   await withPage("field", async (cdp) => {
     assert.equal((await cdp.evaluate(FOCUS)).tag, "INPUT", "the page opens with its field focused");
     const { entry, after } = await enter(cdp);
@@ -80,7 +81,7 @@ test("a text field focused inside: focus moves to a link or button, not to the d
   });
 });
 
-test("a combobox that types, focused inside, is left for a button or link too", OPTIONS, async () => {
+browserTest("a combobox that types, focused inside, is left for a button or link too", OPTIONS, async () => {
   await withPage("field", async (cdp) => {
     await cdp.evaluate("const box = document.getElementById('email'); box.outerHTML = '<div id=email role=combobox tabindex=0>pick</div>'; document.getElementById('email').focus()");
     const { entry, after } = await enter(cdp);
@@ -88,7 +89,7 @@ test("a combobox that types, focused inside, is left for a button or link too", 
   });
 });
 
-test("a text field with no button or link beside it: focus goes to the dialog", OPTIONS, async () => {
+browserTest("a text field with no button or link beside it: focus goes to the dialog", OPTIONS, async () => {
   await withPage("field", async (cdp) => {
     await cdp.evaluate("document.querySelectorAll('#dlg a, #dlg button').forEach((el) => el.remove())");
     const { entry, after } = await enter(cdp);
@@ -96,7 +97,7 @@ test("a text field with no button or link beside it: focus goes to the dialog", 
   });
 });
 
-test("a button focused inside is left where it is", OPTIONS, async () => {
+browserTest("a button focused inside is left where it is", OPTIONS, async () => {
   await withPage("native", async (cdp) => {
     await cdp.evaluate("document.getElementById('accept').focus()");
     const { entry, after } = await enter(cdp);
@@ -105,14 +106,14 @@ test("a button focused inside is left where it is", OPTIONS, async () => {
   });
 });
 
-test("two native modals: focus goes into the one that keeps it, the one on top", OPTIONS, async () => {
+browserTest("two native modals: focus goes into the one that keeps it, the one on top", OPTIONS, async () => {
   await withPage("two-native", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.entered, entry.name, after.inside], [true, "Over", true]);
   });
 });
 
-test("an aria-modal dialog over a live page is not sealed, and focus is not moved", OPTIONS, async () => {
+browserTest("an aria-modal dialog over a live page is not sealed, and focus is not moved", OPTIONS, async () => {
   await withPage("aria-live", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved, after.tag], [false, false, false, "BODY"]);
@@ -120,7 +121,7 @@ test("an aria-modal dialog over a live page is not sealed, and focus is not move
   });
 });
 
-test("a sealing dialog with nothing to focus is not entered, and says why", OPTIONS, async () => {
+browserTest("a sealing dialog with nothing to focus is not entered, and says why", OPTIONS, async () => {
   await withPage("aria-nothing", async (cdp) => {
     const { entry, after } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved, after.tag], [true, false, false, "BODY"]);
@@ -129,7 +130,7 @@ test("a sealing dialog with nothing to focus is not entered, and says why", OPTI
   });
 });
 
-test("A11-1244: a modal that closes as focus moves into it is no longer sealed after the entry", OPTIONS, async () => {
+browserTest("A11-1244: a modal that closes as focus moves into it is no longer sealed after the entry", OPTIONS, async () => {
   await withPage("aria-inert", async (cdp) => {
     await cdp.evaluate("document.getElementById('dlg').addEventListener('focusin', () => { document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert')); document.getElementById('dlg').remove(); })");
     const entry = await enterSealedModal();
@@ -137,7 +138,7 @@ test("A11-1244: a modal that closes as focus moves into it is no longer sealed a
   });
 });
 
-test("a page with no dialog is not sealed", OPTIONS, async () => {
+browserTest("a page with no dialog is not sealed", OPTIONS, async () => {
   await withPage("none", async (cdp) => {
     const { entry } = await enter(cdp);
     assert.deepEqual([entry.sealed, entry.entered, entry.moved], [false, false, false]);

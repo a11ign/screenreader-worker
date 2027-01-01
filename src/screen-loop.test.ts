@@ -7,7 +7,7 @@
 // POSITIVE CONTROL marks the cases that must act (the four-screen login, the skip, each recognised screen). NEGATIVE CONTROL marks the
 // cases that must NOT act or must end: an ambiguous screen, an unmatched one, a blocked account, a bot challenge, a form that comes back
 // unchanged, a loop that never matches. A suite of only the first could not tell a loop that works from one that acts on everything.
-import { describe, test } from "node:test";
+import { describe, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import {

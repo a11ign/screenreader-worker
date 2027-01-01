@@ -2,7 +2,7 @@
  * A11-1117: NVDA's mode sounds, heard on the socket guidepup reads. guidepup's real `NVDARelay` class and `NVDAClient`
  * over a made-up socket: no NVDA and no port.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 

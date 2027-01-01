@@ -3,7 +3,7 @@
 // stand-in for NVDA on Linux: this test makes no speech claim, it asserts the page's DOM events and the walk's stops.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { isDialogEvent } from "./capture-events.ts";
@@ -23,7 +23,7 @@ async function open(port: number, url: string) {
   return { cdp, startedAtMs };
 }
 
-test("a dialog the page opens 2 s after load is recorded at the step it was seen, and the walk's stops are inside it", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a dialog the page opens 2 s after load is recorded at the step it was seen, and the walk's stops are inside it", { timeout: 60_000 }, async () => {
   const page = await fixturePage("dialog-mid-walk", "opens-after-2s.html");
   const browser = await launch();
   try {
@@ -63,7 +63,7 @@ test("a dialog the page opens 2 s after load is recorded at the step it was seen
   }
 });
 
-test("a page with no dialog records no events, and a role=dialog that stays hidden records nothing until it is shown", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page with no dialog records no events, and a role=dialog that stays hidden records nothing until it is shown", { timeout: 60_000 }, async () => {
   const page = await fixturePage("dialog-mid-walk", "no-dialog.html");
   const browser = await launch();
   try {
@@ -91,7 +91,7 @@ test("a page with no dialog records no events, and a role=dialog that stays hidd
   }
 });
 
-test("a scroll before a dialog is in the dialogWatch mark, and dialogEvents keeps its shape", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a scroll before a dialog is in the dialogWatch mark, and dialogEvents keeps its shape", { timeout: 60_000 }, async () => {
   const page = await fixturePage("dialog-mid-walk", "no-dialog.html");
   const browser = await launch();
   try {

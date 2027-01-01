@@ -4,9 +4,8 @@
 // so what is asserted is what the capture itself installed, collected and returned. Remove the install or the collect in `capture-core.ts` and it goes red.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { collectDialogWatch, installDialogWatch, keepDialogWatchLog, openPageSession } from "./browser-session.ts";
 import { captureWithNvda } from "./capture-core.ts";
@@ -75,7 +74,7 @@ rs.mock("./capture-probes.ts", () => ({
   },
 }));
 
-test("the real capture returns dialogOpened at step 3 for a dialog the page opens 2 s after load, and dialogClosed when it goes", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the real capture returns dialogOpened at step 3 for a dialog the page opens 2 s after load, and dialogClosed when it goes", { timeout: 90_000 }, async () => {
   const page = await fixturePage("dialog-mid-walk", "opens-after-2s.html");
   world.url = page.url;
   const browser = await launch("about:blank", world.port);
@@ -144,7 +143,7 @@ async function withOpenedDialog(run: (cdp: Cdp, openedAtMs: number) => Promise<v
 const assertPlacedAt = (atEpochMs: number, openedAtMs: number) =>
   assert.ok(Math.abs(atEpochMs - openedAtMs) <= 100, `placed ${atEpochMs - openedAtMs} ms from the opening`);
 
-test("a slow reply does not move a dialog's time", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a slow reply does not move a dialog's time", { timeout: 90_000 }, async () => {
   await withOpenedDialog(async (cdp, openedAtMs) => {
     await cdp.evaluate(delayReply("collect"));
     const { entries } = await collectDialogWatch();
@@ -152,7 +151,7 @@ test("a slow reply does not move a dialog's time", { skip: SKIP, timeout: 90_000
   });
 });
 
-test("a slow reply does not move the time of an entry kept before a route change", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a slow reply does not move the time of an entry kept before a route change", { timeout: 90_000 }, async () => {
   await withOpenedDialog(async (cdp, openedAtMs) => {
     await cdp.evaluate(delayReply("peek"));
     await keepDialogWatchLog();
@@ -167,7 +166,7 @@ const unanswering = (answer: () => Promise<unknown>, closed: { count: number }):
   ...openPageSession(), evaluate: answer, close: () => { closed.count += 1; },
 });
 
-test("a clock that cannot be sampled places entries from the reply's arrival, and loses none", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a clock that cannot be sampled places entries from the reply's arrival, and loses none", { timeout: 90_000 }, async () => {
   // Each takes as long to fail as a slow reply: the entry is placed from when the log arrived, not from when the sampling gave up.
   const slowly = () => new Promise((resolve) => setTimeout(resolve, REPLY_DELAY_MS));
   const failures = [async () => { await slowly(); throw new Error("CDP: no reply"); }, async () => { await slowly(); return undefined; }];
@@ -196,7 +195,7 @@ const failingOnTheThird: typeof openPageSession = () => {
   return { ...session, evaluate: async (expression) => { asked += 1; if (asked > 2) throw new Error("CDP: no reply"); return session.evaluate(expression); } };
 };
 
-test("a sample that fails does not discard the ones taken before it", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a sample that fails does not discard the ones taken before it", { timeout: 90_000 }, async () => {
   await withOpenedDialog(async (cdp, openedAtMs) => {
     await cdp.evaluate(delayReply("collect"));
     const { entries } = await collectDialogWatch(failingOnTheThird);
@@ -204,7 +203,7 @@ test("a sample that fails does not discard the ones taken before it", { skip: SK
   });
 });
 
-test("the page's clock is asked five times for a log with entries, and not at all for an empty one", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the page's clock is asked five times for a log with entries, and not at all for an empty one", { timeout: 90_000 }, async () => {
   await withOpenedDialog(async () => {
     const asked = { count: 0 };
     await collectDialogWatch(counting(asked));
@@ -229,7 +228,7 @@ const HOLD_PAGE_CLOCK = `(() => {
   Object.defineProperty(window, "performance", { configurable: true, value: { timeOrigin: 0, now: () => 0 } });
 })()`;
 
-test("a held page's clock is sampled by its real performance", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a held page's clock is sampled by its real performance", { timeout: 90_000 }, async () => {
   setHoldingTimers(true);
   try {
     await withOpenedDialog(async (cdp, openedAtMs) => {

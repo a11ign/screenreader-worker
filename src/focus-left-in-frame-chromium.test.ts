@@ -3,7 +3,7 @@
  * sweeps already use takes it back to the page's own document. No NVDA and no speech claim.
  * Skips, with its reason, where no Chromium starts.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -56,9 +56,10 @@ async function leavesTheFrame(cdp: Cdp) {
   assert.deepEqual([after.inFrame, after.hasFocus], [false, true]);
 }
 
-const options = { skip: SKIP, timeout: 60_000 };
+const options = { timeout: 60_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
-test("frame.html: the same-origin frame takes the focus on load, on every load", options, async () => {
+browserTest("frame.html: the same-origin frame takes the focus on load, on every load", options, async () => {
   const ready = `${IN_FRAME} && document.readyState === 'complete'`;
   await onPage("frame.html", {}, ready, async (cdp) => {
     await leavesTheFrame(cdp);
@@ -69,7 +70,7 @@ test("frame.html: the same-origin frame takes the focus on load, on every load",
   });
 });
 
-test("a cross-origin frame with the focus", options, async () => {
+browserTest("a cross-origin frame with the focus", options, async () => {
   const outer = (port: number) => `<!doctype html><iframe src="http://localhost:${port}/inner" onload="this.focus()"></iframe>`;
   await onPage("outer", { outer, inner: () => "<p>elsewhere</p>" }, IN_FRAME, async (cdp) => {
     assert.equal((await read(cdp))!.crossOrigin, true);
@@ -77,7 +78,7 @@ test("a cross-origin frame with the focus", options, async () => {
   });
 });
 
-test("a field inside a frame", options, async () => {
+browserTest("a field inside a frame", options, async () => {
   const outer = () => `<!doctype html><iframe src="inner"></iframe>`;
   const ready = `${IN_FRAME} && document.querySelector('iframe').contentDocument.activeElement.id === 'q'`;
   await onPage("outer", { outer, inner: () => INNER_FIELD }, ready, async (cdp) => {
@@ -86,7 +87,7 @@ test("a field inside a frame", options, async () => {
   });
 });
 
-test("a frame inside an open shadow root", options, async () => {
+browserTest("a frame inside an open shadow root", options, async () => {
   const outer = () => `<!doctype html><div id="host"></div><script>
     const frame = document.createElement("iframe");
     frame.onload = () => frame.contentWindow.focus();
@@ -96,7 +97,7 @@ test("a frame inside an open shadow root", options, async () => {
   await onPage("outer", { outer, inner: () => "<p>inside</p>" }, ready, leavesTheFrame);
 });
 
-test("a page with no frame, and one whose frame does not have the focus, say no", options, async () => {
+browserTest("a page with no frame, and one whose frame does not have the focus, say no", options, async () => {
   await onPage("tab-bar.html", {}, "document.readyState === 'complete'", async (cdp) => {
     assert.equal((await read(cdp))!.inFrame, false);
   });

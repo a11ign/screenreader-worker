@@ -3,7 +3,7 @@
  * NVDA and a fake page. The live half (a real Chromium) is `browse-mode-guard-cdp.test.ts`.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, unexpectedInput, pageTypedIntoMessage,

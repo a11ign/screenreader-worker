@@ -3,7 +3,7 @@
  * `guardedSweepIo` call sites.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { guardedSweepIo, sweepInDirection } from "./capture-probes.ts";
 import type { BrowseModeIo, FocusDescriptor } from "./browse-mode-guard.ts";

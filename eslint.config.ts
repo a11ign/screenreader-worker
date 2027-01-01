@@ -16,6 +16,13 @@ const config: Linter.Config[] = [
   ...cleanCode.configs.jsdoc,
   ...cleanCode.configs["package-json"],
   { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+  {
+    files: ["src/**/*.test.ts"],
+    ignores: ["src/edge-crash-dump-windows.test.ts", "src/edge-thread-look-windows.test.ts", "src/powershell.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { name: "node:test", message: "Import from @rstest/core, and skip with test.skipIf(Boolean(SKIP)): rstest does not read a `skip` option." }],
+    },
+  },
 ];
 
 export default config;

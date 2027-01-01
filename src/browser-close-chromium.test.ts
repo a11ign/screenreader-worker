@@ -1,6 +1,6 @@
 // A11-1046: `Browser.close` against a REAL Chromium. The process exits on its own, which is the signal the worker
 // takes in place of searching for the profile's processes. Skips, with its reason, where no Chromium can start.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { closeBrowserOverCdp } from "./browser-session.ts";
 import { chromiumPath, freePort, SKIP } from "./js-dialog-chromium-harness.ts";
 
-test("a Chromium asked to close over DevTools exits by itself with code 0", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a Chromium asked to close over DevTools exits by itself with code 0", { timeout: 60_000 }, async () => {
   const chromium = (await chromiumPath())!;
   const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), "browser-close-"));

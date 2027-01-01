@@ -4,7 +4,7 @@
 // only records `loginMarkSuppressed`. Every other value, or none, changes nothing. These tests drive the REAL `beginAuthentication` on a fake
 // driver with the override `capture-core.ts` builds, so the switch is observed at the seam it acts on; the call site's use of the override
 // is READ FROM SOURCE (comments stripped), because `signInIfAsked` is private and its driver is a real Chromium.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

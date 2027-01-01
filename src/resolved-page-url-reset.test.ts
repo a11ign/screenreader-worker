@@ -21,7 +21,7 @@
  * here. A statement's position is a syntactic property, so reading the syntax is not a weaker check than
  * driving the function — it is the same check.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

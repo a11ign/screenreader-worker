@@ -1,7 +1,6 @@
 // A11-737: `captureWithNvda` hands the watch it was given to whichever opener it uses. Its own file: module mocks are per file.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 import type { JsDialogWatch } from "./js-dialog-watch.ts";

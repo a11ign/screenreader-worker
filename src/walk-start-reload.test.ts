@@ -1,5 +1,5 @@
 /** The walk starts from the page as it loaded (A11-762). Scripted seams: no browser, no NVDA. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, walkStartReloadNeeded, type WalkStartReloadSeams } from "./walk-start-reload.ts";

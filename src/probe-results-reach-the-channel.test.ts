@@ -19,7 +19,7 @@
  * Source text, with the anti-vacuity guards that requires: `probePasses` and `interactionEvidence` are
  * internal to a module that needs real NVDA, so there is nothing to import and call.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

@@ -1,5 +1,5 @@
 /** A11-1183: the marks over the reload's seams. Their order in a capture's return is `press-last.test.ts`'s. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { keyboardReturnMarker, markedReloadSeams } from "./keyboard-return-steps.ts";
 import { reloadBeforeWalk, type WalkStartReloadSeams } from "./walk-start-reload.ts";

@@ -33,7 +33,7 @@
  * exactly what decides the defect, because `navigateByStructure` is a single straight-line `async`
  * function with no branching that could reorder these calls at runtime.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

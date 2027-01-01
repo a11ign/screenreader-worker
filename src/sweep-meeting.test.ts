@@ -1,6 +1,7 @@
 /** A11-804: where a forward walk from the top meets the backward walk. Pure. */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { findMeeting, maybeRepeatedRows, sameElement, watchMeeting } from "./sweep-meeting.ts";
 

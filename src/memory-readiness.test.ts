@@ -6,7 +6,7 @@
  * clock) and the WIRING, read off `server.ts` because it needs guidepup. `/health` serving `ready:false` on a
  * real guest is the fleet's reading after release.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createBrowserGuard } from "./browser-guard.ts";

@@ -4,7 +4,7 @@
 // process's environment, and prints the heading NVDA announced. These tests drive `runLocalCapture` on a fake `captureWithNvda`, so no browser,
 // NVDA or worker is touched. Two controls: the plan reaches the capture as `auth` (unfixed, none does and the login never happens), and a missing
 // variable stops the run before the capture is called (unfixed, an empty credential would be submitted).
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { runLocalCapture } from "./capture.ts";

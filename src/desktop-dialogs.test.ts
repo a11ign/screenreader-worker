@@ -6,7 +6,7 @@
  * PowerShell writes warnings and progress records to the same stream as its output, so "a line came back"
  * must never mean "a dialog is up".
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { parseDialogList } from "./desktop-dialogs.ts";

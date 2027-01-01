@@ -3,7 +3,7 @@
  * The page-side expression is run against a stub document; `runSweep` is read from source because capture-probes.ts
  * imports guidepup and throws at module load where no screen reader exists (the `sweep-scope.test.ts` exemption).
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

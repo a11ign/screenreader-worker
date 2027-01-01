@@ -18,7 +18,8 @@
  * all 26,175 announcements on disk, which is the version that cannot drift from what NVDA says.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { dedupeKey } from "./capture-pure.ts";
 

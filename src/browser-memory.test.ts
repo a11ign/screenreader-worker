@@ -4,7 +4,7 @@
  * Fed canned `Win32_Process` output, so no Edge or PowerShell is needed. The profile filter is the part that
  * must not be wrong: a guest's other Edge is not ours to end.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
   captureProfileProcesses, createBrowserMemoryWatch, describeOver, limitFromEnv, overLimit, parseProcessList,

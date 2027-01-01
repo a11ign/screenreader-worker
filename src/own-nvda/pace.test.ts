@@ -1,7 +1,6 @@
 // A11-1126: our NVDA's keys held to another capture's moments, on a stand-in clock. No NVDA, no browser.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { createDiagnostics } from "../capture-pure.ts";
 import { anchorWith } from "../capture-setup.ts";

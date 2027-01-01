@@ -3,7 +3,7 @@
  * cannot see it and nothing moved, two documents on one clock, and the bounds. No screen reader and no speech claim: CDP
  * presses the keys.
  */
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -31,7 +31,7 @@ let server: Server;
 let base = "";
 let browser: Awaited<ReturnType<typeof launch>>;
 
-before(async () => {
+beforeAll(async () => {
   if (SKIP) return;
   server = createServer((request, response) => {
     const name = new URL(request.url ?? "/", "http://fixture").pathname.slice(1);
@@ -49,7 +49,7 @@ before(async () => {
   browser = await launch("about:blank", undefined, ["--autoplay-policy=no-user-gesture-required"]);
 });
 
-after(async () => {
+afterAll(async () => {
   if (SKIP) return;
   await browser.stop();
   server.closeAllConnections();
@@ -103,7 +103,7 @@ const of = (record: PageTimeline, kind: Kind) => record.entries.filter((entry) =
 const causeOf = (record: PageTimeline, entry: Entry | undefined) => record.entries[entry?.cause ?? -1];
 const lineOf = (name: string, text: string) => readFileSync(join(PAGES, name), "utf8").split("\n").findIndex((line) => line.includes(text)) + 1;
 
-test("1: keys, with isTrusted, the target and whether the default was prevented, the last key's too", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("1: keys, with isTrusted, the target and whether the default was prevented, the last key's too", async () => {
   const found = await record("keys.html", async (cdp) => {
     await press(cdp, "b");
     await cdp.evaluate("fire()");
@@ -121,7 +121,7 @@ test("1: keys, with isTrusted, the target and whether the default was prevented,
   assert.ok(found.entries.every((entry) => entry.atEpochMs >= found.startedAtEpochMs && entry.atEpochMs <= found.endedAtEpochMs));
 });
 
-test("2: a focus move, the browser's against a script's, with the script's place", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("2: a focus move, the browser's against a script's, with the script's place", async () => {
   const found = await record("focus.html", async (cdp) => {
     await press(cdp, "Tab", "Tab");
     await press(cdp, "Tab", "Tab");
@@ -131,7 +131,7 @@ test("2: a focus move, the browser's against a script's, with the script's place
   assert.deepEqual(moves, [["first", "browser", null], ["second", "browser", null], ["third", "page", lineOf("focus.html", ".focus()")]]);
 });
 
-test("3: the listeners that ran, with their place, and one-time ones said as such", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("3: the listeners that ran, with their place, and one-time ones said as such", async () => {
   const found = await record("listeners.html", async (cdp) => {
     await press(cdp, "Tab", "Tab");
     await press(cdp, "x");
@@ -152,7 +152,7 @@ test("3: the listeners that ran, with their place, and one-time ones said as suc
   assert.equal(causeOf(found, every)?.kind, "key");
 });
 
-test("4: play, pause and seek with the clock, and what asked: a script, or the browser for autoplay", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("4: play, pause and seek with the clock, and what asked: a script, or the browser for autoplay", async () => {
   const found = await record("media.html", async (cdp) => {
     await press(cdp, "p");
     await press(cdp, "s");
@@ -166,7 +166,7 @@ test("4: play, pause and seek with the clock, and what asked: a script, or the b
   assert.equal(of(found, "media").find((entry) => entry.type === "seek" && entry.node?.id === "asked")!.clock, 2);
 });
 
-test("5: timers and frames that changed the page, a change that draws nothing, scrolling and what came into view", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("5: timers and frames that changed the page, a change that draws nothing, scrolling and what came into view", async () => {
   const found = await record("changes.html", (cdp) => cdp.evaluate("work()"));
   const changes = of(found, "change").filter((entry) => entry.by === "page");
   const changed = (id: string, type: string, attribute?: string) =>
@@ -185,7 +185,7 @@ test("5: timers and frames that changed the page, a change that draws nothing, s
   assert.ok(!JSON.stringify(found).includes("MARKER-TEXT"), "no text of the page");
 });
 
-test("6: pointer events, and the ones the browser makes after a scroll with no mouse move", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("6: pointer events, and the ones the browser makes after a scroll with no mouse move", async () => {
   const found = await record("pointer.html", async (cdp) => {
     await mouse(cdp, "mouseMoved", 50, 50);
     await sleep(SETTLE_MS);
@@ -201,7 +201,7 @@ test("6: pointer events, and the ones the browser makes after a scroll with no m
   assert.ok(types.has("pointermove") && types.has("pointerout"), [...types].join(" "));
 });
 
-test("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("the page cannot see it, and nothing moved: the same log, globals, computed styles and accessibility tree with and without", async () => {
   // Each step ends when the page's own log holds its last line: a step begun before the one before it has fired its timer can come ahead of
   // that timer, with or without the recorder.
   const run = async (cdp: Cdp) => {
@@ -241,7 +241,7 @@ test("the page cannot see it, and nothing moved: the same log, globals, computed
   assert.ok(of(found, "key").length >= 2);
 });
 
-test("a navigation and a reload in the middle: entries from both documents, on one clock", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("a navigation and a reload in the middle: entries from both documents, on one clock", async () => {
   const found = await record("keys.html", async (cdp) => {
     await press(cdp, "b");
     await open(cdp, "focus.html");
@@ -265,7 +265,7 @@ const flood = async (cdp: Cdp) => {
 };
 const count = (found: PageTimeline, kind: Kind) => of(found, kind).length + (found.dropped.entries[kind] ?? 0);
 
-test("the bounds: what each left out is counted by kind, keys first, and so are the elements not watched", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("the bounds: what each left out is counted by kind, keys first, and so are the elements not watched", async () => {
   const whole = await record("flood.html", flood);
   const some = await record("flood.html", flood, { entries: 20, bytes: 1024 * 1024 });
   assert.equal(some.entries.length, 20);
@@ -277,14 +277,14 @@ test("the bounds: what each left out is counted by kind, keys first, and so are 
   assert.ok(whole.dropped.elementsNotWatched >= 100, String(whole.dropped.elementsNotWatched));
 });
 
-test("the byte bound: the record fits it, and what it left out is counted by kind", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("the byte bound: the record fits it, and what it left out is counted by kind", async () => {
   const small = await record("flood.html", flood, { entries: 20_000, bytes: 4_000 });
   assert.ok(JSON.stringify(small.entries).length <= 4_000);
   assert.equal(of(small, "key").length, 2);
   assert.ok(of(small, "change").length + small.dropped.bytes.change! >= 200);
 });
 
-test("no page text and no address reaches a log", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("no page text and no address reaches a log", async () => {
   const said: string[] = [];
   const methods = ["log", "info", "warn", "error", "debug"] as const;
   const kept = methods.map((method) => console[method]);
@@ -300,7 +300,7 @@ test("no page text and no address reaches a log", { skip: SKIP }, async () => {
   assert.ok(!said.join("\n").includes("MARKER-TEXT") && !said.join("\n").includes("127.0.0.1"), said.join("\n"));
 });
 
-test("a page with an inline handler hears nothing of the listing, and focus is followed inside a shadow root", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("a page with an inline handler hears nothing of the listing, and focus is followed inside a shadow root", async () => {
   let heard: unknown;
   const record_ = await record("inline.html", async (cdp) => {
     for (let pressed = 0; pressed < 3; pressed += 1) await press(cdp, "Tab", "Tab");
@@ -311,7 +311,7 @@ test("a page with an inline handler hears nothing of the listing, and focus is f
   assert.deepEqual(of(record_, "focus").filter((entry) => entry.type === "focusin").map((entry) => entry.node?.id), ["broken", "in1", "in2"]);
 });
 
-test("a focus move and a click a script made are listed with its place, the listeners they ran are not", { skip: SKIP }, async () => {
+test.skipIf(Boolean(SKIP))("a focus move and a click a script made are listed with its place, the listeners they ran are not", async () => {
   const found = await record("scripted.html", async (cdp) => {
     await cdp.evaluate("document.getElementById('first').focus()");
     await press(cdp, "x");

@@ -9,7 +9,7 @@
  * This walks the STATIC import graph, because a runtime import of the index on Linux would throw for the very reason this
  * test exists to catch and would say nothing about which file caused it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";

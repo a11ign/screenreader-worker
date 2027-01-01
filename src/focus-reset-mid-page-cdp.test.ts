@@ -4,7 +4,7 @@
 // navigation starting point where it was, so the next Tab goes to the control AFTER the blurred one).
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, through `js-dialog-chromium-harness.ts`, the shared real-Chromium harness.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { FOCUS_RESET_EXPRESSION } from "./browser-session.ts";
@@ -43,11 +43,11 @@ function firstTabAfterReset(target: string, reset: string) {
 }
 
 for (const target of ["b", "c", "e"]) {
-  test(`focus on control ${target}, reset, one Tab: the first control (Alpha) is reached, not the one after ${target} (A11-746)`, { skip: SKIP, timeout: 120_000 }, async () => {
+  test.skipIf(Boolean(SKIP))(`focus on control ${target}, reset, one Tab: the first control (Alpha) is reached, not the one after ${target} (A11-746)`, { timeout: 120_000 }, async () => {
     assert.equal(await firstTabAfterReset(target, FOCUS_RESET_EXPRESSION), "a");
   });
 }
 
-test("a blur-only reset from c: Chromium's next Tab goes to d, which is why FOCUS_RESET_EXPRESSION moves the starting point (A11-746)", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a blur-only reset from c: Chromium's next Tab goes to d, which is why FOCUS_RESET_EXPRESSION moves the starting point (A11-746)", { timeout: 120_000 }, async () => {
   assert.equal(await firstTabAfterReset("c", BLUR_ONLY_EXPRESSION), "d");
 });

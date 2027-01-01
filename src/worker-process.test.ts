@@ -2,7 +2,7 @@
  * The worker as a process, with a fake guidepup in place of the real one (A11-813): what `/diagnostics` returns
  * over HTTP, and how it ends on a signal while guidepup's own signal handler is installed beside its own.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

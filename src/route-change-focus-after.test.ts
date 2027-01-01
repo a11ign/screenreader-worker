@@ -7,7 +7,7 @@
  * decision lives in the pure module and the probe keeps only the call. The Tab and the read are injected and
  * counted, so every assertion is about what the helper DID, not what it returned alone.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFocusAfterTab, FOCUS_READ_ATTEMPTS } from "./capture-pure.ts";

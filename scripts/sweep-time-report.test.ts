@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { compare, loadJob, modelSweepS, report, stopCounts } from "./sweep-time-report.ts";
 

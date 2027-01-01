@@ -20,7 +20,7 @@
  * source, and separately proves the property itself with a model of both arrangements. Found by applying Clean
  * Code's Concurrency chapter, which the review skill was missing.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

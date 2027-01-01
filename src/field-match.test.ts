@@ -13,7 +13,7 @@
 // THE PROPERTY: whatever name the grammar extracts from a real announcement, the worker's matcher must be
 // able to find. That is exactly the contract between the draft emitter (which names fields using the
 // grammar) and the worker (which has to locate them).
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { parseAnnouncement } from "@a11ign/evidence";

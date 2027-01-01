@@ -1,8 +1,7 @@
 /** A11-1061: what a capture and a browser launch say of the box, through the REAL `runCapture`, `launchBrowser` and `/health`. */
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { rs } from "@rstest/core";
 // First: the actual capture-core imports the mocked module while it loads.
 import * as edgeFreeze from "./edge-freeze.ts" with { rstest: "importActual" };
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };

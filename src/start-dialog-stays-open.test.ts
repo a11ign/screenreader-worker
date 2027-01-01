@@ -11,9 +11,8 @@ import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActua
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
 const realSetImmediate = globalThis.setImmediate; // read before any test fakes it
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 import { guardedSweepIo } from "./capture-probes.ts";
@@ -310,7 +309,7 @@ test("a typing probe whose field the page will not let go of is recorded as not 
   } finally { world.state.pageHoldsField = false; }
 });
 
-test("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("in a real Chromium a trusted Escape closes a showModal() dialog, and the guarded anchor does not", { timeout: 60_000 }, async () => {
   standInTimers.useRealClock();
   standInTimers.useStandInClock("real-pace");
   assert.equal(globalThis.setImmediate, realSetImmediate, "over a real browser the clock is at real pace, never run on");
@@ -340,7 +339,7 @@ test("in a real Chromium a trusted Escape closes a showModal() dialog, and the g
   }
 });
 
-test("in a real Chromium the guard's blur leaves a showModal() dialog's field for the dialog itself, not body", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("in a real Chromium the guard's blur leaves a showModal() dialog's field for the dialog itself, not body", { timeout: 60_000 }, async () => {
   standInTimers.useRealClock();
   standInTimers.useStandInClock("real-pace");
   assert.equal(globalThis.setImmediate, realSetImmediate, "over a real browser the clock is at real pace, never run on");

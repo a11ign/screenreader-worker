@@ -4,7 +4,7 @@
 // POSITIVE CONTROL: the Appendix B vectors, and `codeForUse` returning the current window's code when there is time.
 // NEGATIVE CONTROL: the window edge returns the NEXT window's code after the sleep; a missing, empty, non-base32 or short seed is refused by
 // the variable's NAME, and no message carries the seed.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { codeForUse, requireTotpSeed, totpCode } from "./totp.ts";

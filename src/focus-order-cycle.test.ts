@@ -13,7 +13,7 @@
  * already paid for once, in a sweep that reported 5 graphics of 66 because four avatars announced
  * identically.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 // capture-core is plain .mjs, deliberately: it runs under bare node on the worker.

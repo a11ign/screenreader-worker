@@ -9,7 +9,7 @@
  * READ FROM THE SOURCE — the `activation-gates.test.ts` exemption. This package imports guidepup and
  * throws at module load where no screen reader exists, so no test can call `collectByType`.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

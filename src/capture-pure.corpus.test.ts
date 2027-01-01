@@ -16,7 +16,7 @@
  * A skip that reports nothing examined is the failure this repo names "a check that examines nothing", so
  * every test here asserts a FLOOR on how much it looked at before asserting anything about it.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -70,7 +70,7 @@ const asDiag = (entries: Mark[]) => ({ entries });
 const CONTAINER_ROLE_AT_START =
   /^(?:landmark|region|banner|navigation|main|complementary|content info|form|article),/i;
 
-test("every container prefix NVDA actually produces is stripped", { skip }, () => {
+test.skipIf(Boolean(skip))("every container prefix NVDA actually produces is stripped", () => {
   const phrases = announcements();
   const prefixed = phrases.filter((p) => CONTAINER_PREFIX.test(p));
 
@@ -99,7 +99,7 @@ function sweeps(): string[] {
     .filter((p): p is string => typeof p === "string"));
 }
 
-test("the strip is idempotent on the read-through", { skip }, () => {
+test.skipIf(Boolean(skip))("the strip is idempotent on the read-through", () => {
   const once = transcripts().map(dedupeKey);
   assert.ok(once.length >= 1000, `only ${once.length} announcements examined`);
   for (const key of once) assert.equal(dedupeKey(key), key);
@@ -120,7 +120,7 @@ test("the strip is idempotent on the read-through", { skip }, () => {
  * A corpus captured before protocol 8 still carries the old keys, which is why this reports the count
  * rather than asserting zero blindly: a pre-8 capture on disk is not a regression, it is old evidence.
  */
-test("the sweep strip is idempotent", { skip }, () => {
+test.skipIf(Boolean(skip))("the sweep strip is idempotent", () => {
   const all = sweeps();
   assert.ok(all.length >= 1000, `only ${all.length} sweep announcements examined`);
   const notIdempotent = all.map(dedupeKey).filter((key) => dedupeKey(key) !== key);
@@ -130,14 +130,14 @@ test("the sweep strip is idempotent", { skip }, () => {
     + "a corpus captured before it carries the old keys and needs recapturing, not a code change.");
 });
 
-test("the strip never empties a real announcement", { skip }, () => {
+test.skipIf(Boolean(skip))("the strip never empties a real announcement", () => {
   // Over-stripping trades a phantom for a truncation, and a truncation is the harder defect to notice:
   // a missing element looks like a page that does not have one.
   const emptied = announcements().filter((p) => p.trim() !== "" && dedupeKey(p).trim() === "");
   assert.deepEqual(emptied.slice(0, 5), [], "dedupeKey reduced a real announcement to nothing");
 });
 
-test("no healthy capture is read as a mute screen reader", { skip }, () => {
+test.skipIf(Boolean(skip))("no healthy capture is read as a mute screen reader", () => {
   // `screenReaderWasSilentAtStart` is half the gate that ABANDONS a capture as mute. Every capture on disk
   // succeeded, so a single true here is a false positive that would have thrown away real evidence.
   const withStart = CORPUS.map(marksOf).filter((m) => m.some((e) => e.event === "afterStart"));
@@ -149,7 +149,7 @@ test("no healthy capture is read as a mute screen reader", { skip }, () => {
     `${silent.length} healthy captures would be read as a mute NVDA and discarded`);
 });
 
-test("...and it still FIRES when NVDA really said nothing", { skip: skip || undefined }, () => {
+test.skipIf(Boolean(skip || undefined))("...and it still FIRES when NVDA really said nothing", () => {
   // The test above is worthless without this one: a function that returned false unconditionally would
   // pass it. Reproduce the fault before trusting the verdict — the canary rule, applied to a predicate.
   const real = CORPUS.map(marksOf).find((m) => m.some((e) => e.event === "afterStart"));
@@ -163,7 +163,7 @@ test("...and it still FIRES when NVDA really said nothing", { skip: skip || unde
   assert.equal(screenReaderWasSilentAtStart(asDiag(real.filter((e) => e.event !== "afterStart"))), false);
 });
 
-test("lastMark returns the LAST occurrence, not the first", { skip }, () => {
+test.skipIf(Boolean(skip))("lastMark returns the LAST occurrence, not the first", () => {
   // Real captures carry several `sweep` marks — one per quick-nav type — so the corpus supplies the
   // repeated-event case that a single hand-written mark cannot.
   const many = CORPUS.map(marksOf).find((m) => m.filter((e) => e.event === "sweep").length > 1);

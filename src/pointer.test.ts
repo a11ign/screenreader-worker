@@ -5,7 +5,7 @@
 // first — where to put the pointer — is pure, and it is the part that can be wrong silently: a bad
 // override that produced NaN coordinates would either throw inside the capture or move the pointer
 // somewhere unpredictable, and both look like a flaky guest rather than a typo.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { parkPointForTest as parkPoint, parkPointer } from "./pointer.ts";

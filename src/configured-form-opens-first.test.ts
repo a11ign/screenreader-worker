@@ -8,7 +8,7 @@
  * The press is driven through its `io`, so these run the real walk, verdict and press against a fake page. That
  * the fields are then filled is `configured-form-fills-behind-a-disclosure.test.ts`.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

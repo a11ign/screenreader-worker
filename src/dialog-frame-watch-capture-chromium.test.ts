@@ -3,9 +3,8 @@
 // opens an aria-modal dialog 2 s later, as allbirds.com does. `--site-per-process` puts the frame in another process.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as the A11-737 tests do.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { captureWithNvda } from "./capture-core.ts";
 import { isDialogEvent, type DialogEvent } from "./capture-events.ts";
@@ -70,7 +69,7 @@ rs.mock("./capture-probes.ts", () => ({
   },
 }));
 
-test("the real capture returns dialogOpened at step 3 for a modal in a cross-site frame, and dialogClosed when the frame goes", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the real capture returns dialogOpened at step 3 for a modal in a cross-site frame, and dialogClosed when the frame goes", { timeout: 90_000 }, async () => {
   const site = await frameSite();
   world.url = `${site.url}shop.html?frame=${encodeURIComponent(`${site.otherUrl}dialog.html?name=Join+our+list&after=2000`)}`;
   const browser = await launch("about:blank", world.port, ["--site-per-process"]);

@@ -1,5 +1,5 @@
 /** WHAT THE CONFIGURED PASS KNOWS ABOUT NVDA'S MODE (A11-773, A11-852), driven through its seams, no guidepup. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import {

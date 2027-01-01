@@ -2,7 +2,7 @@
 // add-on, whose speech is the page's own text at the key. No speech claim.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start.
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { createDiagnostics } from "../capture-pure.ts";
@@ -16,13 +16,13 @@ let site: Awaited<ReturnType<typeof fixturePage>>;
 let browser: Awaited<ReturnType<typeof launch>>;
 let page: Cdp;
 
-before(async () => {
+beforeAll(async () => {
   if (SKIP) return;
   site = await fixturePage("own-pace", "changing-words.html");
   browser = await launch();
   page = await connect(browser.port);
 });
-after(async () => {
+afterAll(async () => {
   page?.close();
   await browser?.stop();
   await site?.close();
@@ -71,13 +71,14 @@ const PACE: OwnPace = { checkpoints: [
   { event: "pageSettled", nth: 2, ageMs: HELD_MS, spanMs: 0, keys: 1 },
   { event: "done", nth: 1, ageMs: 0, spanMs: 0, keys: 0 },
 ] };
-const OPTIONS = { skip: SKIP, timeout: 30_000 };
+const OPTIONS = { timeout: 30_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
-test("unpaced reads the early words, after both loads", OPTIONS, async () => {
+browserTest("unpaced reads the early words, after both loads", OPTIONS, async () => {
   assert.deepEqual(await read(undefined), ["early words", "early words"]);
 });
 
-test("paced reads the later ones, after the second load as after the first", OPTIONS, async () => {
+browserTest("paced reads the later ones, after the second load as after the first", OPTIONS, async () => {
   const from = Date.now();
   assert.deepEqual(await read(PACE), ["later words", "later words"]);
   // The age started again at the second load: counted from the first, the second key would have gone at once.

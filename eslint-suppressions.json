@@ -1306,7 +1306,7 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/catch-error-name": {
       "count": 2
@@ -6232,9 +6232,6 @@
     "clean-code/stepdown-order": {
       "count": 1
     },
-    "clean-code/test-asserts": {
-      "count": 1
-    },
     "clean-code/ts-types-in-types-file": {
       "count": 3
     },
@@ -7483,7 +7480,7 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-boolean-name": {
       "count": 5
@@ -11584,7 +11581,7 @@
       "count": 5
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-boolean-name": {
       "count": 4

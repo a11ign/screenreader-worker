@@ -1,6 +1,6 @@
 // IS THE PAGE STILL AS IT WAS LOADED, ASKED OF A REAL CHROMIUM (A11-1046): each signal is made to differ on its own, and the watch
 // says which. SKIPS, WITH ITS REASON, where no Chromium is installed, through `js-dialog-chromium-harness.ts`.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -40,13 +40,14 @@ async function onWatchedPage<T>(run: (page: Page) => Promise<T>, body = PAGE): P
 
 const restore = async ({ evaluate }: Page) => readPageSinceLoad(await evaluate(PAGE_WATCH_RESTORE_EXPRESSION));
 const AS_LOADED = { asLoaded: true, changed: [] };
-const OPTIONS = { skip: SKIP, timeout: 120_000 };
+const OPTIONS = { timeout: 120_000 };
+const browserTest = test.skipIf(Boolean(SKIP));
 
-test("a page nothing touched is as loaded", OPTIONS, async () => {
+browserTest("a page nothing touched is as loaded", OPTIONS, async () => {
   assert.deepEqual(await onWatchedPage(restore), AS_LOADED);
 });
 
-test("focus and window scroll are put back, and the next Tab reaches the first control", OPTIONS, async () => {
+browserTest("focus and window scroll are put back, and the next Tab reaches the first control", OPTIONS, async () => {
   await onWatchedPage(async (page) => {
     await page.tab();
     await page.tab();
@@ -60,7 +61,7 @@ test("focus and window scroll are put back, and the next Tab reaches the first c
 });
 
 // The Tab walk runs this before its first Tab, and both probes do: a watch that counted it would never spare a load.
-test("the worker's own focus reset and live-text log are not the page changing", OPTIONS, async () => {
+browserTest("the worker's own focus reset and live-text log are not the page changing", OPTIONS, async () => {
   await onWatchedPage(async (page) => {
     await page.tab();
     await page.evaluate(FOCUS_RESET_EXPRESSION);
@@ -91,7 +92,7 @@ const CHANGES: [why: string, change: string][] = [
 ];
 
 for (const [why, change] of CHANGES) {
-  test(`${why}: ${change}`, OPTIONS, async () => {
+  browserTest(`${why}: ${change}`, OPTIONS, async () => {
     const answer = await onWatchedPage(async (page) => { await page.evaluate(change); return restore(page); });
     assert.equal(answer.asLoaded, false);
     assert.ok(answer.changed.includes(why), answer.changed.join());
@@ -99,12 +100,12 @@ for (const [why, change] of CHANGES) {
 }
 
 for (const [why, body] of [["frames", "<iframe></iframe>"], ["custom-element", "<my-widget></my-widget>"]] as const) {
-  test(`a page holding ${why} cannot be read, so it is never as loaded`, OPTIONS, async () => {
+  browserTest(`a page holding ${why} cannot be read, so it is never as loaded`, OPTIONS, async () => {
     assert.deepEqual(await onWatchedPage(restore, `<!doctype html><title>t</title>${body}`), { asLoaded: false, changed: [why] });
   });
 }
 
-test("a page that focused something itself has that focus put back", OPTIONS, async () => {
+browserTest("a page that focused something itself has that focus put back", OPTIONS, async () => {
   await onWatchedPage(async (page) => {
     await page.evaluate("document.getElementById('b').focus(); 1");
     await page.evaluate(PAGE_WATCH_INSTALL_EXPRESSION);
@@ -114,7 +115,7 @@ test("a page that focused something itself has that focus put back", OPTIONS, as
   });
 });
 
-test("a second install compares with the page as it is then", OPTIONS, async () => {
+browserTest("a second install compares with the page as it is then", OPTIONS, async () => {
   const answer = await onWatchedPage(async (page) => {
     await page.evaluate("document.body.setAttribute('data-changed', ''); 1");
     await page.evaluate(PAGE_WATCH_INSTALL_EXPRESSION);
@@ -123,7 +124,7 @@ test("a second install compares with the page as it is then", OPTIONS, async () 
   assert.deepEqual(answer, AS_LOADED);
 });
 
-test("no watch is never 'as loaded'", OPTIONS, async () => {
+browserTest("no watch is never 'as loaded'", OPTIONS, async () => {
   const answer = await onWatchedPage(async (page) => { await page.evaluate("delete window.__a11yPageWatch"); return restore(page); });
   assert.deepEqual(answer, { asLoaded: false, changed: ["no-watch"] });
 });

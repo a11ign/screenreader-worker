@@ -1,5 +1,5 @@
 // A11-698: the wiring of `dialogAtStart`: the capture marks it, and the census and the focus reset share its one rule.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

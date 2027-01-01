@@ -1,7 +1,7 @@
 // A11-679: the clean-state step ends the profile's browser first, and a capture on the wrong page ends it too.
 // Every test runs on Linux with a fake process table over a REAL temporary profile, whose held stores are
 // locked with chmod, so a delete genuinely fails until the fake process is ended.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

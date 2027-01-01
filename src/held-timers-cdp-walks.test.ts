@@ -2,9 +2,8 @@
 // input, never with real time. These are the walks over its inputs.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { CALM_PAGE_EXPRESSION } from "./clean-capture.ts";
 import { pause, pay, press, site, withHeld } from "./held-timers-harness.ts";
@@ -37,7 +36,7 @@ async function walk(pauseMs: number, slowMs = 0) {
   return { states, clocks };
 }
 
-test("a slogan, a carousel and what focus starts are the same at each input, for pauses of 0 and 500 ms and a slow load", { skip: SKIP, timeout: 120_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a slogan, a carousel and what focus starts are the same at each input, for pauses of 0 and 500 ms and a slow load", { timeout: 120_000 }, async () => {
   const fast = await walk(0);
   const slow = await walk(500);
   const late = await walk(0, 700);
@@ -48,7 +47,7 @@ test("a slogan, a carousel and what focus starts are the same at each input, for
   assert.notDeepEqual(fast.states.at(-1), fast.states[0], "the inputs did move the page");
 });
 
-test("the five clocks agree after the opening and after each input, and stand still in between", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the five clocks agree after the opening and after each input, and stand still in between", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}clocks.html`, async ({ page, end }) => {
@@ -69,7 +68,7 @@ test("the five clocks agree after the opening and after each input, and stand st
   } finally { await copy.close(); }
 });
 
-test("a one-shot of 3 s started by a key runs at the third input, and an Enter is paid at once", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a one-shot of 3 s started by a key runs at the third input, and an Enter is paid at once", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}input.html`, async ({ page }) => {
@@ -87,7 +86,7 @@ test("a one-shot of 3 s started by a key runs at the third input, and an Enter i
   } finally { await copy.close(); }
 });
 
-test("one action with no key is one input, a refocus is none, and a space typed into a field waits for the call", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("one action with no key is one input, a refocus is none, and a space typed into a field waits for the call", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}actions.html`, async ({ page, end }) => {
@@ -113,7 +112,7 @@ test("one action with no key is one input, a refocus is none, and a space typed 
   } finally { await copy.close(); }
 });
 
-test("animations and transitions with an end are at it when the reading starts, calmed or not", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("animations and transitions with an end are at it when the reading starts, calmed or not", { timeout: 90_000 }, async () => {
   const seen: unknown[] = [];
   const widths = "['finite', 'endless', 'moved'].map((id) => getComputedStyle(document.getElementById(id)).width)";
   for (const slowMs of [0, 700]) {

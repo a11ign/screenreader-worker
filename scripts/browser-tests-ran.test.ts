@@ -1,6 +1,6 @@
 // no-token: none -- reads this repository's committed workflows and test files, and judges made-up run reports.
 /** A11-925: CI installs Chromium, and a real-browser test that skips there fails the job. A11-978: in a job of its own. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

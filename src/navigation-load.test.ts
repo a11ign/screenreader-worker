@@ -1,5 +1,5 @@
 /** When a navigation has loaded (A11-726), over a scripted socket: no browser. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { waitForNavigationLoaded, type DocumentRead } from "./navigation-load.ts";
 

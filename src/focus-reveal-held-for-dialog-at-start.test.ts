@@ -2,7 +2,7 @@
  * `focusReveal` DECIDES ABOUT A START DIALOG BEFORE IT LOOKS AT THE CLOCK (A11-760). Read from the source: the probe drives NVDA.
  * Were the hold checked after the deadline, two passes of one build would choose differently by timing alone (18114).
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

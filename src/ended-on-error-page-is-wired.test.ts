@@ -5,7 +5,7 @@
  * It sits right before the route probe: that probe leaves the page on purpose, and judging the document it left refused 17
  * captures of worker 0.23.5 whose channels had all read the served page.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

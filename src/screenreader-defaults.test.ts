@@ -10,7 +10,7 @@
 //
 // Parsed against NVDA's REAL syntax rather than a shape invented here — the repo's rule about tests
 // written against a shape you did not verify.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";

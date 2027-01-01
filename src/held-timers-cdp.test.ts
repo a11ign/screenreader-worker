@@ -2,9 +2,8 @@
 // keep the real timers, and off is off. `-walks` and `-hidden` hold the rest.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
-import { rs } from "@rstest/core";
 
 import { FOCUS_RESET_EXPRESSION, collectDialogWatch, formInputCensus, installDialogWatch, msSinceScroll, waitForScrollToSettle } from "./browser-session.ts";
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard } from "./frozen-page.ts";
@@ -22,7 +21,7 @@ const world = rs.hoisted(() => {
 
 const countsOf = (page: Cdp) => page.evaluate("window.counts");
 
-test("a change within 1 s of a key is not unprompted; one without is", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a change within 1 s of a key is not unprompted; one without is", { timeout: 60_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}input.html`, async ({ page, end }) => {
@@ -40,7 +39,7 @@ test("a change within 1 s of a key is not unprompted; one without is", { skip: S
   } finally { await copy.close(); }
 });
 
-test("clearing works on running and parked ids, and the runaway-interval rule still holds", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("clearing works on running and parked ids, and the runaway-interval rule still holds", { timeout: 60_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}ids.html`, async ({ page }) => {
@@ -54,7 +53,7 @@ test("clearing works on running and parked ids, and the runaway-interval rule st
   } finally { await copy.close(); }
 });
 
-test("a same-process frame and a reload are opened; a document nobody prepares gets 2 s after its load", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a same-process frame and a reload are opened; a document nobody prepares gets 2 s after its load", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}outer.html`, async ({ page, go, end }) => {
@@ -80,7 +79,7 @@ test("a same-process frame and a reload are opened; a document nobody prepares g
   } finally { await copy.close(); }
 });
 
-test("the worker's own page scripts keep the real timers: the scroll wait, the settled focus, the dialog watch, the form census", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the worker's own page scripts keep the real timers: the scroll wait, the settled focus, the dialog watch, the form census", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}input.html`, async ({ page }) => {
@@ -98,7 +97,7 @@ test("the worker's own page scripts keep the real timers: the scroll wait, the s
   } finally { await copy.close(); }
 });
 
-test("a page's own focus is not an input, and a delay the browser reads as none still fires", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page's own focus is not an input, and a delay the browser reads as none still fires", { timeout: 60_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}own-focus.html`, async ({ page, end }) => {
@@ -112,7 +111,7 @@ test("a page's own focus is not an input, and a delay the browser reads as none 
   } finally { await copy.close(); }
 });
 
-test("the worker's focus anchor, gone as it came, is no change; a list the page reorders is", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the worker's focus anchor, gone as it came, is no change; a list the page reorders is", { timeout: 60_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}own-focus.html`, async ({ page, end }) => {
@@ -126,7 +125,7 @@ test("the worker's focus anchor, gone as it came, is no change; a list the page 
   } finally { await copy.close(); }
 });
 
-test("the watch on a frame element outlives the page time: a frame shown and hidden after 3 s is still seen", { skip: SKIP, timeout: 60_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the watch on a frame element outlives the page time: a frame shown and hidden after 3 s is still seen", { timeout: 60_000 }, async () => {
   const copy = await site();
   try {
     await withHeld(`${copy.url}hidden-dialog.html`, async ({ page }) => {
@@ -168,7 +167,7 @@ async function guardCalls(url: string, holdTimers: boolean | undefined) {
   return { calls, marks };
 }
 
-test("off changes nothing on the wire: the guard's calls in their order, and no timersHeld mark", { skip: SKIP, timeout: 90_000 }, async () => {
+test.skipIf(Boolean(SKIP))("off changes nothing on the wire: the guard's calls in their order, and no timersHeld mark", { timeout: 90_000 }, async () => {
   const copy = await site();
   try {
     const off = await guardCalls(`${copy.url}input.html`, undefined);

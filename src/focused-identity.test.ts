@@ -3,7 +3,7 @@
  * global `fetch` and `WebSocket` it uses, with stand-ins, so no browser and no DevTools port is needed: the producer
  * of `pageAnswered` is run, not assumed.
  */
-import { afterEach, test } from "node:test";
+import { afterEach, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { focusedElementIdentity } from "./browser-session.ts";
 

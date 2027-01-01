@@ -3,7 +3,7 @@
  * fleet and cited in `capture-setup.ts`: `chrome-error://chromewebdata/`, status 0, responseEnd 2240.9.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+import { test } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";

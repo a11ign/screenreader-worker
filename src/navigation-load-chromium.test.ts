@@ -1,6 +1,6 @@
 // 18149's SHAPE AGAINST A REAL CHROMIUM (A11-726): a page whose script starts a navigation while it is still parsing, answered with a 204 by
 // the frozen-page guard's kind of Fetch handler, never gets its load event. SKIPS, WITH ITS REASON, where no Chromium is installed.
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -8,7 +8,6 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rs } from "@rstest/core";
 // A11-1086: the 8 s bound is waited out on the stand-in clock.
 import * as standInTimers from "./stand-in-clock.ts";
 import { waitForNavigationLoaded } from "./navigation-load.ts";
@@ -121,11 +120,11 @@ async function navigate(wait: (args: Parameters<typeof waitForNavigationLoaded>[
   }
 }
 
-test("a page that leaves before its own load, answered 204, opens as `stopped-complete`", { skip: SKIP, timeout: 30_000 }, async () => {
+test.skipIf(Boolean(SKIP))("a page that leaves before its own load, answered 204, opens as `stopped-complete`", { timeout: 30_000 }, async () => {
   assert.deepEqual(await navigate(waitForNavigationLoaded), { loadedBy: "stopped-complete" });
 });
 
-test("the same page times out when only `Page.loadEventFired` is waited for (the wait before A11-726)", { skip: SKIP, timeout: 30_000 }, async () => {
+test.skipIf(Boolean(SKIP))("the same page times out when only `Page.loadEventFired` is waited for (the wait before A11-726)", { timeout: 30_000 }, async () => {
   const loadEventOnly: typeof waitForNavigationLoaded = async (args) => {
     standInTimers.useStandInClock("real-pace");
     let settled = false;

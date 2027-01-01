@@ -7,10 +7,9 @@
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
-import { test } from "node:test";
+import { rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { rs } from "@rstest/core";
 
 import { readWithRetry, refuseForeignWindow, waitForDocument } from "./capture-setup.ts";
 import { createDiagnostics } from "./capture-pure.ts";

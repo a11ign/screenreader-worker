@@ -1,5 +1,5 @@
 // A11-743: the shared shape of a dialog event, and the schema that lets a non-TypeScript producer check it.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import {
   DIALOG_EVENT_SCHEMA, DIALOG_TRIGGERS, isDialogEvent, type DialogEvent,

@@ -10,7 +10,7 @@
  * at module load where no screen reader exists, so nothing here can call `collectByType`.
  */
 import { FIND_OPEN_MODAL_SOURCE } from "./dialog-at-start.ts";
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

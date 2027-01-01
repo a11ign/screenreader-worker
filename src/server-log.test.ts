@@ -2,7 +2,7 @@
 // repeated EPIPE stack trace, written by the uncaughtException handler logging about a broken stdout pipe
 // over that same broken pipe. Every assertion here fails against the code that shipped it, which is the only
 // reason to trust them — a guard that was never shown to fail is not a guard.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 

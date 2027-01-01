@@ -4,7 +4,7 @@
  * `import.meta.url` (a real path) with `process.argv[1]` (as given), so a linked path was "not main": the server
  * never listened and the process exited 0 with no output. Fixtures are real files and real links in a temp dir.
  */
-import { test, before, after } from "node:test";
+import { test, beforeAll, afterAll } from "@rstest/core";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ let dir: string;
 let server: string;
 let metaUrl: string;
 
-before(() => {
+beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "server-entry-"));
   // `server.ts` is reached by its real path (node resolves `import.meta.url` that way), so the fixture's URL is
   // the realpath too. On macOS the temp dir is itself a link, which is why this is not `pathToFileURL(server)`.
@@ -28,7 +28,7 @@ before(() => {
   metaUrl = pathToFileURL(server).href;
 });
 
-after(() => {
+afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 

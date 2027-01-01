@@ -9,7 +9,7 @@
  * `currentTitle` (capture-probes.ts): a trusted document read, an untrusted one falling back to NVDA's
  * report, and the divergence flag that only means something when the document read WAS trusted.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { titleSourceVerdict } from "./capture-pure.ts";
 

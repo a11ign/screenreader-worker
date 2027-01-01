@@ -1,5 +1,5 @@
 // A11-743: the capture result carries `dialogEvents` and a `dialogWatch` mark; a watch that cannot be read never fails the capture.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { finishDialogWatch } from "./capture-core.ts";

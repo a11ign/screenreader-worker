@@ -2,7 +2,7 @@
  * A modal open at capture start survives the probes before the Tab walk, and one a probe opened is still closed (A11-724).
  * Scripted seams: no NVDA, no browser. The real probes are driven in `pre-walk-probes-hold.test.ts`.
  */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { anchorWith } from "./capture-setup.ts";
 import type { FocusDescriptor } from "./browse-mode-guard.ts";

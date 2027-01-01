@@ -1,6 +1,6 @@
 // A11-667: each capture starts clean and reads a calmed page. Every test runs the code or the very string the
 // page receives; none needs the fleet.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

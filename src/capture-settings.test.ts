@@ -8,7 +8,7 @@
 // decision rather than the current value: `reportLanguage` is on because at NVDA's default a WCAG 3.1.2
 // failure is announced as a change of VOICE and no text at all, so a pipeline that captures speech as
 // text is structurally blind to it.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { withIniSetting, withLogLevel, CAPTURE_SETTINGS, captureSettingsDigest } from "./nvda-logging.ts";

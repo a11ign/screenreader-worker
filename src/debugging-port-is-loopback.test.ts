@@ -8,7 +8,7 @@
 //
 // The predicate has its own positive controls: a check that has never been seen to fire proves nothing about a
 // launch line it never fails on.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { BROWSERS, browserArgs } from "./browsers.ts";

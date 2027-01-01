@@ -7,7 +7,8 @@
  * those three apart. This tests the comparison, which is the part that must not itself invent findings.
  */
 import { strict as assert } from "node:assert";
-import test from "node:test";
+
+import { test } from "@rstest/core";
 
 import { crossCheckStructure, elementsListRowName } from "./capture-pure.ts";
 

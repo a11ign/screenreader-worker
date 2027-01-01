@@ -9,7 +9,7 @@
 //
 // Tested here rather than on a guest because a DEPLOY WOULD HAVE HIDDEN IT: restarting the worker rebuilds
 // the memo, so a correct version after a deploy proves the restart worked and vouches for nothing.
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 // file-version.ts, NOT server.ts: server imports capture-core, which imports guidepup, which

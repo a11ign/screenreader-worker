@@ -1,5 +1,5 @@
 /** THE END OF A FORM-FIELD WALK, PURE — A11-749. */
-import { test } from "node:test";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { formWalkEnd, MAX_CONSECUTIVE_REPEATS, type FormWalkTracker } from "./capture-pure.ts";
