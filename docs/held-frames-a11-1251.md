@@ -10,6 +10,10 @@ For every held document (`frozenPage.holdTimers`):
 The same holds for the zero-delay run. Over 1,000 callbacks go on in a further real task, and the move's ceiling is
 checked before each one.
 
+A report to the worker for each callback is kept for a move's first 1,000; a pile past that reports once for each task.
+On 18121 under a busy host (load 15), a report for each made moves of up to 18 s and the capture void, against about
+0.3 s batched.
+
 ## Where Chromium does it
 
 `third_party/blink/renderer/core`, on its main branch:
@@ -40,9 +44,11 @@ Tabs):
 | | pause 300 ms | pause 3 s |
 |---|---|---|
 | base | void `framesPiledUp`, 7 moves at their ceiling (about 5 s) | the same |
-| this change | not void, moves of 208 to 318 ms | not void, moves of 217 to 1,901 ms |
+| this change | not void, moves of 320 to 858 ms | not void, moves of 392 to 2,740 ms |
 
-The tree's hash is the same after every input in all four runs. The longer moves after longer pauses are React's own
+The tree's hash is the same after every input in every run. This change's figures are two runs at each pause on a busy
+host (load 15); the base's are one run each on a quieter one (load 9), and on that host this change's moves were 208 to
+318 ms and 217 to 1,901 ms. The longer moves after longer pauses are React's own
 tasks, which run in real time and ask for more frames.
 
 18109, 18112, 18139 (`/home.html`) and 18173, the script without `--press`, 5 starts each: not void, one tree hash over

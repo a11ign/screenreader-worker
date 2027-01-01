@@ -202,7 +202,7 @@ a network message moves by itself.
 frames: origin and path; `still`, `ceiling` or `notWaited` (no preparation ran on it); what still waits on its clock
 (`parked`: intervals, chains, frame loops, single timeouts, the first 20 delays); `movedMs`, `inputs`, `spunMs`;
 `ranAfterInput` (callbacks run in inputs' moves), both counted as a move goes, so a document replaced before its move ends keeps
-what it had (A11-1012); and the DOM changes after the preparation, `unprompted` apart from
+what it had (A11-1012; past a move's first 1,000 frame callbacks they are counted once a task); and the DOM changes after the preparation, `unprompted` apart from
 `afterInput`, each with a count and the first 20 (time, kind, element, whether text changed; no page text). A document
 that loads after the first preparation is watched from its `load`; a later preparation starts its watch again and clears
 its `unprompted` changes, so what the preparation itself causes is not counted. For the

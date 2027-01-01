@@ -138,13 +138,14 @@ const TIMERS_SOURCE = `  const waiting = new Map();
   // Answers whether the frame ran to its end: 'late' stops it, and what has not run goes on waiting.
   const runFrame = async (callbacks, { late = () => false, before = () => {} } = {}) => {
     const at = now;
-    let next = 0;
+    let next = 0, firstOfTask = true;
     const ran = await new Promise((resolve) => {
       frameTurn = (lastOfTask) => {
         while (next < callbacks.length && !waiting.has(callbacks[next].id)) next++;
         if (next === callbacks.length || late()) { resolve(next === callbacks.length); return false; }
         const { id, handler } = callbacks[next++];
-        before();
+        before(firstOfTask);
+        firstOfTask = lastOfTask;
         drop(id);
         // Before the callback: a page's own 'reportError' can throw out of it, and the frame must still go on.
         if (lastOfTask) frameChannel.port2.postMessage(0);
@@ -360,6 +361,13 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       callbacks = 0;
     };
     const count = () => { callbacks += 1; tell(); };
+    // A pile's are told once for each of its tasks, after the move's first ${FRAMES_PILED_OVER}: a report for each of tens of
+    // thousands holds back the move's answer past its ceiling.
+    let frameCallbacks = 0;
+    const countInFrame = (firstOfTask) => {
+      callbacks += 1;
+      if (++frameCallbacks <= ${FRAMES_PILED_OVER} || firstOfTask) tell();
+    };
     // Runs what falls due up to 'edge'; 'false' at the move's ceiling.
     const runUpTo = async (edge) => {
       for (;;) {
@@ -368,7 +376,9 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
         if (late()) return false;
         now = Math.max(now, timer.due);
         if (isFrame(timer)) {
-          if (!await runFrame(dueNow().filter(isFrame), { late, before: count })) return false;
+          const ran = await runFrame(dueNow().filter(isFrame), { late, before: countInFrame });
+          tell();
+          if (!ran) return false;
         } else {
           count();
           await run(timer);
