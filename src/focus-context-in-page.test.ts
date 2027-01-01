@@ -2,6 +2,10 @@
  * `probeFocusContext` stays in the page (A11-1244): Edge's own controls follow a page's last tab stop, NVDA reads them like
  * any other, and "New Tab" was recorded as the page's control. Over a fake NVDA and a fake page.
  */
+/** A stop NVDA says nothing of is waited out on the stand-in clock (A11-1086), not on real seconds. */
+import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
+rs.mock("node:timers/promises", () => ({ ...standInTimers }));
+standInTimers.useStandInClockForEachTest();
 import { beforeEach, expect, rs, test } from "@rstest/core";
 
 import { probeFocusContext } from "./capture-probes.ts";
