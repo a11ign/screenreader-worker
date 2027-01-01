@@ -14,6 +14,8 @@ import { pause, press, site } from "./held-timers-harness.ts";
 import { connect, launch, SKIP, until, type Cdp, type Json } from "./js-dialog-chromium-harness.ts";
 import { pageClockSource } from "./page-clock.ts";
 
+const browserTest = test.skipIf(Boolean(SKIP));
+
 type Open = {
   page: Cdp;
   prepare: (between?: () => Promise<unknown>) => Promise<void>;
@@ -173,7 +175,7 @@ test.skipIf(Boolean(SKIP))("a page reports its frame callbacks piled up over the
   }
 });
 
-test("frames asked by real tasks wait while the clock stands, and the next move runs the pile in one pass", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("frames asked by real tasks wait while the clock stands, and the next move runs the pile in one pass", { timeout: 60_000 }, async () => {
   await held("asks-for-frames.html", async ({ page, input, end }) => {
     await page.evaluate("askFromTasks(true)");
     await until("a pile far over the limit", 10_000, async () => ((await page.evaluate("asked")) as number) > 20_000);
@@ -188,7 +190,7 @@ test("frames asked by real tasks wait while the clock stands, and the next move 
   });
 });
 
-test("a frame that is not rendered runs its pile by the same rule", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("a frame that is not rendered runs its pile by the same rule", { timeout: 60_000 }, async () => {
   await held("asks-for-frames.html", async ({ page, input, end }) => {
     const child = "document.querySelector('iframe').contentWindow";
     await page.evaluate("const other = document.createElement('iframe'); other.style.display = 'none'; other.src = 'asks-for-frames.html'; document.body.append(other)");
@@ -204,7 +206,7 @@ test("a frame that is not rendered runs its pile by the same rule", { skip: SKIP
   });
 });
 
-test("inside one frame: the order asked, promises between callbacks, a cancel, a throw, and the next frame", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("inside one frame: the order asked, promises between callbacks, a cancel, a throw, and the next frame", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page, input }) => {
     await page.evaluate(`window.seen = []; window.at = {};
       let cancelled;
@@ -225,7 +227,7 @@ test("inside one frame: the order asked, promises between callbacks, a cancel, a
   });
 });
 
-test("timers and frames due at different times keep their order", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("timers and frames due at different times keep their order", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page, input }) => {
     await page.evaluate("window.seen = []; setTimeout(() => seen.push('12 ms'), 12); requestAnimationFrame(() => seen.push('frame at 8 ms')); setTimeout(() => seen.push('4 ms'), 4)");
     await input();
@@ -233,7 +235,7 @@ test("timers and frames due at different times keep their order", { skip: SKIP, 
   });
 });
 
-test("a frame the clock crept past runs at a zero delay, with its timestamp", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("a frame the clock crept past runs at a zero delay, with its timestamp", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page }) => {
     await page.evaluate("window.seen = []; requestAnimationFrame((at) => seen.push(typeof at)); for (let i = 0; i < 50_000; i++) performance.now(); setTimeout(() => seen.push('zero'), 0)");
     await until("the zero delay", 5000, async () => ((await page.evaluate("seen.length")) as number) === 2);
@@ -241,7 +243,7 @@ test("a frame the clock crept past runs at a zero delay, with its timestamp", { 
   });
 });
 
-test("a pile too slow for the move's ceiling ends it there, and what has not run goes on waiting", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("a pile too slow for the move's ceiling ends it there, and what has not run goes on waiting", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page }) => {
     await page.evaluate("window.ran = 0; for (let i = 0; i < 4000; i++) requestAnimationFrame(() => { const at = __a11yHeld.real.performance.now(); while (__a11yHeld.real.performance.now() - at < 3); ran++; })");
     const answer = await page.send("Runtime.evaluate", { expression: "__a11yHeld.advance(1000, 500, true)", awaitPromise: true, returnByValue: true });
@@ -252,7 +254,7 @@ test("a pile too slow for the move's ceiling ends it there, and what has not run
   });
 });
 
-test("each callback of a frame is told before it runs, for a document that goes in the middle of it", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("each callback of a frame is told before it runs, for a document that goes in the middle of it", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page, input, end }) => {
     await page.evaluate("const other = document.createElement('iframe'); other.src = 'input.html'; document.body.append(other)");
     const child = "document.querySelector('iframe').contentWindow";
@@ -265,7 +267,7 @@ test("each callback of a frame is told before it runs, for a document that goes 
   });
 });
 
-test("a throw that gets past the report of it does not stop the frame, or the moves after it", { skip: SKIP, timeout: 60_000 }, async () => {
+browserTest("a throw that gets past the report of it does not stop the frame, or the moves after it", { timeout: 60_000 }, async () => {
   await held("input.html", async ({ page, input, end }) => {
     await page.evaluate(`window.ran = 0; window.reportError = () => { throw new Error('from reportError'); };
       for (let i = 1; i <= 1500; i++) requestAnimationFrame(() => { ran++; if (i === 1000) throw new Error('one'); });`);
