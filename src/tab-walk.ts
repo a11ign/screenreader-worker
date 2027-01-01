@@ -94,7 +94,10 @@ export interface WalkObservation {
   unread?: string | null;
   /** `document.hasFocus()` on the page target; null when the CDP read failed. */
   inPage: boolean | null;
-  /** `<frame path>|<backendNodeId>`; null when focus is inside a cross-origin frame or the read failed. */
+  /**
+   * `<frame path>|<host id>`, or `<frame path>|<host id>><part id>` when the focus is on a part inside the host that the page's
+   * own scripts cannot see (A11-1257); null when focus is inside a cross-origin frame or the read failed.
+   */
   identity: string | null;
   /**
    * False when the page target could not be reached at all (A11-692), so NVDA was reading some other window.
