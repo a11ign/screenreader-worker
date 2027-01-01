@@ -57,7 +57,7 @@ export const WORKER_FILES = [
   // `server.ts` import them, so the guest runs them. Guidepup-free.
   "stale-screen-reader.ts",
   "earlier-attempts.ts",
-  "capture-probes.ts",
+  "capture-probes.ts", "capture-probes.types.ts", "capture-setup.types.ts",
   // A11-1183: the mark before each step of the keyboard's return, and the loop over the walk and that return; `capture-probes.ts`,
   // `capture-core.ts` and `server.ts` import them.
   "keyboard-return-steps.ts",
