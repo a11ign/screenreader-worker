@@ -93,7 +93,7 @@ test("where the reset ran, the walk still ends in the page and the verdict keeps
 test("no Escape is pressed to dismiss where focus left the page", async () => {
   await probe();
   const leaving = world.escapes;
-  Object.assign(world, { stops: Array.from({ length: 12 }, () => FIVE[0]), tab: 0, escapes: 0 });
+  Object.assign(world, { revealsFrom: FIVE.length, tab: 0, escapes: 0 });
   await probe();
   expect(world.escapes - leaving).toBe(2);
 });
