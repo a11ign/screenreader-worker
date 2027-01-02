@@ -236,14 +236,14 @@ test("the reset brackets both focus listeners and reattaches them when it throws
   assert.ok(page.log.indexOf("remove-anchor") < page.log.indexOf("add:focusin"), "the anchor is removed while detached");
 });
 
-test("the identity script parses and reports document focus, a frame path and the active element", () => {
+test("the identity script parses and reports document focus and the active element, through open roots, never into a frame", () => {
   const el = { tagName: "BUTTON" };
-  const doc = { activeElement: el, hasFocus: () => true };
-  const r = new Function("document", `return ${FOCUS_IDENTITY_EXPRESSION}`)(doc);
-  assert.deepEqual([r.el, r.path, r.crossOrigin, r.hasFocus], [el, "", false, true]);
-  const outer = { activeElement: { tagName: "IFRAME", contentDocument: null, ownerDocument: {} }, hasFocus: () => false };
-  const cross = new Function("document", `return ${FOCUS_IDENTITY_EXPRESSION}`)(outer);
-  assert.deepEqual([cross.crossOrigin, cross.hasFocus], [true, false]);
+  const host = { shadowRoot: { activeElement: el } };
+  const r = new Function("document", `return ${FOCUS_IDENTITY_EXPRESSION}`)({ activeElement: host, hasFocus: () => true });
+  assert.deepEqual([r.el, r.hasFocus], [el, true]);
+  const frame = { tagName: "IFRAME", contentDocument: { activeElement: el } };
+  const framed = new Function("document", `return ${FOCUS_IDENTITY_EXPRESSION}`)({ activeElement: frame, hasFocus: () => false });
+  assert.deepEqual([framed.el, framed.hasFocus], [frame, false]);
 });
 
 // A11-692: the gate job's pass 2 of w3schools walked the worker's console window.

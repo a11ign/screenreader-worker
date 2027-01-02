@@ -95,8 +95,9 @@ export interface WalkObservation {
   /** `document.hasFocus()` on the page target; null when the CDP read failed. */
   inPage: boolean | null;
   /**
-   * `<frame path>|<host id>`, or `<frame path>|<host id>><part id>` when the focus is on a part inside the host that the page's
-   * own scripts cannot see (A11-1257); null when focus is inside a cross-origin frame or the read failed.
+   * `|<host id>`, or `|<host id>><part id>` when the focus is on a part inside the host that the page's own scripts cannot see
+   * (A11-1257), then `/<frame id>|…` in the same shape for each frame followed into (A11-1275, `nameStop`); null when it could
+   * not be named exactly: a frame that could not be followed, or a failed read.
    */
   identity: string | null;
   /**
@@ -166,7 +167,7 @@ export function nextWalkStep(state: WalkState, { phrase, unread, inPage, identit
   state.stops.push(phrase);
   state.identities.push(identity);
   if (state.repeats >= TRAP_REPEATS) return { record: true, end: "stalled" };
-  // No exact identity to decide with (inside a cross-origin frame, after a failed read, or a first stop that had
+  // No exact identity to decide with (inside a frame that could not be followed, after a failed read, or a first stop that had
   // none): fall back to words. The returning stop and the ones that confirm it are the second lap: drop them, so
   // the walk records one lap as an identity-ended walk does.
   const identityCannotDecide = identity === null || typeof state.identities[0] !== "string";

@@ -2436,7 +2436,7 @@
       "count": 8
     },
     "unicorn/no-unnecessary-parameters": {
-      "count": 2
+      "count": 1
     },
     "unicorn/no-unreadable-for-of-expression": {
       "count": 2
@@ -6668,25 +6668,13 @@
     }
   },
   "src/focused-identity.test.ts": {
-    "clean-code/ai-no-inline-comments": {
-      "count": 1
-    },
-    "clean-code/jsdoc-names-every-parameter": {
-      "count": 2
-    },
     "clean-code/no-flag-argument": {
       "count": 1
-    },
-    "clean-code/ts-types-in-types-file": {
-      "count": 4
     },
     "simple-import-sort/imports": {
       "count": 1
     },
     "unicorn/consistent-boolean-name": {
-      "count": 1
-    },
-    "unicorn/name-replacements": {
       "count": 1
     },
     "unicorn/no-nested-ternary": {
@@ -13683,7 +13671,7 @@
       "count": 1
     },
     "unicorn/name-replacements": {
-      "count": 6
+      "count": 5
     },
     "unicorn/no-array-sort": {
       "count": 2

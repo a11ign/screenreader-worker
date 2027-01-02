@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A frame in a frame</title></head>
+<body>
+<script>
+  // The inner frame is on the address `?inner=` names.
+  const frame = document.createElement("iframe");
+  frame.title = "Inner";
+  frame.src = new URLSearchParams(location.search).get("inner");
+  document.body.append(frame);
+</script>
+</body>
+</html>

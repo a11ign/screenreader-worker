@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A frame as the first tab stop</title>
+</head>
+<body>
+<div id="slot"></div>
+<main id="main"><h1>Orders</h1><a href="#one" id="after">After the frame</a><div id="late"></div></main>
+<script>
+  // `?frame=` is the framed address; `closed` puts the frame in a closed shadow root, `sandbox` sandboxes it. With `lateMs` the
+  // page adds links after its load, as `walk-start/late-content-and-trap.html` does, so that a capture reloads before its walk.
+  const asked = new URLSearchParams(location.search);
+  const frame = document.createElement("iframe");
+  frame.title = "Cookies";
+  if (asked.has("sandbox")) frame.setAttribute("sandbox", "allow-scripts");
+  frame.src = asked.get("frame") || "inner.html";
+  const slot = document.getElementById("slot");
+  (asked.has("closed") ? slot.attachShadow({ mode: "closed" }) : slot).append(frame);
+  const late = document.getElementById("late");
+  const addLinks = () => {
+    for (let i = 1; i <= 20; i += 1) {
+      const link = document.createElement("a");
+      link.href = "#item" + i;
+      link.textContent = "Item " + i + " ";
+      late.append(link);
+    }
+  };
+  if (asked.has("lateMs")) {
+    if (sessionStorage.getItem("seen")) addLinks();
+    else setTimeout(addLinks, Number(asked.get("lateMs")));
+    sessionStorage.setItem("seen", "1");
+  }
+</script>
+</body>
+</html>

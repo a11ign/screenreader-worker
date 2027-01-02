@@ -542,4 +542,11 @@
  * A bump: a v75 capture may hold a browser control as the reveal's focus, content credited to a Tab into the toolbar, or
  * "nothing appeared on focus" for a page whose first Tab left it.
  */
-export const CAPTURE_PROTOCOL_VERSION = 76;
+/**
+ * 76 -> 77, A11-1275: the Tab walk follows the focus into every frame, cross-origin and inside closed shadow roots too, and
+ * names the element there, where such a stop had no identity.
+ *
+ * A bump: a v76 capture may hold a failed `focusOrder` for a walk that began in such a frame, or a walk ended by its
+ * phrases inside one.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 77;

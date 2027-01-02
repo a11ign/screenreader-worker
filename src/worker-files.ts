@@ -90,6 +90,7 @@ export const WORKER_FILES = [
   "sweep-place.ts",
   // The Tab walk's pure decisions (A11-666); `capture-probes.ts` imports it, so the guest runs it.
   "tab-walk.ts",  "tab-walk.types.ts",
+  "focused-stop-name.ts", "focused-stop-name.types.ts",
   // A11-726: a focus read that degrades to "unread", and a navigation load that does not need the load event. `capture-probes.ts` and
   // `browser-session.ts` import them, so the guest runs them. Guidepup-free.
   "focus-read.ts",
