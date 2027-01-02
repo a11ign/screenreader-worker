@@ -6,12 +6,13 @@ import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" }
 
 import { captureWithNvda } from "./capture-core.ts";
 
-const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], cleanups: [] as string[], probes: [] as { loadBeforeEveryProbe?: boolean }[] }));
+const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], opened: [] as unknown[], cleanups: [] as string[], probes: [] as { loadBeforeEveryProbe?: boolean }[] }));
 
 rs.mock("./capture-setup.ts", () => ({
   finishLater: () => { world.cleanups.push("after the answer"); },
   startTaken: () => ({ notPreparedBecause: null, preparedAgeMs: 0, partsMs: {} }),
-  openPage: async (_url: string, _diag: unknown, { beforeBrowser }: { beforeBrowser: () => Promise<void> }) => {
+  openPage: async (_url: string, _diag: unknown, { treeRecording, beforeBrowser }: { treeRecording: boolean; beforeBrowser: () => Promise<void> }) => {
+    world.opened.push(treeRecording);
     await beforeBrowser();
     world.order.push("browser");
     return {};
@@ -75,7 +76,7 @@ test.each([
 ])("%s: how NVDA is started and when it is ended", async (_name, timeStart, finishAfterAnswer, ended) => {
   Object.assign(world, { order: [], starts: [], cleanups: [] });
   const result = await captureWithNvda("http://127.0.0.1/", { timeStart, finishAfterAnswer }) as { diagnostics: { event: string }[] };
-  expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "own" }]);
+  expect(world.starts).toEqual([{ timeStart: !!timeStart, backend: "own", treeRecording: false }]);
   expect(world.cleanups).toEqual([ended]);
   // A timed start has to be a start, and before Edge: a prepared pair is ended first.
   expect(world.order).toEqual([...(timeStart ? ["end prepared: a timed start"] : []), "reader", "browser"]);
@@ -88,4 +89,11 @@ test.each([[true, true], [undefined, false]])("loadBeforeEveryProbe %s: the prob
   Object.assign(world, { probes: [] });
   await captureWithNvda("http://127.0.0.1/", { loadBeforeEveryProbe: asked });
   expect(world.probes[0]!.loadBeforeEveryProbe).toBe(told);
+});
+
+test("a capture asked for the tree record says so to the start it takes and the one it makes (A11-1258)", async () => {
+  Object.assign(world, { order: [], starts: [], opened: [] });
+  await captureWithNvda("http://127.0.0.1/", { ownTreeRecording: true });
+  expect(world.opened).toEqual([true]);
+  expect(world.starts).toEqual([{ timeStart: false, backend: "own", treeRecording: true }]);
 });

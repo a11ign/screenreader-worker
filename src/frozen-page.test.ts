@@ -1,7 +1,7 @@
 // Frozen-page mode, the half that needs no browser (A11-697): the request field, the launch switch, the block
 // decision, the record, the prelude run twice in `node:vm`, the preparation loops, and that a request without the
 // field gets the launch arguments it always got.
-import { test } from "@rstest/core";
+import { afterEach, expect, rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
@@ -14,8 +14,20 @@ import {
   BLOCKED_LIST_CAP, DEFAULT_FROZEN_CLOCK, SCROLL_MAX_STEPS,
   blockedRequestOf, fetchDecision, frozenHostOf, frozenPageOptionsFor, preludeSource, resolverRuleSwitch,
   scrollPass, summarizeBlocked, validateFrozenPage, waitForNetworkIdle, type PreparationSeams,
-  IDLE_MAX_MS, requestBook,
+  IDLE_MAX_MS, requestBook, openFrozenGuard,
 } from "./frozen-page.ts";
+import * as cdpCalls from "./cdp-calls.ts" with { rstest: "importActual" };
+import * as standIn from "./devtools-stand-in.ts" with { rstest: "importActual" };
+
+const devtools = rs.hoisted(() => ({ opened: [] as ReturnType<typeof standIn.devtoolsStandIn>[] }));
+rs.mock("./cdp-calls.ts", () => ({
+  ...cdpCalls,
+  openCdpSocket: () => {
+    const socket = standIn.devtoolsStandIn();
+    devtools.opened.push(socket);
+    return socket;
+  },
+}));
 
 // ---- the request field ----
 
@@ -224,4 +236,59 @@ test("off changes nothing: the prelude is byte for byte what it was, and no page
   assert.equal(functionWithRealTimers("function () {}"), "function () {}");
   assert.ok(!settledFocusExpression(null, true).includes("__a11yHeld"));
   assert.equal(CAPTURE_PROTOCOL_VERSION, 74);
+});
+
+function requestAnswered(headers: Record<string, unknown>) {
+  const requests = requestBook(() => 0);
+  requests.sent("a:1", { url: "http://p/graphql", type: "Fetch", loaderId: "l" });
+  requests.answered("1", headers, "a");
+  return requests;
+}
+
+test.each([
+  { name: "all its bytes", headers: { "Content-Length": "504" }, parts: [504], inFlight: 0 },
+  { name: "its bytes in two parts", headers: { "Content-Length": "504" }, parts: [500, 4], inFlight: 0 },
+  { name: "one byte short", headers: { "Content-Length": "504" }, parts: [503], inFlight: 1 },
+  { name: "no Content-Length", headers: { "Content-Type": "application/json" }, parts: [504], inFlight: 1 },
+  { name: "a Content-Length that is no number", headers: { "Content-Length": "many" }, parts: [504], inFlight: 1 },
+  { name: "a Content-Length of nothing", headers: { "Content-Length": "0" }, parts: [0], inFlight: 1 },
+  { name: "a lower-case header name", headers: { "content-length": "504" }, parts: [504], inFlight: 0 },
+  { name: "an upper-case header name", headers: { "CONTENT-LENGTH": "504" }, parts: [504], inFlight: 0 },
+])("a request with $name and no reported end is in flight $inFlight times (A11-1258)", ({ headers, parts, inFlight }) => {
+  const requests = requestAnswered(headers);
+  for (const bytes of parts) requests.received("1", bytes, "a");
+  assert.equal(requests.size(), inFlight);
+});
+
+test("an end for a session's own request leaves another session's request of the same id (A11-1258)", () => {
+  const requests = requestAnswered({ "Content-Length": "4" });
+  requests.sent("b:1", { url: "http://p/other", type: "Fetch", loaderId: "l" });
+  requests.ended("1", "a");
+  assert.equal(requests.size(), 1);
+});
+
+test("a request sent again under its id is not ended by what the last one announced (A11-1258)", () => {
+  const requests = requestAnswered({ "Content-Length": "4" });
+  requests.received("1", 4, "a");
+  requests.sent("a:1", { url: "http://p/next", type: "Fetch", loaderId: "l" });
+  requests.received("1", 1, "a");
+  assert.equal(requests.size(), 1);
+});
+
+afterEach(() => { rs.unstubAllGlobals(); });
+
+test.each([
+  { from: "the page", sessionId: undefined },
+  { from: "a worker of the page", sessionId: "child" },
+])("the guard's idle wait ends on a body from $from that has all come over the wire, compressed as it was (A11-1258)", { timeout: 30_000 }, async ({ sessionId }) => {
+  rs.stubGlobal("fetch", async () => ({ ok: true, json: async () => [{ type: "page", webSocketDebuggerUrl: "ws://devtools" }] }));
+  const marks: unknown[] = [];
+  const guard = await openFrozenGuard({ port: 1, host: "p", clock: DEFAULT_FROZEN_CLOCK, diag: { mark: (event, detail) => { marks.push({ event, ...detail }); } } });
+  const browser = devtools.opened.at(-1) as ReturnType<typeof standIn.devtoolsStandIn>;
+  browser.report("Network.requestWillBeSent", { requestId: "1", loaderId: "l", type: "Fetch", request: { url: "http://p/graphql" } }, sessionId);
+  browser.report("Network.responseReceived", { requestId: "1", response: { headers: { "content-encoding": "gzip", "content-length": "100" } } }, sessionId);
+  browser.report("Network.dataReceived", { requestId: "1", dataLength: 400, encodedDataLength: 100 }, sessionId);
+  await guard.prepare();
+  await guard.close();
+  expect(marks).toContainEqual(expect.objectContaining({ event: "frozenPage", idle: expect.objectContaining({ timedOut: false }) }));
 });

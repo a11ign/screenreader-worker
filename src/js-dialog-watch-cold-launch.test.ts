@@ -28,6 +28,11 @@ import { createJsDialogWatch } from "./js-dialog-watch.ts";
 import { chromiumPath, connect, dialogPage, MESSAGE, SKIP } from "./js-dialog-chromium-harness.ts";
 
 const opts = { timeout: 120_000 };
+/**
+ * How long a loaded host takes from the page's request to the request for its picture (A11-1258). The load bound runs
+ * from before the first of the two, so a test that counts its 29 s from the second finds the page handed on early.
+ */
+const SLOW_HOST_MS = 1500;
 const browserTest = test.skipIf(Boolean(SKIP || process.platform === "win32"));
 type Mark = { event: string; info?: Record<string, unknown> };
 
@@ -95,16 +100,24 @@ browserTest("a page showing content whose load event has not come after 30 s is 
   // The image is never answered, so the document is shown and its load event never fires.
   let imageAsked!: () => void;
   const loading = new Promise<void>((resolve) => { imageAsked = resolve; });
+  let pageAskedAt = NaN;
   const server = createServer((req, res) => {
     if (req.url === "/never") imageAsked();
     if (req.url !== "/") return;
-    res.writeHead(200, { "content-type": "text/html" });
-    res.end("<h1>shown</h1><img src=\"/never\" alt=\"\">");
+    pageAskedAt = Date.now();
+    void standInTimers.realPause(SLOW_HOST_MS).then(() => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<h1>shown</h1><img src=\"/never\" alt=\"\">");
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   const marks: Mark[] = [];
-  const diag = { mark: (event: string, info?: Record<string, unknown>) => { marks.push({ event, info }); } };
+  let answeringAt = NaN;
+  const diag = { mark: (event: string, info?: Record<string, unknown>) => {
+    marks.push({ event, info });
+    if (event === "browserAnswering") answeringAt = Date.now();
+  } };
   await withChromium(async (app) => {
     let browser: ChildProcess | null = null;
     try {
@@ -112,14 +125,13 @@ browserTest("a page showing content whose load event has not come after 30 s is 
       let handedOn = false;
       const opening = openPage(url, diag as never, { app }).finally(() => { handedOn = true; });
       await loading; // the page's own request: the navigation is under way, so the load bound is running
-      const askedAt = Date.now();
-      await rs.advanceTimersByTimeAsync(29_000);
+      await rs.advanceTimersByTimeAsync(answeringAt + 29_000 - Date.now());
       await standInTimers.realPause(200);
       assert.equal(handedOn, false, "not handed on before the 30 s are up");
       assert.equal(marks.some((m) => m.event === "pageLoadTimedOut"), false);
-      await rs.advanceTimersByTimeAsync(1_500);
+      await rs.advanceTimersByTimeAsync(pageAskedAt + 30_500 - Date.now());
       browser = await standInTimers.advanceUntil(opening, 100);
-      assert.ok(Date.now() - askedAt < 32_000, `handed on when the 30 s were up, not ${Date.now() - askedAt} ms in`);
+      assert.ok(Date.now() - pageAskedAt < 32_000, `handed on when the 30 s were up, not ${Date.now() - pageAskedAt} ms in`);
       assert.equal(marks.find((m) => m.event === "pageLoadTimedOut")?.info?.url, url);
       const cdp = await connect(Number(process.env.A11Y_CDP_PORT));
       assert.equal(await cdp.evaluate("history.length"), 1, "Back does not lead to the blank page the launch opened on");

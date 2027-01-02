@@ -68,7 +68,7 @@ import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redact
 import { killStrayBrowsers, pruneEdgeProfile, reportBrowserPolicyDrift,
   readOrStampProfileIdentity } from "./browser-profile.ts";
 import { requestedOwnPace } from "./own-nvda/pace.ts";
-import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp, requestedFocusPlace } from "./screen-reader-backend.ts";
+import { backendEnvironment, requestedBackend, requestedStepPause, requestedPressAtOnce, requestedPressEnd, requestedPressEndCheck, requestedCatchUp, requestedFocusPlace, requestedTreeRecording } from "./screen-reader-backend.ts";
 import { applyRequestedLogLevel, applyCaptureSettings, captureSettingsDigest } from "./nvda-logging.ts";
 import { trimAlreadyDone } from "./windows-trim.ts";
 import { createLogWriter, silenceStreamErrors } from "./server-log.ts";
@@ -750,6 +750,7 @@ function captureOptions(parsed: Untyped) {
     browser: typeof parsed.browser === "string" ? resolveBrowser(parsed.browser).id : undefined,
     // Late, so what an authenticated request sets wins over whatever the request said (ADR 0038).
     ...authOptionsFor({ parsed, env }),
+    ownTreeRecording: requestedTreeRecording(parsed.ownTreeRecording, requestedBackend(parsed.screenReaderBackend), parsed.auth),
     // A11-814: which screen-reader stack reads the page. Refused when it is neither name.
     screenReaderBackend: requestedBackend(parsed.screenReaderBackend),
     // A11-903: a slower read by our NVDA, for an experiment. Refused without `own`.
@@ -1813,7 +1814,12 @@ const RECOVERABLE = /Cannot connect to NVDA|ECONNREFUSED[\s\S]*6837/i;
  */
 const RECOVERABLE_SOCKET_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT"]);
 
-for (const fatal of ["uncaughtException", "unhandledRejection"]) {
+/**
+ * Handled only as the entry point, like the signals below: a process that merely IMPORTED this module (a test) must see
+ * its own error, not a `process.exit(1)` in its place (A11-1258).
+ */
+const FATAL_EVENTS = IS_MAIN ? ["uncaughtException", "unhandledRejection"] : [];
+for (const fatal of FATAL_EVENTS) {
   process.on(fatal, (error) => {
     const detail = (error && error.stack) || String(error);
     log(`${fatal}: ${detail}`);

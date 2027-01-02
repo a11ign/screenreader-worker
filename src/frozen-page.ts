@@ -368,11 +368,19 @@ export function requestBook(now: () => number = Date.now) {
   const keyOf = (sessionId: string | undefined, id: string) => `${sessionId ?? ""}:${id}`;
   /** Drop what matches from the in-flight set. */
   const drop = (matches: (key: string) => boolean) => { for (const key of inFlight) if (matches(key)) inFlight.delete(key); };
+  const due = new Map<string, number>();
+  const end = (id: string, sessionId?: string): string => {
+    const key = keyOf(sessionId, id);
+    if (known.has(key)) inFlight.delete(key);
+    else drop((other) => other.endsWith(`:${id}`));
+    return key;
+  };
   return {
     keyOf,
     seen: (key: string) => known.get(key),
     sent(key: string, request: SeenRequest) {
       known.set(key, { ...request, sentAt: now() });
+      due.delete(key);
       // A stream stays open for as long as the page does, so it says nothing about whether the page is still arriving.
       if (request.type !== "EventSource" && !endless.has(request.url)) inFlight.add(key);
     },
@@ -381,11 +389,12 @@ export function requestBook(now: () => number = Date.now) {
      * an end this session never sent is the end of that request. Matched on the session too, it stayed in flight for ever
      * and every idle wait of a page with a worker ran to its limit. A session that did send the id keeps its own.
      */
-    ended(id: string, sessionId?: string): string {
-      const key = keyOf(sessionId, id);
-      if (known.has(key)) inFlight.delete(key);
-      else drop((other) => other.endsWith(`:${id}`));
-      return key;
+    ended: end,
+    answered(id: string, headers: Record<string, unknown>, sessionId?: string) {
+      announceBody(due, keyOf(sessionId, id), headers);
+    },
+    received(id: string, bytes: number, sessionId?: string) {
+      if (isBodyComplete(due, keyOf(sessionId, id), bytes)) end(id, sessionId);
     },
     /** A document that was replaced takes its unfinished requests with it (A11-943). */
     forgetDocument(sessionId: string | undefined, loaderId: string) {
@@ -404,6 +413,33 @@ export function requestBook(now: () => number = Date.now) {
       }
     },
   };
+}
+
+/**
+ * A11-1258: Chromium does not always report the end of a request whose whole body has come (a second, identical fetch
+ * of 18170's, answered 412), so the answer's `Content-Length` says when it has. Notes in `due`, under the request's
+ * `key`, the length its `headers` announce.
+ */
+function announceBody(due: Map<string, number>, key: string, headers: Record<string, unknown>) {
+  const length = contentLengthOf(headers);
+  if (length > 0) due.set(key, length);
+}
+
+/**
+ * Counts `bytes` off what `due` says is still to come of the request `key`: true once nothing is. They are the bytes as
+ * they came over the wire, so that a compressed body is measured against its compressed length.
+ */
+function isBodyComplete(due: Map<string, number>, key: string, bytes: number): boolean {
+  const left = (due.get(key) ?? Infinity) - bytes;
+  if (due.has(key)) due.set(key, left);
+  return left <= 0;
+}
+
+/** The body length the answer's `headers` name, whatever their case; 0 where they name none. */
+function contentLengthOf(headers: Record<string, unknown>): number {
+  const named = Object.entries(headers).find(([name]) => name.toLowerCase() === "content-length");
+  const length = Number(named?.[1]);
+  return Number.isSafeInteger(length) ? length : 0;
 }
 
 /**
@@ -455,6 +491,8 @@ function watchNetwork(host: string) {
   const handlers: Record<string, (p: Untyped, sessionId?: string) => void> = {
     "Fetch.requestPaused": paused,
     "Network.requestWillBeSent": sent,
+    "Network.responseReceived": (p, sessionId) => { requests.answered(p.requestId, p.response?.headers ?? {}, sessionId); },
+    "Network.dataReceived": (p, sessionId) => { requests.received(p.requestId, Number(p.encodedDataLength), sessionId); },
     "Network.loadingFinished": (p, sessionId) => { requests.ended(p.requestId, sessionId); },
     "Network.loadingFailed": failed,
     "Page.frameNavigated": (p, sessionId) => documents.took(p.frame, sessionId),

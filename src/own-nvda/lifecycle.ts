@@ -47,11 +47,13 @@ export interface OwnNvdaOptions {
   killTimeoutMs?: number;
   /** A11-1046, for timing a start: NVDA logs here at debug level. Absent, it writes its default log at INFO: its start, its errors and a freeze, and no speech. */
   logFile?: string;
+  /** A11-1258, for finding causes only: the add-on records the tree NVDA had, page text included. */
+  treeRecording?: boolean;
   /** Called when the process has been started, before it answers. */
   onSpawned?: () => void;
 }
 
-type Settings = Required<Omit<OwnNvdaOptions, "logFile" | "onSpawned">> & Pick<OwnNvdaOptions, "logFile" | "onSpawned">;
+type Settings = Required<Omit<OwnNvdaOptions, "logFile" | "onSpawned" | "treeRecording">> & Pick<OwnNvdaOptions, "logFile" | "onSpawned" | "treeRecording">;
 
 /** The part of a `ChildProcess` this module uses. */
 export interface NvdaProcess {
@@ -217,7 +219,7 @@ async function makeConfigDir(settings: Settings, token: string): Promise<string>
   const configDir = await mkdtemp(join(settings.stateDir, "config-"));
   try {
     await cp(join(settings.installDir, "userConfig"), configDir, { recursive: true });
-    await writeFile(join(configDir, ADDON_SETTINGS), JSON.stringify({ commands: true, port: settings.port, token }));
+    await writeFile(join(configDir, ADDON_SETTINGS), JSON.stringify({ commands: true, port: settings.port, token, treeRecording: settings.treeRecording || undefined }));
   } catch (error) {
     await removeConfigDir(configDir, settings);
     throw new OwnNvdaError(`cannot make NVDA's configuration from ${settings.installDir}: ${errorText(error)}`, { cause: error });

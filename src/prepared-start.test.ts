@@ -25,9 +25,10 @@ test("an unused, fresh start made for the same request is taken once", async () 
 });
 
 test.each([
-  ["another backend", { backend: "own" }, {}, "it was made for another backend or browser launch line"],
-  ["another browser", { browser: "chrome" }, {}, "it was made for another backend or browser launch line"],
-  ["another launch line", { launchArgs: ["--b"] }, {}, "it was made for another backend or browser launch line"],
+  ["another backend", { backend: "own" }, {}, "it was made for another backend, browser launch line or tree recording"],
+  ["a tree recording NVDA", { treeRecording: true }, {}, "it was made for another backend, browser launch line or tree recording"],
+  ["another browser", { browser: "chrome" }, {}, "it was made for another backend, browser launch line or tree recording"],
+  ["another launch line", { launchArgs: ["--b"] }, {}, "it was made for another backend, browser launch line or tree recording"],
   ["over two minutes old", {}, { now: PREPARED_MAX_AGE_MS + 1_000 }, "it was 121 s old"],
   ["a process gone", {}, { alive: false }, "a process of it had gone"],
 ])("%s: it is ended and the capture is told why", async (_name, request, later, why) => {
@@ -68,4 +69,15 @@ test("a request during the preparation waits for it, and so does an end", async 
   void prepared.prepare(REQUEST);
   await prepared.end("shutdown");
   expect(world.ended).toEqual(["2: shutdown"]);
+});
+
+test("an NVDA made with the tree record serves no capture without it, and does serve one with it (A11-1258)", async () => {
+  const recording = { ...REQUEST, treeRecording: true };
+  const { prepared } = harness();
+  await prepared.prepare(recording);
+  expect(await prepared.take({ ...REQUEST, treeRecording: false })).toMatchObject({ prepared: false });
+  await prepared.prepare(recording);
+  expect(await prepared.take(recording)).toMatchObject({ prepared: true });
+  await prepared.prepare(REQUEST);
+  expect(await prepared.take({ ...REQUEST, treeRecording: false })).toMatchObject({ prepared: true });
 });

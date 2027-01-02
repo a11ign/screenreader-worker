@@ -244,7 +244,7 @@ async function tearDownDialogWatch(diag: Pick<Diag, "mark" | "entries">, already
 }
 
 type OpenOpts = {
-  frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean; loadBeforeEveryProbe?: boolean;
+  frozenPage?: FrozenPage; screenReaderBackend?: ScreenReaderBackend; jsDialogWatch?: import("./js-dialog-watch.ts").JsDialogWatch; timeStart?: boolean; loadBeforeEveryProbe?: boolean; ownTreeRecording?: boolean;
   /** A11-1138: started before the navigation; `null` unless the request asked for a page timeline. */
   recorder?: PageTimelineRecorder | null;
 };
@@ -253,9 +253,10 @@ type OpenOpts = {
 async function openForCapture(url: string, diag: Diag, app: ReturnType<typeof browserFor>, opts: OpenOpts): Promise<{ browser: Awaited<ReturnType<typeof openPage>>; guard: FrozenGuard | null }> {
   const backend = opts.screenReaderBackend ?? DEFAULT_BACKEND;
   const timeStart = !!opts.timeStart;
+  const willRecordTree = !!opts.ownTreeRecording;
   // A11-1046: a timed start has to be a start, and NVDA before Edge, so nothing made ahead is used for it.
   if (timeStart) await endPreparedStart("a timed start");
-  const through = { app, backend, jsDialogWatch: opts.jsDialogWatch, recorder: opts.recorder, beforeBrowser: () => startCleanScreenReader({ backend, timeStart, diag }) };
+  const through = { app, backend, jsDialogWatch: opts.jsDialogWatch, recorder: opts.recorder, treeRecording: willRecordTree, beforeBrowser: () => startCleanScreenReader({ backend, timeStart, treeRecording: willRecordTree, diag }) };
   if (opts.frozenPage) return openFrozenPage(url, diag, { ...through, frozenPage: opts.frozenPage });
   return { browser: await openPage(url, diag, through), guard: null };
 }
@@ -336,6 +337,8 @@ type CaptureRequest = {
     /** A11-1046, for measuring only: a fresh NVDA with its log at debug level, and the stage times from that log. */
     timeStart?: boolean;
     loadBeforeEveryProbe?: boolean;
+    /** A11-1258, for finding causes only: our NVDA records the buffer each key was read from. */
+    ownTreeRecording?: boolean;
     /** A11-903: how long our NVDA's session waits after each key, in ms. */
     ownStepPauseMs?: number;
     /** A11-1049: end the wait after a press on the browser's and NVDA's signals, with our NVDA. */
@@ -536,10 +539,10 @@ async function abandonAuthenticated({ authentication, diag, browser }: { authent
 
 // The capture proper. Split out so captureWithNvda is nothing but "launch, run, always clean
 // up" -- the guarantee is the point, and it should be readable at a glance.
-/** A11-1046: an NVDA that is new to this capture, or no capture. Its start time joins the clean-start record. */
-async function startCleanScreenReader({ backend, timeStart, diag }: { backend: ScreenReaderBackend; timeStart: boolean; diag: Diag }) {
+/** A11-1046: an NVDA that is new to this capture, or no capture. Its start time joins the clean-start record. `treeRecording` is the request's (A11-1258). */
+async function startCleanScreenReader({ backend, timeStart, treeRecording, diag }: { backend: ScreenReaderBackend; timeStart: boolean; treeRecording: boolean; diag: Diag }) {
   const startedAt = Date.now();
-  if (await startScreenReader(diag, { backend, timeStart }) === "adopted") {
+  if (await startScreenReader(diag, { backend, timeStart, treeRecording }) === "adopted") {
     throw captureFault(FAULT.SCREEN_READER_START_FAILED,
       "nvda.start failed: an NVDA an earlier capture may have used is still running, so this capture cannot start clean");
   }
