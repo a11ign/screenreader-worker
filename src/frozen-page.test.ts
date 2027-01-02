@@ -235,7 +235,7 @@ test("off changes nothing: the prelude is byte for byte what it was, and no page
   for (const expression of ["1", settledFocusExpression(null, true)]) assert.equal(withRealTimers(expression), expression);
   assert.equal(functionWithRealTimers("function () {}"), "function () {}");
   assert.ok(!settledFocusExpression(null, true).includes("__a11yHeld"));
-  assert.equal(CAPTURE_PROTOCOL_VERSION, 76);
+  assert.equal(CAPTURE_PROTOCOL_VERSION, 77);
 });
 
 function requestAnswered(headers: Record<string, unknown>) {
