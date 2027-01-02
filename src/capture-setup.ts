@@ -455,7 +455,7 @@ export function browserOfferedNoPage(): Error {
 /** What a prepared start holds. */
 type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number>; portAnswered: boolean };
 
-/** The last request's start, which the next one is made ready for. */
+/** The last request's start, which the next one is made ready for, without the tree record: that is asked for by name. */
 let lastRequest: StartRequest | null = null;
 
 /** NVDA first, then Edge, as for a person: an Edge that NVDA finds already running can be read through UIA (A11-1046). */
@@ -487,6 +487,7 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
 async function endReadyStart(value: ReadyStart) {
   const diag = createDiagnostics();
   await stopScreenReader(diag);
+  forgetStartSettings();
   // The one being driven, when this is it: `current` is what a later end would otherwise close a second time.
   await closeAndRemove(diag, current && current.browser === value.browser ? current : value);
 }
@@ -518,13 +519,14 @@ export const startTaken = (): StartTaken => taken;
 
 /**
  * The browser for this capture: the prepared one when it may be used, and otherwise a new one made here. `beforeBrowser`
- * is the capture's own screen reader start, which takes a prepared NVDA or starts one before Edge is launched.
+ * is the capture's own screen reader start, which takes a prepared NVDA or starts one before Edge is launched. A prepared
+ * pair is taken only when it was made with the same `treeRecording` (A11-1258).
  */
-async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, beforeBrowser }: {
-  extraArgs: readonly string[]; wanted: ScreenReaderBackend; beforeBrowser?: () => Promise<unknown>;
+async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, treeRecording, beforeBrowser }: {
+  extraArgs: readonly string[]; wanted: ScreenReaderBackend; treeRecording?: boolean; beforeBrowser?: () => Promise<unknown>;
 }) {
-  const request: StartRequest = { backend: wanted, browser: app.id, launchArgs: extraArgs };
-  lastRequest = request;
+  const request: StartRequest = { backend: wanted, browser: app.id, launchArgs: extraArgs, treeRecording: !!treeRecording };
+  lastRequest = { ...request, treeRecording: false };
   await finishCapture(diag); // a capture nothing finished leaves nothing behind for this one
   const start = await prepared.take(request);
   if (start.prepared) {
@@ -557,7 +559,7 @@ async function failedStart(diag: Diag, browser: Untyped, error: unknown): Promis
   if (browser) await stopAndCleanup(diag, browser).catch((e) => diag.mark("cleanupFailed", { error: errMsg(e) }));
   else {
     await stopScreenReader(diag);
-    timeNvdaStart(false);
+    forgetStartSettings();
   }
   throw error;
 }
@@ -593,15 +595,17 @@ export async function endPreparedStart(why: string) {
 /**
  * @param {string} url @param {Diag} diag
  * @param {{ app?: BrowserPreset, backend?: ScreenReaderBackend }} [options]
+ *
+ * `treeRecording` is the request's `ownTreeRecording` (A11-1258).
  */
-export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; } = {}) {
+export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, treeRecording, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; treeRecording?: boolean; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; } = {}) {
   navigatedExistingWindow = false;
   // The ONE chokepoint every capture navigates through. Set before any launch, so `pageTarget` knows the requested
   // page before `navigateExisting` asks it which window to drive.
   setExpectedPageUrl(url);
   // A11-879: Chromium does not re-report a dialog that is already open when the watch attaches (see
   // js-dialog-watch-cdp.test.ts), so no launch puts the page on the command line.
-  const browser = await takeBrowser(diag, app, { extraArgs: [], wanted, beforeBrowser });
+  const browser = await takeBrowser(diag, app, { extraArgs: [], wanted, treeRecording, beforeBrowser });
   watchForFreeze(browser, diag);
   return navigateLaunched(url, diag, browser, { jsDialogWatch, recorder });
 }
@@ -665,12 +669,14 @@ async function closeUnnavigated(diag: Diag, browser: Untyped) {
  * Frozen-page mode's open (A11-697): Edge on `about:blank` with every host but the page's own unresolvable, a guard
  * session attached BEFORE any navigation (the prelude, the request guard, the network watch), and only then the page.
  * `--app=<url>` would start the page before any client could attach, so the page's first scripts would run unguarded.
+ *
+ * `treeRecording` is the request's `ownTreeRecording` (A11-1258).
  */
-export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, frozenPage, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; }) {
+export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, treeRecording, frozenPage, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; treeRecording?: boolean; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; }) {
   navigatedExistingWindow = false;
   const host = frozenHostOf(url); // before any state is set: a URL with no host must leave nothing behind
   setExpectedPageUrl(url);
-  const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted, beforeBrowser });
+  const browser = await takeBrowser(diag, app, { extraArgs: [resolverRuleSwitch(host)], wanted, treeRecording, beforeBrowser });
   watchForFreeze(browser, diag);
   let guard: FrozenGuard | null = null;
   try {
@@ -1426,11 +1432,11 @@ let screenReader = { running: false, unused: false };
 let screenReaderAnswered = false;
 
 /**
- * `backend` and `timeStart` absent mean as already set, which is what a restart in the middle of a capture wants.
+ * `backend`, `timeStart` and `treeRecording` absent mean as already set, which is what a restart in the middle of a capture wants.
  * `"adopted"` is an NVDA guidepup already held: it is up, but nothing shows it is new.
  */
-export async function startScreenReader(diag: Diag, { backend: wanted, timeStart }: { backend?: ScreenReaderBackend; timeStart?: boolean; } = {}): Promise<"new" | "adopted"> {
-  if (timeStart !== undefined) timeNvdaStart(timeStart);
+export async function startScreenReader(diag: Diag, { backend: wanted, timeStart, treeRecording }: { backend?: ScreenReaderBackend; timeStart?: boolean; treeRecording?: boolean; } = {}): Promise<"new" | "adopted"> {
+  askOfStart(timeStart, treeRecording);
   if (wanted) await selectScreenReader(wanted, diag); // without one, the backend already selected: a restart mid-capture
   // A timed start has to be a start, so a prepared NVDA is not used for it.
   if (!timingStart && screenReader.running && screenReader.unused) {
@@ -1506,9 +1512,24 @@ let timingStart = false;
 /** Set when a timed start was made and its log has not been read yet. */
 let startLogUnread = false;
 
+/** A11-1258: whether the add-on of this capture's NVDA records the tree. Set per capture by `startScreenReader`. */
+const treeAsked = { isRecorded: false };
+
+/** What this start is asked beyond the last: `timeStart` and `treeRecording` absent leave each as it was. */
+function askOfStart(timeStart: boolean | undefined, treeRecording: boolean | undefined) {
+  if (timeStart !== undefined) timeNvdaStart(timeStart);
+  treeAsked.isRecorded = treeRecording ?? treeAsked.isRecorded;
+}
+
 function timeNvdaStart(on: boolean) {
   timingStart = on;
   startLogUnread = false;
+}
+
+/** What was asked of one capture's NVDA starts and no later one's. */
+function forgetStartSettings() {
+  timeNvdaStart(false);
+  treeAsked.isRecorded = false;
 }
 
 /** Guidepup's NVDA writes NVDA's default log, `%TEMP%\\nvda.log`; ours is told where. */
@@ -1520,7 +1541,9 @@ async function startOptions(diag: Diag): Promise<Record<string, unknown>> {
     await rm(nvdaLogPath(), { force: true }).catch((e) => diag.mark("nvdaStartLogKept", { error: errMsg(e) })); // no earlier start's lines
     startLogUnread = true;
   }
-  if (backend === "own") return { onSpawned: () => diag.mark("nvdaSpawned"), ...(timingStart ? { logFile: nvdaLogPath() } : {}) };
+  if (backend === "own") {
+    return { onSpawned: () => diag.mark("nvdaSpawned"), ...(timingStart ? { logFile: nvdaLogPath() } : {}), ...(treeAsked.isRecorded && { treeRecording: true }) };
+  }
   return timingStart ? { ...CAPTURE_OPTIONS, settings: { general: { loggingLevel: DEBUG_LEVEL.name } } } : CAPTURE_OPTIONS;
 }
 
@@ -2120,7 +2143,7 @@ export async function stopAndCleanup(diag: Diag, browser: Untyped) {
   // A11-1161: before NVDA is stopped, too. Stopping it could let go of the very thread the look is for.
   await settleEdgeWatch();
   await stopScreenReader(diag);
-  timeNvdaStart(false); // A11-1046: the capture's end, so no later start (a warm-up) logs at debug
+  forgetStartSettings(); // the capture's end, so no later start (a warm-up) logs at debug or records the tree
   // Ended on purpose already (the memory guard, after an abandonment): closing it again would `taskkill` the
   // image, which by now may be the next capture's browser.
   if (browser && endedBrowsers.has(browser)) {

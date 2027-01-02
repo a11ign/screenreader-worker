@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import { cleanStartRecord } from "./clean-start.ts";
+import type { StartRequest } from "./prepared-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
 import * as captureWindow from "./capture-window.ts" with { rstest: "importActual" };
@@ -27,7 +28,7 @@ import { STAND_IN_FACTS, standInDump } from "./edge-crash-dump-stand-in.ts";
 import * as edgeDump from "./edge-crash-dump.ts" with { rstest: "importActual" };
 
 type Child = EventEmitter & { exitCode: number | null; signalCode: string | null; kill: () => boolean; profile: string; args: string[] };
-const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, closeExitCode: 0, children: [] as unknown[], order: [] as string[] }));
+const world = rs.hoisted(() => ({ readers: [] as string[], nvdaRunning: false, processes: "", alreadyRunning: false, closeExitCode: 0, children: [] as unknown[], order: [] as string[], ownStarts: [] as Record<string, unknown>[] }));
 const children = () => world.children as Child[];
 
 rs.mock("@guidepup/guidepup", () => ({
@@ -45,7 +46,7 @@ rs.mock("@guidepup/guidepup", () => ({
 }));
 rs.mock("./own-nvda/session.ts", () => ({
   ownNvdaSession: () => ({
-    start: async () => { world.readers.push("own"); world.order.push("reader"); world.nvdaRunning = true; },
+    start: async (options: Record<string, unknown>) => { world.ownStarts.push(options); world.readers.push("own"); world.order.push("reader"); world.nvdaRunning = true; },
     stop: async () => { world.nvdaRunning = false; },
     beginCapture: () => {},
     keyboardCommands: {},
@@ -105,6 +106,7 @@ beforeEach(async () => {
   world.closeExitCode = 0;
   world.children.length = 0;
   world.order.length = 0;
+  world.ownStarts.length = 0;
 });
 
 type Backend = "guidepup" | "own";
@@ -149,7 +151,7 @@ test("another backend's request ends what was prepared and starts new", async ()
   await capture("guidepup");
   await prepareNextStart();
   const own = await capture("own");
-  expect(own.taken.notPreparedBecause).toBe("it was made for another backend or browser launch line");
+  expect(own.taken.notPreparedBecause).toBe("it was made for another backend, browser launch line or tree recording");
   expect(world.readers).toEqual(["guidepup", "guidepup", "own"]);
 });
 
@@ -385,4 +387,55 @@ test("A11-1183: a browser that stopped answering without ending has no dump to r
   await expect(failIfBrowserLost(browser, diag, async () => false)).rejects.toMatchObject({ code: FAULT.BROWSER_LOST });
   expect(diag.entries.find((entry) => entry.event === "browserCrash")).toMatchObject(NO_DUMP);
   await stopAndCleanup(diag, browser);
+});
+
+/** One of our NVDA's captures, started as `captureWithNvda` asks for it: what is `asked` says whether with the tree record. */
+async function captureByOwn(asked: Pick<StartRequest, "treeRecording">) {
+  const diag = createDiagnostics();
+  const { treeRecording } = asked;
+  const beforeBrowser = async () => { await startScreenReader(diag, { backend: "own", treeRecording }); };
+  const browser = await openPage("http://127.0.0.1/page", diag, { backend: "own", treeRecording, beforeBrowser });
+  return { taken: startTaken(), browser, diag };
+}
+const recorded = () => world.ownStarts.map((options) => options.treeRecording === true);
+
+test("the next NVDA is made ready without the tree record, and a capture asking for the record starts its own (A11-1258)", async () => {
+  const first = await captureByOwn({ treeRecording: true });
+  finishLater(first.browser);
+  await prepareNextStart();
+  const next = await captureByOwn({ treeRecording: true });
+  expect(next.taken.notPreparedBecause).toBe("it was made for another backend, browser launch line or tree recording");
+  expect(recorded()).toEqual([true, false, true]);
+});
+
+test("a capture without the tree record takes the NVDA made ready after one with it (A11-1258)", async () => {
+  const first = await captureByOwn({ treeRecording: true });
+  finishLater(first.browser);
+  await prepareNextStart();
+  const next = await captureByOwn({ treeRecording: false });
+  expect(next.taken.notPreparedBecause).toBeNull();
+  expect(recorded()).toEqual([true, false]);
+});
+
+test("a restart in the middle of a capture keeps the tree record, and no start after the capture has it (A11-1258)", async () => {
+  const { browser, diag } = await captureByOwn({ treeRecording: true });
+  await stopAndCleanup(diag, browser as Parameters<typeof stopAndCleanup>[1]);
+  await startScreenReader(createDiagnostics(), { backend: "own" });
+  expect(recorded()).toEqual([true, false]);
+  await captureByOwn({ treeRecording: true });
+  world.nvdaRunning = false;
+  await startScreenReader(createDiagnostics(), { backend: "guidepup" });
+  await startScreenReader(createDiagnostics(), { backend: "own", treeRecording: true });
+  await startScreenReader(createDiagnostics());
+  expect(recorded().slice(-2)).toEqual([true, true]);
+});
+
+test("a frozen capture's NVDA is made with the tree record too (A11-1258)", async () => {
+  const clock = "2026-01-01T00:00:00.000Z";
+  const launch = (asked: Pick<StartRequest, "treeRecording">) =>
+    expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), { ...asked, backend: "own", frozenPage: { clock } })).rejects.toThrow("no guard here");
+  await launch({ treeRecording: false });
+  await prepareNextStart();
+  await launch({ treeRecording: true });
+  expect(startTaken().notPreparedBecause).toBe("it was made for another backend, browser launch line or tree recording");
 });

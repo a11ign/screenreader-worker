@@ -6,6 +6,7 @@
  */
 import { test, beforeAll, afterAll } from "@rstest/core";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,4 +60,13 @@ test("(d) argv[1] is undefined or empty: false, and no throw", () => {
 
 test("(e) argv[1] names a path that does not exist: false, and no throw", () => {
   assert.equal(isEntryPoint(metaUrl, join(dir, "no-such-file.mjs")), false);
+});
+
+test("a process that imports the server keeps its own error when it throws: the fatal-error handler is the entry point's (A11-1258)", { timeout: 30_000 }, () => {
+  const script = `await import(${JSON.stringify(new URL("server.ts", import.meta.url).href)});
+    setImmediate(() => { throw new Error("the error a test threw"); });`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 20_000 });
+  assert.match(run.stderr, /Error: the error a test threw/);
+  assert.doesNotMatch(run.stdout + run.stderr, /exiting so the scheduled task can restart/);
+  assert.equal(run.status, 1);
 });

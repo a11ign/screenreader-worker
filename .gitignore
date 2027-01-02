@@ -8,3 +8,6 @@ __pycache__/
 *.pyc
 /worker.log
 /worker.log.1
+# The errors the worker tells of itself, beside its log; the `.tmp` is there only while it is written (box-errors.ts).
+/box-errors.json
+/box-errors.json.tmp

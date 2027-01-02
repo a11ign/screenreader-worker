@@ -186,6 +186,15 @@ describe("start", () => {
     await second.stop();
   });
 
+  test("writes the add-on's treeRecording setting for a session asked to record the tree, and only for it (A11-1258)", async () => {
+    const system = fake();
+    const nvda = await startOwnNvda({ ...options, treeRecording: true }, system);
+    const written = join(system.spawned[0]?.args[1] as string, SETTINGS);
+    const settings: unknown = JSON.parse(readFileSync(written, "utf8"));
+    expect(settings).toEqual({ commands: true, port: options.port, token: system.tokens[0], treeRecording: true });
+    await nvda.stop();
+  });
+
   test("hands over the connection the hello came on, with what followed it", async () => {
     const nvda = await startOwnNvda(options, fake());
     expect(nvda.channel.hello.nvda).toBe(VERSION);

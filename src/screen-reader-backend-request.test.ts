@@ -10,7 +10,7 @@ import * as captureCore from "./capture-core.ts" with { rstest: "importActual" }
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], catchUp: [] as unknown[], focusPlace: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
+const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], catchUp: [] as unknown[], focusPlace: [] as unknown[], tree: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -20,7 +20,8 @@ rs.mock("./capture-core.ts", () => ({
   runningBrowserApp: () => captureSetup.runningBrowserApp(),
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean; ownFocusPlace?: string }) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean; ownFocusPlace?: string; ownTreeRecording?: boolean }) => {
+    world.tree.push(opts.ownTreeRecording);
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);
     world.atOnce.push(opts.ownPressAtOnce);
@@ -36,6 +37,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 rs.mock("./desktop-prepare.ts", () => ({ ...desktopPrepare, prepareDesktop: async () => undefined }));
 
+import { requestedTreeRecording } from "./screen-reader-backend.ts";
 import { server } from "./server.ts";
 
 let base = "";
@@ -44,7 +46,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], catchUp: [], focusPlace: [], asked: [], warmUps: 0, held: null }); });
+beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], catchUp: [], focusPlace: [], tree: [], asked: [], warmUps: 0, held: null }); });
 
 async function capture(fields: Record<string, unknown>) {
   const response = await fetch(`${base}/capture`, {
@@ -157,4 +159,26 @@ test("/health starts a warm-up only once the capture has let go of the screen re
   expect((await running).status).toBe(200);
   await fetch(`${base}/health`);
   expect(world.warmUps).toBe(1);
+});
+
+test.each([[{ ownTreeRecording: true }, true], [{ ownTreeRecording: false }, false], [{}, false], [{ ownTreeRecording: null }, false]])(
+  "%o reaches the capture as the tree record being %s (A11-1258)", async (fields, told) => {
+    const { status } = await capture(fields);
+    expect(status).toBe(200);
+    expect(world.tree).toEqual([told]);
+  });
+
+test.each([
+  [{ ownTreeRecording: "true" }, /ownTreeRecording is true or false/],
+  [{ ownTreeRecording: true, screenReaderBackend: "guidepup" }, /ownTreeRecording needs screenReaderBackend "own"/],
+  [{ ownTreeRecording: true, auth: { login: [{ goto: "http://127.0.0.1/login" }, { expect: { kind: "heading", name: "Sign in", timeoutSeconds: 5 } }] } }, /ownTreeRecording cannot be combined with auth/],
+])("%o is a 400, and nothing is captured (A11-1258)", async (fields, why) => {
+  const answer = await capture(fields);
+  expect(answer.status).toBe(400);
+  expect(answer.body.error).toMatch(why);
+  expect(world.asked).toEqual([]);
+});
+
+test("the tree record is allowed beside an auth that is unset (A11-1258)", () => {
+  expect([undefined, null].map((auth) => requestedTreeRecording(true, "own", auth))).toEqual([true, true]);
 });

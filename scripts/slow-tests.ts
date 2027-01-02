@@ -1,7 +1,8 @@
 /**
  * No test takes over 5 s unless `slow-tests.json` names it with a reason, and that list only shrinks (A11-1086). CI runs this on the run's own
  * JSON report, and compares the list with the one of `HEAD^1`: the base of a pull request's merge commit and of a merge-queue entry.
- * `--partial` is for a run of some files only (A11-978): it judges the entries of the files in the report and leaves the others to the full run.
+ * `--partial` is for a run of some files only (A11-978): it judges the entries of the files in the report and leaves the others to the full run,
+ * and its tests may take 15 s, since each starts a real browser.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -10,6 +11,11 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 export const LIMIT_MS = 5000;
+/**
+ * The limit of a `--partial` run, which is CI's `browser-tests` job: each of its tests starts a real browser, on a runner it shares. On 2 January 2027
+ * three merge-queue entries were thrown out although every test passed, for 5.1, 6.3 and 6.6 s (A11-1292).
+ */
+export const BROWSER_LIMIT_MS = 15_000;
 /** A listed test that is now this quick has no reason to stay listed. Well under the limit, so a slower runner does not move it in and out. */
 export const UNNEEDED_MS = 1000;
 export const LIST_PATH = "scripts/slow-tests.json";
@@ -38,10 +44,10 @@ function durations(report: Report): Map<string, (number | undefined)[]> {
 /** 0 for a test that was skipped. */
 const longest = (runs: (number | undefined)[]) => Math.max(0, ...runs.map((ms) => ms ?? 0));
 
-function unlisted(took: Map<string, (number | undefined)[]>, listed: Set<string>): string[] {
+function unlisted(took: Map<string, (number | undefined)[]>, listed: Set<string>, limitMs: number): string[] {
   return [...took]
-    .filter(([key, runs]) => longest(runs) > LIMIT_MS && !listed.has(key))
-    .map(([key, runs]) => `over ${seconds(LIMIT_MS)} (${seconds(longest(runs))}): ${key}. Make it faster: a test that waits out a bound uses `
+    .filter(([key, runs]) => longest(runs) > limitMs && !listed.has(key))
+    .map(([key, runs]) => `over ${seconds(limitMs)} (${seconds(longest(runs))}): ${key}. Make it faster: a test that waits out a bound uses `
       + "src/stand-in-clock.ts, and one with a real browser waits for the browser's event.");
 }
 
@@ -68,7 +74,7 @@ export function problems(report: Report, list: Entry[], baseList: Entry[] | null
   const base = baseList && new Set(baseList.map((entry) => keyOf(entry.file, entry.title)));
   const ran = new Set(report.files.map((file) => file.testPath));
   const judged = partial ? list.filter((entry) => ran.has(entry.file)) : list;
-  return [...unlisted(took, listed), ...judged.flatMap((entry) => entryProblems(entry, took, base))];
+  return [...unlisted(took, listed, partial ? BROWSER_LIMIT_MS : LIMIT_MS), ...judged.flatMap((entry) => entryProblems(entry, took, base))];
 }
 
 /** The list as `HEAD^1` holds it. A checkout with no `HEAD^1` throws: read as "no list", it would let the list grow. */

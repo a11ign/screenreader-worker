@@ -34,6 +34,11 @@ test("a test over 5 s that is not listed fails, and says how to make it faster",
   assert.match(found[0]!, /src\/stand-in-clock\.ts/);
 });
 
+test("a run of the browser tests alone fails a test over 15 s, and not one over 5 s", () => {
+  const found = problems(report(["slow browser", 15_000], ["stuck browser", 15_001]), [], null, { partial: true });
+  assert.deepEqual(verdicts(found), ["over 15.0 s (15.0 s): src/a.test.ts :: stuck browser"]);
+});
+
 test("a listed title does not cover the same title in another file", () => {
   const found = problems(report(["slow", 6000]), [{ file: "src/b.test.ts", title: "slow", reason: "why" }], null);
   assert.deepEqual(verdicts(found), ["over 5.0 s (6.0 s): src/a.test.ts :: slow", "listed, but the run holds no such test: src/b.test.ts :: slow"]);
@@ -82,7 +87,7 @@ test("a report with no test is a failure, not a pass", () => {
 test("a partial run judges only the entries of its own files, and still fails a slow test nobody listed", () => {
   const elsewhere: Entry = { file: "src/b.test.ts", title: "not run here", reason: "why" };
   assert.deepEqual(problems(report(["slow", 6000]), [entry("slow"), elsewhere], null, { partial: true }), []);
-  assert.deepEqual(verdicts(problems(report(["new", 6000]), [elsewhere], null, { partial: true })), ["over 5.0 s (6.0 s): src/a.test.ts :: new"]);
+  assert.deepEqual(verdicts(problems(report(["new", 16_000]), [elsewhere], null, { partial: true })), ["over 15.0 s (16.0 s): src/a.test.ts :: new"]);
   const renamed = problems(report(["quick", 3]), [entry("renamed")], null, { partial: true });
   assert.deepEqual(verdicts(renamed), ["listed, but the run holds no such test: src/a.test.ts :: renamed"]);
   assert.deepEqual(verdicts(problems(report(["quick", 3]), [elsewhere], null)), ["listed, but the run holds no such test: src/b.test.ts :: not run here"]);
