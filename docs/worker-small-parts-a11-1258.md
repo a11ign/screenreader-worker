@@ -68,7 +68,7 @@ last element.
 |---|---|---|
 | role | the document's (`15`): the text belongs to no element, so it has no tag, ID or ancestors of its own | same |
 | place | child 4 of 4 of the document, after three `div`s; the third holds the `footer` (`contentinfo`) | same |
-| content | one whitespace character, at offset 2514, the buffer's last | one whitespace character, at offset 2851, the buffer's last |
+| content | one whitespace character, at offset 2514, the buffer's last | one whitespace character, at offset 2543, the buffer's last |
 
 The copyright line is the last `p` inside that `footer`. A script that names elements cannot reach the leaf, which fits
 what A11-937 found. What makes Edge expose it, and the rule by which NVDA makes a line of it, were not read from source.

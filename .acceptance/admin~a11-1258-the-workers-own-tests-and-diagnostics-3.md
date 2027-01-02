@@ -7,5 +7,7 @@ Acceptance:
 
 ```bash
 npx rstest run scripts/last-line-nodes.test.ts
-grep -c -e fj-20270102T153744Z-0eec3a -e fj-20270102T153751Z-02a39b -e 'child 4 of 4 of the document' docs/worker-small-parts-a11-1258.md
+grep -q fj-20270102T153744Z-0eec3a docs/worker-small-parts-a11-1258.md
+grep -q fj-20270102T153751Z-02a39b docs/worker-small-parts-a11-1258.md
+grep -q 'child 4 of 4 of the document' docs/worker-small-parts-a11-1258.md
 ```
