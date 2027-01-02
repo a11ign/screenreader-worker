@@ -224,7 +224,18 @@ export async function runOnScreenReader<T>(phases: () => Promise<T>, diag: Pick<
   } catch (error) {
     throw screenReaderFault() ?? error;
   } finally {
-    markScreenReaderRecord(diag);
-    reading?.endCapture(); // also when the capture failed
+    await finishScreenReaderRecord(diag);
   }
+}
+
+/** What is read of our NVDA into `diag` as a capture ends, also a failed one. */
+async function finishScreenReaderRecord(diag: Pick<CaptureDiagnostics, "mark">): Promise<void> {
+  await closeTreeRecord();
+  markScreenReaderRecord(diag);
+  reading?.endCapture();
+}
+
+/** A capture that asked for the tree record takes what the add-on still holds, before the record is read. */
+async function closeTreeRecord(): Promise<void> {
+  if (requested.treeRecording) await reading?.closeRecord();
 }

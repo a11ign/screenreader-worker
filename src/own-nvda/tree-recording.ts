@@ -30,6 +30,12 @@ const NAMES_THE_KEY = new Set<keyof StreamEvent>(["vkCode", "scanCode", "extende
 export class EventOrder {
   private readonly events: OrderEntry[] = [];
   private eventsLost = 0;
+  private endMissing = false;
+
+  /** The add-on did not answer at the capture's end, so what it still held is not here. */
+  cutShort(): void {
+    this.endMissing = true;
+  }
 
   /** The `count` of events a `dropped` event of the add-on's says were lost. */
   lose({ count = 0 }: StreamEvent): void {
@@ -51,7 +57,7 @@ export class EventOrder {
   record(hello: Record<string, unknown> = {}): EventOrderRecord {
     const { t: addonMs, wallClock, eventOrder } = hello;
     const clock = typeof addonMs === "number" && typeof wallClock === "number" ? { t: addonMs, wallClock } : undefined;
-    return { sendsEveryEvent: eventOrder === true, ...(clock && { clock }), eventsLost: this.eventsLost, events: this.events };
+    return { sendsEveryEvent: eventOrder === true, ...(clock && { clock }), eventsLost: this.eventsLost, ...(this.endMissing && { endMissing: true }), events: this.events };
   }
 }
 
@@ -63,7 +69,7 @@ export function treeRecordingSummary(record: Recorded): TreeRecordingSummary {
   const sent = new Map(trees.flatMap((tree) => tree.buffers ?? []).map(({ number, bytes }) => [number, bytes]));
   const readsCut = total(trees.map((tree) => tree.readsCut ?? 0));
   const steps = byStep(record);
-  const missing = [...stepGaps(record, steps, sent), ...orderGaps(record.order, readsCut)];
+  const missing = [...openingGaps(record, sent), ...stepGaps(record, steps, sent), ...orderGaps(record.order, readsCut)];
   return wholeOrNot({
     buffers: buffersOf(trees, sent), keysWithNoBuffer: { count: steps.filter((utterances) => !hasBuffer(utterances, sent)).length, of: steps.length },
     readsCut, eventsLost: record.order?.eventsLost ?? 0, missing,
@@ -113,8 +119,14 @@ function gapBefore(utterances: readonly RecordedUtterance[], sent: SentBuffers):
   const trees = treesOf(utterances);
   if (trees.length === 0) return [gapOf("before the key", "a read that failed")];
   const before = trees.find((tree) => tree.before)?.before;
-  const reason = whyNot(before, sent);
+  const reason = !before && trees.some((tree) => tree.now) ? "no state before the key" : whyNot(before, sent);
   return reason ? [gapOf("before the key", reason, before)] : [];
+}
+
+/** What is missing of the `late` speech from before the first key, by the buffers `sent`. It is no step's: its step is -1. */
+function openingGaps({ late }: Recorded, sent: SentBuffers): MissingCheckpoint[] {
+  const opening = late.filter(({ afterStep }) => afterStep < 0);
+  return opening.flatMap((utterance) => gapsAt(utterance, sent)).map((gap) => ({ step: -1, ...gap }));
 }
 
 /** The checkpoints one `utterance` should bring: the buffer as it was said, among those `sent`, and the focus chain where one is due. */
@@ -152,15 +164,20 @@ function focusDue({ cause }: RecordedUtterance): boolean {
 }
 
 function whyNoFocus({ focus }: RecordedSource): string | undefined {
-  if (!focus?.objects?.length) return "a read that failed";
+  if (!focus?.objects?.length || focus.objects.some(isUnread)) return "a read that failed";
   return focus.omitted ? "a bound" : undefined;
+}
+
+/** An `object` of a chain the browser answered nothing of: the add-on sends its `errors` alone. */
+function isUnread(object: object): boolean {
+  return "errors" in object && Object.keys(object).length === 1;
 }
 
 /** What the `order` itself lacks, which belongs to no step; `readsCut` counts the reads the add-on left out of it. */
 function orderGaps(order: EventOrderRecord | undefined, readsCut: number): MissingCheckpoint[] {
   const reasons = [
     ...(order?.sendsEveryEvent ? [] : ["an add-on without eventOrder"]),
-    ...(order?.eventsLost ? ["lost events"] : []),
+    ...(order?.eventsLost || order?.endMissing ? ["lost events"] : []),
     ...(readsCut ? ["a bound"] : []),
   ];
   return reasons.map((reason) => gapOf("order of events", reason));

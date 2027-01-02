@@ -225,6 +225,8 @@ export interface OwnSession extends ScreenReaderSession {
   /** Forget the previous capture's record and take this one's pause. The phrase log is cleared by the worker's own reset. */
   beginCapture(options?: CaptureOptions): void;
   record(): OwnNvdaRecord;
+  /** Bring in what the add-on still holds, before the record of a capture that asked for the tree is read (A11-1296). */
+  closeRecord(): Promise<void>;
   /** Close the capture's page watch: no later key waits. The record stays. */
   endCapture(): void;
   /** The fault that ended this session, as the error to fail the capture with; `null` when there is none. */
@@ -428,6 +430,21 @@ class Session {
       documentApis: [...this.documentApis], ...(this.catchUp ? { catchUp: this.catchUp.record() } : {}),
       ...(this.focusPlace ? { focusPlace: this.focusPlace.record() } : {}),
       ...(this.order && { order: this.order.record(this.running?.nvda.channel.hello) }) };
+  }
+
+  /** The add-on holds a run of reads until another event follows it, which a `pong` is. A capture is not failed for this. */
+  closeRecord(): Promise<void> {
+    return this.serially(async () => {
+      if (!(await this.answersStill())) this.order?.cutShort();
+    });
+  }
+
+  private async answersStill(): Promise<boolean> {
+    try {
+      return await this.pong();
+    } catch {
+      return false;
+    }
   }
 
   endCapture(): void {
@@ -1198,6 +1215,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
     getSettings: () => null,
     beginCapture: (capture) => session.beginCapture(capture),
     record: () => session.record(),
+    closeRecord: () => session.closeRecord(),
     endCapture: () => session.endCapture(),
     fault: () => session.fault(),
   };

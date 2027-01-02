@@ -117,7 +117,8 @@ name in `diagnostics`, and one log line): `complete`, `buffers` (`sent`, `droppe
 by a bound, `bytes`), `keysWithNoBuffer` (`count` of `of`), `readsCut`, `eventsLost`, and `missing`: each checkpoint that is
 not there, as `{step, key, document, checkpoint, reason}`. The checkpoints are the buffer before the key, the buffer at each
 word and, for a focus event's speech and NVDA+Tab, the focus chain. The reasons are a bound (`documentFull`, `sessionFull`),
-`lost events`, `a read that failed`, `no ready document`, `a silent key` (the add-on sends the buffer's state with speech
+`lost events`, `a read that failed` (also a focus object the browser answered nothing of), `no ready document`,
+`no state before the key` (a key NVDA runs no script for; speech before the first key is listed as step -1), `a silent key` (the add-on sends the buffer's state with speech
 only) and `an add-on without eventOrder`. **A reader never takes a gap as "equal".** A silent key is a gap, so `complete` is
 `false` on most real pages: read `buffers.dropped` and `buffers.cut` for what a bound or a loss took. A capture that got no
 buffer says `error` there and does not fail. Nothing in it is page text.

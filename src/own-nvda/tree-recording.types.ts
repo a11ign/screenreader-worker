@@ -20,6 +20,8 @@ export interface EventOrderRecord {
   /** `hello`'s two clocks at one instant, `wallClock` in epoch seconds: what joins `pageTimeline` to these times. */
   clock?: { t: number; wallClock: number };
   eventsLost: number;
+  /** The add-on did not answer at the capture's end. */
+  endMissing?: boolean;
   events: OrderEntry[];
 }
 
@@ -42,7 +44,7 @@ export interface RecordedTree {
 
 export interface RecordedSource {
   tree?: RecordedTree;
-  focus?: { objects?: unknown[]; omitted?: number };
+  focus?: { objects?: object[]; omitted?: number };
 }
 
 export type RecordedUtterance = OwnNvdaRecord["late"][number] | OwnNvdaRecord["steps"][number]["utterances"][number];

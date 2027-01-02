@@ -95,6 +95,31 @@ describe("the order of events", () => {
     expect(session.record().order).toEqual({ sendsEveryEvent: false, eventsLost: 0, events: [] });
   });
 
+  test("closing the record brings in what the add-on still held", async () => {
+    const { addon, session } = await recording(ASKED);
+    await session.press("h");
+    addon.send(read);
+    await session.closeRecord();
+    const events = session.record().order?.events ?? [];
+    expect(events.at(-1)?.type).toBe("read");
+    expect(session.record().order).not.toHaveProperty("endMissing");
+  });
+
+  test("an add-on that does not answer at the end is said so, and the capture is not failed", async () => {
+    const { addon, session } = await recording(ASKED);
+    addon.answersPings = false;
+    await session.closeRecord();
+    expect(session.record().order).toMatchObject({ endMissing: true });
+    expect(session.fault()).toBeNull();
+  });
+
+  test("a session whose connection is gone is closed without throwing", async () => {
+    const { addon, session } = await recording(ASKED);
+    addon.drop();
+    await session.closeRecord();
+    expect(session.record().order).toMatchObject({ endMissing: true });
+  });
+
   test("events the add-on lost are counted", async () => {
     const { addon, session } = await recording(ASKED);
     addon.reply = () => [gesture, { type: "dropped", count: 3 }, scriptDone, settled];
@@ -113,6 +138,7 @@ const captured = (utterances: unknown[], more: Record<string, unknown> = {}) =>
 const summaryOf = (...utterances: never[]) => treeRecordingSummary(captured(utterances));
 const IN_DOCUMENT = { kind: "event", name: "gainFocus" };
 const gap = (checkpoint: string, reason: string, document?: number) => ({ step: 0, key: "h", checkpoint, reason, ...(document !== undefined && { document }) });
+const openingGap = (checkpoint: string, reason: string) => ({ step: -1, checkpoint, reason });
 const orderGap = (reason: string) => ({ checkpoint: "order of events", reason });
 
 describe("whether the record is whole", () => {
@@ -129,7 +155,8 @@ describe("whether the record is whole", () => {
     ["a buffer named and never received", tree({ now: state(2) }), [gap("at a word", "lost events", 7)]],
     ["a buffer that could not be read", tree({ now: { error: "OSError('secret words')" } }), [gap("at a word", "a read that failed")]],
     ["no ready document as it was said", tree({ now: null }), [gap("at a word", "no ready document")]],
-    ["no ready document before the key", tree({ before: null }), [gap("before the key", "no ready document")]],
+    ["no ready document before the key", tree({ before: null, now: null }), [gap("before the key", "no ready document"), gap("at a word", "no ready document")]],
+    ["a key NVDA runs no script for, with its document there", tree({ before: null }), [gap("before the key", "no state before the key")]],
     ["a bound before the key", tree({ before: state(null, { cut: "sessionFull" }) }), [gap("before the key", "sessionFull", 7)]],
   ])("names %s", (_what, recorded, missing) => {
     const speech = said({ tree: recorded });
@@ -165,6 +192,14 @@ describe("whether the record is whole", () => {
     expect(summary.buffers.sent).toBe(1);
   });
 
+  test("speech from before the first key is checked too, as no step's", () => {
+    const opening = { ...(said({ tree: tree({ now: null }) }, IN_DOCUMENT) as object), afterStep: -1 };
+    const speech = said({ tree: tree() });
+    const summary = treeRecordingSummary(captured([speech], { late: [opening] }));
+    expect(summary.missing).toEqual([openingGap("at a word", "no ready document"), openingGap("focus chain", "a read that failed")]);
+    expect(summary.complete).toBe(false);
+  });
+
   test.each([{ kind: "event", name: "gainFocus" }, { kind: "event", name: "focusEntered" }, { kind: "key", key: "NVDA+tab" }])(
     "%o is due a focus chain", (cause) => {
       const speech = said({ tree: tree() }, cause);
@@ -181,6 +216,8 @@ describe("whether the record is whole", () => {
     [{ objects: [{}], omitted: 0 }, []],
     [{ objects: [{}], omitted: 2 }, [gap("focus chain", "a bound", 7)]],
     [{ objects: [], omitted: 0 }, [gap("focus chain", "a read that failed", 7)]],
+    [{ objects: [{ name: "x" }, { errors: { object: "E" } }], omitted: 0 }, [gap("focus chain", "a read that failed", 7)]],
+    [{ objects: [{ name: "x", errors: { value: "E" } }], omitted: 0 }, []],
   ])("a focus chain of %o", (focus, missing) => {
     const speech = said({ tree: tree(), focus }, IN_DOCUMENT);
     expect(summaryOf(speech).missing).toEqual(missing);
