@@ -41,7 +41,7 @@ Protocol 73. An older capture may hold a page opened at 1896x954 and resized two
 - A real headless Chromium: the generated page (`src/fixtures/capture-window/size-log.html`) is requested once and hears no `resize`.
   A headless browser has no new-tab UI, so the 34 px is not reproduced there.
 - Edge on a box, NVDA's focus and the time: below (step 2 of 2).
-- Not checked yet: the release gate.
+- The one-box smoke of `CLAUDE.md`: below. Not checked yet: the release gate.
 
 ## On two boxes, 2 January 2027
 
@@ -81,3 +81,22 @@ first (2 a side, both given).
 
 The whole capture is not longer. The two steps this change touches are: about 0.23 s in a prepared capture, and about 0.9 s
 in one that is not. Why `windowsActivate` is slower after the window is already maximised was not found.
+
+### One-box smoke
+
+Job `fj-20270102T041421Z-181e13`, a11y-worker-8, 0.51.0, pages 18100 and 18114 in frozen mode: both `done` (150 s and 279 s;
+the 0.50.0 smoke of the same pages took 153 s and 279 s). No `reportFocus timed out`, no `NVDA read ""`, no
+`structure-sweeps-skipped`. `a11ign-gate-report` (screenreader-fleet 0.18.2) against the 0.46.0 gate
+`fj-20261231T072124Z-2cdeb7`:
+
+```
+captures                 2   baseline   129
+failed                   0   baseline     1
+withStructure            2   baseline   129
+allSweepsSkipped         0   baseline     0
+emptyWithStructure       0   baseline     0
+dialogAtStart            1   baseline    14
+walk endings         {"left-page":1,"cap":1}
+baseline endings     {"left-page":72,"stalled":28,"cap":28,"none":1}
+CORRECTNESS: ok
+```
