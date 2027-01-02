@@ -123,3 +123,6 @@ Sizing itself was normal in the slow runs (about 250 ms), and the recorder repor
 `Tracing.end` is answered at once and `Tracing.tracingComplete` comes 5.03 s later, with no data lost (2 of 90 further runs,
 each command of the read timed). Open: why. The guess is that the flush waits for the `data:` page's renderer process, which
 the navigation to the page leaves behind. `about:blank#held` has not been tried on Edge, where the holding page must also take the new tab's UI away.
+
+The ticket's third Decision of 2 January 2027 accepts this delay for A11-1262 and gives the fix a ticket of its own. No box
+has been seen doing it.
