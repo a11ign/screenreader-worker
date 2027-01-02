@@ -7812,9 +7812,6 @@
     "unicorn/no-negated-array-predicate": {
       "count": 1
     },
-    "unicorn/numeric-separators-style": {
-      "count": 1
-    },
     "unicorn/prefer-await": {
       "count": 3
     },
