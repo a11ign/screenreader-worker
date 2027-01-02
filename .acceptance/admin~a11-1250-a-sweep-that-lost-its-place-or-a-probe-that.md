@@ -9,5 +9,5 @@ Step 1 of 2. Unchecked until a release is on a box: what a real NVDA reads on th
 Acceptance:
 
 ```bash
-npx rstest run src/only-item-under-the-caret.test.ts src/hidden-modal-chromium.test.ts src/start-dialog-stays-open.test.ts src/dialog-at-start.test.ts src/sweep-walk-plan.test.ts src/sweep-budget.test.ts src/sweep-walk.test.ts src/sweep-first-element.test.ts
+npx rstest run src/only-item-under-the-caret.test.ts src/hidden-modal-chromium.test.ts src/start-dialog-stays-open.test.ts src/dialog-at-start.test.ts src/sweep-walk-plan.test.ts src/sweep-budget.test.ts src/sweep-walk.test.ts src/sweep-first-element.test.ts src/code-version.test.ts
 ```
