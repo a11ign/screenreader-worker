@@ -1,7 +1,7 @@
 // A HELD PAGE AGAINST A REAL CHROMIUM (A11-974, A11-985): a page that is hidden while its clock is moved (A11-988).
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { rs, test } from "@rstest/core";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import * as hold from "./held-timers.ts";
@@ -9,9 +9,6 @@ import { pause, pay, press, site, withHeld, type Held, type Mark } from "./held-
 import { fullChromiumPath, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 import { withPageClock } from "./page-clock-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
-
-// browser-session reads its port when it is first imported, so the env is set before any import runs.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + ((process.pid + 7_919) % 20_000)); });
 
 // ---- a hidden page (A11-988) ------------------------------------------------------------------------------------
 // Full Chromium only: in the headless shell a new tab leaves its opener visible, and these would prove nothing.

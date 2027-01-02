@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // A11-1086: the 8 s bound is waited out on the stand-in clock.
 import * as standInTimers from "./stand-in-clock.ts";
 import { waitForNavigationLoaded } from "./navigation-load.ts";
+
+import { claimPort as freePort } from "./test-port.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "navigation-load", "leaves-before-load.html");
 
@@ -28,14 +30,6 @@ async function chromiumPath(): Promise<string | null> {
     const path = chromium.executablePath();
     return existsSync(path) ? path : null;
   } catch (error) { void error; return null; }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createTcpServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 async function launch() {

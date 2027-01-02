@@ -18,9 +18,6 @@ import { join } from "node:path";
 import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActual" };
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 
-// Read by `browser-session.ts` as it is imported, so it is set before any import of it.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 20_000)); });
-
 import { openFrozenPage, openPage } from "./capture-setup.ts";
 import { BROWSERS } from "./browsers.ts";
 import { faultCode } from "./capture-faults.ts";

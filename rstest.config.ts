@@ -18,4 +18,5 @@ const base = defineToolchainConfig({
   include: ["src/**/*.test.ts", "scripts/*.test.ts"],
 });
 
-export default { ...base, env: { ...base.env, ...testServerLogEnv() } };
+/** Every test file is given a DevTools port no other test process holds (`src/test-port.ts`). */
+export default { ...base, env: { ...base.env, ...testServerLogEnv() }, setupFiles: ["./src/test-port-setup.ts"] };

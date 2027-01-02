@@ -14,9 +14,7 @@ import { PAGE_CHANGES_INSTALL, watchPageChanges, type PageRect } from "./page-ch
 import { connect, launch, SKIP, until, type Cdp } from "./js-dialog-chromium-harness.ts";
 
 const world = rs.hoisted(() => {
-  // browser-session reads its port when it is first imported, so the env is set before any import runs.
-  const port = 30_000 + ((process.pid + 11) % 20_000);
-  process.env.A11Y_CDP_PORT = String(port);
+  const port = Number(process.env.A11Y_CDP_PORT);
   return { port };
 });
 

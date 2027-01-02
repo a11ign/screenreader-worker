@@ -12,9 +12,7 @@ import { cdpSeams, connect, frameSite, launch, SKIP, until } from "./js-dialog-c
 import { runTabWalk } from "./tab-walk.ts";
 
 const world = rs.hoisted(() => {
-  // browser-session reads its port when it is first imported, so the env is set before any import runs.
-  const port = 10_000 + (process.pid % 20_000);
-  process.env.A11Y_CDP_PORT = String(port);
+  const port = Number(process.env.A11Y_CDP_PORT);
   return { port, url: "" };
 });
 

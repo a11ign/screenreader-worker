@@ -3,7 +3,7 @@
  * first script, and end it where the page is never reached. No screen reader runs here.
  * SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { rs, test } from "@rstest/core";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -12,9 +12,6 @@ import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-// Read by `browser-session.ts` as it is imported, so it is set before any import of it.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(40_000 + (process.pid % 20_000)); });
 
 import { openFrozenPage, openPage } from "../capture-setup.ts";
 import { BROWSERS } from "../browsers.ts";

@@ -2,7 +2,7 @@
 // port (ADR 0038, PR 4): sign in, land on the requested page through `navigateExisting` (the navigation the capture
 // path uses), and destroy the session afterwards — including when the login failed.
 //
-// `navigateExisting` reads `CDP_PORT` (9222) and takes no port argument, so this launches Chromium on that port and
+// `navigateExisting` reads `CDP_PORT` and takes no port argument, so this launches Chromium on that port and
 // SKIPS, with its reason, if there is no Chromium or the port is taken (a real worker, or another test).
 import { test } from "@rstest/core";
 import assert from "node:assert/strict";
@@ -17,6 +17,8 @@ import { CDP_PORT } from "./browser-session.ts";
 import { validateAuthRequest } from "./auth-flow.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
+
+import { claimPort as freePort } from "./test-port.ts";
 
 const FAKE_USER = "canaryuser6d3f2a";
 const FAKE_SECRET = "canarysecretb81c94";
@@ -70,14 +72,6 @@ async function launchProblem(executable: string): Promise<string | null> {
     await exited;
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 const PROBLEM = CHROMIUM ? await launchProblem(CHROMIUM) : null;
