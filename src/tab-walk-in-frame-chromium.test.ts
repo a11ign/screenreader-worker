@@ -170,3 +170,14 @@ browserTest("a walk that begins in a frame and goes round ends cycled after one 
     assert.equal(new Set(walk.state.identities).size, walk.state.identities.length, walk.state.identities.join(" "));
   });
 });
+
+browserTest("with `lateMs` the fixture adds links after its load, and holds them at once on the next, so that a capture reloads it", OPTIONS, async () => {
+  await onPage({ sandbox: "1", lateMs: "500" }, async (cdp) => {
+    const links = () => cdp.evaluate("document.links.length");
+    assert.equal(await links(), 1, "as loaded");
+    await until("the late links", 10_000, async () => await links() === 21);
+    await cdp.evaluate("location.reload()");
+    await until("the reloaded page", 10_000, async () => (await cdp.evaluate(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)) === true);
+    assert.equal(await links(), 21, "a later load");
+  });
+});
