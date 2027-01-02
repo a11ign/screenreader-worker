@@ -216,14 +216,19 @@ test("a target list that never answers is given up on within the limit", async (
   stubFrame({ reply: IN_FRAME });
   const answers = globalThis.fetch;
   let lists = 0;
+  let isListGivenUp = false;
   globalThis.fetch = ((url: string, init: RequestInit) => {
     lists += 1;
     if (lists === 1) return answers(url, init);
-    return new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    return new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => {
+      isListGivenUp = true;
+      reject(new Error("aborted"));
+    }));
   }) as typeof fetch;
   const began = performance.now();
   assert.deepEqual(await focusedElementIdentity(), NOT_FOLLOWED);
   assert.ok(performance.now() - began < FRAME_LIMIT_MS + 500, "within the limit");
+  assert.ok(isListGivenUp, "the request for the list is not left running");
 });
 
 /** A frame socket whose focused element is, at every `method`, one more frame. */
