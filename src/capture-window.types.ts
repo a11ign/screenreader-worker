@@ -6,7 +6,10 @@ export type RestedSize = Size & { limitReached: boolean };
 
 /** What the sizing asks of the browser, so its order can be tested without one. */
 export type SizingWindow = {
-  url: () => Promise<string>;
+  /** Is the window on a holding page that an earlier call saw come to rest? */
+  isAtRest: () => Promise<boolean>;
+  /** Keep that with the holding page's document, which ends it. */
+  noteAtRest: () => Promise<void>;
   state: () => Promise<string>;
   maximize: () => Promise<void>;
   size: () => Promise<Size>;
@@ -25,6 +28,9 @@ export type Diag = { mark: (event: string, detail?: Record<string, unknown>) => 
 
 /** One diagnostics entry, or one viewport reading. */
 export type Mark = { event?: string; [key: string]: unknown };
+
+/** What `navigationOutcome` answers, as a test stands it in. */
+export type NavigationEntry = { url: string; status: number; responseEnd: number };
 
 export type Comparison = { between: "opening and start" | "start and end"; from: Mark | undefined; to: Mark };
 

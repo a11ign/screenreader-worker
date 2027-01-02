@@ -23,7 +23,8 @@ As soon as the browser offers a page, before the dialog watch, the frozen guard,
 3. Wait until the holding page has had no `resize` for 200 ms. 2 s is the last guard, and reaching it is recorded.
 4. Mark `windowSized`. A window that cannot be sized does not fail the capture: `ok: false` and `why` say so.
 
-A prepared start does this ahead, so its capture only reads the window (`already: true`). An address under test is opened once.
+A prepared start does this ahead, so its capture only reads the window (`already: true`). One that did not see the window
+come to rest leaves no such note, and the capture sizes it again, so the record says how that went. An address under test is opened once.
 `focusBrowserWindow` is unchanged; its `SW_MAXIMIZE` stays as the guard for a window that was not sized.
 
 ## What the record says

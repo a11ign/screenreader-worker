@@ -4,7 +4,7 @@ import { test } from "@rstest/core";
 
 import { lastOfAttempt, markViewportChange, sameViewport, sizeCaptureWindow } from "./capture-window.ts";
 import type { SizingWindow } from "./capture-window.types.ts";
-import { HOLDING_PAGE, REST_LIMIT_MS, REST_QUIET_MS, restExpression } from "./capture-window-devtools.ts";
+import { REST_LIMIT_MS, REST_QUIET_MS, restExpression } from "./capture-window-devtools.ts";
 import { restingWindow } from "./capture-window-stand-in.ts";
 
 const AT_REST = { innerWidth: 1912, innerHeight: 948 };
@@ -23,13 +23,14 @@ function diagnostics() {
 
 function standIn(over: Partial<SizingWindow> = {}) {
   const order: string[] = [];
-  const now = { url: "about:blank", state: "normal" };
+  const now = { atRest: false, state: "normal" };
   const window: SizingWindow = {
-    url: async () => now.url,
+    isAtRest: async () => now.atRest,
+    noteAtRest: async () => { now.atRest = true; },
     state: async () => now.state,
     maximize: async () => { order.push("maximize"); now.state = "maximized"; },
     size: async () => (now.state === "maximized" ? { innerWidth: 1912, innerHeight: 914 } : { innerWidth: 1896, innerHeight: 954 }),
-    hold: async () => { order.push("hold"); now.url = HOLDING_PAGE; },
+    hold: async () => { order.push("hold"); },
     rest: async () => { order.push("rest"); return { ...AT_REST, limitReached: false }; },
     close: () => { order.push("close"); },
     ...over,
@@ -58,13 +59,20 @@ test("a second call only reads the window, and says already", async () => {
 });
 
 test.each([
-  ["on the holding page but not maximised", { url: async () => HOLDING_PAGE, state: async (): Promise<string> => "normal" }],
-  ["maximised but not on the holding page", { state: async (): Promise<string> => "maximized" }],
+  ["at rest but not maximised", { isAtRest: async () => true, state: async (): Promise<string> => "normal" }],
+  ["maximised but never seen at rest", { state: async (): Promise<string> => "maximized" }],
 ] as const)("a window %s is sized", async (_name, over) => {
   const target = standIn(over);
   const { already } = await sized(target);
   assert.equal(already, false);
   assert.deepEqual(target.order, ["maximize", "hold", "rest", "close"]);
+});
+
+test("a window that a first call did not see come to rest is sized again, and does not read as ok", async () => {
+  const target = standIn({ rest: async () => ({ ...AT_REST, limitReached: true }) });
+  await sized(target);
+  const mark = await sized(target);
+  assert.deepEqual([mark.ok, mark.already, mark.limitReached], [false, false, true]);
 });
 
 test.each([

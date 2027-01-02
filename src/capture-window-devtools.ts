@@ -13,6 +13,7 @@ export const REST_QUIET_MS = 200;
 export const REST_LIMIT_MS = 2000;
 const CALL_TIMEOUT_MS = 5000;
 const LOADED_POLL_MS = 20;
+const AT_REST = "a11ySizedAtRest";
 const REST_IN_PAGE = `(quietMs, limitMs) => new Promise((resolve) => {
   let quiet;
   const done = (limitReached) => {
@@ -124,7 +125,8 @@ function replyTo({ waiting, id, method }: Call) {
 
 function sizingWindow({ browser, tab, windowId }: SizingSockets): SizingWindow {
   return {
-    url: async () => String(await evaluate(tab, "location.href")),
+    isAtRest: async () => await evaluate(tab, `window.${AT_REST} === true`) === true,
+    noteAtRest: async () => { await evaluate(tab, `window.${AT_REST} = true`); },
     state: () => windowState(browser, windowId),
     maximize: () => maximizeWindow(browser, windowId),
     size: async () => await evaluate(tab, "({ innerWidth, innerHeight })") as Size,
@@ -144,7 +146,6 @@ export function restExpression(quietMs: number, limitMs: number) {
   return `(${REST_IN_PAGE})(${quietMs}, ${limitMs})`;
 }
 
-
 async function maximizeWindow(browser: Connection, windowId: unknown) {
   await browser.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
 }
@@ -160,7 +161,7 @@ async function evaluate(tab: Connection, expression: string): Promise<unknown> {
 }
 
 async function leaveForHoldingPage(tab: Connection) {
-  await tab.send("Page.navigate", { url: HOLDING_PAGE });
+  if (await evaluate(tab, "location.href") !== HOLDING_PAGE) await tab.send("Page.navigate", { url: HOLDING_PAGE });
   const held = `location.href === ${JSON.stringify(HOLDING_PAGE)} && document.readyState === "complete"`;
   const deadline = Date.now() + CALL_TIMEOUT_MS;
   while (await evaluate(tab, held) !== true) {

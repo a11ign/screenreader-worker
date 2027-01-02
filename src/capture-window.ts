@@ -7,15 +7,16 @@
  * See docs/window-size-a11-1262.md.
  */
 import type { Comparison, Diag, Mark, OpenSizingWindow, RestedSize, Sized, SizingWindow } from "./capture-window.types.ts";
-import { HOLDING_PAGE, openSizingWindow, REST_LIMIT_MS } from "./capture-window-devtools.ts";
+import { openSizingWindow, REST_LIMIT_MS } from "./capture-window-devtools.ts";
 import { errorText } from "./error-text.ts";
 
 const SIZE_KEYS = ["innerWidth", "innerHeight", "devicePixelRatio"] as const;
 
 /**
  * Give the capture's window its last size, and mark `windowSized`. Safe to call twice: a window that is already
- * maximised and on the holding page is only read. Never throws: a window that cannot be sized is captured as it is,
- * and the record says so.
+ * maximised and that an earlier call saw come to rest is only read. One it did not is sized again, so that a
+ * failure of a start made ahead, whose log no record keeps, cannot read as `ok` here. Never throws: a window that
+ * cannot be sized is captured as it is, and the record says so.
  *
  * @param diag where the mark goes
  * @param open how the browser's first window is reached
@@ -43,8 +44,7 @@ async function sizeAndClose(target: SizingWindow): Promise<Sized> {
 }
 
 async function isSized(target: SizingWindow): Promise<boolean> {
-  const url = await target.url();
-  return url === HOLDING_PAGE && await target.state() === "maximized";
+  return await target.isAtRest() && await target.state() === "maximized";
 }
 
 async function readSized(target: SizingWindow): Promise<Sized> {
@@ -57,6 +57,7 @@ async function size(target: SizingWindow): Promise<Sized> {
   await target.hold();
   const rested = await target.rest();
   const why = shortcoming(maximised.windowState, rested);
+  if (why === null) await target.noteAtRest();
   return { ok: why === null, ...rested, ...maximised, already: false, ...(why !== null && { why }) };
 }
 

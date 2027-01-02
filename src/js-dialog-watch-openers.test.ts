@@ -17,10 +17,12 @@ import * as captureWindow from "./capture-window.ts" with { rstest: "importActua
 const world = rs.hoisted(() => ({
   order: [] as string[], args: [] as string[], offersPage: true, forgets: true,
   navigate: null as null | (() => Promise<{ loadedBy: string }>),
+  entries: [] as NavigationEntry[],
 }));
 
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  navigationOutcome: async () => world.entries.shift() ?? null,
   installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   waitForPageTarget: async () => world.offersPage,
   forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
@@ -35,11 +37,12 @@ rs.mock("./frozen-page.ts", () => ({
   openFrozenGuard: async () => { world.order.push("guard"); return { close: async () => undefined }; },
 }));
 
-import { openFrozenPage, openPage, refreshBrowseBuffer } from "./capture-setup.ts";
+import { assertPageWasServed, openFrozenPage, openPage, refreshBrowseBuffer } from "./capture-setup.ts";
 import { loginMarkOverride } from "./capture-core.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { BROWSERS } from "./browsers.ts";
+import type { NavigationEntry } from "./capture-window.types.ts";
 import type { JsDialogWatch } from "./js-dialog-watch.ts";
 
 const watch = { attach: async (port: number) => { world.order.push(`attach:${port}`); } } as unknown as JsDialogWatch;
@@ -192,4 +195,12 @@ browserTest("the login diagnostic's control run still ends with no buffer refres
     await refreshBrowseBuffer(diag);
     assert.ok(marks.some((m) => m.event === "browseBufferFresh"));
   });
+});
+
+test("the holding page's own entry is not judged as the site's answer", async () => {
+  marks.length = 0;
+  world.entries = [{ url: "data:text/html,", status: 200, responseEnd: 5 }, { url: PAGE, status: 200, responseEnd: 9 }];
+  await assertPageWasServed(PAGE, diag);
+  const served = marks.find((m) => m.event === "pageServed")?.detail;
+  assert.deepEqual([served?.polls, served?.url], [2, PAGE]);
 });
