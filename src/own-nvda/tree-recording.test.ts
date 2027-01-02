@@ -4,11 +4,11 @@
  */
 import { describe, expect, test } from "@rstest/core";
 
+import { WORKER_FILES } from "../worker-files.ts";
 import { bufferChange, FakeAddon, gesture, nvdaEvent, type Reply, says, scriptDone, settled, speech } from "./fake-addon.ts";
 import { ownNvdaSession, type StepBounds } from "./session.ts";
 import { treeRecordingField, treeRecordingLogLine, treeRecordingSummary } from "./tree-recording.ts";
 import type { Recorded } from "./tree-recording.types.ts";
-import { WORKER_FILES } from "../worker-files.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, pingMs: 60 };
