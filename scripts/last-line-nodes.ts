@@ -57,13 +57,13 @@ function runOfEachStep({ steps }: OwnRecord): number[] {
 /** Every line of the `record`, traced, in the order they were said. */
 function allLines(record: OwnRecord): Line[] {
   const seen: Seen = { buffers: new Map(), cut: new Map() };
-  const said = [lateAfter(record, -1), ...record.steps.map((step, index) => [...(step.utterances ?? []), ...lateAfter(record, index)])];
-  const [beforeAnyStep = []] = said;
-  for (const utterance of beforeAnyStep) see(seen, utterance);
+  const early = lateAfter(record, -1);
+  for (const utterance of early) see(seen, utterance);
+  const said = record.steps.map((step, index) => [...(step.utterances ?? []), ...lateAfter(record, index)]);
   return record.steps.flatMap(({ key }, step) => {
-    const byNow = [...(said[step + 1] ?? []), ...(said[step + 2] ?? [])];
-    for (const utterance of byNow) see(seen, utterance);
-    return linesOfStep(said[step + 1] ?? [], { key, step }, placeAfter(record, step, seen));
+    const byNextKey = said.slice(step, step + 2).flat();
+    for (const utterance of byNextKey) see(seen, utterance);
+    return linesOfStep(said[step] ?? [], { key, step }, placeAfter(record, step, seen));
   });
 }
 
@@ -92,8 +92,8 @@ function see(seen: Seen, { from }: Utterance): void {
  * it moves there, so what came with the line says where the cursor stood before it: the next key's script finds it after.
  */
 function placeAfter(record: OwnRecord, step: number, seen: Seen): Place {
-  const own = record.steps[step + 1]?.utterances ?? [];
-  const found = own.map((utterance) => utterance.from?.tree?.before).find(Boolean);
+  const next = record.steps[step + 1]?.utterances ?? [];
+  const found = next.map((utterance) => utterance.from?.tree?.before).find(Boolean);
   if (!found) return { node: null, why: "no later key recorded where NVDA went with this line" };
   if (found.error !== undefined) return { node: null, why: `NVDA could not read the buffer: ${found.error}` };
   return placeIn(found, seen);

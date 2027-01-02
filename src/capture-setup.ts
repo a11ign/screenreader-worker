@@ -595,7 +595,7 @@ export async function endPreparedStart(why: string) {
 /**
  * @param {string} url @param {Diag} diag
  * @param {{ app?: BrowserPreset, backend?: ScreenReaderBackend }} [options]
-*
+ *
  * `treeRecording` is the request's `ownTreeRecording` (A11-1258).
  */
 export async function openPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, treeRecording, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; treeRecording?: boolean; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; } = {}) {
@@ -669,7 +669,7 @@ async function closeUnnavigated(diag: Diag, browser: Untyped) {
  * Frozen-page mode's open (A11-697): Edge on `about:blank` with every host but the page's own unresolvable, a guard
  * session attached BEFORE any navigation (the prelude, the request guard, the network watch), and only then the page.
  * `--app=<url>` would start the page before any client could attach, so the page's first scripts would run unguarded.
-*
+ *
  * `treeRecording` is the request's `ownTreeRecording` (A11-1258).
  */
 export async function openFrozenPage(url: string, diag: Diag, { app = browserFor(), backend: wanted = backend, treeRecording, frozenPage, jsDialogWatch, beforeBrowser, recorder }: { app?: BrowserPreset; backend?: ScreenReaderBackend; treeRecording?: boolean; frozenPage: FrozenPage; jsDialogWatch?: JsDialogWatch; beforeBrowser?: () => Promise<unknown>; recorder?: NavigationRecorder | null; }) {
