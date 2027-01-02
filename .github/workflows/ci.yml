@@ -134,7 +134,7 @@ jobs:
     # Not on a draft: a Windows runner costs more than the Ubuntu jobs. Elsewhere, merge-group entries included, it always runs.
     if: github.event.pull_request.draft != true
     runs-on: windows-latest
-    # Above the two 10-minute step limits below, so that a hung step is still cut by its own limit and named.
+    # Above each 10-minute step limit below, so that a hung step is still cut by its own limit and named.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -149,6 +149,9 @@ jobs:
         timeout-minutes: 10
       # A11-1183: a real Edge crashed on purpose, and its dump found and read.
       - run: node --import tsx --test --test-force-exit src/edge-crash-dump-windows.test.ts
+        timeout-minutes: 10
+      # A11-1302: a real Edge, launched as an ordinary and as a frozen capture launches it, gives the page one height.
+      - run: node --import tsx --test --test-force-exit src/capture-window-windows.test.ts
         timeout-minutes: 10
 
   # A PULL REQUEST THAT CHANGES HOW THIS TREE INSTALLS DRY-RUNS THE RELEASE'S VERSION STEP (a11ign/agent-org#885 class 3, a11ign/agent-org#888; chairman direction a11ign/a11ign#4988).

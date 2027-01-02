@@ -165,6 +165,9 @@ export const CAPTURE_WINDOW_SIZE = `${CAPTURE_WINDOW.width}x${CAPTURE_WINDOW.hei
  *
  * Chromium honours only the **last** `--disable-features`, so every feature name must go in this one list;
  * a second flag silently disables only half of what you asked for.
+ *
+ * `--test-type` (A11-1302) leaves out the warning bar Chromium shows for `--host-resolver-rules`, which frozen-page mode adds and which took
+ * 47 px from the page. Every capture gets it, so the two modes differ by the resolver switch alone.
  */
 /**
  * `BrowserPreset`, not a hand-written subset. The preset is declared once above and a second, narrower
@@ -189,7 +192,7 @@ function chromiumArgs(browser: BrowserPreset, url: string, profileDir: string, e
     `--disable-features=${browser.suppressedFeatures.join(",")}`,
     // Belt and braces alongside the feature flags: these are long-standing switches rather than feature
     // names, so they do not depend on a feature surviving a Chromium rename.
-    "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble",
+    "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble", "--test-type",
     // A11-667: the page is calmed from its first paint, the same on every pass.
     ...CALM_LAUNCH_ARGS,
     ...browser.extraArgs,

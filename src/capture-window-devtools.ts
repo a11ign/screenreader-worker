@@ -5,8 +5,12 @@ import type {
 } from "./capture-window.types.ts";
 import { openCdpSocket } from "./cdp-calls.ts";
 
-/** The browser's own page the window comes to rest on: it asks no server for anything, and has no host to block. */
-export const HOLDING_PAGE = "data:text/html,";
+/**
+ * The browser's own page the window comes to rest on: it asks no server for anything, and has no host to block. It stays in the renderer the tab
+ * already has (A11-1302): on `data:text/html,` the page that followed got a new one, and the old one leaving while a page timeline was being
+ * traced sometimes made the trace's read wait 5 s.
+ */
+export const HOLDING_PAGE = "about:blank?held";
 /** How long the holding page must have had no `resize`. */
 export const REST_QUIET_MS = 200;
 /** The last guard of that wait; reaching it is recorded. */

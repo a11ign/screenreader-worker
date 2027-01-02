@@ -47,6 +47,7 @@ test("Edge's command line is EXACTLY what the corpus was captured with", () => {
       "--disable-features=msEdgeWelcomePage,AutofillServerCommunication,"
       + "AutofillAddressProfileSavePrompt,AutofillEnableAccountWalletStorage,msEdgeImageMagnifyUI",
       "--disable-sync", "--disable-background-networking", "--disable-save-password-bubble",
+      "--test-type",
       // A11-667: the page is calmed from its first paint.
       "--force-prefers-reduced-motion", "--disable-smooth-scrolling",
       "--user-data-dir=C:\\Users\\w\\AppData\\Local\\a11y-witness\\edge-profile",

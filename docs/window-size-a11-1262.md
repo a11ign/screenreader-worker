@@ -19,7 +19,7 @@ proven, and the code does not depend on it: it waits for the size the holding pa
 As soon as the browser offers a page, before the dialog watch, the frozen guard, the recorder and the page (`capture-window.ts`):
 
 1. Maximise the window (`Browser.setWindowBounds`) and read its state back.
-2. Navigate to the holding page, `data:text/html,`: it asks no server for anything and has no host for the frozen mode to block.
+2. Navigate to the holding page, `about:blank?held` (`data:text/html,` until A11-1302, below): it asks no server for anything and has no host for the frozen mode to block.
 3. Wait until the holding page has had no `resize` for 200 ms. 2 s is the last guard, and reaching it is recorded.
 4. Mark `windowSized`. A window that cannot be sized does not fail the capture: `ok: false` and `why` say so.
 
@@ -126,3 +126,41 @@ the navigation to the page leaves behind. `about:blank#held` has not been tried 
 
 The ticket's third Decision of 2 January 2027 accepts this delay for A11-1262 and gives the fix a ticket of its own. No box
 has been seen doing it.
+
+## Both causes mended (A11-1302, protocol 75)
+
+### The 5 s
+
+The holding page is `about:blank?held`. On `data:text/html,` the page that followed was given a new renderer process, and the old one
+left while the recorder's trace was running. `about:blank?held` is a real navigation that keeps the renderer. Which process failed to
+answer the flush was not seen; the guess that it is the one that leaves rests on the wait coming only where a renderer left.
+`src/capture-window-chromium.test.ts` holds that the renderers are the same before the page is opened and after it has loaded, and fails
+on `data:`.
+
+The series: the real `openPage` and then the recorder's `finish()`, headless shell build 1260, a new browser each run, one run on this
+host on 2 January 2027 for each holding page, stopping at the first read over 3 s.
+
+| Holding page | Runs | Median | Longest |
+|---|---|---|---|
+| `data:text/html,` | 31 (stopped there) | 39 ms | 5037 ms |
+| `about:blank?held` | 180 | 33 ms | 72 ms |
+
+A page's own renderers that leave during a trace (a frame of another site, say) were not looked at, and may cause the same wait.
+
+### The 47 px
+
+Frozen mode starts Edge with `--host-resolver-rules`, the first entry of Chromium's `kBadFlags`
+(`chrome/browser/ui/startup/bad_flags_prompt.cc`), so Edge showed a warning bar, which takes height from the page.
+`AddInfoBarsIfNecessary` leaves that bar out when `--test-type` is set, and every capture's Edge now has it, in both modes, so the modes
+differ by the resolver switch alone. Chromium also uses `--test-type` to leave out other start-up bars, background component extensions
+and the Windows relaunch without administrator rights; the box smoke is what shows that captures still work with it. The resolver switch
+stays: it is the only block where the guard's `Fetch.enable` is refused, and for a frame that asks for its document before the guard is
+on it. With and without `--test-type`, a headless Chromium's page saw the same `window`, `chrome` and `Navigator` names,
+`navigator.webdriver` and user agent (read while planning, not in Edge).
+
+`src/capture-window-windows.test.ts` launches a real Edge as each mode does. Before the change, on CI's Windows runner (Edge 159,
+[run 53308655803](https://github.com/a11ign/screenreader-worker/actions/runs/53308655803)): 1016x636 ordinary, 1016x589 frozen.
+
+### Not yet
+
+Neither change has been read on a box (step 2): the two sizes, NVDA's focus, the one-box smoke and one `pageTimeline` read.
