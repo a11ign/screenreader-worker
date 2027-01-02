@@ -4,14 +4,14 @@
   // A loop of real tasks, which the clock hold does not control, that asks for frames as a framework's scheduler does.
   window.asked = 0;
   window.ran = 0;
+  // The timestamp each ask's callback got, at that ask's number: no limit, so any number of the first asks can be read.
   window.stamps = [];
-  const onFrame = (at) => { ran++; if (stamps.length < 30000) stamps.push(at); };
   const tasks = new MessageChannel();
   let asking = false;
   tasks.port1.onmessage = () => {
     if (!asking) return;
-    requestAnimationFrame(onFrame);
-    asked++;
+    const ask = asked++;
+    requestAnimationFrame((at) => { ran++; stamps[ask] = at; });
     tasks.port2.postMessage(0);
   };
   window.askFromTasks = (on) => { asking = on; if (on) tasks.port2.postMessage(0); };
