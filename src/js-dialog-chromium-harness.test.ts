@@ -4,8 +4,10 @@ import { expect, test } from "@rstest/core";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launch } from "./js-dialog-chromium-harness.ts";
+import { cdpSeams, launch, type Cdp } from "./js-dialog-chromium-harness.ts";
+import type { KeyEvent } from "./js-dialog-chromium-harness.types.ts";
 import * as standInTimers from "./stand-in-clock.ts";
+import { newWalkState } from "./tab-walk.ts";
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -31,4 +33,27 @@ test.skipIf(process.platform === "win32")("a browser that never opens its port i
     if (pid && alive(pid)) process.kill(pid, "SIGKILL");
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const unanswered = () => new Promise<never>(() => undefined);
+const keyDownOnly = (_method: string, { type }: KeyEvent = {} as KeyEvent) => type === "keyDown" ? Promise.resolve({}) : unanswered();
+
+test("a Tab press whose DevTools call gets no reply names the call", async () => {
+  const cases: [string, Partial<Cdp>][] = [
+    ["Tab press 1: the keyDown got no reply", { send: unanswered }],
+    ["Tab press 1: the keyUp got no reply", { send: keyDownOnly as Cdp["send"] }],
+    ["Tab press 1: the read of the focus got no reply", { send: async () => ({}), evaluate: unanswered }],
+  ];
+  for (const [said, stub] of cases) {
+    const seams = cdpSeams(stub as Cdp, async () => undefined, 20);
+    await expect(seams.press(newWalkState())).rejects.toThrow(said);
+  }
+});
+
+test("a dialog wait that never ends is named too, as its own read can get no reply", async () => {
+  const answering = { send: async () => ({}), evaluate: async () => ({ name: "Link", id: null, inPage: true }) };
+  const seams = cdpSeams(answering as unknown as Cdp, unanswered, 20);
+  await seams.press(newWalkState());
+  await seams.press(newWalkState());
+  await expect(seams.press(newWalkState())).rejects.toThrow("Tab press 3: the wait for the page's dialog got no reply");
 });

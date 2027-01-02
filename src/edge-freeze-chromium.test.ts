@@ -27,6 +27,8 @@ const world = rs.hoisted(() => {
     /** What the stand-in probes do to the browser, as its forced reload is waiting for the page. */
     during: null as null | ((child: unknown) => void),
     marks: [] as { event: string; info?: unknown }[],
+    reloadRecord: null as unknown,
+    stoppedInReload: false,
   };
 });
 
@@ -82,8 +84,8 @@ rs.mock("./capture-probes.ts", () => ({
     const child = world.browser as ChildProcess;
     const during = world.during;
     // The next request for the page is the reload's.
-    if (during) onPageRequest = () => during(child);
-    await reloadBeforeWalk({ count: await tabbableCount(), url: await currentPageUrl() }, {
+    if (during) onPageRequest = () => { world.stoppedInReload = true; during(child); };
+    world.reloadRecord = await reloadBeforeWalk({ count: await tabbableCount(), url: await currentPageUrl() }, {
       tabbableCount, currentPageUrl, navigate: navigateExisting, settle: async () => undefined, prepare: async () => undefined, calm: calmPage,
       installFocusListener: async () => ({ installed: true }), installDialogWatch: async () => ({ installed: true }), installPageWatch: async () => undefined,
       refreshBuffer: async () => undefined, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: Date.now,
@@ -116,7 +118,7 @@ async function watchedCapture(
   run: (capture: Promise<{ transcript: string[] }>) => Promise<void>,
 ) {
   const site = await page(script);
-  Object.assign(world, { url: site.url, during, browser: null, marks: [] });
+  Object.assign(world, { url: site.url, during, browser: null, marks: [], reloadRecord: null, stoppedInReload: false });
   onPageRequest = null;
   const watch = createEdgeWatch({ askList: askDevToolsList(world.port), look: () => look(world.browser as ChildProcess), askEveryMs: 100, silenceMs });
   const attempt = captureWithNvda(site.url, {});
@@ -136,11 +138,21 @@ const opts = { timeout: 90_000 };
 const browserTest = test.skipIf(Boolean(skip));
 const stopBrowser = (child: unknown) => { (child as ChildProcess).kill("SIGSTOP"); };
 const frozenMarks = () => world.marks.filter((mark) => mark.event === "edgeFrozen");
+const describeReload = () => `stopped in the reload: ${world.stoppedInReload}; the reload's record: ${JSON.stringify(world.reloadRecord)}`;
+
+async function assertEndsFrozen(capture: Promise<unknown>) {
+  try {
+    await assert.rejects(capture, { code: FAULT.EDGE_FROZEN });
+  } catch (error) {
+    throw new Error(`${(error as Error).message}; ${describeReload()}`, { cause: error });
+  }
+}
 
 browserTest("a browser stopped in the forced reload ends the capture as edge-frozen, with its mark", opts, async () => {
   await watchedCapture({ during: stopBrowser }, async (capture) => {
     const startedAt = Date.now();
-    await assert.rejects(capture, { code: FAULT.EDGE_FROZEN });
+    await assertEndsFrozen(capture);
+    assert.ok(world.stoppedInReload, describeReload());
     assert.ok(Date.now() - startedAt < 30_000);
     assert.equal(frozenMarks().length, 1);
     assert.deepEqual((frozenMarks()[0]!.info as { look: unknown }).look, LOOK);
@@ -172,6 +184,7 @@ browserTest("a browser that goes on inside the limit marks nothing, and the capt
   const during = (child: unknown) => { stopBrowser(child); setTimeout(() => (child as ChildProcess).kill("SIGCONT"), 700); };
   await watchedCapture({ during }, async (capture) => {
     assert.deepEqual((await capture).transcript, ["Title", "heading, Shop"]);
+    assert.ok(world.stoppedInReload, describeReload());
     assert.deepEqual(frozenMarks(), []);
   });
 });
