@@ -22,7 +22,7 @@ import { reloadBeforeWalk } from "./walk-start-reload.ts";
 
 const world = rs.hoisted(() => {
   // browser-session reads its port when it is first imported, so the env is set before any import runs.
-  const port = 30_000 + ((process.pid + 11) % 20_000);
+  const port = 10_000 + (process.pid % 20_000);
   process.env.A11Y_CDP_PORT = String(port);
   return {
     port, url: "", browser: null as unknown, profile: "",

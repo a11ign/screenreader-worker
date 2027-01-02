@@ -10,7 +10,7 @@ import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
 
 const world = rs.hoisted(() => {
   // browser-session reads its port when it is first imported, so the env is set before any import runs.
-  const port = 30_000 + ((process.pid + 7) % 20_000);
+  const port = 10_000 + (process.pid % 20_000);
   process.env.A11Y_CDP_PORT = String(port);
   return { port };
 });

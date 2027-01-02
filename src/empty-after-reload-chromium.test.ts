@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it. Below Linux's ephemeral range.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 10_000)); });
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 20_000)); });
 
 import {
   calmPage, CDP_PORT, currentPageUrl, endCaptureUrls, installDialogWatch, installFocusEventLog, installPageStateWatch, navigateExisting, setExpectedPageUrl, tabbableCount,
