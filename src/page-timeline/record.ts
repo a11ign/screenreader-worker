@@ -1,8 +1,9 @@
 /**
  * The shape of the page timeline (A11-1138), as `docs/page-timeline-a11-1138.md` describes it. Types and limits only.
  *
- * FOR FINDING CAUSES: it is written only when a request says `pageTimeline: true`, never by a production capture.
+ * FOR FINDING CAUSES: it is written only when a request says `pageTimeline`, never by a production capture.
  */
+import type { WindowRecord } from "./window.types.ts";
 
 /** The mark's name in a capture's `diagnostics`. */
 export const PAGE_TIMELINE_MARK = "pageTimeline";
@@ -65,8 +66,8 @@ export type Dropped = {
   entries: Partial<Record<Kind, number>>;
   /** By kind: what the byte bound left out. */
   bytes: Partial<Record<Kind, number>>;
-  /** Elements over `LIMITS.watched`, so never seen coming into view. */
-  elementsNotWatched: number;
+  /** Elements over `LIMITS.watched`, so never seen coming into view. `null` with a window: it is said before the trace is on. */
+  elementsNotWatched: number | null;
   /** Set when Chromium's trace buffer filled, or the trace could not be read to its end: events are missing from this time on. */
   lostFromEpochMs: number | null;
 };
@@ -84,5 +85,7 @@ export type PageTimeline = {
   quiet: { timers: number; frames: number };
   unseen: string[];
   error: string | null;
+  /** Only where the request named one. */
+  window?: WindowRecord;
   entries: Entry[];
 };

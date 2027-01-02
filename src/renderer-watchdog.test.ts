@@ -6,7 +6,7 @@
 import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createBrowserGuard } from "./browser-guard.ts";
+import { createBrowserGuard, type BrowserGuardDependencies } from "./browser-guard.ts";
 import { createBrowserMemoryWatch, type BrowserProcess } from "./browser-memory.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 
@@ -19,7 +19,7 @@ function rig(read: () => BrowserProcess[]) {
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: read(), programs: [] }) }),
     closeTabs: async () => { calls.push("closeTabs"); },
     endBrowser: async () => { calls.push("endBrowser"); },
-    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0,
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0,
     log: () => undefined, mark: (event) => marks.push(event),
   });
   return { guard, calls, marks };
@@ -87,7 +87,7 @@ test("a tick that began in one capture cannot end the next capture's browser", a
       return { ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }], programs: [] };
     } }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
-    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
   });
   const first = guard.beginCapture();
   hold = true;
@@ -105,7 +105,7 @@ function unreadableRig() {
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: false, reason: "timed out after 8000ms" }) }),
     closeTabs: async () => { calls.push("closeTabs"); }, endBrowser: async () => { calls.push("endBrowser"); },
-    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
   });
   return { guard, calls };
 }
@@ -138,7 +138,7 @@ test("a readable tick resets the unreadable count", async () => {
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => readable
       ? { ok: true, processes: [], programs: [] } : { ok: false, reason: "timed out" } }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); },
-    killStrays: async () => undefined, freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
+    killStrays: async () => undefined, freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined, mark: () => undefined,
   });
   guard.beginCapture().failure.catch(() => undefined);
   await guard.watchTick(); await guard.watchTick();
@@ -155,7 +155,7 @@ test("each tick of a capture adds one rendererMemory mark, in order; a tick afte
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [
       { pid: 1, type: "browser", mb: 100 }, { pid: 3, type: "renderer", mb: sizes[tick++] ?? 1700 }], programs: [] }) }),
     closeTabs: async () => undefined, endBrowser: async () => undefined, killStrays: async () => undefined,
-    freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined,
+    freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined,
     mark: (event, info) => marked.push({ event, info }),
   });
   const capture = guard.beginCapture();
@@ -179,7 +179,7 @@ test("the capture's marks say what the box had free at its start and at each tic
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [], programs }) }),
     closeTabs: async () => undefined, endBrowser: async () => undefined, killStrays: async () => undefined,
-    freeMemoryMb: () => free, floorMb: 1536, recoveryMs: 0, log: () => undefined,
+    freeMemoryMb: () => free, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined,
     mark: (event, info) => marked.push({ event, info }),
   });
   guard.beginCapture();
@@ -198,7 +198,7 @@ test("a throwing mark sink does not stop the watchdog ending an over-limit brows
   const guard = createBrowserGuard({
     watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [{ pid: 3, type: "renderer", mb: 5300 }], programs: [] }) }),
     closeTabs: async () => undefined, endBrowser: async () => { calls.push("endBrowser"); }, killStrays: async () => undefined,
-    freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: (line) => logged.push(line),
+    freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: (line) => logged.push(line),
     mark: (event) => { if (event !== "browserEnded") throw new Error("sink gone"); },
   });
   guard.beginCapture().failure.catch(() => undefined);
@@ -206,4 +206,32 @@ test("a throwing mark sink does not stop the watchdog ending an over-limit brows
   assert.deepEqual(calls, ["endBrowser"]);
   assert.deepEqual(logged.filter((line) => line.includes("could not record")),
     ["  could not record the boxMemory mark: sink gone", "  could not record the rendererMemory mark: sink gone"]);
+});
+
+const MB = 1024 * 1024;
+
+/** The marks of one tick where `workerMemory` reads the worker's own, and what was logged. */
+async function tickWith(workerMemory: BrowserGuardDependencies["workerMemory"]) {
+  const marked: Parameters<BrowserGuardDependencies["mark"]>[] = [];
+  const logged: string[] = [];
+  const guard = createBrowserGuard({
+    watch: createBrowserMemoryWatch({ limitMb: 2048, read: async () => ({ ok: true, processes: [], programs: [] }) }),
+    closeTabs: async () => undefined, endBrowser: async () => undefined, killStrays: async () => undefined,
+    freeMemoryMb: () => 6000, workerMemory, floorMb: 1536, recoveryMs: 0, log: (line) => { logged.push(line); },
+    mark: (...made) => { marked.push(made); },
+  });
+  guard.beginCapture();
+  await guard.watchTick();
+  return { mark: marked.find(([event]) => event === "rendererMemory")?.[1], logged };
+}
+
+test("a tick's mark says what the worker's own node process holds, in MB (A11-1245)", async () => {
+  const { mark } = await tickWith(() => ({ rss: 1400 * MB, heapUsed: 900 * MB, heapTotal: 1100 * MB, external: 20 * MB + 1, arrayBuffers: 3.6 * MB }));
+  assert.deepEqual(mark?.worker, { rssMb: 1400, heapUsedMb: 900, heapTotalMb: 1100, externalMb: 20, arrayBuffersMb: 4 });
+});
+
+test("a reading of the worker's memory that throws leaves the rest of the mark as it was (A11-1245)", async () => {
+  const { mark, logged } = await tickWith(() => { throw new Error("no usage"); });
+  assert.deepEqual(mark, { largestMb: 0, processType: null, processCount: 0, freeMb: 6000, programs: [], tracked: [], programsMb: 0 });
+  assert.deepEqual(logged, ["  could not read the worker's memory: no usage"]);
 });

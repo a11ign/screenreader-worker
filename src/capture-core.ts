@@ -74,6 +74,7 @@ import {
 import { DEFAULT_BACKEND, documentApisRead, forBackend, runOnScreenReader, type ScreenReaderBackend } from "./screen-reader-backend.ts";
 import { atOwnPace, type OwnPace } from "./own-nvda/pace.ts";
 import { pageTimelineFor, toldToTimeline, type PageTimelineRecorder } from "./page-timeline/recorder.ts";
+import type { TimelineWindow } from "./page-timeline/window.types.ts";
 import { enterAndMarkSealedModal, navigateByStructureThenAudit, walkAndReturn } from "./capture-probes.ts";
 import { DIAGNOSTIC_ONLY, runWalkReturnLoop, type WalkReturnLoop } from "./walk-return-loop.ts";
 import { cleanStartRecord, type CleanStart } from "./clean-start.ts";
@@ -348,7 +349,7 @@ type CaptureRequest = {
     /** A11-1126, for measuring only: the moments our NVDA's keys are held to (`own-nvda/pace.ts`). */
     ownPace?: OwnPace;
     /** A11-1138, for finding causes only: record what the page did (`page-timeline/recorder.ts`). */
-    pageTimeline?: boolean;
+    pageTimeline?: boolean | TimelineWindow;
     /** A11-1183, for finding causes only: the Tab walk and the keyboard's return, over and over (`walk-return-loop.ts`). Never a reading. */
     walkReturnLoop?: WalkReturnLoop;
 } & OwnNvdaWaits;

@@ -4,6 +4,7 @@
 import { bounded } from "./bounds.ts";
 import { join, type Listed, type MediaAction } from "./join.ts";
 import { LIMITS, PAGE_TIMELINE_MARK, type Entry, type Limits, type PageTimeline } from "./record.ts";
+import type { WindowRecord } from "./window.types.ts";
 import { readTrace, type TraceEvent } from "./trace.ts";
 
 const UNSEEN = [
@@ -46,11 +47,12 @@ function onEpochClock(entries: Entry[], { startedAt, endedAt, startOffset, endOf
 const round = (value: number | null) => (value === null ? null : Math.round(value * 10) / 10);
 
 /** What the recorder holds once the browser has said all it will. */
-export type Recorded = { seen: Seen; listeners: Listed[]; readings: Readings; token: string };
+export type Recorded = { seen: Seen; listeners: Listed[]; readings: Readings; token: string; window?: WindowRecord };
 
-export function recordOf({ seen, listeners, readings, token }: Recorded, limits: Limits): PageTimeline {
+export function recordOf({ seen, listeners, readings, token, window }: Recorded, limits: Limits): PageTimeline {
   const { startOffset, endOffset } = readings;
-  const joined = join({ trace: readTrace(seen.events, token, LIMITS.text), media: seen.media, listeners });
+  const media = mediaInside(seen.media, readings, window);
+  const joined = join({ trace: readTrace(seen.events, token, LIMITS.text), media, listeners });
   const timed = startOffset === null ? [] : onEpochClock(joined.entries, readings);
   const { entries, dropped } = bounded(timed, limits);
   const lastEventUs = seen.events.reduce((latest, event) => Math.max(latest, event.ts), 0);
@@ -65,14 +67,30 @@ export function recordOf({ seen, listeners, readings, token }: Recorded, limits:
     },
     cost: { startMs: readings.startMs, listMs: readings.listMs, readMs: readings.readMs, traceBufferPercent: seen.bufferPercent() },
     dropped: {
-      ...dropped, elementsNotWatched: joined.notWatched,
+      ...dropped, elementsNotWatched: window ? null : joined.notWatched,
       lostFromEpochMs: readings.lost && startOffset !== null ? Math.round(lastEventUs / 1000 + startOffset) : null,
     },
     quiet: joined.quiet,
     unseen: UNSEEN,
     error: readings.error,
+    ...(window && { window }),
     entries,
   };
+}
+
+/**
+ * The `Media` domain speaks with the trace off too, so of `media` only what is inside `window` is kept, placed on the
+ * worker's clock by `readings`.
+ */
+function mediaInside(media: MediaAction[], readings: Readings, window: WindowRecord | undefined): MediaAction[] {
+  if (!window) return media;
+  const { openedAtEpochMs, closedAtEpochMs } = window;
+  const { startOffset, endedAt } = readings;
+  if (openedAtEpochMs === null || startOffset === null) return [];
+  return media.filter(({ at }) => {
+    const epoch = at / 1000 + startOffset;
+    return epoch >= openedAtEpochMs && epoch <= (closedAtEpochMs ?? endedAt);
+  });
 }
 
 /** The one log line about timelines: numbers only, never an entry, a node or an address. `null` without one. */
