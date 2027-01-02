@@ -47,6 +47,17 @@ export interface StreamEvent {
   api?: "virtualBuffer" | "uia" | null;
   file?: string;
   count?: number;
+  /** `rawKey` and `read` (A11-1296), sent only with the add-on's tree record on. */
+  vkCode?: number;
+  scanCode?: number;
+  extended?: boolean;
+  injected?: boolean;
+  pressed?: boolean;
+  kind?: "text" | "fields" | "search";
+  changes?: number;
+  start?: number;
+  end?: number;
+  ms?: number;
   where?: string;
   message?: string;
   /** `near` (A11-1091): the place and text of where the next key reads, and how the focus object stands. */

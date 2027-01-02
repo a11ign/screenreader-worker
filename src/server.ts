@@ -62,6 +62,7 @@ import { frozenPageOptionsFor } from "./frozen-page.ts";
 import { pageTimelineOptionFor } from "./page-timeline/request.ts";
 import { walkReturnLoopOptionFor } from "./walk-return-loop.ts";
 import { pageTimelineLogLine } from "./page-timeline/assemble.ts";
+import { treeRecordingField, treeRecordingLogLine } from "./own-nvda/tree-recording.ts";
 import { answerClock } from "./start-timing.ts";
 import { edgePolicy, guestDiagnostics, guidepupNvdaFolder, processCounts, redactRelaySecrets, screenReaderState,
   screenReaderDefaults, treeSize } from "./diagnostics.ts";
@@ -1710,10 +1711,14 @@ export async function runCapture(res: Untyped, /** @type {any} */ { url, opts, c
     log(`  -> ${result.transcript.length} phrases; afterStart.lastSpoken=${JSON.stringify(after && after.lastSpoken)}`);
     const timeline = pageTimelineLogLine(result.diagnostics);
     if (timeline) log(`  ${timeline}`);
+    const tree = treeRecordingField(result.diagnostics);
+    const treeLine = treeRecordingLogLine(tree);
+    if (treeLine) log(`  ${treeLine}`);
     worked.captures += 1;
     answer(200, {
       ...result,
       ...earlierAttemptsField(earlierAttempts),
+      ...tree,
       // The positive acknowledgement the CLI insists on (ADR 0038, clause 1): only after the sign-in ran to its end.
       ...authAcknowledgement({ auth: opts.auth, marks }),
       screenReader: environment.screenReader,

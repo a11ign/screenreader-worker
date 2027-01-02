@@ -12177,9 +12177,6 @@
     }
   },
   "src/screen-reader-backend.ts": {
-    "clean-code/ai-no-inline-comments": {
-      "count": 1
-    },
     "clean-code/jsdoc-names-every-parameter": {
       "count": 27
     },
@@ -12194,9 +12191,6 @@
     },
     "clean-code/ts-types-in-types-file": {
       "count": 4
-    },
-    "max-lines-per-function": {
-      "count": 1
     },
     "max-params": {
       "count": 1

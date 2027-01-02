@@ -5,6 +5,7 @@ import { expect, rs, test } from "@rstest/core";
 import * as capturePure from "./capture-pure.ts" with { rstest: "importActual" };
 
 import { captureWithNvda } from "./capture-core.ts";
+import { readingWith } from "./screen-reader-backend.ts";
 
 const world = rs.hoisted(() => ({ order: [] as string[], starts: [] as unknown[], opened: [] as unknown[], cleanups: [] as string[], probes: [] as { loadBeforeEveryProbe?: boolean }[] }));
 
@@ -96,4 +97,16 @@ test("a capture asked for the tree record says so to the start it takes and the 
   await captureWithNvda("http://127.0.0.1/", { ownTreeRecording: true });
   expect(world.opened).toEqual([true]);
   expect(world.starts).toEqual([{ timeStart: false, backend: "own", treeRecording: true }]);
+});
+
+test("a capture asked for the tree record has our session collect the order of events, and no other capture does (A11-1296)", async () => {
+  const asked: unknown[] = [];
+  const optionsAfter = async (request: Parameters<typeof captureWithNvda>[1]) => {
+    await captureWithNvda("http://127.0.0.1/", request);
+    readingWith({ beginCapture: (options: unknown) => { asked.push(options); } } as never);
+    readingWith(null);
+  };
+  await optionsAfter({ ownTreeRecording: true });
+  await optionsAfter({ ownTreeRecording: false });
+  expect(asked).toEqual([expect.objectContaining({ treeRecording: true }), expect.not.objectContaining({ treeRecording: expect.anything() })]);
 });

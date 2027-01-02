@@ -5,12 +5,13 @@
  * `captureWithNvda` and the warm-up are the stubs: both would drive a screen reader.
  */
 import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
 import * as desktopPrepare from "./desktop-prepare.ts" with { rstest: "importActual" };
 
-const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], catchUp: [] as unknown[], focusPlace: [] as unknown[], tree: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null }));
+const world = rs.hoisted(() => ({ pauses: [] as unknown[], atOnce: [] as unknown[], catchUp: [] as unknown[], focusPlace: [] as unknown[], tree: [] as unknown[], asked: [] as unknown[], warmUps: 0, held: null as Promise<void> | null, diagnostics: [] as object[], timeline: [] as unknown[] }));
 
 rs.mock("./capture-core.ts", () => ({
   ...captureCore,
@@ -20,15 +21,16 @@ rs.mock("./capture-core.ts", () => ({
   runningBrowserApp: () => captureSetup.runningBrowserApp(),
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean; ownFocusPlace?: string; ownTreeRecording?: boolean }) => {
+  captureWithNvda: async (_url: string, opts: { screenReaderBackend?: string; ownStepPauseMs?: number; ownPressAtOnce?: boolean; ownCatchUp?: boolean; ownFocusPlace?: string; ownTreeRecording?: boolean; pageTimeline?: boolean }) => {
     world.tree.push(opts.ownTreeRecording);
+    world.timeline.push(opts.pageTimeline);
     world.asked.push(opts.screenReaderBackend);
     world.pauses.push(opts.ownStepPauseMs);
     world.atOnce.push(opts.ownPressAtOnce);
     world.catchUp.push(opts.ownCatchUp);
     world.focusPlace.push(opts.ownFocusPlace);
     await world.held;
-    return { transcript: ["a heading"], diagnostics: [] };
+    return { transcript: ["a heading"], diagnostics: world.diagnostics };
   },
 }));
 rs.mock("./capture-setup.ts", () => ({
@@ -46,7 +48,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
-beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], catchUp: [], focusPlace: [], tree: [], asked: [], warmUps: 0, held: null }); });
+beforeEach(() => { Object.assign(world, { pauses: [], atOnce: [], catchUp: [], focusPlace: [], tree: [], asked: [], warmUps: 0, held: null, diagnostics: [], timeline: [] }); });
 
 async function capture(fields: Record<string, unknown>) {
   const response = await fetch(`${base}/capture`, {
@@ -181,4 +183,19 @@ test.each([
 
 test("the tree record is allowed beside an auth that is unset (A11-1258)", () => {
   expect([undefined, null].map((auth) => requestedTreeRecording(true, "own", auth))).toEqual([true, true]);
+});
+
+test("the tree record and the page's timeline are asked for together (A11-1296)", async () => {
+  await capture({ ownTreeRecording: true, pageTimeline: true });
+  expect([world.tree, world.timeline]).toEqual([[true], [true]]);
+});
+
+test("the answer of a recorded capture says whether its record is whole, and no other answer does (A11-1296)", async () => {
+  const plain = await capture({});
+  expect(plain.body).not.toHaveProperty("treeRecording");
+  const summary = { complete: false, buffers: { sent: 1, dropped: 0, cut: 2, bytes: 3 }, keysWithNoBuffer: { count: 1, of: 2 }, readsCut: 0, eventsLost: 0, missing: [] };
+  world.diagnostics = [{ event: "treeRecording", atMs: 1, ...summary }];
+  const recorded = await capture({ ownTreeRecording: true });
+  expect(recorded.body).toMatchObject({ treeRecording: summary });
+  expect(readFileSync(String(process.env.A11Y_SERVER_LOG), "utf8")).toContain("treeRecording: INCOMPLETE, 1 buffers (3 bytes)");
 });
