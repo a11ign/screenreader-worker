@@ -102,10 +102,6 @@ the window (y -66): the closed drawer of part 7, on a scored page. Its 361 trans
 
 The two generated pages were served from the agents host on port 8835, not in frozen mode.
 
-**What each row was held against.** 18171's list was empty in both scored captures on 0.45.0, and 18114 said a dialog was open
-at the start on 0.46.0 and 0.50.0. The one-link and banner pages were not captured on the code before the change, so their
-rows show what 0.52.0 reads, not a difference measured on a box.
-
 **What the banner page also shows, and this change does not mend.** Its heading and link are in no list: the read-through is
 the banner's two lines, `headings`, `links` and `landmarks` are empty with `complete: true`, and the census counts one of
 each. The page focuses a button inside a `role="dialog"` on load, and NVDA 2026.3.2 makes a dialog a browse-mode document of

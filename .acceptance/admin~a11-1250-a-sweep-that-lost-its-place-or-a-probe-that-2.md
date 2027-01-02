@@ -3,6 +3,8 @@
 Step 2 of 2: the released 0.52.0 on one box. Documentation only; the results are in
 `docs/only-item-under-the-caret-a11-1250.md`, "Shown on a box".
 
+The test mends of `845e6d0c`, reverted here, went to A11-1258.
+
 Acceptance:
 
 ```bash
