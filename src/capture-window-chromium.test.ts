@@ -95,7 +95,7 @@ test.skipIf(Boolean(SKIP))(sameRenderer, { timeout: 60_000 }, async () => {
   const browser = await launch("about:blank");
   try {
     const { before, after } = await renderersAroundOpen(browser.port, page.url);
-    assert.deepEqual(after, before);
+    assert.deepEqual([before.length, after], [1, before], "the sized tab's one renderer is the page's");
   } finally {
     await stop(browser, page);
   }
