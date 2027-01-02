@@ -48,7 +48,39 @@ Both names are in `.gitignore`. The same for a11ign's is the ticket's step 3.
 `ownTreeRecording: true` turns the add-on's `treeRecording` on, and `scripts/last-line-nodes.ts` names the nodes. NVDA
 says a line before it moves the cursor there, so each line has two places: `node`, where the cursor stood as it was said,
 and `wentTo`, where its key left it, read from what the NEXT key's script found. A line with no such key after it (the
-capture's last, or one followed by a silent key or a key NVDA runs no script for) says so under `wentTo`. Not yet run on a box: that is the ticket's step 4, after a release.
+capture's last, or one followed by a silent key or a key NVDA runs no script for) says so under `wentTo`.
+
+### On a box (step 4, 2 January 2027): the extra last line of 18120 and 18124 has its node
+
+Worker 0.55.0 (trial, trial core `001316af`) on `a11y-worker-15`, Edge 156.0.4314.42, NVDA 2026.3.2, with the installed
+add-on of run 52845626691 (commit `ccba0b1c`).
+
+- Smoke, 18100 and 18114, `frozenPage: {}`: `fj-20270102T153744Z-0eec3a`, `a11ign-gate-report` (screenreader-fleet 0.18.3)
+  against `fj-20261231T072124Z-2cdeb7`: 2 captures, 0 failed, `withStructure` 2, `CORRECTNESS: ok`.
+- 18120 and 18124, one capture each, `ownTreeRecording: true`, 600 steps, probes typing and dialog:
+  `fj-20270102T153751Z-02a39b`. Both transcripts end with the copyright line and then `blank`.
+- The captures hold the pages' text and stay on the agents host, in `~/.local/share/a11ign/a11-1258/`.
+
+**Where the extra line is, the same on both pages:** a text leaf that is a direct child of the document itself, after the
+last element.
+
+| | 18120 | 18124 |
+|---|---|---|
+| role | the document's (`15`): the text belongs to no element, so it has no tag, ID or ancestors of its own | same |
+| place | child 4 of 4 of the document, after three `div`s; the third holds the `footer` (`contentinfo`) | same |
+| content | one whitespace character, at offset 2514, the buffer's last | one whitespace character, at offset 2543, the buffer's last |
+
+The copyright line is the last `p` inside that `footer`. A script that names elements cannot reach the leaf, which fits
+what A11-937 found. What makes Edge expose it, and the rule by which NVDA makes a line of it, were not read from source.
+A ticket for Foresay is asked for through `writer-request.json`.
+
+**Reading the script's output for this.** A read-through ends by saying `blank` again at the end of the document, so the
+last 3 lines of the `downarrow` run are those repeats, not the first `blank`. Their `node` and `wentTo.node` are the leaf
+above, at the same offset.
+
+**The 64-buffer bound was reached** late in both captures (`cut.documentFull` 2 on 18120 and 3 on 18124, of 103 and 105
+buffers sent), so some lines after the typing probe say `a bound left the buffer out`. The lines above are from early in
+the capture. An add-on of run 53285203757 or later keeps 512 (see part 8).
 
 ## 8. The add-on's 64-buffer bound: gone (A11-1296)
 
