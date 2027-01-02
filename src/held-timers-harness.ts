@@ -1,5 +1,5 @@
 // What the three parts of the held-page tests against a real Chromium share. Not a test, and not deployed. The port
-// comes from `A11Y_CDP_PORT`, which each test file sets before `browser-session.ts` is first imported.
+// comes from `A11Y_CDP_PORT`, which `test-port-setup.ts` sets before each test file.
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";

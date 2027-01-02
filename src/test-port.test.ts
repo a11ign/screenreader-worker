@@ -34,8 +34,8 @@ test("two processes that ask from the same port at once get two different ports"
 
 test("the DevTools port of this test file is claimed: a process that asks from it gets another", async () => {
   const mine = Number(process.env.A11Y_CDP_PORT);
-  const other = await claimer(mine);
   assert.ok(mine >= 10_000, `this file was given a port, ${mine}`);
+  const other = await claimer(mine);
   assert.notEqual(other.port, mine);
 });
 
@@ -52,4 +52,11 @@ test("a port that something else listens on is passed over", async () => {
   await new Promise<void>((resolve) => server.listen(from, "127.0.0.1", resolve));
   onTestFinished(() => { server.close(); });
   assert.notEqual(await claimPort(from), (server.address() as AddressInfo).port);
+});
+
+test("a claim does not keep its process from ending", async () => {
+  const script = `const { claimPort } = await import(${JSON.stringify(RULE)}); await claimPort(${FROM + 300});`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: "inherit", timeout: 20_000 });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 0);
 });

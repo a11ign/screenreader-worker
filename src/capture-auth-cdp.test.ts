@@ -2,7 +2,7 @@
 // port (ADR 0038, PR 4): sign in, land on the requested page through `navigateExisting` (the navigation the capture
 // path uses), and destroy the session afterwards — including when the login failed.
 //
-// `navigateExisting` reads `CDP_PORT` (9222) and takes no port argument, so this launches Chromium on that port and
+// `navigateExisting` reads `CDP_PORT` and takes no port argument, so this launches Chromium on that port and
 // SKIPS, with its reason, if there is no Chromium or the port is taken (a real worker, or another test).
 import { test } from "@rstest/core";
 import assert from "node:assert/strict";
