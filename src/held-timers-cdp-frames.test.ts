@@ -183,7 +183,11 @@ browserTest("frames asked by real tasks wait while the clock stands, and the nex
     const before = (await page.evaluate("asked")) as number;
     await input();
     await page.evaluate("askFromTasks(false)");
-    assert.ok(await page.evaluate(`stamps.filter((at) => at === stamps[0]).length >= ${before}`), "one timestamp for all that waited");
+    const waited = await page.evaluate(`(() => {
+      const pile = stamps.slice(0, ${before}).filter(() => true);
+      return { ran: pile.length, timestamps: new Set(pile).size, isTime: Number.isFinite(pile[0]) };
+    })()`);
+    assert.deepEqual(waited, { ran: before, timestamps: 1, isTime: true }, "one timestamp for all that waited");
     const mark = await end();
     assert.deepEqual(verdictOf(mark), COUNTS);
     assert.equal(mark.documents[0].movedMs, 4000);
