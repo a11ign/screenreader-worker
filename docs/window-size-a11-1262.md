@@ -161,6 +161,58 @@ on it. With and without `--test-type`, a headless Chromium's page saw the same `
 `src/capture-window-windows.test.ts` launches a real Edge as each mode does. Before the change, on CI's Windows runner (Edge 159,
 [run 53308655803](https://github.com/a11ign/screenreader-worker/actions/runs/53308655803)): 1016x636 ordinary, 1016x589 frozen.
 
-### Not yet
+### On two boxes, 2 January 2027 (step 2)
 
-Neither change has been read on a box (step 2): the two sizes, NVDA's focus, the one-box smoke and one `pageTimeline` read.
+a11y-worker-16 and a11y-worker-7, Windows build 26300.9711, Edge 156.0.4314.42, NVDA 2026.3.2, on a trial of 0.55.0 (protocol 75,
+code `28ab6abda190c168`). Both were put back on production afterwards.
+
+The size page, once ordinary (`fj-20270102T150252Z-20f75f`) and once frozen (`fj-20270102T150305Z-247d41`) on each box, 4 captures:
+
+- **1912x948 in both modes, on both boxes.** Step 1's boxes read 1912x948 ordinary and 1912x901 frozen before it.
+- `windowSized.ok`, with the same size as `viewport` and `viewportAtEnd`; no `viewportChanged`; each document heard no `resize`.
+- `windowsActivate.ok`, `documentReady.ok` with the page's title, and the transcript starts with the page's heading.
+
+One capture of page 18100 with `pageTimeline` (`fj-20270102T150323Z-038d5b`, a11y-worker-16): `startMs` 61, `listMs` 280,
+**`readMs` 2440**. One capture of a 150 s walk, so it says that the read worked, not how often a box might wait.
+
+One-box smoke, `fj-20270102T150336Z-0888e1`, a11y-worker-7, pages 18100 and 18114 in frozen mode: both `done` (146 s and 305 s).
+No `reportFocus timed out`, no `NVDA read ""`, no `structure-sweeps-skipped`. `a11ign-gate-report` (screenreader-fleet 0.18.2)
+against the 0.46.0 gate `fj-20261231T072124Z-2cdeb7`:
+
+```
+captures                 2   baseline   129
+failed                   0   baseline     1
+withStructure            2   baseline   129
+allSweepsSkipped         0   baseline     0
+emptyWithStructure       0   baseline     0
+dialogAtStart            0   baseline    14
+walk endings         {"left-page":1,"cap":1}
+baseline endings     {"left-page":72,"stalled":28,"cap":28,"none":1}
+CORRECTNESS: ok
+```
+
+`dialogAtStart` is 0 here and was 1 in the 0.51.0 smoke of the same pages. That is 18114's closed cart drawer, which is
+`visibility: hidden` and counts as closed since A11-1250 (0.52.0); the page's transcript is byte for byte the 0.51.0 one.
+
+## The two browser tests that failed once (merge-queue run 53279393299)
+
+**Neither is mended: neither failure was made to happen by chance again**, so its cause is not known. Each now says more when it fails.
+
+Tried on this host on 2 January 2027, beside busy loops on the other processors: the forced-reload test alone, 200 runs, 0 failed; the
+dialog test alone, 240 runs, 0 failed; and the CI browser job's files on 4 processors, as often as the time allowed, with neither
+failing.
+
+- **`edge-freeze-chromium`, "a browser stopped in the forced reload"** ("Missing expected rejection" after 973 ms). That is less than
+  the watch's 2 s of silence, so the browser was probably never stopped. The stand-in probe dropped the reload's record. It is now kept,
+  the test and its "goes on inside the limit" neighbour assert that the reload's request arrived and the stop was sent, and a failure of the
+  expected rejection or of that assertion prints the record. Forced on a copy (no URL
+  at load): `stopped in the reload: false; the reload's record: {... "error": "the capture recorded no URL at load to load again"}`.
+  That shows what a reload that fails early looks like, not that this is what CI saw. Ruled out: `Page.navigate` replying before the
+  new document is there, which would have let the stand-in `openPage` read `complete` off `about:blank` (it replies after the
+  response's headers).
+- **`dialog-watch-capture-chromium`, "dialogOpened at step 3"** (Tab press 3 "did not answer in 30000 ms"). The harness's DevTools
+  calls had no limit, so the walk's limit could not say which was silent. Each of a press's three calls, and the third
+  press's wait for the dialog (whose own read could hang past its 5 s), now has 20 s and is named:
+  `Tab press 3: the keyUp got no reply in 20000 ms` is what a forced silence on a copy prints.
+
+Neither change touches the worker, so no capture differs by them.
