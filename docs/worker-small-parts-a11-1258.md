@@ -23,7 +23,7 @@ no cause to mend, and a longer limit would hide one nobody has seen. The one fai
 
 Chromium does not report the end of a second, identical fetch of `/orchestra/home/graphql/Location/…` (answered 412),
 although all of its `Content-Length` has come. The guard now ends a request once that many bytes have come over the
-wire. On Linux Chromium without NVDA, the `frozenPage` mark's `idle` on <http://192.168.1.108:18170/>, two runs each:
+wire. On Linux Chromium without NVDA, the `frozenPage` mark's `idle` on the lab page server's page 18170, two runs each:
 
 | | `waitedMs` | `timedOut` |
 |---|---|---|
