@@ -128,6 +128,10 @@ numbered them (`seq`), with its time `t`, its mode, and its step and utterance, 
 wall clock `pageTimeline` uses. A typed step's keys are not named. It needs the add-on build of run 53285203757 or later
 (`own-nvda/builds.ts`): an older one still records, drops past 64 buffers of a document and has no order, and the mark says so.
 
+**Recording changes what a capture reads, so it stays off for figures.** On a page with a carousel a capture with
+`ownTreeRecording` and `pageTimeline` had 30 Tab stops where one without had 54. Such a capture may explain a miss and
+never score one ([`docs/tree-recording-a11-1296.md`](docs/tree-recording-a11-1296.md)).
+
 `ownPace` (A11-1126) **is for measuring only: production never waits this way, and a wait that production needs ends on a
 signal.** It holds our NVDA's keys to the moments of another reader's capture of the same page, to tell the page's time from
 the reader's fault. `{ "checkpoints": [{ "event", "type"?, "nth", "ageMs", "spanMs", "keys" }] }`: each checkpoint is a
