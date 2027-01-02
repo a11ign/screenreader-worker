@@ -1,7 +1,7 @@
 import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { checkDependabotConfig } from "@a11ign/toolchain/dependabot-config";
+import { checkDependabotConfig } from "@hey-proxie/toolchain/dependabot-config";
 
 // THIS REPOSITORY'S `.github/dependabot.yml` AND `.github/workflows/dependabot-auto.yml` ARE THE OUTPUT OF `dependabot-config --write` (A11-253, under
 // A11-251), not hand-written files. The check generates them in memory from the toolchain this repository installs and compares them with the committed

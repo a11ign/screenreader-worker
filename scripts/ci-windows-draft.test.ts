@@ -16,7 +16,7 @@ type Workflow = { on: { pull_request: { types: string[] } }; jobs: Record<string
 
 const CI = parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as Workflow;
 const WINDOWS = "powershell-windows";
-const [GATE] = CI.jobs.gate!.steps;
+const GATE = CI.jobs.gate!.steps.find((step) => step.run !== undefined);
 
 /** Whether `gate` passes when one job ended this way and every other job succeeded. */
 function gatePasses(result: string, { draft, of = WINDOWS }: { draft: boolean; of?: string }): boolean {

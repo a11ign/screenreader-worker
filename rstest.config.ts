@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defineToolchainConfig } from "@a11ign/toolchain/rstest-config";
+import { defineToolchainConfig } from "@hey-proxie/toolchain/rstest-config";
 
 // `runCapture` appends to the file `A11Y_SERVER_LOG` names (default `worker.log` in the working
 // directory). Point it at a per-run temporary folder so a test run never writes into the checkout.
