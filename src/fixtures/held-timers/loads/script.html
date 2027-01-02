@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A script</title>
+<p id="at"></p>
+<script>
+// The page time at which the page acted on its load (A11-1264), once after the load and once after each key.
+const wrote = () => { document.getElementById("at").append(Math.floor(performance.now()) + " "); };
+setInterval(() => {}, 30);
+const load = () => {
+  const script = document.createElement("script");
+  script.src = "answer.js";
+  document.head.append(script);
+};
+setTimeout(load, 150);
+addEventListener("keydown", () => setTimeout(load, 150));
+</script>

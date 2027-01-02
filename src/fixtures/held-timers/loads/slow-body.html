@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A body that ends after its headers</title>
+<p id="at"></p>
+<script>
+// The page time at which the page acted on its load (A11-1264), once after the load and once after each key.
+const wrote = () => { document.getElementById("at").append(Math.floor(performance.now()) + " "); };
+setInterval(() => {}, 30);
+const load = () => fetch("slow-body").then((reply) => reply.text()).then(wrote);
+setTimeout(load, 150);
+addEventListener("keydown", () => setTimeout(load, 150));
+</script>

@@ -47,7 +47,9 @@ const clockSource = (clock: string) => `  const real = {};
     now: realNow, timeOrigin: performance.timeOrigin,
     getEntriesByType: performance.getEntriesByType.bind(performance), getEntriesByName: performance.getEntriesByName.bind(performance),
   };
-  const send = (message) => { try { globalThis[${JSON.stringify(HELD_BINDING)}](JSON.stringify(message)); } catch (error) { void error; } };
+  const send = (message) => {
+    try { globalThis[${JSON.stringify(HELD_BINDING)}](JSON.stringify(message)); return true; } catch (error) { void error; return false; }
+  };
   let now = 0, spun = 0, lastRead = -1, reads = 0;
   const read = () => {
     if (now !== lastRead) { lastRead = now; reads = 0; } else if (++reads >= ${SPIN_READS}) { now += 1; spun += 1; }
@@ -69,6 +71,76 @@ const clockSource = (clock: string) => `  const real = {};
     if (!stamps.has(this)) stamps.set(this, read());
     return stamps.get(this);
   } });
+`;
+
+/**
+ * What the page asks the worker before its clock goes to a later time (A11-1264). The worker knows what the network has
+ * open; a media file is the exception, for a browser may stop fetching one it has enough of, and a player acts on the
+ * element. So the elements still waiting for their present frame go with the question, and wake it when they settle.
+ */
+const GATE_SOURCE = `  const Media = globalThis.HTMLMediaElement;
+  const noted = new Set(), playing = new WeakSet(), mediaIds = new WeakMap();
+  const MEDIA_SETTLED = ["loadeddata", "error", "suspend", "emptied", "abort"];
+  let question = null, asked = 0, media = 0, reading = 0;
+  const lookAgain = () => { if (question) question.done("again"); };
+  // The bodies the page is reading: the browser ends a \`fetch\` only once its body has been read.
+  const countReads = (owner, name) => {
+    const original = owner && owner[name];
+    if (original) owner[name] = function (...args) {
+      reading++;
+      return original.apply(this, args).finally(() => { reading--; lookAgain(); });
+    };
+  };
+  for (const name of ["text", "json", "blob", "arrayBuffer", "bytes", "formData"]) countReads(globalThis.Response && Response.prototype, name);
+  for (const reader of [globalThis.ReadableStreamDefaultReader, globalThis.ReadableStreamBYOBReader]) countReads(reader && reader.prototype, "read");
+  for (const name of ["compileStreaming", "instantiateStreaming"]) countReads(globalThis.WebAssembly, name);
+  if (Media) {
+    const proto = Media.prototype;
+    const load = proto.load, play = proto.play, source = Object.getOwnPropertyDescriptor(proto, "src");
+    proto.load = function (...args) { noted.add(this); return load.apply(this, args); };
+    proto.play = function (...args) {
+      noted.add(this);
+      const promise = play.apply(this, args);
+      playing.add(this);
+      return promise.finally(() => { playing.delete(this); lookAgain(); });
+    };
+    Object.defineProperty(proto, "src", { ...source, set(value) { noted.add(this); source.set.call(this, value); } });
+    if (globalThis.Audio) globalThis.Audio = new Proxy(globalThis.Audio, {
+      construct: (target, args, newTarget) => { const made = Reflect.construct(target, args, newTarget); noted.add(made); return made; },
+    });
+  }
+  // Idle is not done: Chromium says 'suspend' once it has the bytes, before the element has its first frame. It is done
+  // only where the element asks for no more.
+  const idleForGood = (el) => el.networkState === Media.NETWORK_IDLE && (el.getAttribute("preload") === "none"
+    || (el.getAttribute("preload") === "metadata" && el.readyState >= Media.HAVE_METADATA));
+  // An element with no source (empty, or none it can use) or with an error waits for nothing.
+  const isLoading = (el) => !el.error && el.networkState !== Media.NETWORK_EMPTY && el.networkState !== Media.NETWORK_NO_SOURCE
+    && (playing.has(el) || (el.readyState < Media.HAVE_CURRENT_DATA && !idleForGood(el)));
+  // One that is not in the document and waits for nothing is let go: its next load, play or source notes it again.
+  const loadingMedia = () => {
+    if (!Media) return [];
+    for (const el of noted) if (!isLoading(el)) noted.delete(el);
+    return [...new Set([...document.querySelectorAll("video, audio"), ...noted])].filter(isLoading);
+  };
+  const ask = (elements) => new Promise((resolve) => {
+    const seq = ++asked;
+    const done = (verdict, waitedMs) => {
+      if (!question || question.seq !== seq) return;
+      question = null;
+      for (const el of elements) for (const type of MEDIA_SETTLED) el.removeEventListener(type, lookAgain, true);
+      resolve([verdict, waitedMs]);
+    };
+    question = { seq, done };
+    for (const el of elements) {
+      if (!mediaIds.has(el)) mediaIds.set(el, ++media);
+      for (const type of MEDIA_SETTLED) el.addEventListener(type, lookAgain, true);
+    }
+    // With no worker to answer there is nothing to wait for.
+    const waited = elements.map((el) => ({ id: mediaIds.get(el), url: el.currentSrc }));
+    if (!send({ kind: "ask", seq, media: waited, reading: reading > 0 })) done("go");
+  });
+  // The third argument is the worker's own measure of the wait: a round trip is not one.
+  const word = (seq, verdict, waitedMs) => { if (question && question.seq === seq) question.done(verdict, waitedMs); };
 `;
 
 /** The page's timers, kept on the page's clock, and the one runner that calls them. */
@@ -171,6 +243,8 @@ const TIMERS_SOURCE = `  const waiting = new Map();
     const id = nextId++;
     waiting.set(id, { id, type, delay, due: now + delay, handler, args, every });
     if (type === "frameLoops") countFrames(1);
+    // A move that waits for a load runs it: the pump queues behind that move.
+    if (delay === 0) lookAgain();
     if (delay === 0 && !pumping) { pumping = true; real.setTimeout(pump, 0); }
     return id;
   };
@@ -352,7 +426,18 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
     // The worker counts from these, not from the answer: a document replaced during the move never gives one (A11-1012).
     // Sent before each callback, so what the page shows after a callback is never ahead of what the worker was told.
     let told = from, callbacks = 0;
-    const late = () => realNow() - started > ceilingMs;
+    // Time spent waiting for loads is not the page being slow: the worker bounds it apart.
+    let gated = 0;
+    const late = () => realNow() - started - gated > ceilingMs;
+    // Asked before the clock goes to a later time. 'true': a load ended or something is due now, so look again.
+    const held = async () => {
+      const since = realNow();
+      // Woken here (a media event, a zero delay), the page measures its own wait.
+      const [verdict, waitedMs = realNow() - since] = await ask(loadingMedia());
+      gated += waitedMs;
+      if (verdict === "again") await realFrame();
+      return verdict === "again";
+    };
     const tell = () => {
       const at = Math.min(now, end), ran = forInput ? callbacks : 0;
       if (at === told && !ran) return;
@@ -368,13 +453,18 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       callbacks += 1;
       if (++frameCallbacks <= ${FRAMES_PILED_OVER} || firstOfTask) tell();
     };
-    // Runs what falls due up to 'edge'; 'false' at the move's ceiling.
+    // Runs what falls due up to 'edge' and leaves the clock there; 'false' at the move's ceiling.
     const runUpTo = async (edge) => {
       for (;;) {
         const timer = earliest(edge);
+        if (timer && late()) return false;
+        if ((timer ? timer.due : edge) > now) {
+          if (await held()) continue;
+          // Looked up again: one may have been asked for, earlier than this one, while the answer was on its way.
+          now = Math.max(now, earliest(edge)?.due ?? edge);
+          continue;
+        }
         if (!timer) return true;
-        if (late()) return false;
-        now = Math.max(now, timer.due);
         if (isFrame(timer)) {
           const ran = await runFrame(dueNow().filter(isFrame), { late, before: countInFrame });
           tell();
@@ -394,11 +484,11 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
       }
       for (let edge = Math.min(end, from + ${SLICE_MS}); ; edge = Math.min(end, edge + ${SLICE_MS})) {
         if (!await runUpTo(edge)) return ended(true);
-        now = Math.max(now, edge);
         tell();
         settleAnimations();
         await realFrame();
-        if (edge >= end) return ended(false);
+        // Asked once more at the end: a move ends with nothing open, and the reader meets a page at rest.
+        if (edge >= end && !await held()) return ended(false);
       }
     } finally {
       movingForInput = false;
@@ -407,6 +497,7 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
   Object.defineProperty(globalThis, ${JSON.stringify(PAGE_KEY)}, { value: {
     real,
     advance,
+    word,
     waiting: waitingNow,
     // \`again\`: the preparation has ended, and what it caused is not the page's own doing (A11-1104).
     watch: (again) => {
@@ -427,5 +518,5 @@ const MOVE_SOURCE = `  // An animation with an end is put there, so \`animatione
 /** Runs in every new document, BEFORE the runaway-interval rule wraps the timers, so that rule still sees the page's own callbacks. */
 export function pageClockSource(clock: string): string {
   return `(() => {
-${clockSource(clock)}${TIMERS_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
+${clockSource(clock)}${GATE_SOURCE}${TIMERS_SOURCE}${INPUT_SOURCE}${CHANGES_SOURCE}${MOVE_SOURCE}})();`;
 }

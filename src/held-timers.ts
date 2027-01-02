@@ -23,8 +23,15 @@ export const INPUT_CEILING_MS = 5_000;
 export const UNPROMPTED_VOID_OVER = 1_000;
 /** A page that cannot even answer (a dialog, an endless loop) is given this much longer than its ceiling. */
 const REPLY_GRACE_MS = 500;
-/** The longest an input's move keeps the worker waiting, in real time: its ceiling, then the grace for no answer. */
-export const LONGEST_INPUT_MOVE_MS = INPUT_CEILING_MS + REPLY_GRACE_MS;
+/**
+ * How long a load holds the page's clock, and how long a whole preparation or input waits for its loads (A11-1264). The
+ * length of `IDLE_MAX_MS`, which `frozen-page.ts` takes for "never ends"; not imported, for that file imports this one.
+ */
+export const LOAD_LIMIT_MS = 10_000;
+/** An XHR or fetch address asked for more often than this at one page time no longer holds the clock there. */
+export const REPEATS_HELD = 10;
+/** The longest an input's move keeps the worker waiting, in real time: its ceiling, its loads, the grace for no answer. */
+export const LONGEST_INPUT_MOVE_MS = INPUT_CEILING_MS + LOAD_LIMIT_MS + REPLY_GRACE_MS;
 const DOCUMENT_CAP = 100;
 
 // ---- the worker's own page scripts ------------------------------------------------------------------------------
@@ -109,7 +116,10 @@ const emptyDocument = (origin: string, path: string, hidden: boolean, atEpochMs:
 
 type Untyped = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- CDP's JSON and a payload the page wrote
 
-export type HeldEvents = { input: (activation: boolean) => void; activated: () => void; loaded: (contextId: number) => void };
+export type HeldEvents = {
+  input: (activation: boolean) => void; activated: () => void; loaded: (contextId: number) => void;
+  ask?: (contextId: number, question: ReturnType<typeof questionOf>) => void;
+};
 
 function noteVisibility(record: HeldDocument, hidden: boolean, atEpochMs: number) {
   record.hidden = hidden;
@@ -168,7 +178,7 @@ export function createHeldRecord(events?: HeldEvents, now: () => number = Date.n
     }
   };
   const handlers: Record<string, (params: Untyped) => void> = {
-    "Runtime.bindingCalled": (p) => { if (p.name === HELD_BINDING) onReport(p.executionContextId, p.payload); },
+    "Runtime.bindingCalled": (p) => { if (p.name === HELD_BINDING && !isQuestion(p, events)) onReport(p.executionContextId, p.payload); },
     "Runtime.executionContextDestroyed": (p) => { live.delete(p.executionContextId); },
     "Runtime.executionContextsCleared": () => { live.clear(); },
   };
@@ -178,6 +188,23 @@ export function createHeldRecord(events?: HeldEvents, now: () => number = Date.n
     live: () => [...live],
     documents: () => documents,
   };
+}
+
+/** Whether a binding's report, its `executionContextId` and `payload`, is a document's question before its clock goes on, handed to `events` if it is. */
+function isQuestion({ executionContextId, payload }: Untyped, events?: HeldEvents) {
+  const question = questionIn(String(payload));
+  if (question) events?.ask?.(executionContextId, question);
+  return question !== null;
+}
+
+/** The question in a binding's `payload`, or null: the page can call the binding too, with anything. */
+function questionIn(payload: string) {
+  const message = payload.startsWith('{"kind":"ask"') ? parsedOrNull(payload) : null;
+  return Array.isArray(message?.media) ? questionOf(message) : null;
+}
+
+function parsedOrNull(text: string) {
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 type Send = (method: string, params?: object) => Promise<Untyped>;
@@ -190,6 +217,8 @@ export type PageClockSeams = {
   flush: () => Promise<unknown>;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
+  /** The wait for loads (`createLoadGate`); absent where nothing reports any. */
+  gate?: Pick<ReturnType<typeof createLoadGate>, "begin" | "waitedMs">;
 };
 
 type Advanced = { ceiling: boolean; movedMs: number; waiting: Parked; spunMs: number };
@@ -209,10 +238,9 @@ async function moveDocument(seams: PageClockSeams, [contextId, document]: [numbe
   const started = seams.now();
   // A pile at the start, or one that rose since: a move that runs part of a pile ends with less than the limit waiting.
   const [piledBefore, pilesBefore] = [document.framesPiled, document.framePiles];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const silent = new Promise<"silent">((resolve) => { timer = setTimeout(() => resolve("silent"), ceilingMs + REPLY_GRACE_MS); });
-  const answer = await Promise.race([seams.evaluate(advanceExpression(ms, ceilingMs, forInput), contextId), silent]);
-  clearTimeout(timer);
+  const silence = silenceAfter(ceilingMs + REPLY_GRACE_MS, () => seams.gate?.waitedMs() ?? 0);
+  const answer = await Promise.race([seams.evaluate(advanceExpression(ms, ceilingMs, forInput), contextId), silence.isOver]);
+  silence.stop();
   const result = answer === "silent" ? null : answer as Advanced | null | undefined;
   if (result) {
     document.parked = result.waiting;
@@ -228,6 +256,20 @@ async function moveDocument(seams: PageClockSeams, [contextId, document]: [numbe
     });
   }
   return { ceiling, piled, movedMs: result?.movedMs ?? 0 };
+}
+
+/** "silent" after `ms` with no answer. A page that waits for its loads is not silent: what is `waited` is added. */
+function silenceAfter(ms: number, waited: HeldGuardSeams["now"]) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let granted = waited();
+  const wait = (forMs: number, done: (silent: "silent") => void) => {
+    timer = setTimeout(() => {
+      const [more, added] = [waited() - granted, granted];
+      granted = added + more;
+      return more > 0 ? wait(more, done) : done("silent");
+    }, forMs);
+  };
+  return { isOver: new Promise<"silent">((resolve) => wait(ms, resolve)), stop: () => clearTimeout(timer) };
 }
 
 /** One move at a time, in the order asked. */
@@ -282,14 +324,15 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, noteCei
      * for between them. `OPENING_MS` begins a preparation, which has its own real-time ceiling.
      */
     move: (untilMs: number, networkIdle: () => Promise<unknown>) => queued(async () => {
+      if (untilMs === OPENING_MS) seams.gate?.begin();
       if (untilMs === OPENING_MS) {
         spentMs = 0;
         met = { ceiling: false, piled: false };
       }
       for (let documents = short(untilMs); documents.length > 0 && spentMs < OPENING_CEILING_MS; documents = short(untilMs)) {
-        const start = seams.now();
+        const [start, waited] = [seams.now(), seams.gate?.waitedMs() ?? 0];
         const moved = await step(untilMs, documents);
-        spentMs += seams.now() - start;
+        spentMs += seams.now() - start - ((seams.gate?.waitedMs() ?? 0) - waited);
         // The capture's clock counts the first preparation; a later one brings a reloaded document to the same place.
         if (!opened) {
           totals.beforeReadingMs += moved.movedMs;
@@ -303,6 +346,7 @@ function createOpening(seams: PageClockSeams, { queued, moveAll, totals, noteCei
     loaded: (contextId: number) => queued(async () => {
       if (!opened) return;
       const documents = seams.record.live().filter(([id]) => id === contextId);
+      seams.gate?.begin();
       const moved = await moveAll({ ms: OPENING_MS, ceilingMs: OPENING_CEILING_MS, input: null }, documents);
       for (const [, document] of documents) if (!moved.ceiling) had.set(document, OPENING_MS);
       await seams.evaluate(watchExpression(false), contextId);
@@ -338,6 +382,7 @@ export function createPageClock(seams: PageClockSeams) {
     while (owed > 0) {
       owed -= 1;
       const input = totals.inputs - owed;
+      seams.gate?.begin();
       totals.movedMs += (await moveAll({ ms: PER_INPUT_MS, ceilingMs: INPUT_CEILING_MS, input })).movedMs;
     }
   });
@@ -391,16 +436,19 @@ export type HeldGuardSeams = Pick<PageClockSeams, "now" | "sleep"> & {
 
 /**
  * The frozen guard's side of the hold: `install` goes in before the prelude, `handle` takes the session's events,
- * `openingMove` and `startWatching` prepare the reading and `writeMark` ends the capture.
+ * `openingMove` and `startWatching` prepare the reading and `writeMark` ends the capture. A load is given up after
+ * `loadLimitMs`.
  */
-export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sleep">) {
+export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sleep">, loadLimitMs = LOAD_LIMIT_MS) {
+  const gate = createLoadGate(seams, loadLimitMs);
   const record = createHeldRecord({
+    ask: gate.ask,
     input: (activation) => clock.input(activation),
     activated: () => clock.activated(),
     loaded: (contextId) => clock.loaded(contextId),
   }, seams.now);
   const clock = createPageClock({
-    ...seams, record,
+    ...seams, record, gate,
     flush: () => seams.send("Runtime.evaluate", { expression: "0" }).catch(() => undefined),
     evaluate: async (expression, contextId) => {
       try {
@@ -409,7 +457,7 @@ export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sl
     },
   });
   return {
-    handle: record.handle,
+    handle: (message: Untyped) => { record.handle(message); gate.handle(message); },
     clock,
     async install() {
       await seams.send("Runtime.enable");
@@ -424,10 +472,349 @@ export function createTimerHold(seams: Pick<HeldGuardSeams, "send" | "now" | "sl
         markedAtEpochMs: seams.now(),
         documents: record.documents(),
         workers: (byType.worker ?? 0) + (byType.shared_worker ?? 0) + (byType.service_worker ?? 0),
-        outOfProcessFrames: byType.iframe ?? 0,
+        outOfProcessFrames: byType.iframe ?? 0, loads: gate.closingReport(),
         ...verdict,
       });
       setHoldingTimers(false);
     },
   };
+}
+
+const ENDLESS_TYPES = new Set(["EventSource", "WebSocket"]);
+const UNTOLD_TYPES = new Set(["Ping", "Prefetch", "Preflight", "CSPViolationReport", "Manifest"]);
+const REPEATABLE_TYPES = new Set(["XHR", "Fetch"]);
+
+const askedMedia = (element: Untyped) => ({ id: Number(element?.id), url: String(element?.url) });
+
+/** What a document asks before its clock goes on, out of its report, `message`. */
+const questionOf = (message: Untyped) => ({
+  seq: Number(message.seq), media: (message.media as Untyped[]).map(askedMedia), isReading: message.reading === true,
+});
+
+const pendingOf = (seq: number, askedAt: number) => ({ seq, askedAt });
+
+const loadGateState = ({ now, send }: Pick<HeldGuardSeams, "now" | "send">, limitMs: number) => ({
+  now, send, limitMs,
+  book: new LoadBook(now, limitMs),
+  asking: new Map<number, ReturnType<typeof pendingOf>>(),
+  endsSeen: new Map<number, number>(),
+  totalMs: 0,
+  atBeginMs: 0,
+  since: undefined as number | undefined,
+  timer: undefined as ReturnType<typeof setTimeout> | undefined,
+});
+
+/**
+ * The page's question before its clock goes to a later time (A11-1264). "go": nothing it can act on is open and nothing
+ * has ended since it last asked. "again": a load ended, so what it causes has still to happen at the present time. While
+ * loads are open and none ends, the question waits, `limitMs` at most for a load. The clock stands for `limitMs` at
+ * most in a whole preparation or input, between questions too: after that the answer is "go", whatever the page loads.
+ * `seams` are the worker's clock and the session the answer goes back on.
+ */
+export function createLoadGate(seams: Pick<HeldGuardSeams, "now" | "send">, limitMs = LOAD_LIMIT_MS) {
+  const gate = loadGateState(seams, limitMs);
+  return {
+    handle: (message: Untyped) => onSessionEvent(gate, message),
+    ask: (contextId: number, question: ReturnType<typeof questionOf>) => ask(gate, contextId, question),
+    begin: () => begin(gate),
+    waitedMs: () => waitedMs(gate),
+    closingReport: () => closingReport(gate),
+  };
+}
+
+/** A preparation or an input has the whole limit of the `gate`: what the clock stood for before it is not counted to it. */
+function begin(gate: ReturnType<typeof loadGateState>) {
+  stopWaiting(gate);
+  Object.assign(gate, { atBeginMs: gate.totalMs, since: gate.asking.size > 0 ? gate.now() : undefined });
+}
+
+/** Every session's events, `message`, reach the `gate`: a worker and a frame in another process load for the page too. */
+function onSessionEvent(gate: ReturnType<typeof loadGateState>, message: Untyped) {
+  if (message.method === "Runtime.executionContextDestroyed") forget(gate, message.params?.executionContextId);
+  else if (message.method === "Runtime.executionContextsCleared") forgetAll(gate);
+  else gate.book.handle(message);
+  if (gate.asking.size > 0) settle(gate);
+}
+
+function ask(gate: ReturnType<typeof loadGateState>, contextId: number, question: ReturnType<typeof questionOf>) {
+  gate.book.reads(contextId, question);
+  gate.book.media(contextId, question.media);
+  gate.asking.set(contextId, pendingOf(question.seq, gate.now()));
+  Object.assign(gate, { since: gate.since ?? gate.now() });
+  settle(gate);
+}
+
+/** What the mark says of the `gate`'s loads; nothing waits on it afterwards. */
+function closingReport(gate: ReturnType<typeof loadGateState>) {
+  gate.asking.clear();
+  settle(gate);
+  stopWaiting(gate);
+  return { waitedMs: Math.round(waitedMs(gate)), ...gate.book.report() };
+}
+
+/** Answers what the `gate` can answer, and wakes at the limit for what cannot. */
+function settle(gate: ReturnType<typeof loadGateState>) {
+  clearTimeout(gate.timer);
+  if (gate.asking.size > 0) giveUpWhatIsDue(gate);
+  for (const [contextId, pending] of gate.asking) answerIfDue(gate, contextId, pending);
+  if (gate.asking.size > 0) waitForLimit(gate);
+}
+
+function giveUpWhatIsDue(gate: ReturnType<typeof loadGateState>) {
+  gate.book.giveUpOverdue();
+  if (leftMs(gate) <= 0) gate.book.giveUpAll();
+}
+
+function answerIfDue(gate: ReturnType<typeof loadGateState>, contextId: number, { seq, askedAt }: ReturnType<typeof pendingOf>) {
+  const hasEnded = gate.book.ends() > (gate.endsSeen.get(contextId) ?? 0);
+  const isSpent = leftMs(gate) <= 0;
+  if (!isSpent && !hasEnded && gate.book.size() > 0) return;
+  gate.asking.delete(contextId);
+  gate.endsSeen.set(contextId, gate.book.ends());
+  const isAgain = hasEnded && !isSpent;
+  if (!isAgain) goOn(gate);
+  const word = `${seq}, "${isAgain ? "again" : "go"}", ${gate.now() - askedAt}`;
+  answer(gate, contextId, `globalThis.${PAGE_KEY}?.word(${word})`);
+}
+
+/** The `gate` lets the clock go to a later time: it stands no longer unless another document still asks. */
+function goOn(gate: ReturnType<typeof loadGateState>) {
+  gate.book.moved();
+  if (gate.asking.size === 0) stopWaiting(gate);
+}
+
+/** `send`s the `expression` to the document `contextId`; one that went while it waited cannot be told. */
+function answer({ send }: ReturnType<typeof loadGateState>, contextId: number, expression: string) {
+  void send("Runtime.evaluate", { expression, contextId }).catch(() => undefined);
+}
+
+function waitForLimit(gate: ReturnType<typeof loadGateState>) {
+  const untilLimitMs = Math.min(leftMs(gate), gate.book.nextLimitMs());
+  const timer = setTimeout(() => settle(gate), Math.max(1, untilLimitMs));
+  Object.assign(gate, { timer });
+}
+
+function stopWaiting(gate: ReturnType<typeof loadGateState>) {
+  Object.assign(gate, { totalMs: waitedMs(gate), since: undefined });
+}
+
+/** Real time spent waiting so far on the clock `now`: `totalMs`, and the wait under way `since` it began. */
+function waitedMs({ totalMs, since, now }: ReturnType<typeof loadGateState>) {
+  return totalMs + (since === undefined ? 0 : now() - since);
+}
+
+function leftMs(gate: ReturnType<typeof loadGateState>) {
+  return gate.limitMs - (waitedMs(gate) - gate.atBeginMs);
+}
+
+function forget(gate: ReturnType<typeof loadGateState>, contextId: number) {
+  gate.asking.delete(contextId);
+  gate.book.forget(contextId);
+  if (gate.asking.size === 0) stopWaiting(gate);
+}
+
+function forgetAll(gate: ReturnType<typeof loadGateState>) {
+  for (const contextId of gate.asking.keys()) forget(gate, contextId);
+  stopWaiting(gate);
+}
+
+/** One load from the moment `since`, on the `session` and in the frame and document its `event` names. */
+const loadOf = (event: Untyped, session: string, since: number) => ({
+  type: String(event.type ?? "Other"), url: String(event.request?.url ?? ""), since, session,
+  frameId: String(event.frameId ?? ""), loaderId: String(event.loaderId ?? ""),
+  contextId: -1,
+  isAnswered: false,
+});
+
+const lostLoad = ({ type, url }: ReturnType<typeof loadOf>, openMs: number) => ({ type, ...addressOf(url), openMs });
+
+/** Never a query string, and of a `data:` or `blob:` `url` only its kind: the rest of one is the page's content. */
+function addressOf(url: string) {
+  if (!URL.canParse(url)) return { origin: "", path: "" };
+  const { origin, pathname, protocol } = new URL(url);
+  const isContent = protocol === "data:" || protocol === "blob:";
+  return isContent ? { origin: protocol, path: "" } : { origin, path: pathname };
+}
+
+const withoutQuery = (url: string) => url.split(/[#?]/, 1)[0];
+
+/**
+ * What the page can act on and has not had: every request the browser reports, and the media the page asks with. A load
+ * `isAnswered` is a `fetch` of the page's whose response has come: it holds only while the page reads a body.
+ */
+class LoadBook {
+  private endCount = 0;
+  private readonly open = new Map<string, ReturnType<typeof loadOf>>();
+  private readonly askedAt = new Map<string, number>();
+  private readonly neverAgain = new Set<string>();
+  private readonly reading = new Set<number>();
+  private readonly endless: Record<string, number> = {};
+  private readonly givenUp = { count: 0, first: [] as ReturnType<typeof lostLoad>[] };
+  private readonly handlers = new Map(Object.entries({
+    "Network.requestWillBeSent": (event: Untyped, session: string) => this.sent(event, session),
+    "Network.responseReceived": (event: Untyped, session: string) => this.answered(event, session),
+    "Network.loadingFinished": (event: Untyped, session: string) => this.finished(event, session),
+    "Network.loadingFailed": (event: Untyped, session: string) => this.finished(event, session),
+    "Network.webSocketCreated": () => this.countEndless("WebSocket"),
+    "Page.frameNavigated": (event: Untyped, session: string) => this.navigated(event.frame, session),
+    "Page.frameStoppedLoading": (event: Untyped) => this.stopped(event.frameId),
+    "Page.frameDetached": (event: Untyped) => this.detached(event),
+    "Target.detachedFromTarget": (event: Untyped) => this.endWhere((load) => load.session === event.sessionId),
+  }));
+
+  private readonly now: HeldGuardSeams["now"];
+  private readonly limitMs: number;
+
+  constructor(now: HeldGuardSeams["now"], limitMs: number) {
+    this.now = now;
+    this.limitMs = limitMs;
+  }
+
+  handle({ method, params, sessionId }: Untyped) {
+    this.handlers.get(method)?.(params ?? {}, sessionId ?? "");
+  }
+
+  /** The media one document, `contextId`, says it still waits for: one it no longer names in `asked` has ended. */
+  media(contextId: number, asked: ReturnType<typeof askedMedia>[]) {
+    const named = new Map(asked.map(({ id, url }) => [`media:${contextId}:${id}`, url]));
+    for (const [key, load] of this.open) if (load.contextId === contextId && !named.has(key)) this.end(key);
+    for (const [key, url] of named) this.openMedia(key, { ...loadOf({ type: "Media", request: { url } }, "", this.now()), contextId });
+  }
+
+  /** Whether one document, `contextId`, `isReading` a response's body as it asks: its limit counts from the read. */
+  reads(contextId: number, { isReading }: ReturnType<typeof questionOf>) {
+    if (!isReading) return void this.reading.delete(contextId);
+    if (this.reading.size === 0) this.restartAnswered();
+    this.reading.add(contextId);
+  }
+
+  forget(contextId: number) {
+    this.reading.delete(contextId);
+    this.endWhere((load) => load.contextId === contextId);
+  }
+
+  /** Gives up what has been open for the limit, so that none of it is waited for again. */
+  giveUpOverdue() {
+    for (const [key, load] of this.holding()) if (this.now() - load.since >= this.limitMs) this.giveUp(key, load);
+  }
+
+  giveUpAll() {
+    for (const [key, load] of this.holding()) this.giveUp(key, load);
+  }
+
+  /** Real time until the oldest open load reaches the limit. */
+  nextLimitMs() {
+    return Math.min(...this.holding().map(([, load]) => load.since + this.limitMs - this.now()));
+  }
+
+  size() {
+    return this.holding().length;
+  }
+
+  ends() {
+    return this.endCount;
+  }
+
+  /** The clock goes on: the repeats are counted from here. */
+  moved() {
+    this.askedAt.clear();
+  }
+
+  report() {
+    return { givenUp: this.givenUp, endless: this.endless };
+  }
+
+  private holding() {
+    return [...this.open].filter(([, load]) => !load.isAnswered || this.reading.size > 0);
+  }
+
+  private sent(event: Untyped, session: string) {
+    const key = `${session}:${event.requestId}`;
+    const known = this.open.get(key);
+    if (known) this.open.set(key, { ...known, url: String(event.request?.url) });
+    else this.begin(key, loadOf(event, session, this.now()));
+  }
+
+  private begin(key: string, load: ReturnType<typeof loadOf>) {
+    if (ENDLESS_TYPES.has(load.type)) this.countEndless(load.type);
+    else if (this.holds(load)) this.open.set(key, load);
+  }
+
+  /** By `type` and `url`. Media is the page's to say: a browser may stop fetching a file it has enough of. */
+  private holds({ type, url }: ReturnType<typeof loadOf>) {
+    if (type === "Media" || UNTOLD_TYPES.has(type)) return false;
+    return !REPEATABLE_TYPES.has(type) || this.isNewEnough(withoutQuery(url));
+  }
+
+  private isNewEnough(address: string) {
+    if (this.neverAgain.has(address)) return false;
+    const times = (this.askedAt.get(address) ?? 0) + 1;
+    this.askedAt.set(address, times);
+    return times <= REPEATS_HELD;
+  }
+
+  private openMedia(key: string, load: ReturnType<typeof loadOf>) {
+    if (!this.open.has(key) && !this.neverAgain.has(key)) this.open.set(key, load);
+  }
+
+  /**
+   * Chromium reports the end of a `fetch` body only once the page has read it, so one the page leaves alone would never
+   * end. The response of `requestId` is what the page waits for. A worker's `session` has no page script to say what it reads.
+   */
+  private answered({ requestId }: Untyped, session: string) {
+    const load = this.open.get(`${session}:${requestId}`);
+    if (session !== "" || load?.type !== "Fetch") return;
+    load.isAnswered = true;
+    this.endCount += 1;
+  }
+
+  /** The end of `requestId`: a dedicated worker's script is sent on one `session` and finished on another (A11-1046). */
+  private finished({ requestId }: Untyped, session: string) {
+    const key = `${session}:${requestId}`;
+    if (this.open.has(key)) return this.end(key);
+    for (const other of this.open.keys()) if (other.endsWith(`:${requestId}`)) this.end(other);
+  }
+
+  /** A replaced `frame` document takes its loads (A11-943): the top one all of its `session`'s, another's its own. */
+  private navigated(frame: Untyped, session: string) {
+    const isOfFrame = (load: ReturnType<typeof loadOf>) => load.session === session && (!frame.parentId || load.frameId === frame.id);
+    this.endWhere((load) => isOfFrame(load) && load.loaderId !== String(frame.loaderId));
+  }
+
+  /** A navigation of `frameId` answered with 204 ends with no network event of its own. */
+  private stopped(frameId: string) {
+    this.endWhere((load) => load.type === "Document" && load.frameId === frameId);
+  }
+
+  private detached({ frameId, reason }: Untyped) {
+    if (reason === "remove") this.endWhere((load) => load.frameId === frameId);
+  }
+
+  private restartAnswered() {
+    for (const load of this.open.values()) if (load.isAnswered) load.since = this.now();
+  }
+
+  private giveUp(key: string, load: ReturnType<typeof loadOf>) {
+    this.refuse(key, load);
+    this.givenUp.count += 1;
+    if (this.givenUp.first.length < HELD_LIST_CAP) this.givenUp.first.push(lostLoad(load, this.now() - load.since));
+    this.end(key);
+  }
+
+  private refuse(key: string, { type, url }: ReturnType<typeof loadOf>) {
+    if (REPEATABLE_TYPES.has(type)) this.neverAgain.add(withoutQuery(url));
+    if (type === "Media") this.neverAgain.add(key);
+  }
+
+  private countEndless(type: string) {
+    this.endless[type] = (this.endless[type] ?? 0) + 1;
+  }
+
+  private endWhere(isMatch: (load: ReturnType<typeof loadOf>) => boolean) {
+    for (const [key, load] of this.open) if (isMatch(load)) this.end(key);
+  }
+
+  private end(key: string) {
+    if (this.open.delete(key)) this.endCount += 1;
+  }
 }
