@@ -352,10 +352,10 @@ class Session {
     return done;
   }
 
-  start(timing: Pick<OwnNvdaOptions, "logFile" | "onSpawned"> = {}): Promise<void> {
+  start(asked: Pick<OwnNvdaOptions, "logFile" | "onSpawned" | "treeRecording"> = {}): Promise<void> {
     return this.serially(async () => {
       await this.shutDown(); // a session forgotten without being stopped is cold-started, never adopted
-      const nvda = await this.startNvda({ ...this.options, ...timing });
+      const nvda = await this.startNvda({ ...this.options, ...asked });
       this.running = { nvda, client: new AddonClient(nvda.channel) };
       this.failure = null;
       // Here, and not at first use: the check that NVDA speaks would judge an outdated add-on mute, and restart it.
@@ -1162,7 +1162,7 @@ export function ownNvdaSession(options: OwnNvdaOptions, deps: OwnSessionDeps = {
       },
     },
     // guidepup's per-call options say how it captures; a step here ends on what NVDA says it has done.
-    start: (options) => session.start(options as Pick<OwnNvdaOptions, "logFile" | "onSpawned"> | undefined),
+    start: (options) => session.start(options as Pick<OwnNvdaOptions, "logFile" | "onSpawned" | "treeRecording"> | undefined),
     stop: () => session.stop(),
     press: (key) => session.press(key),
     perform,

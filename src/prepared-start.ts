@@ -10,7 +10,8 @@ import { errorText } from "./error-text.ts";
 
 export const PREPARED_MAX_AGE_MS = 2 * 60_000;
 
-export type StartRequest = { backend: string; browser: string; launchArgs: readonly string[] };
+/** `treeRecording` is an NVDA made with the add-on's tree record on (A11-1258): neither kind serves the other's capture. */
+export type StartRequest = { backend: string; browser: string; launchArgs: readonly string[]; treeRecording?: boolean };
 
 export type Prepared<T> = { request: StartRequest; madeAtMs: number; value: T };
 
@@ -26,7 +27,8 @@ export type PreparedSeams<T> = {
 export type Taken<T> = { prepared: true; value: T; ageMs: number } | { prepared: false; why: string };
 
 const sameRequest = (a: StartRequest, b: StartRequest) =>
-  a.backend === b.backend && a.browser === b.browser && JSON.stringify(a.launchArgs) === JSON.stringify(b.launchArgs);
+  a.backend === b.backend && a.browser === b.browser && Boolean(a.treeRecording) === Boolean(b.treeRecording) &&
+  JSON.stringify(a.launchArgs) === JSON.stringify(b.launchArgs);
 
 export function createPreparedStart<T>(seams: PreparedSeams<T>) {
   let held: Prepared<T> | null = null;
@@ -36,7 +38,7 @@ export function createPreparedStart<T>(seams: PreparedSeams<T>) {
 
   /** Why the held one may not serve this request, or `null` when it may. */
   async function refusal(prepared: Prepared<T>, request: StartRequest): Promise<string | null> {
-    if (!sameRequest(prepared.request, request)) return "it was made for another backend or browser launch line";
+    if (!sameRequest(prepared.request, request)) return "it was made for another backend, browser launch line or tree recording";
     // Asked before the age: a stale start is ended either way, and a process of it that died is recorded by this enquiry (A11-1061).
     if (!await seams.alive(prepared.value)) return "a process of it had gone";
     const ageMs = seams.now() - prepared.madeAtMs;

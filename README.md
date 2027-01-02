@@ -105,6 +105,11 @@ NVDA+Tab, which counts against the key's own 6 s and the Tab walk's time, and ev
 with the field off. It showed why page 18633 had no "off screen" with our NVDA: the page stood differently, not NVDA's
 answer ([`docs/focus-place-a11-1124.md`](docs/focus-place-a11-1124.md)).
 
+`ownTreeRecording: true` (A11-1258) is for finding where a line came from. Our NVDA's add-on then records the buffer
+each key was read from, and `node scripts/last-line-nodes.ts <capture.json>` names the node behind the last lines of
+each sweep. The record **holds the page's text**, and recording it costs 10 to 26 ms of NVDA's main thread a key, so it is
+for finding causes and never a scored reading. It is a 400 without `"own"`, beside `auth` or when it is not a boolean.
+
 `ownPace` (A11-1126) **is for measuring only: production never waits this way, and a wait that production needs ends on a
 signal.** It holds our NVDA's keys to the moments of another reader's capture of the same page, to tell the page's time from
 the reader's fault. `{ "checkpoints": [{ "event", "type"?, "nth", "ageMs", "spanMs", "keys" }] }`: each checkpoint is a

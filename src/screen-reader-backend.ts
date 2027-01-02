@@ -94,6 +94,19 @@ export function requestedFocusPlace(value: unknown, backend: ScreenReaderBackend
   throw new Error(`ownFocusPlace is "off" or "record", got ${JSON.stringify(value)}`);
 }
 
+/**
+ * The request's `ownTreeRecording` (A11-1258), for finding causes only: our NVDA's add-on records the buffer each key was
+ * read from, so that a line can be traced to its node. Refused for guidepup, which has no add-on of ours, and beside
+ * `auth`, because the record holds the page's text (ADR 0047). `value` is the field, `backend` the request's reader.
+ */
+export function requestedTreeRecording(value: unknown, backend: ScreenReaderBackend, auth?: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (backend !== "own") throw new Error('ownTreeRecording needs screenReaderBackend "own"');
+  if (typeof value !== "boolean") throw new TypeError(`ownTreeRecording is true or false, got ${JSON.stringify(value)}`);
+  if (value && auth !== undefined && auth !== null) throw new Error("ownTreeRecording cannot be combined with auth: the record holds the page's text");
+  return value;
+}
+
 const MAX_PRESS_END_CHECK_MS = 5_000;
 
 /** The request's `pressEndCheckMs` (A11-1049), for measuring only: listen on after a press's wait, and count what came. */
