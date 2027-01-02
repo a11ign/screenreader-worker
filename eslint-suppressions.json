@@ -2934,7 +2934,7 @@
       "count": 6
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 1304
+      "count": 1294
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 22
@@ -2967,7 +2967,7 @@
       "count": 22
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 173
+      "count": 172
     },
     "complexity": {
       "count": 1
@@ -2976,7 +2976,7 @@
       "count": 2
     },
     "jsdoc/no-types": {
-      "count": 101
+      "count": 100
     },
     "max-depth": {
       "count": 10
@@ -3000,7 +3000,7 @@
       "count": 27
     },
     "unicorn/consistent-boolean-name": {
-      "count": 54
+      "count": 53
     },
     "unicorn/consistent-conditional-object-spread": {
       "count": 43
