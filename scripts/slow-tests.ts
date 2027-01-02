@@ -15,7 +15,7 @@ export const LIMIT_MS = 5000;
  * The limit of a `--partial` run, which is CI's `browser-tests` job: each of its tests starts a real browser, on a runner it shares. On 2 January 2027
  * three merge-queue entries were thrown out although every test passed, for 5.1, 6.3 and 6.6 s (A11-1292).
  */
-export const BROWSER_LIMIT_MS = 15000;
+export const BROWSER_LIMIT_MS = 15_000;
 /** A listed test that is now this quick has no reason to stay listed. Well under the limit, so a slower runner does not move it in and out. */
 export const UNNEEDED_MS = 1000;
 export const LIST_PATH = "scripts/slow-tests.json";
