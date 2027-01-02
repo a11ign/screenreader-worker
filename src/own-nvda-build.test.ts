@@ -14,9 +14,9 @@ import LISTS from "./own-nvda/fixtures/addon-file-lists.json" with { type: "json
 import { ownNvdaSession } from "./own-nvda/session.ts";
 
 const OLDER = 51221135139;
-const BEFORE_RIGHT = [52333225670, 52580393905];
-const RIGHT = 52845626691;
-const NEEDED = "run 52845626691 (commit ccba0b1c)";
+const BEFORE_RIGHT = [52333225670, 52580393905, 52845626691];
+const RIGHT = 53_285_203_757;
+const NEEDED = "run 53285203757 (commit dcd02f71)";
 
 const scratch = mkdtempSync(join(tmpdir(), "own-nvda-build-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -91,6 +91,7 @@ describe("the table of builds", () => {
       ["run 52333225670 (commit ff2fd97a)", []],
       ["run 52580393905 (commit 32c2ed92)", []],
       ["run 52845626691 (commit ccba0b1c)", []],
+      ["run 53285203757 (commit dcd02f71)", []],
     ]);
   });
 

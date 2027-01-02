@@ -137,3 +137,20 @@ test("the page watch is closed when the capture ends, also when it fails (A11-10
 test("the capture hands our reader the way to read the page's live text (A11-1122)", () => {
   expect(readFileSync(new URL("./capture-setup.ts", import.meta.url), "utf8")).toContain("readingWith(own, watchPageChanges, readLiveTextSnapshot);");
 });
+
+test("a capture asked for the tree record has its order collected, and says whether the record is whole (A11-1296)", async () => {
+  const recordOf = { steps: [{ key: "h", utterances: [] }], late: [] };
+  const session = { beginCapture: rs.fn(), record: () => recordOf, endCapture: rs.fn(), fault: () => null } as unknown as OwnSession;
+  const marks = async (asked: Parameters<typeof forBackend>[3]) => {
+    const mark = rs.fn();
+    forBackend(undefined, 0, false, asked);
+    readingWith(session);
+    await runOnScreenReader(async () => "a transcript", { mark });
+    return mark.mock.calls.map(([event]) => event);
+  };
+  expect(await marks({ treeRecording: true })).toEqual(["ownNvdaRecord", "treeRecording"]);
+  expect(session.beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ treeRecording: true }));
+  expect(await marks({ treeRecording: false })).toEqual(["ownNvdaRecord"]);
+  expect(session.beginCapture).toHaveBeenLastCalledWith(expect.not.objectContaining({ treeRecording: expect.anything() }));
+  readingWith(null);
+});

@@ -55,6 +55,7 @@ export const WORKER_FILES = [
   "own-nvda/keys.ts",
   "own-nvda/reading-mode.ts",
   "own-nvda/speech-text.ts",
+  "own-nvda/tree-recording.ts", "own-nvda/tree-recording.types.ts",
   "own-nvda/lifecycle.ts",
   // A11-801: a stale kept NVDA is replaced before it is read, and a discarded attempt is kept apart. `capture-setup.ts` and
   // `server.ts` import them, so the guest runs them. Guidepup-free.

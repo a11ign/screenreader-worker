@@ -11,6 +11,7 @@ import type { OwnSession, ReadLiveText } from "./own-nvda/session.ts";
 import type { CaptureDiagnostics } from "./capture-pure.ts";
 import type { PressWaitRequest } from "./end-of-speech.ts";
 import type { PageChanges } from "./page-changes.ts";
+import { TREE_RECORDING_MARK, treeRecordingSummary } from "./own-nvda/tree-recording.ts";
 
 export type ScreenReaderBackend = "guidepup" | "own";
 
@@ -152,7 +153,7 @@ export function backendEnvironment<T extends object>(environment: T, backend: Sc
 /** Our NVDA's session while it is the one this capture reads with; `null` for guidepup. A worker runs one capture at a time. */
 let reading: OwnSession | null = null;
 /** What this capture's request asked of our session, which is given it as the capture starts to read with it. */
-let requested = { stepPauseMs: 0, pressAtOnce: false, catchUp: true, focusPlace: "off" as FocusPlaceMode };
+let requested = { stepPauseMs: 0, pressAtOnce: false, catchUp: true, focusPlace: "off" as FocusPlaceMode, treeRecording: false };
 const NO_PRESS_REQUEST: PressWaitRequest = { signals: false, checkMs: 0, mark: () => undefined };
 let pressRequest = NO_PRESS_REQUEST;
 
@@ -173,12 +174,19 @@ export function restsBeforePress(): boolean {
 export function readingWith(own: OwnSession | null, watchPage?: () => PageChanges, liveText?: ReadLiveText): void {
   reading = own;
   const asksPage = requested.catchUp || requested.focusPlace !== "off";
-  own?.beginCapture({ ...requested, page: asksPage && watchPage ? watchPage() : null, liveText: liveText ?? null });
+  const { treeRecording, ...waits } = requested;
+  own?.beginCapture({ ...waits, ...(treeRecording && { treeRecording }), page: asksPage && watchPage ? watchPage() : null, liveText: liveText ?? null });
 }
 
-/** What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. */
+/**
+ * What our NVDA recorded of this capture, into its diagnostics; nothing for a guidepup capture. A capture that asked for
+ * the tree record also says whether that record is whole (A11-1296). `diag` is the capture's.
+ */
 export function markScreenReaderRecord(diag: Pick<CaptureDiagnostics, "mark">): void {
-  if (reading) diag.mark("ownNvdaRecord", { ...reading.record() });
+  if (!reading) return;
+  const record = reading.record();
+  diag.mark("ownNvdaRecord", { ...record });
+  if (requested.treeRecording) diag.mark(TREE_RECORDING_MARK, { ...treeRecordingSummary(record) });
 }
 
 /** What our NVDA said it read this capture's documents through; empty for guidepup, which cannot say. */
@@ -196,10 +204,10 @@ export function screenReaderFault(): Error | null {
  * NVDA is refused before a browser is opened for it.
  */
 export function forBackend(backend: ScreenReaderBackend | undefined, ownStepPauseMs: number = 0, ownPressAtOnce: boolean = false,
-  { press = NO_PRESS_REQUEST, catchUp = true, focusPlace = "off" }: { press?: PressWaitRequest; catchUp?: boolean; focusPlace?: FocusPlaceMode } = {}): void {
+  { press = NO_PRESS_REQUEST, catchUp = true, focusPlace = "off", treeRecording = false }: { press?: PressWaitRequest; catchUp?: boolean; focusPlace?: FocusPlaceMode; treeRecording?: boolean } = {}): void {
   readingWith(null);
   pressRequest = press;
-  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce, catchUp, focusPlace };
+  requested = { stepPauseMs: ownStepPauseMs, pressAtOnce: ownPressAtOnce, catchUp, focusPlace, treeRecording };
   if (backend === "own") ownNvdaInstall();
 }
 

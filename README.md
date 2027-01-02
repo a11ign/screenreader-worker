@@ -110,6 +110,22 @@ each key was read from, and `node scripts/last-line-nodes.ts <capture.json>` nam
 each sweep: `node` is where the cursor stood as the line was said, and `wentTo.node` where its key left it, which the next
 key's script records (NVDA says a line before it moves there, so `wentTo` is the line's own node after a quick-navigation key). The record **holds the page's text**, and recording it costs 10 to 26 ms of NVDA's main thread a key, so it is
 for finding causes and never a scored reading. It is a 400 without `"own"`, beside `auth` or when it is not a boolean.
+It may be sent beside [`pageTimeline`](#recording-what-the-page-did-pagetimeline-for-finding-causes).
+
+**A recorded capture says whether its record is whole (A11-1296).** Its answer carries `treeRecording` (also a mark of that
+name in `diagnostics`, and one log line): `complete`, `buffers` (`sent`, `dropped`: named and never received, `cut`: left out
+by a bound, `bytes`), `keysWithNoBuffer` (`count` of `of`), `readsCut`, `eventsLost`, and `missing`: each checkpoint that is
+not there, as `{step, key, document, checkpoint, reason}`. The checkpoints are the buffer before the key, the buffer at each
+word and, for a focus event's speech and NVDA+Tab, the focus chain. The reasons are a bound (`documentFull`, `sessionFull`),
+`lost events`, `a read that failed`, `no ready document`, `a silent key` (the add-on sends the buffer's state with speech
+only) and `an add-on without eventOrder`. **A reader never takes a gap as "equal".** A silent key is a gap, so `complete` is
+`false` on most real pages: read `buffers.dropped` and `buffers.cut` for what a bound or a loss took. A capture that got no
+buffer says `error` there and does not fail. Nothing in it is page text.
+
+`ownNvdaRecord` then also holds `order`: every key, NVDA event, buffer change, read and utterance in the order the add-on
+numbered them (`seq`), with its time `t`, its mode, and its step and utterance, and `order.clock`, which joins `t` to the
+wall clock `pageTimeline` uses. A typed step's keys are not named. It needs the add-on build of run 53285203757 or later
+(`own-nvda/builds.ts`): an older one still records, drops past 64 buffers of a document and has no order, and the mark says so.
 
 `ownPace` (A11-1126) **is for measuring only: production never waits this way, and a wait that production needs ends on a
 signal.** It holds our NVDA's keys to the moments of another reader's capture of the same page, to tell the page's time from

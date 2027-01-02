@@ -64,6 +64,8 @@ import { LateAnswers } from "./late-answer.ts";
 import { startOwnNvda, type OwnNvda, type OwnNvdaOptions } from "./lifecycle.ts";
 import type { StartAsk } from "./session.types.ts";
 import { spokenPhrase } from "./speech-text.ts";
+import { EventOrder } from "./tree-recording.ts";
+import type { EventOrderRecord, OrderPlace } from "./tree-recording.types.ts";
 
 /** How long each thing is waited for, in ms. */
 export const STEP_BOUNDS = {
@@ -204,6 +206,8 @@ export interface OwnNvdaRecord {
   catchUp?: CatchUpRecord;
   /** A11-1124: what the questions and waits before NVDA+Tab came to; absent unless the request asked. */
   focusPlace?: FocusPlaceRecord;
+  /** A11-1296: the order the add-on's events came in; absent unless the request asked for the tree record. */
+  order?: EventOrderRecord;
 }
 
 /**
@@ -213,7 +217,7 @@ export interface OwnNvdaRecord {
  */
 export type CaptureOptions = {
   stepPauseMs?: number; pressAtOnce?: boolean; page?: PageChanges | null; liveText?: ReadLiveText | null;
-  catchUp?: boolean; focusPlace?: FocusPlaceMode;
+  catchUp?: boolean; focusPlace?: FocusPlaceMode; treeRecording?: boolean;
 };
 export type ReadLiveText = () => Promise<LiveTextSnapshot | null>;
 
@@ -326,6 +330,8 @@ class Session {
   private pausedUntil = 0;
   private modeErrors: string[] = [];
   private documentApis = new Set<string>();
+  /** A11-1296: collected only for a capture that asked for the tree record. */
+  private order: EventOrder | null = null;
   /** NVDA last reported no document under the focus: a dialog, where keys are the application's. */
   private outsideDocument = false;
   private buffer: { state: string; document: number | null } = { state: "none", document: null };
@@ -394,8 +400,9 @@ class Session {
     await running.nvda.stop();
   }
 
-  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null, liveText = null, catchUp = true, focusPlace = "off" }: CaptureOptions = {}): void {
+  beginCapture({ stepPauseMs = 0, pressAtOnce = false, page = null, liveText = null, catchUp = true, focusPlace = "off", treeRecording = false }: CaptureOptions = {}): void {
     this.endCapture();
+    this.order = treeRecording ? new EventOrder() : null;
     this.page = page;
     this.liveText = liveText;
     this.changedPageAt = 0;
@@ -419,7 +426,8 @@ class Session {
   record(): OwnNvdaRecord {
     return { steps: this.steps, late: this.late, stepPauseMs: this.stepPauseMs, pressAtOnce: this.pressAtOnce, modeErrors: this.modeErrors,
       documentApis: [...this.documentApis], ...(this.catchUp ? { catchUp: this.catchUp.record() } : {}),
-      ...(this.focusPlace ? { focusPlace: this.focusPlace.record() } : {}) };
+      ...(this.focusPlace ? { focusPlace: this.focusPlace.record() } : {}),
+      ...(this.order && { order: this.order.record(this.running?.nvda.channel.hello) }) };
   }
 
   endCapture(): void {
@@ -825,12 +833,13 @@ class Session {
     const step = this.current;
     if (CARRIES_MODE.includes(event.type)) this.modeIs(event);
     this.noteAny(event);
+    let said: OrderPlace["said"];
     switch (event.type) {
       case "gesture":
         this.pressed(event);
         break;
       case "speech":
-        this.heard(event);
+        said = this.heard(event);
         break;
       case "sound":
         this.played(event.file ?? "");
@@ -849,12 +858,22 @@ class Session {
         this.queueEmpty = true;
         break;
       case "dropped":
+        this.order?.lose(event);
         this.fail(FAULT.OWN_NVDA_EVENTS_LOST, `the add-on lost ${event.count} events, so this step's record is not whole`);
         break;
       case "error":
         this.errored(event);
         break;
     }
+    this.order?.note(event, this.placeNow(said));
+  }
+
+  /** Which step an event belongs to, by the rule for late speech: after a step's `gesture` is that step. `said` is speech's own. */
+  private placeNow(said: OrderPlace["said"]): OrderPlace {
+    const under = this.current && this.current.gestureAt >= 0 ? this.current : null;
+    const step = under ? this.steps.length : this.steps.length - 1;
+    const key = under ? under.key : this.steps[step]?.key;
+    return { step, typed: key === "typed", ...(said && { said }) };
   }
 
   /** What an event of any type can say. */
@@ -906,7 +925,7 @@ class Session {
     this.buffer = { state: event.state ?? "none", document: event.document ?? this.buffer.document };
   }
 
-  private heard(event: StreamEvent): void {
+  private heard(event: StreamEvent): OrderPlace["said"] {
     this.speechHeard += 1;
     const step = this.current;
     // What NVDA was asked to say (`raw`) is not what guidepup logs, so there is nothing to fall back to.
@@ -914,19 +933,20 @@ class Session {
     const utterance = { phrase: spokenPhrase(event.strings), cause: event.trigger, from: event.source, inScript: event.inScript, ms: Math.round(event.t - this.lastGestureAt) };
     // Speech that another key caused is late, whenever it arrives. A waiting step owns what browser events say
     // during it; a script's step owns only its own.
-    const trigger = event.trigger;
-    const own = trigger?.kind === "key" ? trigger.commandId === step?.id : step?.kind !== "script";
+    const own = utterance.cause?.kind === "key" ? utterance.cause.commandId === step?.id : step?.kind !== "script";
     const pressedNow = !!step && step.gestureAt >= 0;
-    if (pressedNow && own) step.utterances.push(utterance);
-    else this.heardLate(utterance, pressedNow);
+    if (!(pressedNow && own)) return this.heardLate(utterance, pressedNow);
+    step.utterances.push(utterance);
+    return { utterance: step.utterances.length - 1 };
   }
 
   /** Speech after a step's `gesture` is after that step, whether or not the step has ended. */
-  private heardLate(utterance: Utterance, pressedNow: boolean): void {
+  private heardLate(utterance: Utterance, pressedNow: boolean): OrderPlace["said"] {
     const afterStep = pressedNow ? this.steps.length : this.steps.length - 1;
     const sentAt = pressedNow ? this.current?.sentAtEpochMs : this.steps[afterStep]?.sentAtEpochMs;
     this.late.push({ ...utterance, afterStep, ...(sentAt === undefined ? {} : { readMs: Date.now() - sentAt }) });
     this.unanswered.heard(utterance);
+    return { late: this.late.length - 1 };
   }
 
   private async step(key: string, kindNow: () => Kind,
