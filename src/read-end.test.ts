@@ -3,6 +3,8 @@
  * after equal lines NVDA is asked for the review cursor's next line. A stand-in NVDA with a line list and both cursors,
  * which speaks as `globalCommands.py`'s `review_nextLine` does. The box reading proves NVDA itself.
  */
+import { readFileSync } from "node:fs";
+
 import { beforeEach, expect, rs, test } from "@rstest/core";
 
 import { createDiagnostics } from "./capture-pure.ts";
@@ -55,6 +57,34 @@ test("ten equal short lines with others after them are read to the last", async 
   const { transcript, stopReason } = await read(["Title", ...equal(10), "Footer"]);
   expect(transcript).toEqual(["Title", "Read more, link", "Footer"]);
   expect(stopReason).toBe("repeatBottom");
+});
+
+/** The lines of a page the boxes read (`docs/read-end-a11-1244.md`), of the fixture `name`: its heading and paragraphs, one to a line. */
+function fixtureLines(name: string) {
+  const html = readFileSync(new URL(`fixtures/read-end/${name}.html`, import.meta.url), "utf8");
+  return Array.from(html.matchAll(/<(h1|p)>(.*?)<\/\1>/g), (match) => match[2] ?? "");
+}
+
+const soldOut = (lines: string[]) => lines.filter((line) => line === "Sold out").length;
+
+test("the box page with ten equal lines is read to its last line", async () => {
+  const lines = fixtureLines("ten-equal-lines");
+  expect(soldOut(lines)).toBe(10);
+  expect(await read(lines)).toEqual({
+    transcript: ["Ticket availability", "The evening shows are listed below.", "Sold out", "Box office opens at nine."],
+    stopReason: "repeatBottom",
+    endAsked: 4,
+  });
+});
+
+test("the box page that ends on four equal lines ends `repeatBottom` after one question", async () => {
+  const lines = fixtureLines("ends-on-equal-lines");
+  expect(soldOut(lines)).toBe(4);
+  expect(await read(lines)).toEqual({
+    transcript: ["Seat availability", "The last rows are listed below.", "Sold out"],
+    stopReason: "repeatBottom",
+    endAsked: 1,
+  });
 });
 
 test("the real bottom ends `repeatBottom` after one question", async () => {
