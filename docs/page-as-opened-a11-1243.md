@@ -100,8 +100,8 @@ dialog probes; all but 18164 in frozen mode. Both passes of each page agree and 
 
 | Page | Passes when | Read |
 |---|---|---|
-| 18140 | every settle is finished, and the walk has no more tab stops than the load | every `pageSettled` `34/101/67/4`; 115 at load and at the walk; no reload |
-| 18662 | the same | every `pageSettled` `235/39/21/5`; 401 and 401; no reload |
+| 18140 | every settle is finished, and the walk has no more tab stops than the load | every `pageSettled` `34/101/67/4`; 115 at load and at the walk; no reload before the walk |
+| 18662 | the same | every `pageSettled` `235/39/21/5`; 401 and 401; no reload before the walk |
 | 18511 | `escapeHeld` at `firstAnchor`, and the video runs in the read-through | held in browse mode; the video's button says `Pause` (below) |
 | 18164 | it types, and the quiet wait has a buffer | `typed: true` in both; `bufferQuiet.buffer` `ready` |
 
@@ -114,10 +114,10 @@ is never held, still pauses it afterwards.
 18662's first anchor held its Escape under the older rule, for a dialog open at the start, so it is no reading of this one.
 
 In one of 18511's two captures the first settle counted 336 tab stops and every later one 338 (the other capture: 338
-throughout); one kept capture of 31 December or before also walked 336. Two stops arrive later than 1,500 ms of stillness or
+throughout); two kept captures (28 and 30 December) also walked 336. Two stops arrive later than 1,500 ms of stillness or
 not at all in some loads. The shape was the same, and the number was not raised.
 
-18140 types nothing, as in all 31 earlier captures by our reader that ran the probe: the field it lands on is announced as
+18140 types nothing, as in all 14 earlier captures by our reader that ran the probe: the field it lands on is announced as
 an `editable` combo box, and the probe looks for the word `edit`. That is no part of this change.
 
 ### What it costs
@@ -131,4 +131,4 @@ The settle waits of one capture, added up (median, our reader; before: the kept 
 | 18511 | 4.4 s | 11.0 s | 6.5 s |
 | 18164 | 3.2 s | 11.1 s | 7.9 s |
 
-The plan expected under 10 s; 18140 is 0.1 s over, with 5 settles of about 2.8 s each. The captures took 2.7 to 5.2 minutes.
+The plan expected under 10 s; 18140 is 0.1 s over, with 5 settles of about 2.8 s each. The captures took 2.7 to 5.1 minutes.
