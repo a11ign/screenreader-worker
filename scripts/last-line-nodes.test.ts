@@ -64,7 +64,7 @@ const record = {
 };
 const capture = { capture: { diagnostics: [record] } };
 
-/** What a place says: its node's ID, or why there is none. */
+/** What a place says: its `node`'s ID, or `why` there is none. */
 const nodeOf = ({ node, why = node?.uniqueID }: Place) => why;
 
 test("the last three lines of each run of the same key, each with the node it was said from and the node its key went to", () => {
