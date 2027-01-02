@@ -369,6 +369,8 @@ export function requestBook(now: () => number = Date.now) {
   /** Drop what matches from the in-flight set. */
   const drop = (matches: (key: string) => boolean) => { for (const key of inFlight) if (matches(key)) inFlight.delete(key); };
   const due = new Map<string, number>();
+  const answers = answerClock(now);
+  const silentCount = () => [...inFlight].filter((key) => answers.isSilent(key)).length;
   const end = (id: string, sessionId?: string): string => {
     const key = keyOf(sessionId, id);
     if (known.has(key)) inFlight.delete(key);
@@ -381,6 +383,7 @@ export function requestBook(now: () => number = Date.now) {
     sent(key: string, request: SeenRequest) {
       known.set(key, { ...request, sentAt: now() });
       due.delete(key);
+      answers.forget(key);
       if (isPartOfArriving(request) && !endless.has(request.url)) inFlight.add(key);
     },
     /**
@@ -390,10 +393,14 @@ export function requestBook(now: () => number = Date.now) {
      */
     ended: end,
     answered(id: string, headers: Record<string, unknown>, sessionId?: string) {
-      announceBody(due, keyOf(sessionId, id), headers);
+      const key = keyOf(sessionId, id);
+      announceBody(due, key, headers);
+      answers.heard(key, known.get(key));
     },
     received(id: string, bytes: number, sessionId?: string) {
-      if (isBodyComplete(due, keyOf(sessionId, id), bytes)) end(id, sessionId);
+      const key = keyOf(sessionId, id);
+      answers.heard(key, known.get(key));
+      if (isBodyComplete(due, key, bytes)) end(id, sessionId);
     },
     /** A document that was replaced takes its unfinished requests with it (A11-943). */
     forgetDocument(sessionId: string | undefined, loaderId: string) {
@@ -401,16 +408,34 @@ export function requestBook(now: () => number = Date.now) {
     },
     /** A target that went away takes its unfinished requests with it: none of them will ever report back. */
     forgetSession: (sessionId: string) => drop((key) => key.startsWith(`${sessionId}:`)),
-    size: () => inFlight.size,
-    /** After a whole idle wait ran out: what has long been in flight is a poll or a stream, and holds no later wait. */
+    size: () => inFlight.size - silentCount(),
+    unread: silentCount,
+    /**
+     * After a whole idle wait ran out: what has long been in flight is a poll or a stream, and holds no later wait. A fetch
+     * silent for two quiet periods did not hold that wait, so its address is waited for when it is next asked for.
+     */
     giveUp() {
       for (const key of inFlight) {
         const request = known.get(key);
-        if (!request || now() - request.sentAt < ENDLESS_AFTER_MS) continue;
+        if (!request || now() - request.sentAt < ENDLESS_AFTER_MS || answers.isSilent(key, 2 * IDLE_QUIET_MS)) continue;
         endless.add(request.url);
         inFlight.delete(key);
       }
     },
+  };
+}
+
+/**
+ * A11-1277: Chromium reports no end for a `fetch` whose body the page does not read, so an answered one holds the idle
+ * wait only while its answer still says something. Notes when, by the clock `now`, each one's headers or last body part
+ * came: `isSilent` is never true of a request with no noted answer.
+ */
+function answerClock(now: typeof Date.now) {
+  const heardAt = new Map<string, number>();
+  return {
+    heard: (key: string, request: SeenRequest | undefined) => { if (request?.type === "Fetch") heardAt.set(key, now()); },
+    forget: (key: string) => { heardAt.delete(key); },
+    isSilent: (key: string, quietMs = IDLE_QUIET_MS) => now() - (heardAt.get(key) ?? Infinity) >= quietMs,
   };
 }
 
@@ -526,6 +551,7 @@ function watchNetwork(host: string) {
     navigationsBlocked: () => navigationsBlocked,
     navigations: documents.navigations,
     inFlight: requests.size,
+    unread: requests.unread,
     giveUpOnInFlight: requests.giveUp,
   };
 }
@@ -640,9 +666,10 @@ export async function openFrozenGuard({ port, host, clock, holdTimers = false, d
       await held?.clock.openingMove(OPENING_MS, settled);
       const scroll = await scrollPass(seams);
       const idleAfter = await wholeIdleWait(seams, network.giveUpOnInFlight);
+      const unread = network.unread();
       diag.mark("frozenPage", {
         host, clock, storage: "empty",
-        idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut },
+        idle: { waitedMs: idle.waitedMs + idleAfter.waitedMs, timedOut: idle.timedOut || idleAfter.timedOut, ...(unread > 0 && { unread }) },
         scroll,
         blocked: summarizeBlocked(network.blocked()),
         targets: targets!.targets(), navigationsBlocked: network.navigationsBlocked(), unguardedTargets: targets!.unguarded(),
