@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { DIALOG_AT_START_EXPRESSION, SEALED_MODAL_STATE_EXPRESSION, WALK_BEGAN_INSIDE_EXPRESSION, readDialogAtStart } from "./dialog-at-start.ts";
 
 type Fake = {
-  tagName?: string; attrs?: Record<string, string>; visible?: boolean; hidden?: boolean; inert?: boolean; modal?: boolean; holds?: unknown[];
+  tagName?: string; attrs?: Record<string, string>; visible?: boolean; visibilityHidden?: boolean; hidden?: boolean; inert?: boolean; modal?: boolean; holds?: unknown[];
 };
 function element(spec: Fake) {
   const attrs = spec.attrs ?? {};
@@ -14,7 +14,7 @@ function element(spec: Fake) {
     tagName: (spec.tagName ?? "DIV").toUpperCase(),
     getAttribute: (name: string) => attrs[name] ?? null,
     closest: (selector: string) => ((selector === "[inert]" ? spec.inert : spec.hidden) ? {} : null),
-    checkVisibility: () => spec.visible !== false,
+    checkVisibility: (options?: CheckVisibilityOptions) => spec.visible !== false && !(options?.visibilityProperty && spec.visibilityHidden),
     matches: (selector: string) => selector === ":modal" && !!spec.modal,
   };
   el.contains = (other: unknown) => other === el || (spec.holds ?? []).includes(other);
@@ -42,6 +42,12 @@ test("a dialog that is not modal, or is not rendered, is not open", () => {
   assert.deepEqual(page([{ attrs: { role: "dialog" } }]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
   assert.deepEqual(page([modal({ visible: false })]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
   assert.deepEqual(page([modal({ hidden: true })]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
+});
+
+test("A11-1250: a `visibility: hidden` aria-modal drawer is not open; a native :modal counts whether it is drawn or not", () => {
+  assert.deepEqual(page([modal({ visibilityHidden: true })]).run(DIALOG_AT_START_EXPRESSION), { open: false, name: null });
+  const native = { tagName: "dialog", modal: true, visibilityHidden: true, attrs: { id: "signup" } };
+  assert.deepEqual(page([native]).run(DIALOG_AT_START_EXPRESSION), { open: true, name: "signup" });
 });
 
 test("A11-819: an aria-modal element that is itself inert is not the open modal, and the live one after it is", () => {

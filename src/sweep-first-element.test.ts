@@ -165,7 +165,7 @@ test("a form-field sweep that reads only and stops on cap records a first field 
 });
 
 test("A11-819: the only link ends the page, under the caret: the census sends the sweep to the top, which records it", async () => {
-  const { out, mark } = await modelled(["Intro", "Accept", "Link 0"], { endsOnLastLine: true }).run({ census: 1 });
+  const { out, mark } = await modelled(["Intro", "Accept", "Link 0"], { endsOnLastLine: true }).run({ census: 1, mayHold: true });
   assert.equal(mark.forward, "fromTop");
   assert.deepEqual(out, ["Link 0"]);
 });

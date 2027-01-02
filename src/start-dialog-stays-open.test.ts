@@ -11,7 +11,7 @@ import * as standInTimers from "./stand-in-clock.ts" with { rstest: "importActua
 rs.mock("node:timers/promises", () => ({ ...standInTimers }));
 standInTimers.useStandInClockForEachTest();
 const realSetImmediate = globalThis.setImmediate; // read before any test fakes it
-import { rs, test } from "@rstest/core";
+import { onTestFinished, rs, test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { captureWithNvda } from "./capture-core.ts";
@@ -21,6 +21,7 @@ import { FOCUS_DESCRIPTOR_EXPRESSION, focusTypesIntoPage, type FocusDescriptor }
 import { DOM_CENSUS_EXPRESSION, FOCUS_RESTORE_EXPRESSION } from "./browser-session.ts" with { rstest: "importActual" };
 import { DIALOG_AT_START_EXPRESSION, readDialogAtStart } from "./dialog-at-start.ts";
 import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { readHiddenDrawer } from "./fixtures/only-item/hidden-drawer.ts";
 import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
 import { anchorWith } from "./capture-setup.ts" with { rstest: "importActual" };
 
@@ -56,6 +57,7 @@ const world = rs.hoisted(() => {
     keyboardLost: false,
     /** What NVDA says when it is asked what has focus. */
     focused: "Accept, button",
+    hiddenDrawer: false,
     /** Every key in order, with where the page stood as NVDA sent it. */
     keys: [] as { key: string; dialog: boolean; reachedPage: boolean }[],
   };
@@ -163,7 +165,7 @@ rs.mock("./browser-session.ts", () => {
       close: () => undefined,
     }),
     enterSealedModal: async () => ({ sealed: false, entered: false, moved: false, name: null, focused: null, why: "no modal seals the page" }),
-    readOpenDialog: async () => ({ open: world.state.dialog, name: world.state.dialog ? "consent" : null }),
+    readOpenDialog: async () => (world.state.hiddenDrawer ? readHiddenDrawer() : { open: world.state.dialog, name: world.state.dialog ? "consent" : null }),
     domCensus: census,
     structuralCensus: census,
     currentPageUrl: async () => "http://127.0.0.1/",
@@ -224,6 +226,21 @@ test("with no dialog at the start every Escape is sent and nothing is marked hel
   assert.equal(run.keys[0], "Escape", "the first anchor presses it");
   assert.equal(run.keys[1], "Control+Home");
   assert.equal(run.marks.filter((mark) => mark.event === "escapeHeld").length, 0);
+});
+
+async function captureBesideHiddenDrawer() {
+  world.state.hiddenDrawer = true;
+  Object.assign(world.nvda, { readingMode: { current: async () => "browse" } });
+  onTestFinished(() => { world.state.hiddenDrawer = false; Reflect.deleteProperty(world.nvda, "readingMode"); });
+  return capture({ dialog: false, focus: "button" }, { probeFocusReveal: true });
+}
+
+test("A11-1250: a banner beside a hidden drawer: no Escape before the page is read, and focusReveal is not held for a dialog", async () => {
+  const run = await captureBesideHiddenDrawer();
+  assert.equal(run.keys[0], "Control+Home", `the first anchor sends no Escape: ${run.keys.join(",")}`);
+  const reveal = run.marks.filter((mark) => mark.event === "focusReveal");
+  assert.ok(reveal.length > 0, "focusReveal marked what it did");
+  assert.deepEqual(reveal.filter((mark) => JSON.stringify(mark).includes("dialogAtStart")), []);
 });
 
 test("probeDialog still presses both of its Escapes on the start dialog", async () => {

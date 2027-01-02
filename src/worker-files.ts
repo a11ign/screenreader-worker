@@ -81,6 +81,8 @@ export const WORKER_FILES = [
   "sweep-page-extent.ts",
   // Which walks a structure sweep makes (A11-695); `capture-probes.ts` imports it, so the guest runs it. Guidepup-free.
   "sweep-walk-plan.ts",
+  "sweep-only-line.ts",
+  "sweep-only-line.types.ts",
   // Where a forward walk from the top meets the backward one (A11-804); `capture-probes.ts` imports it, so the guest runs it. Guidepup-free.
   "sweep-meeting.ts",
   // Whether a sweep has found its place again after a cancelled key (A11-918); `capture-probes.ts` imports it. Guidepup-free.
