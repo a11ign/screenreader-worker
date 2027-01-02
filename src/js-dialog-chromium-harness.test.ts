@@ -40,9 +40,9 @@ const keyDownOnly = (_method: string, { type }: KeyEvent = {} as KeyEvent) => ty
 
 test("a Tab press whose DevTools call gets no reply names the call", async () => {
   const cases: [string, Partial<Cdp>][] = [
-    ["Tab press 1: the keyDown got no reply", { send: unanswered }],
-    ["Tab press 1: the keyUp got no reply", { send: keyDownOnly as Cdp["send"] }],
-    ["Tab press 1: the read of the focus got no reply", { send: async () => ({}), evaluate: unanswered }],
+    ["Tab press 1: the keyDown got no reply in 20 ms", { send: unanswered }],
+    ["Tab press 1: the keyUp got no reply in 20 ms", { send: keyDownOnly as Cdp["send"] }],
+    ["Tab press 1: the read of the focus got no reply in 20 ms", { send: async () => ({}), evaluate: unanswered }],
   ];
   for (const [said, stub] of cases) {
     const seams = cdpSeams(stub as Cdp, async () => undefined, 20);
@@ -55,5 +55,5 @@ test("a dialog wait that never ends is named too, as its own read can get no rep
   const seams = cdpSeams(answering as unknown as Cdp, unanswered, 20);
   await seams.press(newWalkState());
   await seams.press(newWalkState());
-  await expect(seams.press(newWalkState())).rejects.toThrow("Tab press 3: the wait for the page's dialog got no reply");
+  await expect(seams.press(newWalkState())).rejects.toThrow("Tab press 3: the wait for the page's dialog got no reply in 20 ms");
 });
