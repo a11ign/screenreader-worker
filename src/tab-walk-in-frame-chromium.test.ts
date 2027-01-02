@@ -14,7 +14,7 @@ import { afterAll, test } from "@rstest/core";
 import { CDP_PORT, endCaptureUrls, focusedElementIdentity, readTabStopsBefore, setExpectedPageUrl } from "./browser-session.ts";
 import { type Cdp, connect, fullChromiumPath, launch, SKIP, targetsOf, until } from "./js-dialog-chromium-harness.ts";
 import { nextWalkStep, runTabWalk, type WalkSeams, type WalkState } from "./tab-walk.ts";
-import type { FrameCase, UsePage } from "./tab-walk-in-frame-chromium.types.ts";
+import type { CursorToTop, FrameCase, UsePage } from "./tab-walk-in-frame-chromium.types.ts";
 
 const FOLDER = join(import.meta.dirname, "fixtures", "tab-walk-in-frame");
 const OPTIONS = { timeout: 90_000 };
@@ -67,6 +67,21 @@ async function onPage(query: Record<string, string>, use: UsePage) {
   await use(PAGE);
 }
 
+/** The identities of `presses` Tabs from the top of `cdp`'s page. */
+async function visit(cdp: Cdp, presses: number) {
+  await toTop(cdp);
+  const identities: (string | null)[] = [];
+  for (let press = 0; press < presses; press += 1) identities.push(await identityAfterTab(cdp));
+  return identities;
+}
+
+/** The identity of where one Tab of `cdp`'s page lands. */
+async function identityAfterTab(cdp: Cdp) {
+  await pressTab(cdp);
+  const { identity } = await focusedElementIdentity();
+  return identity;
+}
+
 /** One Tab, as a key press of `cdp`'s page. */
 async function pressTab(cdp: Cdp) {
   for (const type of ["keyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
@@ -78,19 +93,8 @@ async function toTop(cdp: Cdp) {
   return "";
 }
 
-/** The identities of `presses` Tabs from the top of `cdp`'s page. */
-async function visit(cdp: Cdp, presses: number) {
-  await toTop(cdp);
-  const identities: (string | null)[] = [];
-  for (let press = 0; press < presses; press += 1) {
-    await pressTab(cdp);
-    identities.push((await focusedElementIdentity()).identity);
-  }
-  return identities;
-}
-
-/** The walk over `cdp`'s page as the worker makes it, each stop's phrase its number, so that only identities can end it. */
-function seams(cdp: Cdp, cursorToTop: () => Promise<string>): WalkSeams {
+/** The walk over `cdp`'s page as the worker makes it, its start set by `cursorToTop`; each phrase is a number, so only identities end it. */
+function seams(cdp: Cdp, cursorToTop: CursorToTop): WalkSeams {
   let presses = 0;
   const press = async (state: WalkState) => {
     await pressTab(cdp);
@@ -115,7 +119,8 @@ for (const { name, query, otherProcess } of CASES) {
       for (const identity of first) assert.match(identity ?? "", /^\|[\d>]+(\/[^|/]+\|[\d>]+)+$/);
       assert.notEqual(first[0], first[1]);
       assert.deepEqual(await visit(cdp, 2), first);
-      if (otherProcess) assert.ok((await targetsOf(CDP_PORT)).some(({ type }) => type === "iframe"), "no frame is in a process of its own");
+      const targets = await targetsOf(CDP_PORT);
+      if (otherProcess) assert.ok(targets.some(({ type }) => type === "iframe"), "no frame is in a process of its own");
     });
   });
 }
@@ -123,7 +128,8 @@ for (const { name, query, otherProcess } of CASES) {
 for (const { name, query } of [CROSS_SITE, CLOSED_ROOT]) {
   browserTest(`a walk that confirms its start does so on the first button of ${name}, in two tries`, OPTIONS, async () => {
     await onPage(query, async (cdp) => {
-      const [firstButton] = await visit(cdp, 1);
+      const visited = await visit(cdp, 1);
+      const firstButton = visited[0];
       const walk = await runTabWalk(seams(cdp, () => toTop(cdp)), Date.now() + 60_000, 2);
       assert.equal(walk.startConfirmed?.confirmed, true);
       assert.equal(walk.startConfirmed?.tries.length, 2);
@@ -134,15 +140,15 @@ for (const { name, query } of [CROSS_SITE, CLOSED_ROOT]) {
 
 browserTest("a try that lands on the frame's second button is not confirmed by the frame: the walk begins at its first", OPTIONS, async () => {
   await onPage(CROSS_SITE.query, async (cdp) => {
-    const [firstButton] = await visit(cdp, 1);
+    const visited = await visit(cdp, 1);
+      const firstButton = visited[0];
     let tries = 0;
-    // The first try leaves the reader's cursor on the first button, so that its Tab goes on to the second.
-    const cursorToTop = async () => {
+    const leavesCursorOnFirstButtonOnce = async () => {
       await toTop(cdp);
       if ((tries += 1) === 1) await pressTab(cdp);
       return "";
     };
-    const walk = await runTabWalk(seams(cdp, cursorToTop), Date.now() + 60_000, 2);
+    const walk = await runTabWalk(seams(cdp, leavesCursorOnFirstButtonOnce), Date.now() + 60_000, 2);
     assert.equal(walk.startConfirmed?.confirmed, true);
     assert.equal(walk.startConfirmed?.tries.length, 3);
     assert.equal(walk.state.identities[0], firstButton);
