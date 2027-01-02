@@ -3383,7 +3383,7 @@
       "count": 38
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 133
+      "count": 128
     },
     "clean-code/max-block-statements": {
       "count": 33
@@ -6985,7 +6985,7 @@
       "count": 18
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 35
+      "count": 33
     },
     "clean-code/max-block-statements": {
       "count": 11
