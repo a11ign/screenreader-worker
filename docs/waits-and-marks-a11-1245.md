@@ -34,7 +34,7 @@ What would reopen it: a held capture that lacks content its unheld one has.
 
 ## 3. `blob:` and `data:` requests in the idle wait: mended
 
-A request of either scheme needs no network, and one can stay reported sent for ever: on 18139,
+A request of either scheme, or an `about:` one, needs no network, and one can stay reported sent for ever: on 18139,
 `new Worker(blobUrl).terminate()` leaves a `blob:` script that is never ended (`held-loads-a11-1264.md`). They are still
 known, so their later events are matched, but never in flight. Only the idle waits of frozen-page mode change, and only by
 being shorter. That such a request also held this wait is inferred from the same browser events, not measured. The held

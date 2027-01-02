@@ -416,8 +416,8 @@ export function requestBook(now: () => number = Date.now) {
 
 /**
  * Does `request`, once sent, say the page is still arriving? A stream stays open for as long as the page does, so it does
- * not. Nor does a `blob:` or `data:` address, which needs no network, and which of an ended worker is never reported
- * ended (A11-1245).
+ * not. Nor does an address of `LOCAL_SCHEMES`, which needs no network: a `blob:` one of an ended worker is never
+ * reported ended (A11-1245).
  */
 function isPartOfArriving(request: SeenRequest) {
   return request.type !== "EventSource" && !LOCAL_SCHEMES.has(request.url.slice(0, request.url.indexOf(":") + 1));

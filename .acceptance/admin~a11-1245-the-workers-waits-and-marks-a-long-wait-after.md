@@ -1,4 +1,4 @@
-A `pageTimeline` request may name a window of capture marks; each `rendererMemory` mark says what the worker's node process holds; a frozen page's idle wait leaves out `blob:` and `data:` requests; the `browseBufferFresh` mark no longer claims a new window. `docs/waits-and-marks-a11-1245.md` says what is left of the ticket's other parts and why.
+A `pageTimeline` request may name a window of capture marks; each `rendererMemory` mark says what the worker's node process holds; a frozen page's idle wait leaves out `blob:`, `data:` and `about:` requests; the `browseBufferFresh` mark no longer claims a new window. `docs/waits-and-marks-a11-1245.md` says what is left of the ticket's other parts and why.
 
 Acceptance:
 

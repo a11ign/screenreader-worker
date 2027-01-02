@@ -5,7 +5,8 @@
  *
  * A request may name a window of capture marks (A11-1245): the sessions, the script and the lists are the same, and only
  * the trace is on inside it (`window.ts`). The keys' `defaultPrevented` is said into the trace, so at
- * `to` it is flushed while the trace is still on. A mark made before the session is open does not use the window up.
+ * `to` it is flushed while the trace is still on. A mark made before the session is open does not use the window up. A window's start or end that is
+ * still queued when the last look gives up is waited for before the trace is read.
  *
  * Three sources, joined after the last key: Chromium's trace, the `Media` domain and the listener lists. `join.ts` says how.
  */
@@ -165,11 +166,12 @@ export function createPageTimeline({
       await startTrace(live);
       opened(now());
     }),
-    close: ({ record, closed }: TraceWindow, live: Devtools) => (record.openedAtEpochMs === null ? Promise.resolve() : attempt(async () => {
+    close: ({ record, closed }: TraceWindow, live: Devtools) => attempt(async () => {
+      if (record.openedAtEpochMs === null) return;
       await attempt(() => inEveryFrame(live, "flush"));
       await endTrace(live);
       closed(now());
-    })),
+    }),
   };
   const onEvent = (method: string, params: Untyped) => {
     seen.read(method, params);
@@ -183,6 +185,7 @@ export function createPageTimeline({
     await attempt(() => inEveryFrame(live, "flush"));
   };
   const readTraceToEnd = async (live: Devtools) => {
+    if (traceWindow) await attempt(() => within(READ_TIMEOUT_MS, "the window's trace was not started or ended", queue));
     if (traceWindow && traceWindow.record.openedAtEpochMs === null) {
       readings.error ??= `page timeline: no mark ${JSON.stringify(traceWindow.record.from)} came while the recorder ran`;
       return;

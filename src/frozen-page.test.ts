@@ -296,6 +296,7 @@ test.each([
 test.each([
   { url: "blob:http://p/0b6f3c1e", inFlight: 0 },
   { url: "data:text/javascript,postMessage(1)", inFlight: 0 },
+  { url: "about:blank", inFlight: 0 },
   { url: "https://p/worker.js", inFlight: 1 },
 ])("a request for $url, sent and never ended, is in flight $inFlight times (A11-1245)", ({ url, inFlight }) => {
   const requests = requestBook(() => 0);

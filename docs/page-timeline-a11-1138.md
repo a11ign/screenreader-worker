@@ -100,12 +100,14 @@ the whole of one of the mark's string fields. A formField sweep is `from: "pageS
 
 The session, the page script and the lists are as they are without a window. Only the trace is different: it starts at the
 first `from` and ends at the first `to` after it, or with the capture. The window opens once. Chromium's buffer is spent
-inside it only. At `to` the keys' `defaultPrevented` is flushed first; listeners are not listed at `from` or `to`, because
-keys come right behind them.
+inside it only. At `to` the keys' `defaultPrevented` is flushed first. No listing of listeners is added for `from` or `to`,
+because keys come right behind them; a `from` that is also one of the marks listed at is listed as ever, inside the trace.
 
 - `media` actions outside the window are left out before the bounds are applied.
 - `dropped.elementsNotWatched` is `null`: it is said while the page loads, before the trace is on.
-- `openedAtEpochMs` is when the trace was really on. A `from` that never came gives no entries and says so in `error`.
+- `openedAtEpochMs` is when the trace was really on: a listing still queued at `from` is finished first, and keys pressed
+  until then are not in the record.
+- A `from` that never came gives no entries and says so in `error`.
   `closedAtEpochMs` is `null` where no `to` ended the window.
 - `tracingComplete` can come seconds after the end was asked; it is waited for when the capture finishes, not at `to`.
 
