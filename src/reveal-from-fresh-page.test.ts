@@ -38,6 +38,7 @@ rs.mock("./capture-setup.ts", () => ({
 }));
 
 rs.mock("./browser-session.ts", () => ({
+  focusedElementIdentity: async () => ({ inPage: true, identity: null, pageAnswered: true }),
   installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   structuralCensus: async () => ({
     formControl: page.focused ? 1 : 0,

@@ -79,6 +79,7 @@ async function drive({ triggerAt, bailAt, deadlineAfter }: FakePage) {
         calls.push("reportFocus");
         return bailAt !== undefined && focus >= bailAt ? "" : `stop ${focus}`;
       },
+      inPage: async () => { calls.push("inPage"); return true; },
       // Read at the TOP of each stop, before that stop's Tab — so `pressed` is the stop index there.
       now: () => (deadlineAfter !== undefined && pressed >= deadlineAfter ? DEADLINE + 1 : DEADLINE),
     },
@@ -154,15 +155,31 @@ test("the focus read bailing out on a LATER pass stops the walk without inventin
   assert.equal(walk.revealedAt, -1, "the walk never read stop 4's focus, so it may not report stop 6's panel");
   assert.equal(walk.tabs, 5, "stop 4's Tab was pressed before the read failed, and the count says so");
   // `onFocus` IS set here, and that is the subtle half. Stops 0-3 each confirmed focus and took their
-  // post-Tab census, so the walk carries stop 3's reading out -- while `control` is stop 4's PRE-Tab read,
-  // taken one stop later. The pair straddles the bail, and the only thing that keeps the probe honest is
-  // that neither grew. `probeFocusReveal` branches on `!onFocus` to say "nothing focusable on this page",
-  // so a bail-out at stop 4 is deliberately NOT that finding: something was focusable, the walk simply
-  // stopped being able to read it.
-  assert.deepEqual(censusGrowth(walk.control, walk.onFocus), [],
-    "the two censuses the walk carries out straddle the bail-out, and a growth read across them would be " +
-    "credited to a stop whose focus was never confirmed");
+  // post-Tab census, so the walk carries stop 3's pair out, not stop 4's PRE-Tab read (A11-1272).
+  // `probeFocusReveal` branches on `!onFocus` to say "nothing focusable on this page", so a bail-out at
+  // stop 4 is deliberately NOT that finding: something was focusable, the walk simply stopped being able
+  // to read it.
+  assert.deepEqual(censusGrowth(walk.control, walk.onFocus), []);
   assert.equal(verdictFrom(walk).revealed, false);
+});
+
+test("content that goes away before the Tab that ends the walk is not read as having appeared", async () => {
+  // Stop 0 holds a link that is gone by stop 1's control read, and stop 1's focus read is empty.
+  const links = [1, 1, 0];
+  let tabs = 0;
+  const walk = await walkToReveal({
+    interaction: { sweepLog: [] },
+    deadline: DEADLINE,
+    io: {
+      press: async () => { tabs += 1; },
+      census: async () => ({ ...QUIET, link: links.shift() ?? 0 }),
+      reportFocus: async () => (tabs > 1 ? "" : "stop 0"),
+      inPage: async () => true,
+      now: () => DEADLINE,
+    },
+  });
+  assert.deepEqual(censusGrowth(walk.control, walk.onFocus), [],
+    "the pair handed out must be one stop's own, or a link that vanished reads as one that appeared");
 });
 
 test("the deadline crossing on a LATER pass records the Tabs pressed, not the bound", async () => {
@@ -186,8 +203,8 @@ test("the deadline crossing on a LATER pass records the Tabs pressed, not the bo
 test("#1506: each stop reads the census BEFORE its Tab, and again after the focus it confirmed", async () => {
   const walk = await drive({ triggerAt: 1 });
   assert.deepEqual(walk.calls, [
-    "census", "press", "reportFocus", "census",   // stop 0 -- nothing grew, so the walk goes on
-    "census", "press", "reportFocus", "census",   // stop 1 -- the trigger, and the walk stops here
+    "census", "press", "reportFocus", "inPage", "census",   // stop 0 -- nothing grew, so the walk goes on
+    "census", "press", "reportFocus", "inPage", "census",   // stop 1 -- the trigger, and the walk stops here
   ], "the per-stop control read must come before the Tab it controls for (#1506): content that arrived " +
      "between the probe's baseline and this read belongs to time, not to focus");
 });

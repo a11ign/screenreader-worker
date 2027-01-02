@@ -536,4 +536,10 @@
  *
  * A bump: a v74 frozen capture was read in a page 47 px lower than an ordinary one.
  */
-export const CAPTURE_PROTOCOL_VERSION = 75;
+/**
+ * 75 -> 76, A11-1272: `focusReveal` stops where focus leaves the page, as `focusContext` does.
+ *
+ * A bump: a v75 capture may hold a browser control as the reveal's focus, content credited to a Tab into the toolbar, or
+ * "nothing appeared on focus" for a page whose first Tab left it.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 76;

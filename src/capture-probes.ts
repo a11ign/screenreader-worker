@@ -87,7 +87,7 @@ import { readFirstLink, type FirstLinkRead } from "./page-top.ts";
 import { keyboardReturnMarker, markedReloadSeams, type AfterStep, type MarkStep } from "./keyboard-return-steps.ts";
 import { emptyPageLeftBy, preparationFor, reloadBeforeWalk, reloadUnlessAsLoaded, tabbableAtLoadFrom, type WalkStartReload, type WalkStartReloadSeams } from "./walk-start-reload.ts";
 import type { BufferQuietWait } from "./buffer-quiet.ts";
-import type { ContextWalk, ContextWalkRequest } from "./capture-probes.types.ts";
+import type { ContextWalk, ContextWalkRequest, RevealDismissal, RevealDismissalRequest, RevealWalk } from "./capture-probes.types.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { BEFORE_FIRST_SWEEP, refreshBeforeSweeps, refreshNotConfirmed } from "./refresh-before-sweeps.ts";
 import { mustLoadAfterPressing, mustReloadBeforePressing, pressStopsAt, runPressStep } from "./press-last.ts";
@@ -5937,11 +5937,12 @@ export async function probeDialogEscape({ interaction, deadline, diag }: { inter
 }
 
 /**
- * The four page-touching things `walkToReveal` does, behind one object so the walk's ARITHMETIC can be
+ * The five page-touching things `walkToReveal` does, behind one object so the walk's ARITHMETIC can be
  * read without a screen reader.
  */
 type WalkIo = { press: () => Promise<unknown>, census: () => Promise<unknown>,
-            reportFocus: (interaction: Record<string, Untyped>) => Promise<unknown>,
+            reportFocus: (interaction: Record<string, Untyped>) => Promise<string>,
+            inPage: () => Promise<boolean | null>,
             now: () => number };
 
 /**
@@ -5958,11 +5959,17 @@ const LIVE_WALK_IO: WalkIo = {
   press: () => withTimeout(nvda.press("Tab"), NAV_TIMEOUT_MS, "focusReveal"),
   census: () => structuralCensus(),
   reportFocus: (interaction) => reportFocusedControlWithRetry(interaction),
+  inPage: async () => {
+    const { inPage } = await focusedElementIdentity();
+    return inPage;
+  },
   now: () => Date.now(),
 };
 
 /**
- * Tab through the first few stops and stop at the one that reveals something.
+ * Tab through the first few stops and stop at the one that reveals something, or where focus leaves the page (A11-1272).
+ * `control` and `onFocus` are one stop's pair, the last IN the page. The browser's own controls follow the page's last
+ * stop and NVDA reads them like any other, so each Tab asks the browser whether the page still has focus.
  *
  * A PHASE, not a name restating its code. "Walk until the page changes" is the whole of what
  * `probeFocusReveal` must do before it can ask its question, and separating it lets that function read
@@ -5978,21 +5985,20 @@ const LIVE_WALK_IO: WalkIo = {
  * later pass, and the deadline break on a later pass — had never executed anywhere, and could not be made
  * to: the corpus puts the panel trigger two Tabs from document start on all fifteen of its cases, and a
  * fleet capture is the only thing that had ever run this loop. `io` defaults to `LIVE_WALK_IO`, so the
- * fleet path is the same four calls in the same order; what it buys is that a fake page can reach stop 7
+ * fleet path is the same calls in the same order; what it buys is that a fake page can reach stop 7
  * in milliseconds. It does NOT make the walk's fleet behaviour testable — a fake page proves this
  * function's arithmetic, never NVDA's (#1865 still owns that verdict).
  *
  * @param {{ interaction: Record<string, any>, deadline: number, io?: WalkIo }} ctx
- * @returns {Promise<{onFocus: unknown, control: unknown, revealedAt: number, tabs: number}>}
  */
-export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }: { interaction: Record<string, Untyped>; deadline: number; io?: WalkIo; }): Promise<{ onFocus: unknown; control: unknown; revealedAt: number; tabs: number; error?: string; stayed?: boolean; }> {
+export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }: { interaction: Record<string, Untyped>; deadline: number; io?: WalkIo; }): Promise<RevealWalk> {
     // WALK THE TAB ORDER, do not press Tab once — `probeFocusContext` twenty lines up learned this the
   // same way: "the first version pressed once and every one of its 28 corpus cases came back BLIND ...
   // the FIRST focusable thing on a page is almost never the control you mean." `page()` gives every
   // corpus page furniture, and a real page's first stop is the skip link. Walking is also the truer
   // reading: 1.4.13 is about ANY control that reveals content on focus, not about the first one.
-  let onFocus = null;
-  let control = null;
+  let pair: Pick<RevealWalk, "control" | "onFocus"> = { control: null, onFocus: null };
+  let leftPage: RevealWalk["leftPage"] = null;
   let revealedAt = -1;
   let tabs = 0;
   let error: string | undefined;
@@ -6002,7 +6008,7 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
     // #1506: THE CONTROL READ, immediately before the Tab it controls for. Content that appears between `before`
     // and here arrived with no focus change at this stop, so only what grows AFTER this read is credited to focus.
     // One CDP read per stop, no keystrokes.
-    control = await io.census();
+    const control = await io.census();
     await io.press().catch((e) => { error ??= errMsg(e); });
     tabs += 1;
     // WITH RETRY, like every other focus read that decides something. `reportFocusedControl` throws on
@@ -6012,16 +6018,19 @@ export async function walkToReveal({ interaction, deadline, io = LIVE_WALK_IO }:
     // page where a later stop might have revealed the panel. The next line already uses the retry
     // wrapper; two reads in one loop disagreeing about it is the defect, not the choice.
     const focused = await io.reportFocus(interaction);
-    if (!focused) break;
+    leftPage = leftPageBy(focused, await io.inPage());
+    if (!focused || leftPage) break;
     reached.add(focused);
-    onFocus = await io.census();
+    const onFocus = await io.census();
+    pair = { control, onFocus };
     const grew = censusGrowth(control, onFocus);
     // Stop at the FIRST control that reveals something: the evidence has to name which one did it, and
     // walking on would report the last control rather than the one that mattered.
     if (grew && grew.length > 0) { revealedAt = stop; break; }
   }
-  // `stayed`: keys failed and no read shows that a Tab moved focus.
-  return { onFocus, control, revealedAt, tabs, ...(error ? { error } : {}), ...(error && reached.size < 2 ? { stayed: true } : {}) };
+  // `stayed`: keys failed and no read shows that a Tab moved focus. Leaving the page is such a read.
+  const stayed = error && !leftPage && reached.size < 2;
+  return { ...pair, leftPage, revealedAt, tabs, ...(error ? { error } : {}), ...(stayed ? { stayed: true } : {}) };
 }
 
 /**
@@ -6087,33 +6096,18 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // inversion cost all 18 of the 1.4.13 cases -- the delta was zero by construction, because the panel
     // was already open before this probe took its first census. `docs/capture-probe-incidents.md`.
     const before = await structuralCensus();
-    const { onFocus, control, revealedAt, tabs, error, stayed } = await walkToReveal({ interaction, deadline });
-    const escapeErrors: string[] = [];
+    const { onFocus, control, leftPage, revealedAt, tabs, error, stayed } = await walkToReveal({ interaction, deadline });
+    const leftPageMark = leftPageField(leftPage);
+    const unasked = unaskedReveal(leftPage);
     // A11-903: no Tab at all means the deadline stopped the walk before it asked anything.
     if (tabs === 0) { mark({ skipped: "deadline", startedFrom, focusReset }); return null; }
     if (!onFocus) {
       // NOTHING FOCUSABLE is not "nothing appeared" — the question was never asked. Kept apart for the
       // same reason every absence in this file is, and `tabs` says which of the two it was.
-      mark({ asked: true, revealed: null, tabs, startedFrom, focusReset, why: "nothing focusable on this page", ...failedBy("focusReveal", error) });
-      return { asked: true, revealed: null, why: "nothing focusable on this page" };
+      mark({ ...unasked, tabs, startedFrom, focusReset, ...leftPageMark, ...failedBy("focusReveal", error) });
+      return unasked;
     }
-    // THE FIRST ESCAPE IS THE TOLL, AND THE BASELINE READ GOES BETWEEN THE TWO.
-    //
-    // NVDA consumes the first Escape to leave focus mode and the page never sees it, which is why this
-    // presses twice. The consequence for the focus READS was missed: taken before any Escape, `focusBefore`
-    // is a FOCUS-MODE reading and `focusAfter` a BROWSE-MODE one, so they can never be equal --
-    // NVDA SPELLS A FIELD'S NAME CHARACTER BY CHARACTER IN FOCUS MODE, so comparing them is two alphabets
-    // compared as strings, the U+FFFC and U+E604 lesson a third time. Reading BETWEEN the Escapes puts
-    // both in browse mode and leaves the second Escape, the one the page actually sees, as the only thing
-    // between them. The 2026-09-05 measurement is in `docs/capture-probe-incidents.md`.
-    // A11-724: held back while the modal the capture began in is still open, so this probe cannot close it (check B's banner).
-    const pressEscape = () => escape.pressUnlessHeld(() => withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal")
-      .catch((e) => { escapeErrors.push(errMsg(e)); }));
-    await pressEscape();
-    const focusBefore = await reportFocusedControlWithRetry(interaction);
-    await pressEscape();
-    const afterEscape = await structuralCensus();
-    const focusAfter = await reportFocusedControlWithRetry(interaction);
+    const { afterEscape, focusBefore, focusAfter, escapeErrors } = await dismissReveal({ interaction, escape, onFocus, leftPage });
     // `focusReset.applied` is the record that a control held focus when this probe started -- so the
     // document `before` was taken on had already been walked, and anything an earlier Tab revealed is in
     // the baseline rather than in the delta. Passed rather than judged here: what an untrusted baseline
@@ -6134,7 +6128,7 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // Something appeared and a key that was to dismiss it failed: whether it can be dismissed was not asked.
     // An earlier Tab's error says nothing about whether what appeared can be dismissed: only an Escape's does.
     const swallowed = error ? [error, ...escapeErrors] : escapeErrors;
-    mark({ ...verdict, tabs, revealedAt, focusBefore, focusAfter, startedFrom, focusReset, ...(swallowed.length ? { swallowed } : {}),
+    mark({ ...verdict, tabs, revealedAt, focusBefore, focusAfter, startedFrom, focusReset, ...leftPageMark, ...(swallowed.length ? { swallowed } : {}),
       ...failedBy("focusReveal", revealedAt >= 0 ? escapeErrors[0] : error, revealedAt >= 0 || Boolean(stayed)) });
     return verdict;
   } catch (e) {
@@ -6151,6 +6145,55 @@ export async function probeFocusReveal({ interaction, deadline, diag, prepare, l
     // mostly get away with omitting this; a walk cannot. Same remedy `probeFocusContext` ends with.
     await restoreBrowseMode("focusReveal", diag, escape.shouldHold);
   }
+}
+
+/**
+ * THE FIRST ESCAPE IS THE TOLL, AND THE BASELINE READ GOES BETWEEN THE TWO.
+ *
+ * NVDA consumes the first Escape to leave focus mode and the page never sees it, which is why this
+ * presses twice. The consequence for the focus READS was missed: taken before any Escape, `focusBefore`
+ * is a FOCUS-MODE reading and `focusAfter` a BROWSE-MODE one, so they can never be equal --
+ * NVDA SPELLS A FIELD'S NAME CHARACTER BY CHARACTER IN FOCUS MODE, so comparing them is two alphabets
+ * compared as strings, the U+FFFC and U+E604 lesson a third time. Reading BETWEEN the Escapes puts
+ * both in browse mode and leaves the second Escape, the one the page actually sees, as the only thing
+ * between them. The 2026-09-05 measurement is in `docs/capture-probe-incidents.md`.
+ *
+ * A11-724: the keys are held back while the modal the capture began in is still open, so the probe cannot close it (check B's banner).
+ *
+ * A11-1272: where focus left the page nothing was revealed, so there is nothing to dismiss, and the keys and reads would go to the browser.
+ *
+ * @param request - the walk's result and what the probe reads with.
+ * @param request.interaction - takes the focus reads' retries.
+ * @param request.escape - the probe's hold on Escape.
+ * @param request.onFocus - the last census in the page, which stands for "after" where no key is pressed.
+ * @param request.leftPage - which signal said focus left, or null.
+ */
+async function dismissReveal({ interaction, escape, onFocus, leftPage }: RevealDismissalRequest): Promise<RevealDismissal> {
+  const escapeErrors: string[] = [];
+  if (leftPage) return { afterEscape: onFocus, focusBefore: null, focusAfter: null, escapeErrors };
+  const pressEscape = () => escape.pressUnlessHeld(() => withTimeout(nvda.press("Escape"), NAV_TIMEOUT_MS, "focusReveal")
+    .catch((e) => { escapeErrors.push(errMsg(e)); }));
+  await pressEscape();
+  const focusBefore = await reportFocusedControlWithRetry(interaction);
+  await pressEscape();
+  const afterEscape = await structuralCensus();
+  const focusAfter = await reportFocusedControlWithRetry(interaction);
+  return { afterEscape, focusBefore, focusAfter, escapeErrors };
+}
+
+/**
+ * What a walk that completed no stop answers. `a11ign` reads "nothing focusable on this page" as 1.4.13 "empty", so a first
+ * Tab that left the page says something else.
+ *
+ * @param leftPage - which signal said focus left the page, or null.
+ */
+function unaskedReveal(leftPage: RevealWalk["leftPage"]) {
+  return { asked: true, revealed: null, why: leftPage ? "focus left the page at the first Tab" : "nothing focusable on this page" };
+}
+
+/** @param leftPage - which signal said focus left the page, or null: the mark then has no such field. */
+function leftPageField(leftPage: RevealWalk["leftPage"]) {
+  return leftPage ? { leftPage } : {};
 }
 
 /** What the link's press gave: its words, or why it was not measured. `null`: the press, or a read after it, threw. */
