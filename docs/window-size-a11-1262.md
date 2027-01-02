@@ -119,6 +119,7 @@ Measured with a local headless Chromium, `openPage` and then the recorder's `fin
 | As released, `finish()` 8 s after the page opened | 2 of 30 |
 | Holding page `about:blank#held` | 0 of 120 |
 
-Sizing itself was normal in the slow runs (about 250 ms), and the recorder reported no error. Open: which step of the read
-waits. The guess is that `Tracing.end` waits for the `data:` page's renderer process, which the navigation to the page leaves
-behind. `about:blank#held` has not been tried on Edge, where the holding page must also take the new tab's UI away.
+Sizing itself was normal in the slow runs (about 250 ms), and the recorder reported no error. The wait is Chromium's:
+`Tracing.end` is answered at once and `Tracing.tracingComplete` comes 5.03 s later, with no data lost (2 of 90 further runs,
+each command of the read timed). Open: why. The guess is that the flush waits for the `data:` page's renderer process, which
+the navigation to the page leaves behind. `about:blank#held` has not been tried on Edge, where the holding page must also take the new tab's UI away.
