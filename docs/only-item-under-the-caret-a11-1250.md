@@ -37,8 +37,8 @@ is the type's own word makes the line the row, and the `sweep` mark says `head: 
 than quick navigation's: "same page, link, Privacy". A line that cannot be read ends the list incomplete.
 
 **Cost.** A page with no such element that NVDA can step to, where the census counts one, now takes one more walk from the top:
-for example a page with links but no form field or button, or a page whose only landmark is a `<main>` around all of it. The
-time is not measured on a box. Its anchors go through the sweep's own Escape hold (A11-1243), so with our reader in browse
+for example a page with links but no form field or button, or a page whose only landmark is a `<main>` around all of it. Its time is
+given under "Shown on a box". Its anchors go through the sweep's own Escape hold (A11-1243), so with our reader in browse
 mode and no probe modal open they send no Escape; guidepup cannot say its mode and sends it, as on every walk from the top.
 
 **Left.** A `<main>` that wraps the whole page is still not listed: its line does not name it. A page that is nothing but one
@@ -65,9 +65,51 @@ everything that is said and is off the fleet: do not compare this field across t
 The `ownNvdaRecord` mark's `steps` has one step for the `tab` key and one for `nvda+tab`, each with its `utterances`. In the
 128: 13,250 Tab steps, 13,182 with speech at the Tab itself. No new field.
 
-## Unchecked until a box has the release
+## Shown on a box (2 January 2027)
 
-What a real NVDA reads as the line of a one-element page, 18171's search field, and the banner beside a hidden drawer. Step 2 of
-the plan checks them on one box. The pages for it are in `src/fixtures/only-item/`.
+Box `a11y-worker-8`, on a trial of `@a11ign/screenreader-worker` 0.52.0 (code `d4cbdef8be3f994e`, capture protocol 74, core
+`e4e7b401`), our own reader. 5 captures. Woken and deployed from 08:42Z, put back on the manifest and read back at 09:05Z
+(about 24 minutes of the 45 allowed).
+
+### Smoke
+
+Job `fj-20270102T084630Z-1267a5`, pages 18100 and 18114, frozen mode. Both `done`, no `reportFocus timed out` and no
+`NVDA read ""`. `a11ign-gate-report` (screenreader-fleet 0.18.2) against the 0.46.0 gate, `fj-20261231T072124Z-2cdeb7`:
+
+```text
+captures                 2   baseline   129
+failed                   0   baseline     1
+withStructure            2   baseline   129
+allSweepsSkipped         0   baseline     0
+emptyWithStructure       0   baseline     0
+dialogAtStart            0   baseline    14
+walk endings         {"left-page":1,"cap":1}
+baseline endings     {"left-page":72,"stalled":28,"cap":28,"none":1}
+CORRECTNESS: ok
+```
+
+**18114 no longer reports a dialog at the start.** The 0.46.0 gate and A11-1243's smoke on 0.50.0 both said `open: true`,
+"Item added to your cart". Loaded in a Chromium on the agents host, that element is `visibility: hidden` and above the top of
+the window (y -66): the closed drawer of part 7, on a scored page. Its 361 transcript lines are as many as on 0.50.0.
+
+### The three pages
+
+| Page | Job | Passes when | Read |
+|---|---|---|---|
+| 18171 (frozen) | `fj-20270102T085559Z-1d0dc8` | `structure.formFields` holds the search field | `["section, edit"]`, the page's only field; `forward: "fromTop"` |
+| `one-link.html` | `fj-20270102T085605Z-16d18e` | the capture is done, and `structure.links` has one row | done; `["same page, link, Privacy"]`, `head: "line"` |
+| `banner-hidden-drawer.html` | `fj-20270102T085605Z-16d18e` | `dialogAtStart.open` is `false`, the banner is in the read-through, `focusReveal` was asked | `false`; `We use cookies.`, `button, Accept cookies`; `asked: true` |
+
+The two generated pages were served from the agents host on port 8835, not in frozen mode.
+
+**What the banner page also shows, and this change does not mend.** Its heading and link are in no list: the read-through is
+the banner's two lines, `headings`, `links` and `landmarks` are empty with `complete: true`, and the census counts one of
+each. The page focuses a button inside a `role="dialog"` on load, and NVDA 2026.3.2 makes a dialog a browse-mode document of
+its own (`NVDAObjects/IAccessible/ia2Web.py`, the `ROLE_SYSTEM_DIALOG` overlay classes; `browseMode.py`,
+`APPLICATION_ROLES`), so quick navigation stays inside the banner while the focus is there. Open: what such a list should
+say is filed on its own.
+
+**The extra walk's cost**, from these captures' `sweep` marks: each walk from the top that found nothing took 2.7 to 4.5 s
+(both directions).
 
 18171's scored capture lacks its search field until the scored pages are captured again.
