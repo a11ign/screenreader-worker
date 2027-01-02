@@ -1791,7 +1791,7 @@
       "count": 1
     },
     "clean-code/stepdown-order": {
-      "count": 4
+      "count": 3
     },
     "clean-code/ts-types-in-types-file": {
       "count": 7
@@ -2093,7 +2093,7 @@
       "count": 1
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 10
+      "count": 9
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
@@ -4400,7 +4400,7 @@
       "count": 7
     },
     "clean-code/stepdown-order": {
-      "count": 3
+      "count": 2
     },
     "clean-code/ts-types-in-types-file": {
       "count": 6
@@ -4504,7 +4504,7 @@
       "count": 2
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 8
+      "count": 7
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 2
@@ -4743,7 +4743,7 @@
       "count": 7
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 9
+      "count": 8
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 4
@@ -4830,7 +4830,7 @@
   },
   "src/dialog-watch-route-change-chromium.test.ts": {
     "clean-code/ai-no-inline-comments": {
-      "count": 7
+      "count": 6
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
@@ -5327,7 +5327,7 @@
       "count": 2
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 10
+      "count": 9
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 2
@@ -5662,9 +5662,6 @@
     }
   },
   "src/empty-after-reload-chromium.test.ts": {
-    "clean-code/ai-no-inline-comments": {
-      "count": 1
-    },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
     },
@@ -5768,7 +5765,7 @@
       "count": 6
     },
     "clean-code/stepdown-order": {
-      "count": 3
+      "count": 2
     },
     "clean-code/ts-types-in-types-file": {
       "count": 5
@@ -6353,7 +6350,7 @@
       "count": 12
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 13
+      "count": 12
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 6
@@ -6820,7 +6817,7 @@
       "count": 1
     },
     "clean-code/stepdown-order": {
-      "count": 4
+      "count": 3
     },
     "clean-code/ts-no-definite-assignment-assertion": {
       "count": 1
@@ -6897,7 +6894,7 @@
       "count": 4
     },
     "clean-code/stepdown-order": {
-      "count": 3
+      "count": 2
     },
     "clean-code/ts-types-in-types-file": {
       "count": 5
@@ -7319,7 +7316,7 @@
       "count": 2
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 6
+      "count": 5
     },
     "clean-code/jsdoc-names-every-parameter": {
       "count": 1
@@ -7340,12 +7337,12 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 10
+      "count": 9
     }
   },
   "src/held-timers-cdp-walks.test.ts": {
     "clean-code/ai-no-inline-comments": {
-      "count": 6
+      "count": 5
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
@@ -7366,7 +7363,7 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 9
+      "count": 8
     },
     "unicorn/require-array-sort-compare": {
       "count": 1
@@ -7374,7 +7371,7 @@
   },
   "src/held-timers-cdp.test.ts": {
     "clean-code/ai-no-inline-comments": {
-      "count": 7
+      "count": 6
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
@@ -7404,7 +7401,7 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 9
+      "count": 8
     }
   },
   "src/held-timers-harness.ts": {
@@ -7678,7 +7675,7 @@
       "count": 3
     },
     "clean-code/stepdown-order": {
-      "count": 2
+      "count": 1
     },
     "clean-code/ts-types-in-types-file": {
       "count": 11
@@ -7780,7 +7777,7 @@
       "count": 1
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 8
+      "count": 7
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 3
@@ -8105,7 +8102,7 @@
       "count": 5
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 8
+      "count": 7
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 4
@@ -8321,7 +8318,7 @@
   },
   "src/navigation-enable-race-chromium.test.ts": {
     "clean-code/ai-no-inline-comments": {
-      "count": 3
+      "count": 2
     },
     "clean-code/max-block-statements": {
       "count": 3
@@ -8365,7 +8362,7 @@
       "count": 4
     },
     "clean-code/stepdown-order": {
-      "count": 3
+      "count": 2
     },
     "clean-code/ts-types-in-types-file": {
       "count": 7
@@ -9511,7 +9508,7 @@
       "count": 1
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 1
@@ -9589,7 +9586,7 @@
       "count": 24
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 25
+      "count": 24
     },
     "clean-code/jsdoc-names-every-parameter": {
       "count": 8
@@ -10474,7 +10471,7 @@
       "count": 8
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 2
+      "count": 1
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 9
@@ -10486,7 +10483,7 @@
       "count": 2
     },
     "simple-import-sort/imports": {
-      "count": 2
+      "count": 1
     },
     "unicorn/name-replacements": {
       "count": 3
@@ -14058,7 +14055,7 @@
       "count": 5
     },
     "clean-code/stepdown-order": {
-      "count": 3
+      "count": 2
     },
     "clean-code/ts-types-in-types-file": {
       "count": 6

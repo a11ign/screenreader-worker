@@ -7,13 +7,15 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_FROZEN_CLOCK, openFrozenGuard, resolverRuleSwitch } from "./frozen-page.ts";
 import { FOCUS_RESET_EXPRESSION } from "./browser-session.ts";
 import { DIALOG_AT_START_EXPRESSION, WALK_BEGAN_INSIDE_EXPRESSION } from "./dialog-at-start.ts";
+
+import { claimPort as freePort } from "./test-port.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "dialog-at-start");
 
@@ -35,14 +37,6 @@ async function chromiumPath(): Promise<string | null> {
     void error; // no playwright in this tree: the same "no browser" answer
     return null;
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createTcpServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 /** Launch Chromium on about:blank with the resolver rule, as the worker does, and wait for its debugging port. */

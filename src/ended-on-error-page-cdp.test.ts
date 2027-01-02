@@ -8,12 +8,14 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { NAVIGATION_OUTCOME_EXPRESSION, type NavigationOutcome } from "./browser-session.ts";
 import { endedOnErrorPageRefusal } from "./ended-on-error-page.ts";
+
+import { claimPort as freePort } from "./test-port.ts";
 
 async function chromiumPath(): Promise<string | null> {
   const named = process.env.A11Y_TEST_CHROMIUM;
@@ -33,14 +35,6 @@ async function chromiumPath(): Promise<string | null> {
     void error; // no playwright in this tree: the same "no browser" answer
     return null;
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createTcpServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 async function launch(): Promise<{ port: number; stop: () => Promise<void> }> {

@@ -4,8 +4,8 @@ import type { Cdp, Json } from "./js-dialog-chromium-harness.ts";
 /** A browser with the hold open and the network watched. */
 export type OpenHold = {
   page: Cdp;
-  /** Loads a page, or loads it again, by `navigation`, and prepares it. */
-  load: (navigation: () => Promise<unknown>) => Promise<void>;
+  /** Loads a page, or loads it again, by `navigation`, and prepares it; up to `untilMs` of page time, or in full. */
+  load: (navigation: () => Promise<unknown>, untilMs?: number) => Promise<void>;
   input: () => Promise<void>;
   /** Writes the `timersHeld` mark and answers it. */
   end: () => Promise<Json>;
@@ -31,3 +31,6 @@ export type Spent = { now: number; waited: number; ceilings: number[] };
 export type Waiting = { real: number; asks: number; ran: string[] };
 export type Open = { gate: ReturnType<typeof createLoadGate>; stand: Stand };
 export type Question = { kind: string; seq: number };
+
+/** How an endless load is answered and prepared: each answer after `delayMs`, up to `untilMs` of page time or in full. */
+export type Endless = { delayMs?: number; untilMs?: number };

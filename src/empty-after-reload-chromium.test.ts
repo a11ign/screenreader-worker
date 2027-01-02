@@ -2,16 +2,13 @@
  * A RELOAD THAT LEAVES THE PAGE EMPTY, against a real Chromium (A11-943): the worker's own navigation, calming, listeners and
  * `tabbableCount` over a page that empties itself on every load after the first. SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { rs, test } from "@rstest/core";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-
-// Read by `browser-session.ts` as it is imported, so it is set before any import of it. Below Linux's ephemeral range.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 10_000)); });
 
 import {
   calmPage, CDP_PORT, currentPageUrl, endCaptureUrls, installDialogWatch, installFocusEventLog, installPageStateWatch, navigateExisting, setExpectedPageUrl, tabbableCount,

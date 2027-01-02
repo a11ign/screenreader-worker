@@ -3,11 +3,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 import { newWalkState, nextWalkStep, type WalkSeams } from "./tab-walk.ts";
+import { claimPort as freePort } from "./test-port.ts";
+
+export { claimPort as freePort } from "./test-port.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "js-dialog", "confirm-on-load.html");
 export const MESSAGE = "Please allow ads on this site. Click OK to learn more.";
@@ -41,14 +44,6 @@ export async function fullChromiumPath(): Promise<string | null> {
     void error; // no playwright in this tree: the same "no browser" answer
     return null;
   }
-}
-
-export async function freePort(): Promise<number> {
-  const probe = createTcpServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 export async function launch(startUrl = "about:blank", wantedPort?: number, flags: string[] = [], executable?: string): Promise<{ port: number; stop: () => Promise<void> }> {
@@ -103,7 +98,6 @@ export async function dialogPage() {
   };
 }
 
-
 /**
  * A page-target socket that navigates, as `navigateExisting` does; never answers a dialog. `events` collects the method
  * names of the CDP events the socket receives, so a test can wait for one.
@@ -123,7 +117,6 @@ export async function navigate(port: number, url: string): Promise<{ close: () =
   call("Page.navigate", { url });
   return { close: () => socket.close(), calls, events };
 }
-
 
 /** A11-743: serves one fixture of `src/fixtures/<folder>/<file>` at `/`, for the tests that need a page other than the confirm-on-load one. */
 export async function fixturePage(folder: string, file: string) {
@@ -201,7 +194,6 @@ export function cdpSeams(cdp: Cdp, hold: () => Promise<void>): WalkSeams {
     retryFromLastStop: press,
   };
 }
-
 
 /** Page-side: the focused element's name, a stable id for it, and whether the document has focus. */
 export const FOCUSED = `(() => {

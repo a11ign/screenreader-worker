@@ -2,15 +2,12 @@
 // input, never with real time. These are the walks over its inputs.
 //
 // SKIPS, WITH ITS REASON, where no Chromium is installed or it cannot start, as `frozen-page-cdp.test.ts` does.
-import { rs, test } from "@rstest/core";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 
 import { CALM_PAGE_EXPRESSION } from "./clean-capture.ts";
 import { pause, pay, press, site, withHeld } from "./held-timers-harness.ts";
 import { SKIP, until } from "./js-dialog-chromium-harness.ts";
-
-// browser-session reads its port when it is first imported, so the env is set before any import runs.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + ((process.pid + 7_919) % 20_000)); });
 
 const VISIBLE = "[...document.querySelectorAll('p')].slice(0, 3).map((p) => p.textContent).concat(document.activeElement.textContent.trim().slice(0, 9))";
 const CLOCKS = "[Date.now(), performance.now(), getComputedStyle(document.getElementById('drift')).marginLeft]";

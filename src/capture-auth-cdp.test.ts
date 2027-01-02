@@ -18,6 +18,8 @@ import { validateAuthRequest } from "./auth-flow.ts";
 import { beginAuthentication } from "./capture-auth.ts";
 import { faultCode, FAULT } from "./capture-faults.ts";
 
+import { claimPort as freePort } from "./test-port.ts";
+
 const FAKE_USER = "canaryuser6d3f2a";
 const FAKE_SECRET = "canarysecretb81c94";
 const ENV = { APP_USER: FAKE_USER, APP_PASSWORD: FAKE_SECRET };
@@ -70,14 +72,6 @@ async function launchProblem(executable: string): Promise<string | null> {
     await exited;
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 const PROBLEM = CHROMIUM ? await launchProblem(CHROMIUM) : null;

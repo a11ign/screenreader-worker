@@ -7,13 +7,10 @@
  * every run, the load event in most. One navigation per browser: a second one in the same browser did not reproduce the loss.
  * SKIPS, WITH ITS REASON, where no Chromium can start.
  */
-import { rs, test } from "@rstest/core";
+import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-
-// Read by `browser-session.ts` as it is imported, so it is set before any import of it. Below Linux's ephemeral range.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 10_000)); });
 
 import { CDP_PORT, endCaptureUrls, lastResolvedPageUrl, navigateExisting } from "./browser-session.ts";
 import { launch, SKIP } from "./js-dialog-chromium-harness.ts";
