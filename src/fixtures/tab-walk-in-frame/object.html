@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A document in an object</title></head>
+<body>
+<script>
+  // `?as=embed` holds the document in an `<embed>` instead.
+  const as = new URLSearchParams(location.search).get("as") || "object";
+  const holder = document.createElement(as);
+  holder.type = "text/html";
+  holder[as === "object" ? "data" : "src"] = "inner.html";
+  document.body.append(holder);
+</script>
+</body>
+</html>

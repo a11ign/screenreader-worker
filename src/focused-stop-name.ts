@@ -50,8 +50,13 @@ function nodeName(host: DomNode, part: DomNode): string {
   return part === host ? String(host.backendNodeId) : `${host.backendNodeId}>${part.backendNodeId}`;
 }
 
-function isFrame({ localName }: DomNode): boolean {
-  return localName === "iframe" || localName === "frame";
+/**
+ * Does the focus go on into a document below this element? An `<object>` or `<embed>` does only when DevTools gives it a
+ * frame: one that shows an image holds no document. The name is asked too, as the document element carries a frame id.
+ */
+function isFrame({ localName, frameId }: DomNode): boolean {
+  if (localName === "iframe" || localName === "frame") return true;
+  return (localName === "object" || localName === "embed") && frameId !== undefined;
 }
 
 /**

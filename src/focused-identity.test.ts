@@ -143,6 +143,21 @@ test("a focused part DevTools names no node for gives no identity, never the hos
   assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: null, pageAnswered: true });
 });
 
+for (const [what, element] of [
+  ["an <object> that holds no document", { localName: "object" }],
+  ["the document element, which carries its own document's frame id", { localName: "html", frameId: "F1" }],
+] as const) {
+  test(`${what} is the stop itself`, async () => {
+    stubTargets(true);
+    stubSocket({
+      opens: true,
+      reply: (method) => method === "DOM.describeNode" ? { node: { backendNodeId: 42, ...element } }
+        : { result: { value: { hasFocus: true }, objectId: "o1" } },
+    });
+    assert.deepEqual(await focusedElementIdentity(), { inPage: true, identity: "|42", pageAnswered: true });
+  });
+}
+
 const NOT_FOLLOWED = { inPage: true, identity: null, pageAnswered: true };
 
 /**

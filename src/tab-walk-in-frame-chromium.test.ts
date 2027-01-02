@@ -52,6 +52,8 @@ const CASES: FrameCase[] = [
   { name: "a frame in a closed shadow root, of another site", query: { closed: "1", frame: `${OTHER_SITE}inner.html` }, otherProcess: true },
   { name: "a frame on the same site", query: {}, otherProcess: false },
   { name: "a sandboxed frame of the page's own site", query: { sandbox: "1" }, otherProcess: true },
+  { name: "an object that holds a document, in a frame of another site", query: { frame: `${OTHER_SITE}object.html` }, otherProcess: true },
+  { name: "an embed that holds a document, in a frame of another site", query: { frame: `${OTHER_SITE}object.html?as=embed` }, otherProcess: true },
   { name: "a frame in a frame, across sites", query: { frame: `${OTHER_SITE}outer.html?inner=${SITE}inner.html` }, otherProcess: true },
 ];
 
