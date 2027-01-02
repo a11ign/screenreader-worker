@@ -13,7 +13,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it. Below Linux's ephemeral range.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 20_000)); });
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 10_000)); });
 
 import { CDP_PORT, endCaptureUrls, lastResolvedPageUrl, navigateExisting } from "./browser-session.ts";
 import { launch, SKIP } from "./js-dialog-chromium-harness.ts";

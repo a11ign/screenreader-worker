@@ -84,21 +84,18 @@ const ignore: PageEvents = () => {};
 /** What a test does with an open hold, `held`. */
 const driverOf = (held: Held) => ({
   page: held.page,
-  load: (navigation: Navigation, untilMs?: number) => loadAndPrepare(held, navigation, untilMs),
+  load: (navigation: Navigation) => loadAndPrepare(held, navigation),
   input: () => pressAndPay(held),
   end: () => endMark(held),
 });
 
-/**
- * The guard's preparation without its own waits for the network, on what `navigation` brings to the `page` and its `hold`.
- * It ends with the move after the scroll; `OPENING_MS` as `untilMs` ends it after the opening move.
- */
-async function loadAndPrepare({ page, hold }: Held, navigation: Navigation, untilMs = OPENING_MS + AFTER_SCROLL_MS) {
+/** The guard's preparation without its own waits for the network, on what `navigation` brings to the `page` and its `hold`. */
+async function loadAndPrepare({ page, hold }: Held, navigation: Navigation) {
   await page.evaluate("window.before = true");
   await navigation();
   await until("the document", 10_000, () => isComplete(page));
   await hold.clock.openingMove(OPENING_MS, async () => {});
-  if (untilMs > OPENING_MS) await hold.clock.openingMove(untilMs, async () => {});
+  await hold.clock.openingMove(OPENING_MS + AFTER_SCROLL_MS, async () => {});
   await hold.clock.startWatching();
 }
 

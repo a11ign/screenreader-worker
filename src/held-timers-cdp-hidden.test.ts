@@ -11,7 +11,7 @@ import { withPageClock } from "./page-clock-session.ts";
 import type { ScreenReaderSession } from "./screen-reader-session.ts";
 
 // browser-session reads its port when it is first imported, so the env is set before any import runs.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 20_000)); });
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + ((process.pid + 7_919) % 20_000)); });
 
 // ---- a hidden page (A11-988) ------------------------------------------------------------------------------------
 // Full Chromium only: in the headless shell a new tab leaves its opener visible, and these would prove nothing.

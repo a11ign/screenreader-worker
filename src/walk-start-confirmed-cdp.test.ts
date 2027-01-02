@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { rs, test } from "@rstest/core";
 
 
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 20_000)); });
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(20_000 + (process.pid % 10_000)); });
 
 import {
   CDP_PORT, endCaptureUrls, focusedElementIdentity, openPageSession, readTabStopsBefore, setExpectedPageUrl, tabbableCount,

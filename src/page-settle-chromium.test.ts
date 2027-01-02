@@ -14,7 +14,7 @@ import type { PageSettled } from "./page-settle.types.ts";
 
 /** browser-session reads its port when it is first imported, so the env is set before any import runs. */
 const world = rs.hoisted(() => {
-  const port = 10_000 + (process.pid % 20_000);
+  const port = 10_000 + ((process.pid + 7919) % 20_000);
   process.env.A11Y_CDP_PORT = String(port);
   return { port };
 });

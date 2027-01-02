@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "@rstest/core";
 
 import { loadSite, withLoadHold } from "./held-loads-harness.ts";
-import type { Endless, OpenHold, Seen } from "./held-loads-harness.types.ts";
-import { OPENING_MS } from "./held-timers.ts";
+import type { OpenHold, Seen } from "./held-loads-harness.types.ts";
 import { type Json,SKIP } from "./js-dialog-chromium-harness.ts";
 
 /**
@@ -48,16 +47,13 @@ for (const kind of ["script", "fetch", "xhr", "media", "slow-body", "chain"]) {
   });
 }
 
-/**
- * What the mark says of a page whose load, of this `kind`, has no end, and how far its own interval got; one is given up
- * after `loadLimitMs`, and each is answered after `delayMs`. The preparation ends at `untilMs` of page time, or runs in full.
- */
-async function endless(kind: string, loadLimitMs: number, { delayMs = 0, untilMs }: Endless = {}) {
+/** What the mark says of a page whose load, of this `kind`, has no end, and how far its own interval got; one is given up after `loadLimitMs`, and each is answered after `delayMs`. */
+async function endless(kind: string, loadLimitMs: number, delayMs = 0) {
   const copy = await loadSite(() => delayMs);
   const seen: Seen = {};
   try {
     await withLoadHold(async ({ page, load, end }) => {
-      await load(() => page.send("Page.navigate", { url: `${copy.url}endless.html#${kind}` }), untilMs);
+      await load(() => page.send("Page.navigate", { url: `${copy.url}endless.html#${kind}` }));
       Object.assign(seen, { turns: await page.evaluate("turns"), mark: await end() });
     }, loadLimitMs);
     return seen;
@@ -86,19 +82,15 @@ browserTest("a long poll is given up at the limit, the mark says so without its 
   assert.ok(mark.loads.waitedMs >= 400 && mark.loads.waitedMs < 2000, `waited ${mark.loads.waitedMs} ms`);
 });
 
-/**
- * The poll's first ten answers at each page time are waited for, which adds up: no host spends this, so the test is about
- * the repeats. It is also why the poll gets the opening move alone: with the move after the scroll too it took 5.1 s on a
- * hosted runner, over the limit of a test, and two thirds of the page time show the same.
- */
+/** The poll's first ten answers at each page time are waited for, which adds up: no host spends this, so the test is about the repeats. */
 const NO_LIMIT_MS = 50_000;
 
 browserTest("a poll that asks again as soon as it is answered does not hold the page still", { timeout: 60_000 }, async () => {
-  const { mark, turns } = await endless("poll", NO_LIMIT_MS, { untilMs: OPENING_MS });
-  assert.deepEqual([turns, mark.void, mark.loads.givenUp.count], [20, false, 0]);
+  const { mark, turns } = await endless("poll", NO_LIMIT_MS);
+  assert.deepEqual([turns, mark.void, mark.loads.givenUp.count], [30, false, 0]);
 });
 
 browserTest("scripts that each bring the next do not stall the clock past the limit", { timeout: 60_000 }, async () => {
-  const { mark, turns } = await endless("scripts", 500, { delayMs: 20 });
+  const { mark, turns } = await endless("scripts", 500, 20);
   assert.deepEqual([turns, mark.void, mark.ceilings], [30, false, undefined]);
 });

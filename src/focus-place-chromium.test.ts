@@ -18,7 +18,7 @@ import { watchPageChanges } from "./page-changes.ts";
 
 const world = rs.hoisted(() => {
   // browser-session reads its port when it is first imported, so the env is set before any import runs.
-  const port = 10_000 + (process.pid % 20_000);
+  const port = 10_000 + ((process.pid + 13_331) % 20_000);
   process.env.A11Y_CDP_PORT = String(port);
   return { port };
 });

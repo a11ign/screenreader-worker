@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Read by `browser-session.ts` as it is imported, so it is set before any import of it.
-rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(10_000 + (process.pid % 20_000)); });
+rs.hoisted(() => { process.env.A11Y_CDP_PORT = String(40_000 + (process.pid % 20_000)); });
 
 import { openFrozenPage, openPage } from "../capture-setup.ts";
 import { BROWSERS } from "../browsers.ts";
