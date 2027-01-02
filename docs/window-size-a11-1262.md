@@ -41,7 +41,9 @@ Protocol 73. An older capture may hold a page opened at 1896x954 and resized two
 - A real headless Chromium: the generated page (`src/fixtures/capture-window/size-log.html`) is requested once and hears no `resize`.
   A headless browser has no new-tab UI, so the 34 px is not reproduced there.
 - Edge on a box, NVDA's focus and the time: below (step 2 of 2).
-- The one-box smoke of `CLAUDE.md`: below. Not checked yet: the release gate.
+- The one-box smoke of `CLAUDE.md`: below.
+- The release gate was not run here. The ticket's second Decision of 2 January 2027 under "the release gate is left to the
+  pin move" takes it out of A11-1262: one run, for the release that also holds A11-1243, A11-1250, A11-1264 and A11-1282.
 
 ## On two boxes, 2 January 2027
 
@@ -52,10 +54,11 @@ The page is `size-log.html`; its server added a script that reports each documen
 Jobs `fj-20270102T034058Z-2fecfb` (ordinary) and `fj-20270102T034104Z-38f853` (frozen), 4 captures:
 
 - One size per document and no `resize`: 1912x948 ordinary, **1912x901 frozen**. The frozen window is 47 px lower before it
-  is sized too (907 against 954 as launched). What takes those pixels was not looked at.
+  is sized too (907 against 954 as launched), and was before this change: the 0.46.0 gate, `fj-20261231T072124Z-2cdeb7`, has
+  129 frozen captures at 1896x941, 47 under 988. What takes those pixels was not looked at.
 - `windowSized.ok`; `windowSized`, `viewport` and `viewportAtEnd` are equal; no `viewportChanged`.
 - Each capture requests the page twice: the open, and the load of `keyboardReturn` (`reload.reloaded: true`), which this
-  page gets because it has nothing to Tab to. Both documents have the one size.
+  page gets because it has nothing to Tab to. Both documents have the one size. On 0.50.1 a capture requests it twice too.
 - `windowsActivate.ok`, `documentReady.ok` with the page's title, `documentFocus` "had one", and the transcript starts
   with the page's heading.
 
