@@ -1,5 +1,5 @@
 // THIS REPOSITORY HAS NO .js/.mjs/.cjs SOURCE FILE, AND THE BASELINE IS EMPTY, SO A NEW ONE FAILS (a11ign/a11ign#4263, #4279; the rule
-// and its check are `@a11ign/toolchain/mjs-ratchet`, ADR 0043). The standard is TypeScript source and `.mjs` only as build output.
+// and its check are `@hey-proxie/toolchain/mjs-ratchet`, ADR 0043). The standard is TypeScript source and `.mjs` only as build output.
 //
 // This is the test `pnpm test` already runs, so no workflow file carries the check. The baseline is found by walking up from THIS FILE,
 // so the layout flatten (#4214) moves the test and edits nothing. The cases below run the same function over copies of the tree, so
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "@rstest/core";
-import { BASELINE_FILE, checkMjsRatchet, findBaselineRoot, isScriptSource } from "@a11ign/toolchain/mjs-ratchet";
+import { BASELINE_FILE, checkMjsRatchet, findBaselineRoot, isScriptSource } from "@hey-proxie/toolchain/mjs-ratchet";
 
 const here = fileURLToPath(import.meta.url);
 const root = findBaselineRoot(here);

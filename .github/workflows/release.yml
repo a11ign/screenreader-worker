@@ -41,7 +41,7 @@ jobs:
     concurrency:
       group: release
       cancel-in-progress: false
-    uses: hey-proxie/toolchain/.github/workflows/release-per-merge.yml@7b8fe584676232fecce1c3c1e626105b04874b4e
+    uses: hey-proxie/toolchain/.github/workflows/release-per-merge.yml@f81d657a4bd937ed265f09cda00db647228a4c25
     with:
       kind: npm
       gate-check: gate
