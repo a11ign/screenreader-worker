@@ -7,11 +7,13 @@ grep -n -A3 'Shown on a box' docs/page-as-opened-a11-1243.md
 grep -c 'fj-20270102T01' docs/page-as-opened-a11-1243.md
 pnpm exec rstest run src/page-settle src/escape-in-browse-mode src/document-focus
 ```
-Ticket: https://linear.app/a11ign/issue/A11-1243/the-worker-reads-a-page-only-when-it-is-drawn-and-its-own-keys-do-not
-
 Closes A11-1243
 
 Worked against the ticket as updated 2027-01-02T00:17:36.332Z
+
+## Ticket
+
+Ticket: https://linear.app/a11ign/issue/A11-1243/the-worker-reads-a-page-only-when-it-is-drawn-and-its-own-keys-do-not
 
 ## What changed
 
