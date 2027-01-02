@@ -82,8 +82,9 @@ browserTest("a long poll is given up at the limit, the mark says so without its 
   assert.ok(mark.loads.waitedMs >= 400 && mark.loads.waitedMs < 2000, `waited ${mark.loads.waitedMs} ms`);
 });
 
+/** The poll's first ten answers at each page time are waited for, which adds up: a limit no host spends keeps the test about the repeats. */
 browserTest("a poll that asks again as soon as it is answered does not hold the page still", { timeout: 60_000 }, async () => {
-  const { mark, turns } = await endless("poll", 5000);
+  const { mark, turns } = await endless("poll", 50_000);
   assert.deepEqual([turns, mark.void, mark.loads.givenUp.count], [30, false, 0]);
 });
 

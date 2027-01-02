@@ -84,5 +84,7 @@ largest 670 ms, sum 4.1 s. A capture: median 2.2 s, largest 61.2 s. No preparati
 - Loads asked for with over 10 different queries on one path at one page time count as one path.
 - An event from a worker or a frame in another process can arrive after the page's question, and be missed.
 - Media inside a shadow root is seen only once the page calls `load`, `play` or sets `src`.
+- A page that asks again as soon as it is answered is waited for 10 times at each page time, and those waits add up:
+  on a busy host they can use the whole 10 s of a preparation, after which the clock goes on without waiting.
 - A typed character is allowed 500 ms; a field that loads for longer at each character can run past `nav.type`'s bound.
 - The wait between the opening's slices (`settled` in `prepare()`) is still there, and is now needless.
