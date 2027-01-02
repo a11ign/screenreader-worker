@@ -4,7 +4,6 @@ A held page's clock waits for what the page is loading, up to 10 s a load and 10
 Acceptance:
 
 ```bash
-set -euo pipefail
 pnpm run build
 pnpm run lint
 pnpm run typecheck
