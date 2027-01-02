@@ -18,7 +18,7 @@ const config: Linter.Config[] = [
   { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
   {
     files: ["src/**/*.test.ts"],
-    ignores: ["src/edge-crash-dump-windows.test.ts", "src/edge-thread-look-windows.test.ts", "src/powershell.test.ts"],
+    ignores: ["src/capture-window-windows.test.ts", "src/edge-crash-dump-windows.test.ts", "src/edge-thread-look-windows.test.ts", "src/powershell.test.ts"],
     rules: {
       "no-restricted-imports": ["error", { name: "node:test", message: "Import from @rstest/core, and skip with test.skipIf(Boolean(SKIP)): rstest does not read a `skip` option." }],
     },
