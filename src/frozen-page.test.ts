@@ -260,6 +260,13 @@ test.each([
   assert.equal(requests.size(), inFlight);
 });
 
+test("an end for a session's own request leaves another session's request of the same id (A11-1258)", () => {
+  const requests = requestAnswered({ "Content-Length": "4" });
+  requests.sent("b:1", { url: "http://p/other", type: "Fetch", loaderId: "l" });
+  requests.ended("1", "a");
+  assert.equal(requests.size(), 1);
+});
+
 test("a request sent again under its id is not ended by what the last one announced (A11-1258)", () => {
   const requests = requestAnswered({ "Content-Length": "4" });
   requests.received("1", 4, "a");

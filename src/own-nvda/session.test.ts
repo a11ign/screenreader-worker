@@ -1290,3 +1290,10 @@ describe("a focus place nobody can give, and the watch it needs (A11-1124)", () 
     expect(session.record()).toHaveProperty("focusPlace");
   });
 });
+
+test("what a start is asked goes to the NVDA it makes, beside the session's own options (A11-1258)", async () => {
+  const asked: unknown[] = [];
+  const session = ownNvdaSession(OPTIONS, { start: async (options) => { asked.push(options); throw new Error("no NVDA here"); } });
+  await expect(session.start({ treeRecording: true })).rejects.toThrow("no NVDA here");
+  expect(asked).toEqual([{ ...OPTIONS, treeRecording: true }]);
+});

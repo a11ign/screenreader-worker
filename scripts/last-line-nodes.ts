@@ -4,10 +4,10 @@
  *
  * The output holds the page's words (the lines), so it stays on the machine that has the capture.
  */
-import { readFileSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 
+import { isEntryPoint } from "../src/is-entry-point.ts";
 import type { BufferState, Capture, Control, Line, Mark, Node, OwnRecord, Place, Seen, Utterance } from "./last-line-nodes.types.ts";
 
 /** How many lines of each run of one key are traced, from its end. */
@@ -162,6 +162,6 @@ function unitsOf(part: string): number {
   return part.replaceAll(/&(?:quot|lt|gt|amp);/g, (entity) => ENTITIES[entity] ?? entity).length;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   printLines(process.argv[2]);
 }

@@ -464,7 +464,7 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
   const app = (BROWSERS as Record<string, BrowserPreset>)[request.browser]!;
   const partsMs: Record<string, number> = {};
   const readerAt = Date.now();
-  const reader = await startScreenReader(diag, { backend: request.backend as ScreenReaderBackend, timeStart: false, treeRecording: !!request.treeRecording });
+  const reader = await startScreenReader(diag, { backend: request.backend as ScreenReaderBackend, timeStart: false });
   if (reader === "adopted") throw new Error("the running NVDA would not stop, so it is not one no capture has used");
   screenReader.unused = true;
   partsMs.screenReader = Date.now() - readerAt;

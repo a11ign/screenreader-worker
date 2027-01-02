@@ -85,6 +85,20 @@ test("a line of a step reads a buffer that came with that step's late speech", (
   expect(lines[0]?.node?.uniqueID).toBe("-2");
 });
 
+test("a buffer sent with speech from before the first step is read, and a step with no utterances is a silent one", () => {
+  const steps = [{ key: "h" }, step("h", said("one", null)), step("h", said("two", at(0)))];
+  const late = [{ ...said("early", null, { buffers: [{ number: 1, packed }] }), afterStep: -1 }];
+  const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps, late } as Mark] });
+  expect(first).toMatchObject({ line: "one", step: 1, node: { uniqueID: "-2" } });
+});
+
+test("what the bounds left out is added up as the capture goes", () => {
+  const cut = { cut: { documentFull: 2 } };
+  const steps = [step("h", said("one", null, cut)), step("h", said("two", { offset: 0 }, cut))];
+  const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps } as Mark] });
+  expect(first?.why).toBe('a bound left the buffer out: {"documentFull":4}');
+});
+
 test("a line whose node is in a buffer the record does not hold says so", () => {
   const steps = [step("h", said("one", null)), step("h", said("two", { buffer: 9, offset: 0 }))];
   const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps } as Mark] });
@@ -93,6 +107,7 @@ test("a line whose node is in a buffer the record does not hold says so", () => 
 
 test("a capture our NVDA did not read is said to be one", () => {
   expect(() => lastLineNodes({ diagnostics: [] })).toThrow("no ownNvdaRecord");
+  expect(() => lastLineNodes({})).toThrow("no ownNvdaRecord");
 });
 
 const folder = mkdtempSync(join(tmpdir(), "last-line-nodes-"));

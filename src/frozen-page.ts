@@ -438,7 +438,7 @@ function isBodyComplete(due: Map<string, number>, key: string, bytes: number): b
 /** The body length the answer's `headers` name, whatever their case; 0 where they name none. */
 function contentLengthOf(headers: Record<string, unknown>): number {
   const named = Object.entries(headers).find(([name]) => name.toLowerCase() === "content-length");
-  const length = Number(named?.[1] ?? 0);
+  const length = Number(named?.[1]);
   return Number.isSafeInteger(length) ? length : 0;
 }
 
@@ -492,7 +492,7 @@ function watchNetwork(host: string) {
     "Fetch.requestPaused": paused,
     "Network.requestWillBeSent": sent,
     "Network.responseReceived": (p, sessionId) => { requests.answered(p.requestId, p.response?.headers ?? {}, sessionId); },
-    "Network.dataReceived": (p, sessionId) => { requests.received(p.requestId, Number(p.encodedDataLength ?? 0), sessionId); },
+    "Network.dataReceived": (p, sessionId) => { requests.received(p.requestId, Number(p.encodedDataLength), sessionId); },
     "Network.loadingFinished": (p, sessionId) => { requests.ended(p.requestId, sessionId); },
     "Network.loadingFailed": failed,
     "Page.frameNavigated": (p, sessionId) => documents.took(p.frame, sessionId),
