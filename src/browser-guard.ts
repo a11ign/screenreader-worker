@@ -15,36 +15,17 @@
  * `server.ts` wires the real seams and the timers. No guidepup here.
  */
 import { captureFault, FAULT } from "./capture-faults.ts";
-import { describeOver, type BrowserProcess, type MemorySample, type createBrowserMemoryWatch } from "./browser-memory.ts";
+import type { BrowserGuardDependencies } from "./browser-guard.types.ts";
+import { describeOver, type BrowserProcess, type MemorySample } from "./browser-memory.ts";
+import { errorText } from "./error-text.ts";
 
-type Watch = ReturnType<typeof createBrowserMemoryWatch>;
-type Mark = (event: string, info?: Record<string, unknown>) => void;
-
-export type BrowserGuardDeps = {
-  watch: Watch;
-  /** Close surplus tabs of the capture browser. May throw: the browser may be gone. */
-  closeTabs: () => Promise<unknown>;
-  /** End the capture browser and anything still holding its image; resolves once it has gone. */
-  endBrowser: () => Promise<unknown>;
-  /** Kill stray capture-profile browser processes (what the boot hygiene does). */
-  killStrays: () => Promise<unknown>;
-  /** `os.freemem()` in MB. A syscall, so it is read live. */
-  freeMemoryMb: () => number;
-  floorMb: number;
-  recoveryMs: number;
-  pollMs?: number;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-  log: (line: string) => void;
-  /** Where a diagnostic mark goes: the capture's own marks while one runs. */
-  mark: Mark;
-};
+export type { BrowserGuardDependencies } from "./browser-guard.types.ts";
 
 /** Consecutive unreadable samples (3 x the 10 s watch) before the watchdog stops trusting a browser it cannot see. */
 const MAX_UNREADABLE_TICKS = 3;
 
 /** Poll free memory until it reaches the floor or `recoveryMs` passes; returns the last reading. */
-async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
+async function waitForFreeMemory(deps: BrowserGuardDependencies): Promise<number> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const now = deps.now ?? Date.now;
   const deadline = now() + deps.recoveryMs;
@@ -57,7 +38,7 @@ async function waitForFreeMemory(deps: BrowserGuardDeps): Promise<number> {
 }
 
 /** A diagnostic must never stop the guard from doing its work, so a throwing sink is swallowed. */
-function recordMark(deps: BrowserGuardDeps, event: string, info: Record<string, unknown>) {
+function recordMark(deps: BrowserGuardDependencies, event: string, info: Record<string, unknown>) {
   try { deps.mark(event, info); }
   catch (e) { deps.log(`  could not record the ${event} mark: ${e instanceof Error ? e.message : e}`); }
 }
@@ -70,9 +51,9 @@ const TRACKED_PROGRAMS = ["msedge.exe", "nvda.exe", "node.exe"];
 /**
  * One `rendererMemory` mark per watchdog tick (A11-700): the largest process of the sample the tick already took,
  * so a `renderer-over-limit` record shows the curve and the phase it grew in, with the box's free memory and its
- * largest programs (A11-1095). A diagnostic, never evidence of speech.
+ * largest programs (A11-1095) and what the worker's own process holds (A11-1245). A diagnostic, never evidence of speech.
  */
-function markRendererMemory(sample: MemorySample, deps: BrowserGuardDeps) {
+function markRendererMemory(sample: MemorySample, deps: BrowserGuardDependencies) {
   if (sample.error !== null) return;
   const [largest] = [...sample.processes].sort((a, b) => b.mb - a.mb);
   // `atMs` is the server's to stamp, relative to the capture's start, like every other mark's.
@@ -82,10 +63,34 @@ function markRendererMemory(sample: MemorySample, deps: BrowserGuardDeps) {
     programs: sample.programs.slice(0, MARKED_PROGRAMS),
     tracked: sample.programs.filter((program) => TRACKED_PROGRAMS.includes(program.name.toLowerCase())),
     programsMb: sample.programs.reduce((total, program) => total + program.mb, 0),
+    ...workerMemoryMark(deps),
   });
 }
 
-export function createBrowserGuard(deps: BrowserGuardDeps) {
+/** What the worker's node process holds, by kind (A11-1245), as `dependencies` reads it; nothing where it cannot. */
+function workerMemoryMark(dependencies: BrowserGuardDependencies) {
+  try {
+    return { worker: inMegabytes(dependencies.workerMemory()) };
+  } catch (error) {
+    dependencies.log(`  could not read the worker's memory: ${errorText(error)}`);
+    return {};
+  }
+}
+
+/** Each figure of `usage`, which is in bytes, in MB. */
+function inMegabytes(usage: ReturnType<BrowserGuardDependencies["workerMemory"]>) {
+  const { rss, heapUsed, heapTotal, external, arrayBuffers } = usage;
+  return {
+    rssMb: rounded(rss), heapUsedMb: rounded(heapUsed), heapTotalMb: rounded(heapTotal), externalMb: rounded(external),
+    arrayBuffersMb: rounded(arrayBuffers),
+  };
+}
+
+function rounded(bytes: number) {
+  return Math.round(bytes / (1024 * 1024));
+}
+
+export function createBrowserGuard(deps: BrowserGuardDependencies) {
   const { watch, floorMb, log } = deps;
   let capture: { reject: (error: Error) => void } | null = null;
   let unreadableTicks = 0;

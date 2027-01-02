@@ -2151,7 +2151,7 @@
       "count": 4
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 8
+      "count": 5
     },
     "max-lines-per-function": {
       "count": 3
@@ -2169,7 +2169,7 @@
       "count": 1
     },
     "unicorn/name-replacements": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-array-sort": {
       "count": 1
@@ -6976,7 +6976,7 @@
       "count": 5
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 19
+      "count": 18
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 18
@@ -7039,9 +7039,6 @@
       "count": 1
     },
     "unicorn/prefer-else-if": {
-      "count": 1
-    },
-    "unicorn/prefer-smaller-scope": {
       "count": 1
     },
     "unicorn/prefer-type-error": {
@@ -10433,7 +10430,7 @@
       "count": 1
     },
     "unicorn/consistent-conditional-object-spread": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 1
@@ -10584,7 +10581,7 @@
       "count": 4
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 9
+      "count": 5
     },
     "clean-code/stepdown-order": {
       "count": 6
@@ -10627,9 +10624,6 @@
     }
   },
   "src/page-timeline/request.ts": {
-    "clean-code/jsdoc-names-every-parameter": {
-      "count": 1
-    },
     "clean-code/ts-types-in-types-file": {
       "count": 2
     }

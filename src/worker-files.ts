@@ -194,6 +194,7 @@ export const WORKER_FILES = [
   // guidepup-free for the same reason as the files above.
   "browser-memory.ts",
   "browser-guard.ts",
+  "browser-guard.types.ts",
   "js-dialog-watch.ts",
   // The Edge-updater guard's record, read for `/health` (#5021). `server.ts` imports it, so a guest without it
   // cannot start; guidepup-free for the same reason as the files above.
@@ -227,6 +228,8 @@ export const WORKER_FILES = [
   "page-timeline/request.ts",
   "page-timeline/page-script.ts",
   "page-timeline/trace.ts",
+  "page-timeline/window.ts",
+  "page-timeline/window.types.ts",
   "page-timeline/join.ts",
   "page-timeline/bounds.ts",
   "page-timeline/devtools.ts",

@@ -901,7 +901,7 @@ export async function refreshBrowseBuffer(diag: Diag, again?: { where: string })
   // absence in the evidence, and that is how this remedy sat here as dead code: the mark was inside the
   // guard, so "the flag was false" was indistinguishable from "the refresh never ran at all".
   if (!navigatedExistingWindow) {
-    diag.mark("browseBufferFresh", { reason: "a new window was launched, so NVDA built its buffer here" });
+    diag.mark("browseBufferFresh", { reason: "no already-open window was navigated, so NVDA was not asked to rebuild its buffer" });
     // A11-1046: guidepup has no quiet-buffer question, so it waits for the buffer NVDA is building, without the key.
     if (backend === "guidepup") await waitForBufferReady(diag);
     return { documentReplaced: false };

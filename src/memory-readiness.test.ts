@@ -24,7 +24,7 @@ function rig(freeReadings: number[]) {
     endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => { calls.push("killStrays"); },
     freeMemoryMb: () => freeReadings[Math.min(reads++, freeReadings.length - 1)],
-    floorMb: 1536, recoveryMs: 30_000, pollMs: 2_000, now: () => clock,
+    workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 30_000, pollMs: 2_000, now: () => clock,
     sleep: async (ms) => { clock += ms; calls.push("wait"); },
     log: () => undefined, mark: () => undefined,
   });
