@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isCrashExit } from "./box-errors.ts";
-import { browserArgs, BROWSERS } from "./browsers.ts";
+import { browserArgs as launchArguments,BROWSERS } from "./browsers.ts";
 import { dumpFolder, readEdgeDump } from "./edge-crash-dump.ts";
 import { removeProfile } from "./seed-profile.ts";
 import { crashBrowserOverCdp } from "./walk-return-loop.ts";
@@ -32,7 +32,7 @@ test("a crashed Edge's dump is found by process ID and read, and goes with the p
   const exe = edgePath();
   assert.ok(exe, "no Edge on this machine");
   const profile = mkdtempSync(join(tmpdir(), "edge-crash-"));
-  const edge = spawn(exe, [`--remote-debugging-port=${PORT}`, ...browserArgs(BROWSERS.edge, "about:blank", [], profile)], { stdio: "ignore" });
+  const edge = spawn(exe, [`--remote-debugging-port=${PORT}`, ...launchArguments(BROWSERS.edge, "about:blank", [], profile)], { stdio: "ignore" });
   try {
     await answering();
     const exited = once(edge, "exit");
