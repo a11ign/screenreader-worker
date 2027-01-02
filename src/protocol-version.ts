@@ -530,4 +530,10 @@
  *
  * A bump: a v73 capture may lack the page's only form field or landmark and say complete, or name a modal nobody sees.
  */
-export const CAPTURE_PROTOCOL_VERSION = 74;
+/**
+ * 74 -> 75, A11-1302: Edge is started with `--test-type` in every capture, so no warning bar takes height from a
+ * frozen capture's page, and the window is sized on `about:blank?held`.
+ *
+ * A bump: a v74 frozen capture was read in a page 47 px lower than an ordinary one.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 75;

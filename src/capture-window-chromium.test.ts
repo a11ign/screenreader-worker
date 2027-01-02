@@ -3,6 +3,7 @@
  * where no Chromium can start. A headless browser has no new-tab UI, so the 34 px Edge takes away is not seen here.
  */
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,7 +14,7 @@ import { test } from "@rstest/core";
 import { sizeCaptureWindow } from "./capture-window.ts";
 import type { Mark } from "./capture-window.types.ts";
 import { HOLDING_PAGE, openSizingWindow } from "./capture-window-devtools.ts";
-import { connect, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
+import { connect, type Json, launch, SKIP, until } from "./js-dialog-chromium-harness.ts";
 
 const PAGE = readFileSync(join(import.meta.dirname, "fixtures", "capture-window", "size-log.html"));
 
@@ -86,3 +87,41 @@ test.skipIf(Boolean(SKIP))(sizedOpen, { timeout: 60_000 }, async () => {
     await stop(browser, page);
   }
 });
+
+const sameRenderer = "opening the page after the sizing leaves no renderer behind for a page timeline's trace to wait on";
+
+test.skipIf(Boolean(SKIP))(sameRenderer, { timeout: 60_000 }, async () => {
+  const page = await servePage();
+  const browser = await launch("about:blank");
+  try {
+    const { before, after } = await renderersAroundOpen(browser.port, page.url);
+    assert.deepEqual(after, before);
+  } finally {
+    await stop(browser, page);
+  }
+});
+
+async function renderersAroundOpen(port: number, url: string) {
+  await sizeTwice(port);
+  const before = await renderers(port);
+  await openAndReadLog(port, url);
+  return { before, after: await renderers(port) };
+}
+
+/** The process ids of the renderers of the browser on `port`, asked of the browser itself. */
+async function renderers(port: number) {
+  const version: Json = await getJson(`http://127.0.0.1:${port}/json/version`);
+  const socket = new WebSocket(version.webSocketDebuggerUrl);
+  await once(socket, "open");
+  socket.send(JSON.stringify({ id: 1, method: "SystemInfo.getProcessInfo" }));
+  const [message] = await once(socket, "message");
+  socket.close();
+  const reply: Json = JSON.parse(String((message as MessageEvent).data));
+  return reply.result.processInfo.filter((process: Json) => process.type === "renderer").map((process: Json) => Number(process.id))
+    .toSorted((first: number, second: number) => first - second);
+}
+
+async function getJson(url: string) {
+  const response = await fetch(url);
+  return await response.json();
+}

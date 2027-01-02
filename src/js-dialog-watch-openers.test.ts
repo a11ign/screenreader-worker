@@ -42,6 +42,7 @@ import { loginMarkOverride } from "./capture-core.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { BROWSERS } from "./browsers.ts";
+import { HOLDING_PAGE } from "./capture-window-devtools.ts";
 import type { NavigationEntry } from "./capture-window.types.ts";
 import type { JsDialogWatch } from "./js-dialog-watch.ts";
 
@@ -199,7 +200,7 @@ browserTest("the login diagnostic's control run still ends with no buffer refres
 
 test("the holding page's own entry is not judged as the site's answer", async () => {
   marks.length = 0;
-  world.entries = [{ url: "data:text/html,", status: 200, responseEnd: 5 }, { url: PAGE, status: 200, responseEnd: 9 }];
+  world.entries = [{ url: HOLDING_PAGE, status: 200, responseEnd: 5 }, { url: PAGE, status: 200, responseEnd: 9 }];
   await assertPageWasServed(PAGE, diag);
   const served = marks.find((m) => m.event === "pageServed")?.detail;
   assert.deepEqual([served?.polls, served?.url], [2, PAGE]);

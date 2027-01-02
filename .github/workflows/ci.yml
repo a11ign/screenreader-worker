@@ -134,7 +134,7 @@ jobs:
     # Not on a draft: a Windows runner costs more than the Ubuntu jobs. Elsewhere, merge-group entries included, it always runs.
     if: github.event.pull_request.draft != true
     runs-on: windows-latest
-    # Above the two 10-minute step limits below, so that a hung step is still cut by its own limit and named.
+    # Above each 10-minute step limit below, so that a hung step is still cut by its own limit and named.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

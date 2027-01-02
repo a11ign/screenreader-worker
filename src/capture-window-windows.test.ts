@@ -11,9 +11,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 
-import { choosePageTarget, navigateExisting, reusableArgs as reusableArguments } from "./browser-session.ts";
+import { CDP_PORT, choosePageTarget, navigateExisting, reusableArgs as reusableArguments } from "./browser-session.ts";
 import { browserArgs as launchArguments,BROWSERS } from "./browsers.ts";
 import { sizeCaptureWindow } from "./capture-window.ts";
 import type { Mark } from "./capture-window.types.ts";
@@ -26,8 +26,9 @@ const REPORT = "<script>addEventListener('load', () => setTimeout(() => fetch('/
 const PAGE = readFileSync(join(import.meta.dirname, "fixtures", "capture-window", "size-log.html"), "utf8") + REPORT;
 
 test("a frozen capture's page is as high as an ordinary one, and hears no resize in either mode", { skip: skipReason, timeout: 240_000 }, async (context) => {
-  const ordinary = await sizeThenOpen(context, []);
-  const frozen = await sizeThenOpen(context, [resolverRuleSwitch("127.0.0.1")]);
+  const ordinary = await sizeThenOpen([]);
+  const frozen = await sizeThenOpen([resolverRuleSwitch("127.0.0.1")]);
+  context.diagnostic(JSON.stringify({ ordinary, frozen }));
   assertOneSize(ordinary);
   assertOneSize(frozen);
   assert.equal(frozen.sized.innerHeight, ordinary.sized.innerHeight);
@@ -39,21 +40,16 @@ function assertOneSize({ sized, log }: Awaited<ReturnType<typeof sizeThenOpen>>)
   assert.deepEqual(log, [["start", size], ["load", size]]);
 }
 
-/** One Edge: its window sized as a capture sizes it, then the page opened. `context` takes what was seen; `extra` are the switches the capture's mode adds. */
-async function sizeThenOpen(context: TestContext, extra: readonly string[]) {
+/** One Edge: its window sized as a capture sizes it, then the page opened. `extra` are the switches the capture's mode adds. */
+async function sizeThenOpen(extra: readonly string[]) {
   const page = await servePage();
   const stop = startEdge(extra);
   try {
-    return await reportSeen(context, extra, await sizedAndLogged(page.log));
+    return await sizedAndLogged(page.log);
   } finally {
     stop();
     page.close();
   }
-}
-
-function reportSeen<Seen>(context: TestContext, extra: readonly string[], seen: Seen): Seen {
-  context.diagnostic(`${extra.join(" ") || "ordinary"}: ${JSON.stringify(seen)}`);
-  return seen;
 }
 
 async function sizedAndLogged(page: Awaited<ReturnType<typeof servePage>>["log"]) {
@@ -118,6 +114,6 @@ async function isPageListed() {
 }
 
 async function listedTargets() {
-  const reply = await fetch("http://127.0.0.1:9222/json/list", { signal: AbortSignal.timeout(2000) });
+  const reply = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`, { signal: AbortSignal.timeout(2000) });
   return await reply.json() as Parameters<typeof choosePageTarget>[0];
 }
