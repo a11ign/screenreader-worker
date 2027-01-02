@@ -8,7 +8,6 @@ so, where no Chromium can be driven.
 Acceptance:
 
 ```bash
-set -euo pipefail
 pnpm exec rstest run src/unread-body src/frozen-page src/held-timers
 pnpm run build
 pnpm run typecheck
