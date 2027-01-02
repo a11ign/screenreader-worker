@@ -4,4 +4,5 @@ The record of the box reading is `docs/read-end-a11-1244.md`, with the two pages
 Acceptance:
 
 ```bash
-pnpm exec rstest run read-end```
+pnpm exec rstest run read-end
+```
