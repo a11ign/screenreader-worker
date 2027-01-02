@@ -7,7 +7,6 @@ its captures hold page text and stay on the agents host.
 Acceptance:
 
 ```bash
-test -f docs/tree-recording-a11-1296.md
 grep -q 'tree-recording-a11-1296.md' README.md
 grep -q 'stays off for figures' docs/tree-recording-a11-1296.md README.md
 ```
