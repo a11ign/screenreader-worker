@@ -40,4 +40,89 @@ Protocol 73. An older capture may hold a page opened at 1896x954 and resized two
 
 - A real headless Chromium: the generated page (`src/fixtures/capture-window/size-log.html`) is requested once and hears no `resize`.
   A headless browser has no new-tab UI, so the 34 px is not reproduced there.
-- Not checked: Edge on a box, NVDA's focus, the time a capture takes, and the release gate. They need the released version (step 2 of 2).
+- Edge on a box, NVDA's focus and the time: below (step 2 of 2).
+- The one-box smoke of `CLAUDE.md`: below.
+- The release gate was not run here. The ticket's second Decision of 2 January 2027 under "the release gate is left to the
+  pin move" takes it out of A11-1262: one run, for the release that also holds A11-1243, A11-1250, A11-1264 and A11-1282.
+
+## On two boxes, 2 January 2027
+
+a11y-worker-16 and a11y-worker-8, Edge 156.0.4314.42, NVDA 2026.3.2, on a trial of 0.51.0 (protocol 73, code `e0958b14a6fed110`).
+The page is `size-log.html`; its server added a script that reports each document's start, load and `resize`, so a
+`resize` after NVDA has read the page is seen too.
+
+Jobs `fj-20270102T034058Z-2fecfb` (ordinary) and `fj-20270102T034104Z-38f853` (frozen), 4 captures:
+
+- One size per document and no `resize`: 1912x948 ordinary, **1912x901 frozen**. The frozen window is 47 px lower before it
+  is sized too (907 against 954 as launched), and was before this change: the 0.46.0 gate, `fj-20261231T072124Z-2cdeb7`, has
+  129 frozen captures at 1896x941, 47 under 988. What takes those pixels was not looked at.
+- `windowSized.ok`; `windowSized`, `viewport` and `viewportAtEnd` are equal; no `viewportChanged`.
+- Each capture requests the page twice: the open, and the load of `keyboardReturn` (`reload.reloaded: true`), which this
+  page gets because it has nothing to Tab to. Both documents have the one size. On 0.50.1 a capture requests it twice too.
+- `windowsActivate.ok`, `documentReady.ok` with the page's title, `documentFocus` "had one", and the transcript starts
+  with the page's heading.
+
+### The time
+
+Jobs `fj-20270102T034527Z-08c91e` (0.51.0) and `fj-20270102T035440Z-3a6495` (0.50.1, the same release without this change),
+4 addresses of the page, 2 passes, the same two boxes. On 0.50.1 the first document on each box heard a `resize` (1896x954
+to 1896x988) and every capture's `viewport` was 988 high.
+
+Medians in ms. "Prepared" is a capture whose browser and NVDA were started ahead (6 a side); "not prepared" is each box's
+first (2 a side, both given).
+
+| | 0.50.1 | 0.51.0 |
+|---|---|---|
+| Prepared: `windowSized.tookMs` | none | 44 |
+| Prepared: `windowsActivate.waitedMs` | 1211 | 1405 |
+| Prepared: the two together | 1211 | 1442 |
+| Prepared: start of capture to `documentReady` | 4944 | 5066 |
+| Prepared: whole capture (`done`) | 44659 | 44222 |
+| Not prepared: the two together | 1614, 1522 | 2620, 2374 |
+| Not prepared: start to `documentReady` | 14228, 13413 | 12038, 12389 |
+| Not prepared: whole capture | 55179, 51456 | 52038, 51181 |
+
+The whole capture is not longer. The two steps this change touches are: about 0.23 s in a prepared capture, and about 0.9 s
+in one that is not. Why `windowsActivate` is slower after the window is already maximised was not found.
+
+### One-box smoke
+
+Job `fj-20270102T041421Z-181e13`, a11y-worker-8, 0.51.0, pages 18100 and 18114 in frozen mode: both `done` (150 s and 279 s;
+the 0.50.0 smoke of the same pages took 153 s and 279 s). No `reportFocus timed out`, no `NVDA read ""`, no
+`structure-sweeps-skipped`. `a11ign-gate-report` (screenreader-fleet 0.18.2) against the 0.46.0 gate
+`fj-20261231T072124Z-2cdeb7`:
+
+```
+captures                 2   baseline   129
+failed                   0   baseline     1
+withStructure            2   baseline   129
+allSweepsSkipped         0   baseline     0
+emptyWithStructure       0   baseline     0
+dialogAtStart            1   baseline    14
+walk endings         {"left-page":1,"cap":1}
+baseline endings     {"left-page":72,"stalled":28,"cap":28,"none":1}
+CORRECTNESS: ok
+```
+
+## A page timeline's read is sometimes 5 s longer since step 1
+
+Found on 2 January 2027 when `browser-tests` went red on a docs-only pull request: `openPage starts the timeline ...`
+(`page-timeline-open-chromium.test.ts`) took 6.5 s, where it usually takes 1.1 to 1.5 s. Only a capture that asks for
+`pageTimeline` is affected; it is off by default.
+
+Measured with a local headless Chromium, `openPage` and then the recorder's `finish()`, a new browser each run:
+
+| Sizing | Runs whose read took about 5.04 s in place of well under 1 s |
+|---|---|
+| As released | 8 of 180 |
+| Turned off | 0 of 120 |
+| As released, `finish()` 8 s after the page opened | 2 of 30 |
+| Holding page `about:blank#held` | 0 of 120 |
+
+Sizing itself was normal in the slow runs (about 250 ms), and the recorder reported no error. The wait is Chromium's:
+`Tracing.end` is answered at once and `Tracing.tracingComplete` comes 5.03 s later, with no data lost (2 of 90 further runs,
+each command of the read timed). Open: why. The guess is that the flush waits for the `data:` page's renderer process, which
+the navigation to the page leaves behind. `about:blank#held` has not been tried on Edge, where the holding page must also take the new tab's UI away.
+
+The ticket's third Decision of 2 January 2027 accepts this delay for A11-1262 and gives the fix a ticket of its own. No box
+has been seen doing it.
