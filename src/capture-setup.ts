@@ -21,6 +21,7 @@ import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { BROWSERS, browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { writeCleanExit } from "./browser-profile.ts";
+import { sizeCaptureWindow } from "./capture-window.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
@@ -472,6 +473,7 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
     started = await startBrowser(diag, app, request.launchArgs);
     const portAnswered = await waitForPageTarget();
     if (!portAnswered) throw browserOfferedNoPage();
+    await sizeCaptureWindow(diag);
     partsMs.browser = Date.now() - startedAt;
     return { ...started, partsMs, portAnswered };
   } catch (error) {
@@ -628,6 +630,7 @@ async function navigateLaunched(url: string, diag: Diag, browser: Untyped, { jsD
   try {
     if (!await waitForPageTarget()) throw await noPageError();
     diag.mark("browserAnswering");
+    await sizeCaptureWindow(diag);
     await recorder?.beforeNavigation();
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
@@ -671,6 +674,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   let guard: FrozenGuard | null = null;
   try {
     if (!await waitForPageTarget()) throw await noPageError();
+    await sizeCaptureWindow(diag);
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     await recorder?.beforeNavigation();
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.

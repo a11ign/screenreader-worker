@@ -516,4 +516,11 @@
  *
  * A bump: a v71 capture may have read a half-drawn page, or a page that had acted on an Escape no person pressed.
  */
-export const CAPTURE_PROTOCOL_VERSION = 72;
+/**
+ * 72 -> 73, A11-1262: the window is maximised and moved off `about:blank` before the page is opened, so the page has one
+ * size; `viewportAtEnd` and `viewportChanged` say whether it did.
+ *
+ * A bump: a v72 capture may hold a page opened at 1896x954 and resized two or three times, with a `viewport` mark of
+ * 1896x988, a size it was not read at.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 73;

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Window size log</title>
+</head>
+<body>
+<h1>Window size log</h1>
+<pre id="log"></pre>
+<script>
+  // A11-1262: the page's size and its time at the start, at load and at every resize.
+  const write = (event) => {
+    document.getElementById("log").textContent += `${event} ${innerWidth}x${innerHeight} ${Math.round(performance.now())}\n`;
+  };
+  write("start");
+  addEventListener("load", () => write("load"));
+  addEventListener("resize", () => write("resize"));
+</script>
+</body>
+</html>

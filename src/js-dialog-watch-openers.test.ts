@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
+import * as captureWindow from "./capture-window.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => ({
   order: [] as string[], args: [] as string[], offersPage: true, forgets: true,
@@ -24,6 +25,10 @@ rs.mock("./browser-session.ts", () => ({
   waitForPageTarget: async () => world.offersPage,
   forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },
+}));
+rs.mock("./capture-window.ts", () => ({
+  ...captureWindow,
+  sizeCaptureWindow: async () => { world.order.push("size"); },
 }));
 rs.mock("./frozen-page.ts", () => ({
   ...frozenPage,
@@ -67,19 +72,19 @@ const browserTest = test.skipIf(process.platform === "win32");
 browserTest("openFrozenPage opens the guard, then attaches the watch, THEN navigates", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never, jsDialogWatch: watch });
-    assert.deepEqual(steps(), ["guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
+    assert.deepEqual(steps(), ["size", "guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
   });
 });
 
 browserTest("openFrozenPage without a watch is the order it always was", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never });
-    assert.deepEqual(steps(), ["guard", "navigate", "forget"]);
+    assert.deepEqual(steps(), ["size", "guard", "navigate", "forget"]);
   });
 });
 
 const PAGE = "http://127.0.0.1:1/page";
-const WATCHED = [`attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
+const WATCHED = ["size", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
 
 browserTest("a frozen open whose history reset is refused is marked with the URL, and the capture goes on", opts, async () => {
   await withStandInBrowser(async (app) => {
@@ -114,6 +119,19 @@ browserTest("a launch opens a blank page, attaches the watch, THEN navigates, an
     assert.ok(marks.some((m) => m.event === "browseBufferFresh"), "the only earlier document is about:blank");
     assert.ok(!marks.some((m) => m.event === "browseBufferRefreshed" || m.event === "browseBufferRefreshFailed"));
   });
+});
+
+browserTest("the window is sized before the recorder, the watch and the page", opts, async () => {
+  const recorder = { beforeNavigation: async () => { world.order.push("record"); }, finish: async () => undefined };
+  for (const open of [
+    (app: typeof BROWSERS.edge) => openPage(PAGE, diag, { app, jsDialogWatch: watch, recorder }),
+    (app: typeof BROWSERS.edge) => openFrozenPage(PAGE, diag, { app, frozenPage: {} as never, jsDialogWatch: watch, recorder }),
+  ]) {
+    await withStandInBrowser(async (app) => {
+      await open(app);
+      assert.deepEqual(steps().filter((step) => step !== "guard"), ["size", "record", ...WATCHED.slice(1)]);
+    });
+  }
 });
 
 browserTest("with no known executable the fallback launch is blank and watched too", opts, async () => {

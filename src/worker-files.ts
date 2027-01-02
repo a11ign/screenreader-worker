@@ -33,6 +33,9 @@ export const WORKER_FILES = [
   // deployed like every other worker file, on the same rule `desktop-prepare.ts` and `field-match.ts`
   // above already record: a file missing from this list deploys invisibly.
   "capture-setup.ts",
+  "capture-window.ts",
+  "capture-window-devtools.ts",
+  "capture-window.types.ts",
   // A11-814: the worker's screen-reader interface and guidepup behind it. `capture-setup.ts` imports both. Guidepup-free.
   "screen-reader-session.ts",
   "guidepup-session.ts",

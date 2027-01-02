@@ -13,6 +13,7 @@ import * as browserSession from "./browser-session.ts" with { rstest: "importAct
 import { cleanStartRecord } from "./clean-start.ts";
 import { createDiagnostics } from "./capture-pure.ts";
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
+import * as captureWindow from "./capture-window.ts" with { rstest: "importActual" };
 import {
   endPreparedStart, finishLater, openFrozenPage, openPage, prepareNextStart, startScreenReader, startTaken, stopAndCleanup,
   endCaptureBrowser, failIfBrowserLost,
@@ -65,6 +66,7 @@ rs.mock("node:child_process", () => ({
   execFileSync: () => "",
   spawnSync: () => ({ status: 1 }),
 }));
+rs.mock("./capture-window.ts", () => ({ ...captureWindow, sizeCaptureWindow: async () => { world.order.push("size"); } }));
 rs.mock("./frozen-page.ts", () => ({ ...frozenPage, openFrozenGuard: async () => { throw new Error("no guard here"); } }));
 rs.mock("./edge-crash-dump.ts", () => ({ ...edgeDump, readEdgeDump: rs.fn(edgeDump.readEdgeDump) }));
 rs.mock("./powershell.ts", () => ({ powershell: async () => ({ ok: true, stdout: world.processes }) }));
@@ -130,10 +132,10 @@ test.each(["guidepup", "own"] as const)("two captures in a row get two screen re
 
 test.each(["guidepup", "own"] as const)("NVDA starts before Edge, made inside the capture and made ahead (%s)", async (backend) => {
   await capture(backend);
-  expect(world.order).toEqual(["reader", "browser"]);
+  expect(world.order).toEqual(["reader", "browser", "size"]);
   world.order.length = 0;
   await prepareNextStart();
-  expect(world.order).toEqual(["reader", "browser"]);
+  expect(world.order).toEqual(["reader", "browser", "size"]);
 });
 
 test("a frozen capture's pair made ahead keeps its one-host launch line, or its Edge could reach any host", async () => {
