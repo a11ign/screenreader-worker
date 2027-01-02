@@ -40,4 +40,44 @@ Protocol 73. An older capture may hold a page opened at 1896x954 and resized two
 
 - A real headless Chromium: the generated page (`src/fixtures/capture-window/size-log.html`) is requested once and hears no `resize`.
   A headless browser has no new-tab UI, so the 34 px is not reproduced there.
-- Not checked: Edge on a box, NVDA's focus, the time a capture takes, and the release gate. They need the released version (step 2 of 2).
+- Edge on a box, NVDA's focus and the time: below (step 2 of 2).
+- Not checked yet: the release gate.
+
+## On two boxes, 2 January 2027
+
+a11y-worker-16 and a11y-worker-8, Edge 156.0.4314.42, NVDA 2026.3.2, on a trial of 0.51.0 (protocol 73, code `e0958b14a6fed110`).
+The page is `size-log.html`; its server added a script that reports each document's start, load and `resize`, so a
+`resize` after NVDA has read the page is seen too.
+
+Jobs `fj-20270102T034058Z-2fecfb` (ordinary) and `fj-20270102T034104Z-38f853` (frozen), 4 captures:
+
+- One size per document and no `resize`: 1912x948 ordinary, **1912x901 frozen**. The frozen window is 47 px lower before it
+  is sized too (907 against 954 as launched). What takes those pixels was not looked at.
+- `windowSized.ok`; `windowSized`, `viewport` and `viewportAtEnd` are equal; no `viewportChanged`.
+- Each capture requests the page twice: the open, and the load of `keyboardReturn` (`reload.reloaded: true`), which this
+  page gets because it has nothing to Tab to. Both documents have the one size.
+- `windowsActivate.ok`, `documentReady.ok` with the page's title, `documentFocus` "had one", and the transcript starts
+  with the page's heading.
+
+### The time
+
+Jobs `fj-20270102T034527Z-08c91e` (0.51.0) and `fj-20270102T035440Z-3a6495` (0.50.1, the same release without this change),
+4 addresses of the page, 2 passes, the same two boxes. On 0.50.1 the first document on each box heard a `resize` (1896x954
+to 1896x988) and every capture's `viewport` was 988 high.
+
+Medians in ms. "Prepared" is a capture whose browser and NVDA were started ahead (6 a side); "not prepared" is each box's
+first (2 a side, both given).
+
+| | 0.50.1 | 0.51.0 |
+|---|---|---|
+| Prepared: `windowSized.tookMs` | none | 44 |
+| Prepared: `windowsActivate.waitedMs` | 1211 | 1405 |
+| Prepared: the two together | 1211 | 1442 |
+| Prepared: start of capture to `documentReady` | 4944 | 5066 |
+| Prepared: whole capture (`done`) | 44659 | 44222 |
+| Not prepared: the two together | 1614, 1522 | 2620, 2374 |
+| Not prepared: start to `documentReady` | 14228, 13413 | 12038, 12389 |
+| Not prepared: whole capture | 55179, 51456 | 52038, 51181 |
+
+The whole capture is not longer. The two steps this change touches are: about 0.23 s in a prepared capture, and about 0.9 s
+in one that is not. Why `windowsActivate` is slower after the window is already maximised was not found.
