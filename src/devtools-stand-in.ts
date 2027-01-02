@@ -15,7 +15,7 @@ export function devtoolsStandIn() {
   return Object.assign(socket, {
     send: (data: string) => { queueMicrotask(() => deliver(answerTo(data))); },
     close() {},
-    report: (method: string, parameters: object) => deliver({ method, params: parameters }),
+    report: (method: string, parameters: object, sessionId?: string) => deliver({ method, params: parameters, sessionId }),
   });
 }
 

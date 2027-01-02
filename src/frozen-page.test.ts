@@ -277,14 +277,17 @@ test("a request sent again under its id is not ended by what the last one announ
 
 afterEach(() => { rs.unstubAllGlobals(); });
 
-test("the guard's idle wait ends on a body that has all come over the wire, compressed as it was (A11-1258)", { timeout: 30_000 }, async () => {
+test.each([
+  { from: "the page", sessionId: undefined },
+  { from: "a worker of the page", sessionId: "child" },
+])("the guard's idle wait ends on a body from $from that has all come over the wire, compressed as it was (A11-1258)", { timeout: 30_000 }, async ({ sessionId }) => {
   rs.stubGlobal("fetch", async () => ({ ok: true, json: async () => [{ type: "page", webSocketDebuggerUrl: "ws://devtools" }] }));
   const marks: unknown[] = [];
   const guard = await openFrozenGuard({ port: 1, host: "p", clock: DEFAULT_FROZEN_CLOCK, diag: { mark: (event, detail) => { marks.push({ event, ...detail }); } } });
   const browser = devtools.opened.at(-1) as ReturnType<typeof standIn.devtoolsStandIn>;
-  browser.report("Network.requestWillBeSent", { requestId: "1", loaderId: "l", type: "Fetch", request: { url: "http://p/graphql" } });
-  browser.report("Network.responseReceived", { requestId: "1", response: { headers: { "content-encoding": "gzip", "content-length": "100" } } });
-  browser.report("Network.dataReceived", { requestId: "1", dataLength: 400, encodedDataLength: 100 });
+  browser.report("Network.requestWillBeSent", { requestId: "1", loaderId: "l", type: "Fetch", request: { url: "http://p/graphql" } }, sessionId);
+  browser.report("Network.responseReceived", { requestId: "1", response: { headers: { "content-encoding": "gzip", "content-length": "100" } } }, sessionId);
+  browser.report("Network.dataReceived", { requestId: "1", dataLength: 400, encodedDataLength: 100 }, sessionId);
   await guard.prepare();
   await guard.close();
   expect(marks).toContainEqual(expect.objectContaining({ event: "frozenPage", idle: expect.objectContaining({ timedOut: false }) }));
