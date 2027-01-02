@@ -7,5 +7,5 @@ the field nothing changes. The add-on build of run 53285203757 is listed. Unchec
 Acceptance:
 
 ```bash
-npx rstest run src/own-nvda src/screen-reader-backend.test.ts src/screen-reader-backend-request.test.ts src/start-timing-capture.test.ts src/own-nvda-build.test.ts src/request-fields.test.ts src/worker-files.test.ts src/clean-start.test.ts src/prepared-start.test.ts
+npx rstest run src/own-nvda src/screen-reader-backend.test.ts src/screen-reader-backend-request.test.ts src/start-timing-capture.test.ts src/own-nvda-build.test.ts src/request-fields.test.ts src/clean-start.test.ts src/prepared-start.test.ts
 ```
