@@ -4,8 +4,8 @@ import { test } from "@rstest/core";
 
 import { lastOfAttempt, markViewportChange, sameViewport, sizeCaptureWindow } from "./capture-window.ts";
 import type { SizingWindow } from "./capture-window.types.ts";
-import { REST_LIMIT_MS, REST_QUIET_MS, restExpression } from "./capture-window-devtools.ts";
-import { restingWindow } from "./capture-window-stand-in.ts";
+import { HOLDING_PAGE, openSizingWindow, REST_LIMIT_MS, REST_QUIET_MS, restExpression } from "./capture-window-devtools.ts";
+import { restingWindow, withDevelopmentTools } from "./capture-window-stand-in.ts";
 
 const AT_REST = { innerWidth: 1912, innerHeight: 948 };
 
@@ -142,4 +142,30 @@ test("a retried capture compares the marks of its own attempt only", () => {
   assert.equal(lastOfAttempt(entries, "windowSized"), undefined);
   assert.equal(lastOfAttempt([...entries, { event: "windowSized", innerHeight: 948 }], "windowSized")?.innerHeight, 948);
   assert.equal(lastOfAttempt([{ event: "windowSized", innerHeight: 948 }], "windowSized")?.innerHeight, 948);
+});
+
+async function holdAgainstStandIn() {
+  const window = await openSizingWindow(1);
+  try {
+    await window.hold();
+  } finally {
+    window.close();
+  }
+}
+
+test.each([
+  { name: "a new tab is left, and the hold ends only once the holding page says it is loaded", href: "about:blank", loadedAtLook: 3, navigations: [HOLDING_PAGE] },
+  { name: "a tab already on the holding page is not navigated again", href: HOLDING_PAGE, loadedAtLook: 1, navigations: [] },
+])("$name", async ({ href, loadedAtLook, navigations }) => {
+  await withDevelopmentTools({ href, loadedAtLook, msPerLook: 1000 }, async (seen) => {
+    await holdAgainstStandIn();
+    assert.deepEqual([seen.looks, seen.navigations], [loadedAtLook, navigations]);
+  });
+});
+
+test("a holding page that never loads ends the hold after 5 s, and says so", async () => {
+  await withDevelopmentTools({ href: "about:blank", loadedAtLook: Infinity, msPerLook: 1000 }, async (seen) => {
+    await assert.rejects(holdAgainstStandIn(), /the holding page did not load/);
+    assert.equal(seen.looks, 5);
+  });
 });

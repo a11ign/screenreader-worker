@@ -27,3 +27,13 @@ export type Rested = RestedSize & { atMs: number; listening: number };
 export type HasEnded = () => boolean;
 
 export type NoteSize = (size: RestedSize) => void;
+
+export type DevelopmentToolsPlan = { href: string; loadedAtLook: number; msPerLook: number };
+
+export type DevelopmentToolsSeen = { looks: number; navigations: string[]; now: number };
+
+export type UseDevelopmentTools = (seen: DevelopmentToolsSeen) => Promise<void>;
+
+export type DevelopmentToolsRun = DevelopmentToolsPlan & { seen: DevelopmentToolsSeen };
+
+export type Asked = { id: number; method: string; params: { expression?: string; url?: string } };

@@ -1,6 +1,8 @@
 /** The wait's own code, run over a clock that only moves when the next timer is due. Not a test, and not deployed. */
 import type { RestedSize } from "./capture-window.types.ts";
-import type { Due, FakeTimers, FakeWindow, HasEnded, Listener, NoteSize, Rested, Timer } from "./capture-window-stand-in.types.ts";
+import type {
+  Asked, DevelopmentToolsPlan, DevelopmentToolsRun, DevelopmentToolsSeen, Due, FakeTimers, FakeWindow, HasEnded, Listener, NoteSize, Rested, Timer, UseDevelopmentTools,
+} from "./capture-window-stand-in.types.ts";
 
 /**
  * Run `expression` in a window that is resized at each of `resizesAtMs`.
@@ -70,4 +72,67 @@ function takeEarliest(due: Map<number, Timer>): Timer {
   if (earliest === null) throw new Error("no timer is due, so the wait never ends");
   due.delete(earliest[0]);
   return earliest[1];
+}
+
+/** A look past this one finds the page loaded, so a wait with no guard ends and fails its test instead of hanging. */
+const LAST_LOOK = 50;
+
+/**
+ * Run `use` against a stand-in DevTools port, whose tab finds its page loaded at look number `loadedAtLook`.
+ *
+ * @param plan where the tab is, when it is loaded, and how far each look moves the clock
+ * @param use what to do while the stand-in is up
+ */
+export async function withDevelopmentTools(plan: DevelopmentToolsPlan, use: UseDevelopmentTools) {
+  const seen: DevelopmentToolsSeen = { looks: 0, navigations: [], now: 0 };
+  const restore = standIn({ ...plan, seen });
+  try {
+    await use(seen);
+  } finally {
+    restore();
+  }
+}
+
+function standIn(run: DevelopmentToolsRun) {
+  const saved = { fetch, WebSocket, now: Date.now };
+  Object.assign(globalThis, { fetch: async (url: string) => Response.json(listing(url)), WebSocket: fakeSocket(run) });
+  Object.assign(Date, { now: () => run.seen.now });
+  return () => {
+    Object.assign(globalThis, { fetch: saved.fetch, WebSocket: saved.WebSocket });
+    Object.assign(Date, { now: saved.now });
+  };
+}
+
+function listing(url: string) {
+  const webSocketDebuggerUrl = "ws://stand-in";
+  if (url.endsWith("/json/version")) return { webSocketDebuggerUrl };
+  return [{ type: "page", id: "page", url: "about:blank", webSocketDebuggerUrl }];
+}
+
+function fakeSocket(run: DevelopmentToolsRun) {
+  return class extends EventTarget {
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(text: string) { reply(this, run, JSON.parse(text) as Asked); }
+    close() { this.dispatchEvent(new Event("close")); }
+  };
+}
+
+function reply(socket: EventTarget, run: DevelopmentToolsRun, asked: Asked) {
+  const data = JSON.stringify({ id: asked.id, result: answerTo(run, asked) });
+  queueMicrotask(() => socket.dispatchEvent(new MessageEvent("message", { data })));
+}
+
+function answerTo(run: DevelopmentToolsRun, { method, params }: Asked) {
+  if (method === "Browser.getWindowForTarget") return { windowId: 1 };
+  if (method === "Page.navigate") run.seen.navigations.push(params.url ?? "");
+  if (method !== "Runtime.evaluate") return {};
+  return { result: { value: params.expression === "location.href" ? run.href : look(run) } };
+}
+
+function look({ seen, loadedAtLook, msPerLook }: DevelopmentToolsRun) {
+  Object.assign(seen, { looks: seen.looks + 1, now: seen.now + msPerLook });
+  return seen.looks >= loadedAtLook || seen.looks > LAST_LOOK;
 }
