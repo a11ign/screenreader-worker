@@ -8,6 +8,7 @@ import { bufferChange, FakeAddon, gesture, nvdaEvent, type Reply, says, scriptDo
 import { ownNvdaSession, type StepBounds } from "./session.ts";
 import { treeRecordingField, treeRecordingLogLine, treeRecordingSummary } from "./tree-recording.ts";
 import type { Recorded } from "./tree-recording.types.ts";
+import { WORKER_FILES } from "../worker-files.ts";
 
 const OPTIONS = { installDir: "/nvda", stateDir: "/nvda-state", expectedVersion: "2026.3.2" };
 const BOUNDS: Partial<StepBounds> = { gestureMs: 200, scriptMs: 200, pingMs: 60 };
@@ -50,6 +51,13 @@ describe("the order of events", () => {
     expect(events[5]).toMatchObject({ name: "gainFocus" });
     expect(JSON.stringify(order)).not.toContain("secret");
     expect(events[3]).not.toHaveProperty("mode");
+  });
+
+  test("a key pressed at time 0 of the add-on's clock has its events, from that gesture on", async () => {
+    const { addon, session } = await recording(ASKED);
+    addon.reply = () => [{ ...gesture, t: 0 }, keyDown, scriptDone, settled];
+    await session.press("h");
+    expect(session.record().order?.events.map(({ type, step }) => [type, step])).toEqual([["gesture", 0], ["rawKey", 0]]);
   });
 
   test("a late utterance says which of the late ones it is, and belongs to the step it came after", async () => {
@@ -261,6 +269,10 @@ describe("whether the record is whole", () => {
 });
 
 const LEFT_OUT = said({ tree: tree({ now: state(null, { cut: "documentFull" }), cut: { documentFull: 1 } }) });
+
+test("the tree record's files are shipped with the worker and count in its code version", () => {
+  expect(WORKER_FILES).toEqual(expect.arrayContaining(["own-nvda/tree-recording.ts", "own-nvda/tree-recording.types.ts"]));
+});
 
 describe("what the capture's answer and the log say", () => {
   const summary = summaryOf(LEFT_OUT);
