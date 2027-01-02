@@ -19,7 +19,8 @@ export type UnreadStop = "deadline" | "leftSite" | "browseModeNotEstablished" | 
 export type LineIo = {
   mustStop: () => Exclude<UnreadStop, "error" | "browseModeNotEstablished"> | null;
   anchorTop: () => Promise<void>;
-  spoken: () => Promise<readonly string[]>;
+  /** NVDA's speech log; `undefined` when it could not be read. */
+  spoken: () => Promise<readonly string[] | undefined>;
   pressReadLine: (failures: string[]) => Promise<"placeLost" | "refused" | null>;
 };
 

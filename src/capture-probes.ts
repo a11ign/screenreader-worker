@@ -2154,13 +2154,14 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   const only = await readOnlyLine({ type, walked, headStop: first?.headStop, rows: out.length, census: ctx.census ?? null }, {
     mustStop: () => sweepMustStop(ctx),
     anchorTop: walks.anchorTop,
-    spoken: async () => (await sweepIo.spokenPhraseLog(ctx.label)) ?? [],
+    spoken: () => sweepIo.spokenPhraseLog(ctx.label),
     pressReadLine: (failures) => stepUnrecorded(nvda.keyboardCommands.readLine, sweepIo, undefined, failures),
   });
   if (only?.row) {
     out.push(only.row);
     first = { head: "line" };
-  } else if (only?.unread) walked.nextOutcome = { ...walked.nextOutcome, ...only.unread } as Direction;
+  }
+  if (only?.unread) walked.nextOutcome = { ...walked.nextOutcome, ...only.unread } as Direction;
   return { out, walked, meeting, first, anchorWaits, swallowed, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
 }
 

@@ -43,14 +43,21 @@ async function askForLine(word: string, io: LineIo): Promise<OnlyLine> {
 /** Reads the top line through `io`; it is the row when one of its comma-separated parts is `word`. */
 async function lineAt(word: string, io: LineIo): Promise<OnlyLine> {
   await io.anchorTop();
-  const spokenBefore = await io.spoken();
+  const spokenBefore = await readLog(io);
   const failures: string[] = [];
   const refused = await io.pressReadLine(failures);
   const [failure] = failures;
   if (failure !== undefined) return { unread: { stop: "error", error: failure } };
   if (refused) return { unread: { stop: "browseModeNotEstablished" } };
-  const spoken = await io.spoken();
+  const spoken = await readLog(io);
   return rowOf(word, spoken.slice(spokenBefore.length).join(", ").trim());
+}
+
+/** The speech log over `io`. One that could not be read throws: taken as empty, every earlier word would be the line's. */
+async function readLog(io: LineIo): Promise<readonly string[]> {
+  const log = await io.spoken();
+  if (!log) throw new Error("the speech log could not be read");
+  return log;
 }
 
 /** `line` as the row, when it names `word` as a part of its own. */

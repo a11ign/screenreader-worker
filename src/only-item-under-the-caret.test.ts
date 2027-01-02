@@ -9,10 +9,11 @@ import { beforeEach, rs, test } from "@rstest/core";
 
 import { sweepEveryStructuralType } from "./capture-probes.ts";
 import { createDiagnostics, failedObservation } from "./capture-pure.ts";
-import type { Command, Line, Mark, World } from "./only-item-under-the-caret.types.ts";
+import type { Command, HoldEscape, Line, Mark, World } from "./only-item-under-the-caret.types.ts";
+import { readOnlyLine } from "./sweep-only-line.ts";
 
 const world = rs.hoisted(() => {
-  const state: World = { lines: [], caret: 0, log: [], census: {}, isLineReadFailing: false, lineReads: 0 };
+  const state: World = { lines: [], caret: 0, log: [], census: {}, isLineReadFailing: false, lineReads: 0, escapes: 0 };
   const TYPES: Record<string, string> = { Heading: "heading", Landmark: "landmark", Link: "link", FormField: "form field", List: "list", Frame: "frame", Graphic: "graphic" };
   const keyboardCommands: Record<string, Command> = { readLine: "line" };
   for (const [name, type] of Object.entries(TYPES)) {
@@ -34,8 +35,11 @@ const world = rs.hoisted(() => {
   const nvda = {
     keyboardCommands,
     press: async (key: string) => {
-      if (key === "Control+Home") state.caret = 0;
-      else if (key === "Control+End") state.caret = state.lines.length - 1;
+      switch (key) {
+        case "Escape": { state.escapes += 1; break; }
+        case "Control+Home": { state.caret = 0; break; }
+        case "Control+End": { state.caret = state.lines.length - 1; break; }
+      }
     },
     perform: async (command: Command) => (command === "line" ? readLine() : move(command)),
     lastSpokenPhrase: async () => state.log.at(-1) ?? "",
@@ -50,7 +54,10 @@ rs.mock("./capture-setup.ts", () => ({
   ensureGuidepup: async () => undefined,
   withTimeout: <T>(promise: Promise<T>) => promise,
   errMsg: (error: Error) => error.message,
-  anchorToTop: async () => { await world.nvda.press("Control+Home"); },
+  anchorToTop: async (holdEscape?: HoldEscape) => {
+    if (!(await holdEscape?.())) await world.nvda.press("Escape");
+    await world.nvda.press("Control+Home");
+  },
   waitForSpeechQuiet: async () => ({ quiet: true, waitedMs: 0, reads: 1, readFailures: 0 }),
   waitForBufferQuiet: async () => ({ quiet: true, waitedMs: 0 }),
   NAV_TIMEOUT_MS: 1000, QUERY_TIMEOUT_MS: 1000, STATE_POLL_MS: 1,
@@ -68,10 +75,17 @@ rs.mock("./browser-session.ts", () => ({
   readLiveTexts: async () => [],
 }));
 
-beforeEach(() => { Object.assign(world.state, { lines: [], caret: 0, log: [], census: {}, isLineReadFailing: false, lineReads: 0 }); });
+beforeEach(() => { Object.assign(world.state, { lines: [], caret: 0, log: [], census: {}, isLineReadFailing: false, lineReads: 0, escapes: 0 }); });
 
 /** A census that counts nothing. */
 const NOTHING = { heading: 0, landmark: 0, link: 0, graphic: 0, formField: 0, tabbable: 0 };
+
+/** The Escapes the sweeps of these `lines` send under this `census`, which is put back to nothing after. */
+async function escapesFor(lines: Line[], census: Partial<typeof NOTHING>) {
+  world.state.escapes = 0;
+  await sweep(lines, census);
+  return world.state.escapes;
+}
 
 /** Sweeps the page of these `lines` and this `census`, with the caret at its end as `runProbeSequence` leaves it. */
 async function sweep(lines: Line[], census: Partial<typeof NOTHING>) {
@@ -152,4 +166,16 @@ test("a page with no form field and no tab stop keeps the tail check", async () 
   const { mark } = await sweep([{ text: "Welcome" }], {});
   assert.equal(mark("formField").forward, "tail");
   assert.equal(mark("landmark").forward, "fromHere");
+});
+
+test("a speech log that could not be read makes the line unread, never a row made of earlier speech", async () => {
+  const logs = [undefined, ["link, Home"]];
+  const walked = { forward: "fromTop" as const, prevOutcome: { stop: "exhausted" }, nextOutcome: { stop: "exhausted" } };
+  const io = { mustStop: () => null, anchorTop: async () => undefined, spoken: async () => logs.shift(), pressReadLine: async () => null };
+  assert.deepEqual(await readOnlyLine({ type: "link", walked, rows: 0, census: 1 }, io), { unread: { stop: "error", error: "the speech log could not be read" } });
+});
+
+test("the walks from the top and the line read added here send no Escape while NVDA is in browse mode: it would reach the page", async () => {
+  const lines = [{ text: "link, Home", is: ["link"] }];
+  assert.equal(await escapesFor(lines, { link: 1, landmark: 1, formField: 1 }), await escapesFor(lines, {}));
 });

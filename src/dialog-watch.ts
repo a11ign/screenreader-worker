@@ -61,7 +61,7 @@ const DIALOG_RULES_SOURCE = `  const nameOf = (el) => {
     try { return el.matches(":modal"); } catch (error) { return false; }
   };
   const findDialogs = () => [...document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true'], dialog[open]")]
-    .filter((el) => el.isConnected && !el.closest("[aria-hidden='true']") && (typeof el.checkVisibility !== "function" || el.checkVisibility()));
+    .filter((el) => el.isConnected && !el.closest("[aria-hidden='true']") && (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true })));
 `;
 
 /** A11-969: every scroller's events, and what led up to a moment: page source, run after the watch's state is set up. */

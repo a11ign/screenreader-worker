@@ -38,7 +38,8 @@ than quick navigation's: "same page, link, Privacy". A line that cannot be read 
 
 **Cost.** A page with no such element that NVDA can step to, where the census counts one, now takes one more walk from the top:
 for example a page with links but no form field or button, or a page whose only landmark is a `<main>` around all of it. The
-time is not measured on a box.
+time is not measured on a box. Its anchors go through the sweep's own Escape hold (A11-1243), so with our reader in browse
+mode and no probe modal open they send no Escape; guidepup cannot say its mode and sends it, as on every walk from the top.
 
 **Left.** A `<main>` that wraps the whole page is still not listed: its line does not name it. A page that is nothing but one
 form field, or one list or frame holding the caret at the top, is not read either: no record shows such a page, and the census
@@ -48,7 +49,9 @@ has no count to trust for them.
 
 `checkVisibility()` without options does not look at `visibility: hidden`, so a closed drawer
 (`role="dialog" aria-modal="true"`) counted as the open modal. `findOpenModal` now asks with `visibilityProperty`. A native
-`:modal` dialog counts as before. The banner that drawer used to protect by accident is covered by A11-1243: no housekeeping
+`:modal` dialog counts as before. The dialog watch (`dialogEvents`) now asks the same way, so a drawer shown later is
+recorded as `opened`. A consent modal that is still `visibility: hidden` at the first read is likewise not counted as open at
+the start, so only the browse-mode rule below holds its Escape. The banner that drawer used to protect by accident is covered by A11-1243: no housekeeping
 Escape while NVDA is in browse mode.
 
 ## Part 8: the Escape probe holds what answers the Escape
