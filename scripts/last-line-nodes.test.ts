@@ -7,7 +7,7 @@ import { deflateSync } from "node:zlib";
 import { afterAll, expect, test } from "@rstest/core";
 
 import { lastLineNodes, nodeAtOffset } from "./last-line-nodes.ts";
-import type { Mark, TestElement } from "./last-line-nodes.types.ts";
+import type { Mark, Place, TestElement } from "./last-line-nodes.types.ts";
 
 const control = ({ id, role, tag, extra = "" }: TestElement, inner: string) =>
   `<control controlIdentifier_docHandle="7" controlIdentifier_ID="${id}" isBlock="1" IAccessible::role="${role}" IAccessible2::attribute_tag="${tag}" ${extra}>${inner}</control>`;
@@ -64,17 +64,20 @@ const record = {
 };
 const capture = { capture: { diagnostics: [record] } };
 
-test("the last three lines of each run of the same key, each with the node the key left the cursor on", () => {
-  expect(lastLineNodes(capture).map(({ key, line, node, why = node?.uniqueID }) => [key, line, why])).toEqual([
-    ["h", "two", "-4"],
-    ["h", "three", "NVDA could not read the buffer: the buffer went"],
-    ["h", "four", 'a bound left the buffer out: {"documentFull":2,"sessionFull":0}'],
-    ["k", "six", "no later key recorded where NVDA went with this line"],
-    ["k", "seven", "the offset is past the buffer's end"],
-    ["k", "blank", "the offset is past the buffer's end"],
-    ["ctrl+home", "top", "-2"],
-    ["ctrl+home", "untraced", "no tree was recorded with this line"],
-    ["d", "last", "no later key recorded where NVDA went with this line"],
+/** What a place says: its node's ID, or why there is none. */
+const nodeOf = ({ node, why = node?.uniqueID }: Place) => why;
+
+test("the last three lines of each run of the same key, each with the node it was said from and the node its key went to", () => {
+  expect(lastLineNodes(capture).map((line) => [line.key, line.line, nodeOf(line), nodeOf(line.wentTo)])).toEqual([
+    ["h", "two", "-2", "-4"],
+    ["h", "three", "-4", "NVDA could not read the buffer: the buffer went"],
+    ["h", "four", "NVDA could not read the buffer: the buffer went", 'a bound left the buffer out: {"documentFull":2,"sessionFull":0}'],
+    ["k", "six", "the record does not hold buffer 9", "no later key recorded where NVDA went with this line"],
+    ["k", "seven", "no tree was recorded with this line", "the offset is past the buffer's end"],
+    ["k", "blank", "no tree was recorded with this line", "the offset is past the buffer's end"],
+    ["ctrl+home", "top", "the offset is past the buffer's end", "-2"],
+    ["ctrl+home", "untraced", "no tree was recorded with this line", "-2"],
+    ["d", "last", "-2", "no later key recorded where NVDA went with this line"],
   ]);
 });
 
@@ -82,27 +85,27 @@ test("a line of a step reads a buffer that came with that step's late speech", (
   const steps = [step("h", said("one", null)), step("h", said("two", at(0)))];
   const late = [{ ...said("late", null, { buffers: [{ number: 1, packed }] }), afterStep: 1 }];
   const lines = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps, late } as Mark] });
-  expect(lines[0]?.node?.uniqueID).toBe("-2");
+  expect(lines[0]?.wentTo.node?.uniqueID).toBe("-2");
 });
 
 test("a buffer sent with speech from before the first step is read, and a step with no utterances is a silent one", () => {
   const steps = [{ key: "h" }, step("h", said("one", null)), step("h", said("two", at(0)))];
   const late = [{ ...said("early", null, { buffers: [{ number: 1, packed }] }), afterStep: -1 }];
   const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps, late } as Mark] });
-  expect(first).toMatchObject({ line: "one", step: 1, node: { uniqueID: "-2" } });
+  expect(first).toMatchObject({ line: "one", step: 1, wentTo: { node: { uniqueID: "-2" } } });
 });
 
 test("what the bounds left out is added up as the capture goes", () => {
   const cut = { cut: { documentFull: 2 } };
   const steps = [step("h", said("one", null, cut)), step("h", said("two", { offset: 0 }, cut))];
   const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps } as Mark] });
-  expect(first?.why).toBe('a bound left the buffer out: {"documentFull":4}');
+  expect(first?.wentTo.why).toBe('a bound left the buffer out: {"documentFull":4}');
 });
 
 test("a line whose node is in a buffer the record does not hold says so", () => {
   const steps = [step("h", said("one", null)), step("h", said("two", { buffer: 9, offset: 0 }))];
   const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps } as Mark] });
-  expect(first?.why).toBe("the record does not hold buffer 9");
+  expect(first?.wentTo.why).toBe("the record does not hold buffer 9");
 });
 
 test("a capture our NVDA did not read is said to be one", () => {

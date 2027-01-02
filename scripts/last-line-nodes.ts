@@ -63,7 +63,7 @@ function allLines(record: OwnRecord): Line[] {
   return record.steps.flatMap(({ key }, step) => {
     const byNextKey = said.slice(step, step + 2).flat();
     for (const utterance of byNextKey) see(seen, utterance);
-    return linesOfStep(said[step] ?? [], { key, step }, placeAfter(record, step, seen));
+    return linesOfStep(said[step] ?? [], { key, step, wentTo: placeAfter(record, step, seen) }, seen);
   });
 }
 
@@ -72,11 +72,10 @@ function lateAfter({ late = [] }: OwnRecord, step: number): Utterance[] {
   return late.filter((utterance) => utterance.afterStep === step);
 }
 
-/** The lines among the `utterances` of the step `at`, all read from the one `place`. */
-function linesOfStep(utterances: Utterance[], at: Pick<Line, "key" | "step">, place: Place): Line[] {
-  const untraced: Place = { node: null, why: "no tree was recorded with this line" };
+/** The lines among the `utterances` of the step `at`, each read from the buffers `seen` where NVDA stood as it said it. */
+function linesOfStep(utterances: Utterance[], at: Pick<Line, "key" | "step" | "wentTo">, seen: Seen): Line[] {
   const spoken = utterances.filter((utterance) => utterance.phrase);
-  return spoken.map(({ phrase = "", from }) => ({ ...at, line: phrase, ...(from?.tree ? place : untraced) }));
+  return spoken.map(({ phrase = "", from }) => ({ ...at, line: phrase, ...placeAt(from?.tree?.now, seen, "no tree was recorded with this line") }));
 }
 
 /** Adds to `seen` what came `from` NVDA with an utterance: a buffer is sent once, with the first speech after it was read. */
@@ -94,9 +93,14 @@ function see(seen: Seen, { from }: Utterance): void {
 function placeAfter(record: OwnRecord, step: number, seen: Seen): Place {
   const next = record.steps[step + 1]?.utterances ?? [];
   const found = next.map((utterance) => utterance.from?.tree?.before).find(Boolean);
-  if (!found) return { node: null, why: "no later key recorded where NVDA went with this line" };
-  if (found.error !== undefined) return { node: null, why: `NVDA could not read the buffer: ${found.error}` };
-  return placeIn(found, seen);
+  return placeAt(found, seen, "no later key recorded where NVDA went with this line");
+}
+
+/** The place of a buffer `state` among the buffers `seen`; `unrecorded` says why there is no state. */
+function placeAt(state: BufferState | undefined, seen: Seen, unrecorded: string): Place {
+  if (!state) return { node: null, why: unrecorded };
+  if (state.error !== undefined) return { node: null, why: `NVDA could not read the buffer: ${state.error}` };
+  return placeIn(state, seen);
 }
 
 /** The node the buffer state points at, by its `buffer` and `offset`, among the buffers `seen`. */

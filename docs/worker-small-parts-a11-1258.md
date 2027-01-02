@@ -39,9 +39,9 @@ Both names are in `.gitignore`. The same for a11ign's is the ticket's step 3.
 ## 6 and 7. Which NVDA node a last line came from: the option and its reader
 
 `ownTreeRecording: true` turns the add-on's `treeRecording` on, and `scripts/last-line-nodes.ts` names the nodes. NVDA
-says a line before it moves the cursor there, so a line's node is read from where the NEXT key's script found the cursor.
-A line with no such key after it (the capture's last, or one followed by a silent key or a key NVDA runs no script for)
-says so and names no node. Not yet run on a box: that is the ticket's step 4, after a release.
+says a line before it moves the cursor there, so each line has two places: `node`, where the cursor stood as it was said,
+and `wentTo`, where its key left it, read from what the NEXT key's script found. A line with no such key after it (the
+capture's last, or one followed by a silent key or a key NVDA runs no script for) says so under `wentTo`. Not yet run on a box: that is the ticket's step 4, after a release.
 
 ## 8. The add-on's 64-buffer bound: the ticket's step 2
 
