@@ -523,4 +523,11 @@
  * A bump: a v72 capture may hold a page opened at 1896x954 and resized two or three times, with a `viewport` mark of
  * 1896x988, a size it was not read at.
  */
-export const CAPTURE_PROTOCOL_VERSION = 73;
+/**
+ * 73 -> 74, A11-1250: a form-field or landmark sweep that found nothing where the census says the page may hold one is
+ * walked from the top; a page that is one heading, link or graphic lists it from the line NVDA reads; a
+ * `visibility: hidden` `aria-modal` element is not an open modal, to the dialog watch either.
+ *
+ * A bump: a v73 capture may lack the page's only form field or landmark and say complete, or name a modal nobody sees.
+ */
+export const CAPTURE_PROTOCOL_VERSION = 74;

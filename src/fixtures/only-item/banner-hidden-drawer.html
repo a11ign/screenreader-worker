@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<!-- A11-1250: a non-modal banner that takes focus on load, beside a closed aria-modal drawer that is only visibility:hidden.
+     Escape closes the banner. -->
+<head><meta charset="utf-8"><title>Banner and closed drawer</title></head>
+<body>
+<main>
+  <h1>Garden tools</h1>
+  <p>Spades and forks for every soil.</p>
+  <a href="#spades">See the spades</a>
+</main>
+<div id="banner" role="dialog" aria-modal="false" aria-label="Cookie banner">
+  <p>We use cookies.</p>
+  <button type="button" id="accept">Accept cookies</button>
+</div>
+<div id="drawer" role="dialog" aria-modal="true" aria-label="Storage Preferences" style="visibility: hidden">
+  <button type="button">Save preferences</button>
+</div>
+<script>
+  document.getElementById("accept").focus();
+  addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("banner").remove(); });
+</script>
+</body>
+</html>

@@ -2964,7 +2964,7 @@
       "count": 88
     },
     "clean-code/ts-no-null-and-undefined": {
-      "count": 23
+      "count": 22
     },
     "clean-code/ts-types-in-types-file": {
       "count": 173
@@ -13514,12 +13514,9 @@
   },
   "src/sweep-walk-plan.ts": {
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 8
+      "count": 7
     },
     "clean-code/stepdown-order": {
-      "count": 1
-    },
-    "clean-code/ts-no-null-and-undefined": {
       "count": 1
     },
     "clean-code/ts-types-in-types-file": {

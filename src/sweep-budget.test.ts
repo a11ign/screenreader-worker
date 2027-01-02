@@ -7,7 +7,7 @@ import { test } from "@rstest/core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { SWEEP_ORDER, sweepBudget } from "./sweep-budget.ts";
+import { censusMayHold, SWEEP_ORDER, sweepBudget } from "./sweep-budget.ts";
 
 /** Run the sweeps in `order`, each wanting `wants[label]` ms but stopping at its deadline; returns the time each got and whether it found anything. */
 function run(end: number, order: readonly string[], wants: Record<string, number>, shared: boolean) {
@@ -131,6 +131,18 @@ test("a census that could not be read returns fromCensus: false", () => {
   assert.equal(sweepStepPlan(null, MAX).fromCensus, false);
   assert.equal(sweepStepPlan(undefined, MAX).fromCensus, false);
   assert.equal(sweepStepPlan({ error: "not counted" } as never, MAX).fromCensus, false, "a census with none of the counts is unreadable too");
+});
+
+test("A11-1250: the page may hold a type when the census counts it; a form field also when anything is tabbable", () => {
+  for (const label of ["heading", "landmark", "link", "graphic"] as const) {
+    assert.equal(censusMayHold(label, { [label]: 1 }), true, label);
+    assert.equal(censusMayHold(label, { [label]: 0, tabbable: 5, formField: 5 }), false, label);
+  }
+  assert.equal(censusMayHold("formField", { formField: 1, tabbable: 0 }), true);
+  assert.equal(censusMayHold("formField", { formField: 0, tabbable: 1 }), true);
+  assert.equal(censusMayHold("formField", { formField: 0, tabbable: 0 }), false);
+  assert.equal(censusMayHold("list", { link: 1 }), false);
+  assert.equal(censusMayHold("link", null), false);
 });
 
 test("the budget is a step count of the constants", () => {
