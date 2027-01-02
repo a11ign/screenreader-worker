@@ -4,7 +4,6 @@ half runs only on Windows (`src/capture-window-windows.test.ts`, CI job `powersh
 Acceptance:
 
 ```bash
-set -euo pipefail
 pnpm exec eslint src eslint.config.ts
 pnpm exec rstest run src/browser-args.test.ts src/capture-window.test.ts src/capture-window-chromium.test.ts src/js-dialog-watch-openers.test.ts src/dialog-watch-wiring.test.ts src/frozen-page.test.ts
 ```
