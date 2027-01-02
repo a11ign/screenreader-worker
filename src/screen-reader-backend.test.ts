@@ -149,6 +149,12 @@ test("a capture asked for the tree record has its order collected, and says whet
     await runOnScreenReader(async () => "a transcript", { mark });
     return mark.mock.calls.map(([event]) => event);
   };
+  const mark = rs.fn();
+  forBackend(undefined, 0, false, { treeRecording: true });
+  readingWith(session);
+  await runOnScreenReader(async () => "a transcript", { mark });
+  expect(mark).toHaveBeenLastCalledWith("treeRecording", expect.objectContaining({ complete: false, keysWithNoBuffer: { count: 1, of: 1 } }));
+  closeRecord.mockClear();
   expect(await marks({ treeRecording: true })).toEqual(["ownNvdaRecord", "treeRecording"]);
   expect(session.beginCapture).toHaveBeenLastCalledWith(expect.objectContaining({ treeRecording: true }));
   expect(closeRecord).toHaveBeenCalledTimes(1);

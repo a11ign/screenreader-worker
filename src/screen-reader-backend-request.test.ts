@@ -5,6 +5,7 @@
  * `captureWithNvda` and the warm-up are the stubs: both would drive a screen reader.
  */
 import { afterAll, beforeAll, beforeEach, expect, rs, test } from "@rstest/core";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import * as captureCore from "./capture-core.ts" with { rstest: "importActual" };
 import * as captureSetup from "./capture-setup.ts" with { rstest: "importActual" };
@@ -196,4 +197,5 @@ test("the answer of a recorded capture says whether its record is whole, and no 
   world.diagnostics = [{ event: "treeRecording", atMs: 1, ...summary }];
   const recorded = await capture({ ownTreeRecording: true });
   expect(recorded.body).toMatchObject({ treeRecording: summary });
+  expect(readFileSync(String(process.env.A11Y_SERVER_LOG), "utf8")).toContain("treeRecording: INCOMPLETE, 1 buffers (3 bytes)");
 });

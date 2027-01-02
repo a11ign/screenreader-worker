@@ -49,6 +49,7 @@ describe("the order of events", () => {
     expect(events[4]).toMatchObject({ document: 1, count: 1 });
     expect(events[5]).toMatchObject({ name: "gainFocus" });
     expect(JSON.stringify(order)).not.toContain("secret");
+    expect(events[3]).not.toHaveProperty("mode");
   });
 
   test("a late utterance says which of the late ones it is, and belongs to the step it came after", async () => {
@@ -192,6 +193,17 @@ describe("whether the record is whole", () => {
     expect(summary.buffers.sent).toBe(1);
   });
 
+  test("speech from before the first key with everything there leaves no gap", () => {
+    const opening = { ...(said({ tree: tree() }) as object), afterStep: -1 };
+    const speech = said({ tree: tree() });
+    expect(treeRecordingSummary(captured([speech], { late: [opening] })).missing).toEqual([]);
+  });
+
+  test("speech with no source at all is a failed read", () => {
+    const speech = said(undefined);
+    expect(summaryOf(speech).missing).toEqual([gap("before the key", "a read that failed"), gap("at a word", "a read that failed")]);
+  });
+
   test("speech from before the first key is checked too, as no step's", () => {
     const opening = { ...(said({ tree: tree({ now: null }) }, IN_DOCUMENT) as object), afterStep: -1 };
     const speech = said({ tree: tree() });
@@ -206,7 +218,7 @@ describe("whether the record is whole", () => {
       expect(summaryOf(speech).missing).toEqual([gap("focus chain", "a read that failed", 7)]);
     });
 
-  test.each([{ kind: "event", name: "nameChange" }, { kind: "key", key: "tab" }, { kind: "key", key: "NVDA+shift+tab" }, { kind: "unknown" }])(
+  test.each([{ kind: "event", name: "nameChange" }, { kind: "key", key: "tab" }, { kind: "key", key: "NVDA+shift+tab" }, { kind: "key", key: "shift+tab" }, { kind: "unknown" }])(
     "%o is due none", (cause) => {
       const speech = said({ tree: tree() }, cause);
       expect(summaryOf(speech).missing).toEqual([]);
@@ -257,6 +269,7 @@ describe("what the capture's answer and the log say", () => {
     const diagnostics = [{ event: "treeRecording", complete: true }, { event: "treeRecording", atMs: 9, ...summary }, { event: "other" }];
     expect(treeRecordingField(diagnostics)).toEqual({ treeRecording: summary });
     expect([treeRecordingField([{ event: "other" }]), treeRecordingField(undefined)]).toEqual([{}, {}]);
+    expect(treeRecordingField([{ event: "treeRecording", ...summary, error: "no buffer" }]).treeRecording?.error).toBe("no buffer");
   });
 
   test("one line in numbers, and none for a capture that did not ask", () => {
