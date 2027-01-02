@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { connect, launch, SKIP, until, type Cdp, type Json } from "../js-dialog-chromium-harness.ts";
 import { pageTimelineLogLine } from "./assemble.ts";
 import { createPageTimeline } from "./recorder.ts";
-import type { Entry, Kind, Limits, PageTimeline } from "./record.ts";
+import type { Entry, Kind, PageTimeline } from "./record.ts";
 
 const PAGES = join(import.meta.dirname, "..", "fixtures", "page-timeline");
 
@@ -78,9 +78,12 @@ const mouse = (cdp: Cdp, type: string, x: number, y: number) =>
   cdp.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
 
 /** The record of `name` while `act` runs, with the recorder started as a capture starts it: before the navigation. */
-async function record(name: string, act: (cdp: Cdp) => Promise<unknown>, limits?: Limits): Promise<PageTimeline> {
+async function record(
+  name: string, act: (cdp: Cdp, recorder: ReturnType<typeof createPageTimeline>) => Promise<unknown>,
+  options: Partial<Parameters<typeof createPageTimeline>[0]> = {},
+): Promise<PageTimeline> {
   const marks: (PageTimeline & { event: string })[] = [];
-  const recorder = createPageTimeline({ port: browser.port, mark: (event, info) => marks.push({ event, ...info } as never), ...(limits ? { limits } : {}) });
+  const recorder = createPageTimeline({ port: browser.port, mark: (event, info) => marks.push({ event, ...info } as never), ...options });
   await recorder.beforeNavigation();
   const cdp = await connect(browser.port);
   try {
@@ -88,7 +91,7 @@ async function record(name: string, act: (cdp: Cdp) => Promise<unknown>, limits?
     await open(cdp, name);
     recorder.phase("pageSettled");
     await sleep(SETTLE_MS);
-    await act(cdp);
+    await act(cdp, recorder);
     await sleep(SETTLE_MS);
     await recorder.finish();
   } finally {
@@ -267,18 +270,41 @@ const count = (found: PageTimeline, kind: Kind) => of(found, kind).length + (fou
 
 test.skipIf(Boolean(SKIP))("the bounds: what each left out is counted by kind, keys first, and so are the elements not watched", async () => {
   const whole = await record("flood.html", flood);
-  const some = await record("flood.html", flood, { entries: 20, bytes: 1024 * 1024 });
+  const some = await record("flood.html", flood, { limits: { entries: 20, bytes: 1024 * 1024 } });
   assert.equal(some.entries.length, 20);
   assert.equal(of(some, "key").length, 2);
   assert.equal(of(whole, "change").filter((entry) => entry.attribute === "title").length, 200);
   assert.equal(count(some, "change"), count(whole, "change"));
   assert.equal(count(some, "timer"), count(whole, "timer"));
   assert.ok(some.dropped.entries.change! > 100);
-  assert.ok(whole.dropped.elementsNotWatched >= 100, String(whole.dropped.elementsNotWatched));
+  assert.ok(Number(whole.dropped.elementsNotWatched) >= 100, String(whole.dropped.elementsNotWatched));
+});
+
+const walkWithKeys: Parameters<typeof record>[1] = async (cdp, recorder) => {
+  await cdp.evaluate("flood(200)");
+  await sleep(SETTLE_MS);
+  for (let i = 0; i < 12; i += 1) await press(cdp, "z");
+  recorder.phase("walkStarts");
+  await sleep(SETTLE_MS);
+  await press(cdp, "y");
+  recorder.phase("walkEnded");
+  await sleep(SETTLE_MS);
+  await press(cdp, "x");
+};
+
+test.skipIf(Boolean(SKIP))("a window keeps a key that a small bound loses from the whole record (A11-1245)", async () => {
+  const limits = { entries: 20, bytes: 1024 * 1024 };
+  const last = (found: PageTimeline) => of(found, "key").filter((entry) => entry.key === "y").length;
+  const whole = await record("flood.html", walkWithKeys, { limits });
+  assert.equal(last(whole), 0);
+  const windowed = await record("flood.html", walkWithKeys, { limits, window: { from: "walkStarts", to: "walkEnded" } });
+  assert.equal(last(windowed), 2);
+  assert.deepEqual([...new Set(of(windowed, "key").map((entry) => entry.key))], ["y"]);
+  assert.ok(Number(windowed.window?.openedAtEpochMs) < Number(windowed.window?.closedAtEpochMs));
 });
 
 test.skipIf(Boolean(SKIP))("the byte bound: the record fits it, and what it left out is counted by kind", async () => {
-  const small = await record("flood.html", flood, { entries: 20_000, bytes: 4_000 });
+  const small = await record("flood.html", flood, { limits: { entries: 20_000, bytes: 4_000 } });
   assert.ok(JSON.stringify(small.entries).length <= 4_000);
   assert.equal(of(small, "key").length, 2);
   assert.ok(of(small, "change").length + small.dropped.bytes.change! >= 200);

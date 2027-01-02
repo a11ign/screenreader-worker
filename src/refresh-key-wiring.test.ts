@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createDiagnostics } from "./capture-pure.ts";
-import { markWindowNavigatedByLogin, refreshBrowseBuffer, startScreenReader } from "./capture-setup.ts";
+import { markWindowNavigatedByLogin, refreshBrowseBuffer, startScreenReader, unmarkWindowNavigated } from "./capture-setup.ts";
 
 const world = rs.hoisted(() => ({ mode: "browse" as "browse" | null, origins: [1], keys: 0, settleReads: 0, log: ["Refreshed"], answers: [] as string[], keyFails: false, told: [] as unknown[] }));
 
@@ -79,4 +79,13 @@ test("A11-997: a second ask that fails says where it was made", { timeout: 30_00
   const diag = createDiagnostics();
   await refreshBrowseBuffer(diag, { where: "beforeFirstSweep" });
   expect(diag.entries.find((entry) => entry.event === "browseBufferRefreshFailed")).toMatchObject({ error: "no NVDA", where: "beforeFirstSweep" });
+});
+
+test("A11-1245: with no already-open window navigated, no NVDA+F5, and the mark claims no launch, as it is made after a reload too", { timeout: 30_000 }, async () => {
+  unmarkWindowNavigated();
+  const diag = createDiagnostics();
+  expect(await refreshBrowseBuffer(diag)).toEqual({ documentReplaced: false });
+  expect(world.keys).toBe(0);
+  expect(diag.entries.find((entry) => entry.event === "browseBufferFresh"))
+    .toMatchObject({ reason: "no already-open window was navigated, so NVDA was not asked to rebuild its buffer" });
 });

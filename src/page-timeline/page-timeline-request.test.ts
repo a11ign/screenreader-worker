@@ -22,7 +22,7 @@ rs.mock("../capture-core.ts", () => ({
   endCaptureBrowser: async () => undefined,
   prepareNextStart: async () => undefined,
   endPreparedStart: async () => undefined,
-  captureWithNvda: async (_url: string, opts: { pageTimeline?: boolean }) => {
+  captureWithNvda: async (_url: string, opts: { pageTimeline?: unknown }) => {
     world.asked.push(opts.pageTimeline);
     return { transcript: ["a heading"], diagnostics: world.diagnostics };
   },
@@ -57,10 +57,14 @@ const AUTH = {
   ],
 };
 
-test.each<[Record<string, unknown>, boolean | undefined]>([
+const WINDOW = { from: "pageState=sweep:formField", to: "sweep=formField" };
+
+test.each<[Record<string, unknown>, unknown]>([
   [{}, undefined],
   [{ pageTimeline: false }, undefined],
   [{ pageTimeline: true }, true],
+  [{ pageTimeline: WINDOW }, WINDOW],
+  [{ pageTimeline: { from: "headingFromTop=before" } }, { from: "headingFromTop=before" }],
 ])("%o reaches the capture", async (fields, reached) => {
   expect((await capture(fields)).status).toBe(200);
   expect(world.asked).toEqual([reached]);
@@ -71,6 +75,15 @@ test.each<[Record<string, unknown>, string]>([
   [{ pageTimeline: 1 }, "pageTimeline is true or false"],
   [{ pageTimeline: null }, "pageTimeline is true or false"],
   [{ pageTimeline: true, auth: AUTH }, "pageTimeline cannot be combined with auth"],
+  [{ pageTimeline: WINDOW, auth: AUTH }, "pageTimeline cannot be combined with auth"],
+  [{ pageTimeline: [] }, "pageTimeline is true or false"],
+  [{ pageTimeline: {} }, "pageTimeline.from names a capture mark"],
+  [{ pageTimeline: { to: "done" } }, "pageTimeline.from names a capture mark"],
+  [{ pageTimeline: { from: "" } }, "pageTimeline.from names a capture mark"],
+  [{ pageTimeline: { from: 3 } }, "pageTimeline.from names a capture mark"],
+  [{ pageTimeline: { from: "done", to: "" } }, "pageTimeline.to names a capture mark"],
+  [{ pageTimeline: { from: "done", to: null } }, "pageTimeline.to names a capture mark"],
+  [{ pageTimeline: { from: "done", until: "done" } }, "a pageTimeline window has from and to, not until"],
 ])("%o is a 400, no capture starts, and the worker takes the next one", async (fields, said) => {
   const { status, body } = await capture(fields);
   expect(status).toBe(400);

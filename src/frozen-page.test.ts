@@ -292,3 +292,14 @@ test.each([
   await guard.close();
   expect(marks).toContainEqual(expect.objectContaining({ event: "frozenPage", idle: expect.objectContaining({ timedOut: false }) }));
 });
+
+test.each([
+  { url: "blob:http://p/0b6f3c1e", inFlight: 0 },
+  { url: "data:text/javascript,postMessage(1)", inFlight: 0 },
+  { url: "https://p/worker.js", inFlight: 1 },
+])("a request for $url, sent and never ended, is in flight $inFlight times (A11-1245)", ({ url, inFlight }) => {
+  const requests = requestBook(() => 0);
+  requests.sent("a:1", { url, type: "Script", loaderId: "l" });
+  assert.equal(requests.size(), inFlight);
+  assert.equal(requests.seen("a:1")?.url, url, "it is still known, so its later events are matched to it");
+});

@@ -381,8 +381,7 @@ export function requestBook(now: () => number = Date.now) {
     sent(key: string, request: SeenRequest) {
       known.set(key, { ...request, sentAt: now() });
       due.delete(key);
-      // A stream stays open for as long as the page does, so it says nothing about whether the page is still arriving.
-      if (request.type !== "EventSource" && !endless.has(request.url)) inFlight.add(key);
+      if (isPartOfArriving(request) && !endless.has(request.url)) inFlight.add(key);
     },
     /**
      * A11-1046: a dedicated worker's own script is reported sent on the page's session and finished on the worker's, so
@@ -413,6 +412,15 @@ export function requestBook(now: () => number = Date.now) {
       }
     },
   };
+}
+
+/**
+ * Does `request`, once sent, say the page is still arriving? A stream stays open for as long as the page does, so it does
+ * not. Nor does a `blob:` or `data:` address, which needs no network, and which of an ended worker is never reported
+ * ended (A11-1245).
+ */
+function isPartOfArriving(request: SeenRequest) {
+  return request.type !== "EventSource" && !LOCAL_SCHEMES.has(request.url.slice(0, request.url.indexOf(":") + 1));
 }
 
 /**
