@@ -171,7 +171,7 @@ test.each([[{ ownTreeRecording: true }, true], [{ ownTreeRecording: false }, fal
 test.each([
   [{ ownTreeRecording: "true" }, /ownTreeRecording is true or false/],
   [{ ownTreeRecording: true, screenReaderBackend: "guidepup" }, /ownTreeRecording needs screenReaderBackend "own"/],
-  [{ ownTreeRecording: true, auth: { flow: [] } }, /ownTreeRecording cannot be combined with auth/],
+  [{ ownTreeRecording: true, auth: { login: [{ goto: "http://127.0.0.1/login" }, { expect: { kind: "heading", name: "Sign in", timeoutSeconds: 5 } }] } }, /ownTreeRecording cannot be combined with auth/],
 ])("%o is a 400, and nothing is captured (A11-1258)", async (fields, why) => {
   const answer = await capture(fields);
   expect(answer.status).toBe(400);

@@ -260,6 +260,14 @@ test.each([
   assert.equal(requests.size(), inFlight);
 });
 
+test("a request sent again under its id is not ended by what the last one announced (A11-1258)", () => {
+  const requests = requestAnswered({ "Content-Length": "4" });
+  requests.received("1", 4, "a");
+  requests.sent("a:1", { url: "http://p/next", type: "Fetch", loaderId: "l" });
+  requests.received("1", 1, "a");
+  assert.equal(requests.size(), 1);
+});
+
 afterEach(() => { rs.unstubAllGlobals(); });
 
 test("the guard's idle wait ends on a body that has all come over the wire, compressed as it was (A11-1258)", { timeout: 30_000 }, async () => {

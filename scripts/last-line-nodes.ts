@@ -8,7 +8,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
-import type { Capture, Control, Line, Mark, Node, OwnRecord, Place, Seen, Utterance } from "./last-line-nodes.types.ts";
+import type { BufferState, Capture, Control, Line, Mark, Node, OwnRecord, Place, Seen, Utterance } from "./last-line-nodes.types.ts";
 
 /** How many lines of each run of one key are traced, from its end. */
 const LINES_PER_RUN = 3;
@@ -57,9 +57,14 @@ function runOfEachStep({ steps }: OwnRecord): number[] {
 /** Every line of the `record`, traced, in the order they were said. */
 function allLines(record: OwnRecord): Line[] {
   const seen: Seen = { buffers: new Map(), cut: new Map() };
-  const beforeAnyStep = lateAfter(record, -1);
+  const said = [lateAfter(record, -1), ...record.steps.map((step, index) => [...(step.utterances ?? []), ...lateAfter(record, index)])];
+  const [beforeAnyStep = []] = said;
   for (const utterance of beforeAnyStep) see(seen, utterance);
-  return record.steps.flatMap(({ key, utterances = [] }, step) => linesOfStep([...utterances, ...lateAfter(record, step)], { key, step }, seen));
+  return record.steps.flatMap(({ key }, step) => {
+    const byNow = [...(said[step + 1] ?? []), ...(said[step + 2] ?? [])];
+    for (const utterance of byNow) see(seen, utterance);
+    return linesOfStep(said[step + 1] ?? [], { key, step }, placeAfter(record, step, seen));
+  });
 }
 
 /** What was said late, among the `late` of the record, after the `step` of that number had closed; -1 is before the first. */
@@ -67,13 +72,11 @@ function lateAfter({ late = [] }: OwnRecord, step: number): Utterance[] {
   return late.filter((utterance) => utterance.afterStep === step);
 }
 
-/** The lines among the `utterances` of the step `at`, each traced with what was `seen` by the time it was said. */
-function linesOfStep(utterances: Utterance[], at: Pick<Line, "key" | "step">, seen: Seen): Line[] {
-  const lines = utterances.map((utterance) => {
-    see(seen, utterance);
-    return utterance.phrase ? { ...at, line: utterance.phrase, ...placeOf(utterance, seen) } : undefined;
-  });
-  return lines.filter((line) => line !== undefined);
+/** The lines among the `utterances` of the step `at`, all read from the one `place`. */
+function linesOfStep(utterances: Utterance[], at: Pick<Line, "key" | "step">, place: Place): Line[] {
+  const untraced: Place = { node: null, why: "no tree was recorded with this line" };
+  const spoken = utterances.filter((utterance) => utterance.phrase);
+  return spoken.map(({ phrase = "", from }) => ({ ...at, line: phrase, ...(from?.tree ? place : untraced) }));
 }
 
 /** Adds to `seen` what came `from` NVDA with an utterance: a buffer is sent once, with the first speech after it was read. */
@@ -84,13 +87,21 @@ function see(seen: Seen, { from }: Utterance): void {
   for (const [bound, count] of cut) seen.cut.set(bound, (seen.cut.get(bound) ?? 0) + count);
 }
 
-/** Where an utterance's line was read `from`, with what was `seen` up to it. */
-function placeOf({ from }: Utterance, seen: Seen): Place {
-  if (!from?.tree) return { node: null, why: "no tree was recorded with this line" };
-  const { now } = from.tree;
-  if (!now) return { node: null, why: "NVDA had no ready buffer" };
-  const { buffer, offset } = now;
-  if (buffer === null) return { offset, node: null, why: `a bound left the buffer out: ${JSON.stringify(Object.fromEntries(seen.cut))}` };
+/**
+ * Where the key of this `step` of the `record` left the cursor, with what was `seen` up to then. NVDA says a line BEFORE
+ * it moves there, so what came with the line says where the cursor stood before it: the next key's script finds it after.
+ */
+function placeAfter(record: OwnRecord, step: number, seen: Seen): Place {
+  const own = record.steps[step + 1]?.utterances ?? [];
+  const found = own.map((utterance) => utterance.from?.tree?.before).find(Boolean);
+  if (!found) return { node: null, why: "no later key recorded where NVDA went with this line" };
+  if (found.error !== undefined) return { node: null, why: `NVDA could not read the buffer: ${found.error}` };
+  return placeIn(found, seen);
+}
+
+/** The node the buffer state points at, by its `buffer` and `offset`, among the buffers `seen`. */
+function placeIn({ buffer, offset = 0 }: BufferState, seen: Seen): Place {
+  if (typeof buffer !== "number") return { offset, node: null, why: `a bound left the buffer out: ${JSON.stringify(Object.fromEntries(seen.cut))}` };
   const packed = seen.buffers.get(buffer);
   if (packed === undefined) return { offset, node: null, why: `the record does not hold buffer ${buffer}` };
   const node = nodeAtOffset(inflateSync(Buffer.from(packed, "base64")).toString("utf8"), offset);

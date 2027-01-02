@@ -748,9 +748,9 @@ function captureOptions(parsed: Untyped) {
     // a redeploy — the only way to hold everything else constant. Validated HERE, at the boundary, so a
     // bad value is a 400 rather than a string reaching a `taskkill` command line.
     browser: typeof parsed.browser === "string" ? resolveBrowser(parsed.browser).id : undefined,
-    ownTreeRecording: requestedTreeRecording(parsed.ownTreeRecording, requestedBackend(parsed.screenReaderBackend), parsed.auth),
     // Late, so what an authenticated request sets wins over whatever the request said (ADR 0038).
     ...authOptionsFor({ parsed, env }),
+    ownTreeRecording: requestedTreeRecording(parsed.ownTreeRecording, requestedBackend(parsed.screenReaderBackend), parsed.auth),
     // A11-814: which screen-reader stack reads the page. Refused when it is neither name.
     screenReaderBackend: requestedBackend(parsed.screenReaderBackend),
     // A11-903: a slower read by our NVDA, for an experiment. Refused without `own`.

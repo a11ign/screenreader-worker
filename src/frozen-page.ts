@@ -380,6 +380,7 @@ export function requestBook(now: () => number = Date.now) {
     seen: (key: string) => known.get(key),
     sent(key: string, request: SeenRequest) {
       known.set(key, { ...request, sentAt: now() });
+      due.delete(key);
       // A stream stays open for as long as the page does, so it says nothing about whether the page is still arriving.
       if (request.type !== "EventSource" && !endless.has(request.url)) inFlight.add(key);
     },

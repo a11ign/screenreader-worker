@@ -399,13 +399,22 @@ async function captureByOwn(asked: Pick<StartRequest, "treeRecording">) {
 }
 const recorded = () => world.ownStarts.map((options) => options.treeRecording === true);
 
-test.each([true, false])("a capture asking tree recording %s never takes an NVDA made the other way (A11-1258)", async (asked) => {
-  const first = await captureByOwn({ treeRecording: !asked });
+test("the next NVDA is made ready without the tree record, and a capture asking for the record starts its own (A11-1258)", async () => {
+  const first = await captureByOwn({ treeRecording: true });
   finishLater(first.browser);
   await prepareNextStart();
-  const next = await captureByOwn({ treeRecording: asked });
+  const next = await captureByOwn({ treeRecording: true });
   expect(next.taken.notPreparedBecause).toBe("it was made for another backend, browser launch line or tree recording");
-  expect(recorded()).toEqual([!asked, !asked, asked]);
+  expect(recorded()).toEqual([true, false, true]);
+});
+
+test("a capture without the tree record takes the NVDA made ready after one with it (A11-1258)", async () => {
+  const first = await captureByOwn({ treeRecording: true });
+  finishLater(first.browser);
+  await prepareNextStart();
+  const next = await captureByOwn({ treeRecording: false });
+  expect(next.taken.notPreparedBecause).toBeNull();
+  expect(recorded()).toEqual([true, false]);
 });
 
 test("a restart in the middle of a capture keeps the tree record, and no start after the capture has it (A11-1258)", async () => {
@@ -422,8 +431,11 @@ test("a restart in the middle of a capture keeps the tree record, and no start a
 });
 
 test("a frozen capture's NVDA is made with the tree record too (A11-1258)", async () => {
-  const frozen = { backend: "own" as const, treeRecording: true, frozenPage: { clock: "2026-01-01T00:00:00.000Z" } };
-  await expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), frozen)).rejects.toThrow("no guard here");
+  const clock = "2026-01-01T00:00:00.000Z";
+  const launch = (asked: Pick<StartRequest, "treeRecording">) =>
+    expect(openFrozenPage("http://127.0.0.1/page", createDiagnostics(), { ...asked, backend: "own", frozenPage: { clock } })).rejects.toThrow("no guard here");
+  await launch({ treeRecording: false });
   await prepareNextStart();
-  expect(recorded().at(-1)).toBe(true);
+  await launch({ treeRecording: true });
+  expect(startTaken().notPreparedBecause).toBe("it was made for another backend, browser launch line or tree recording");
 });

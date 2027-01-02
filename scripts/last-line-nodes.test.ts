@@ -7,7 +7,7 @@ import { deflateSync } from "node:zlib";
 import { afterAll, expect, test } from "@rstest/core";
 
 import { lastLineNodes, nodeAtOffset } from "./last-line-nodes.ts";
-import type { TestElement } from "./last-line-nodes.types.ts";
+import type { Mark, TestElement } from "./last-line-nodes.types.ts";
 
 const control = ({ id, role, tag, extra = "" }: TestElement, inner: string) =>
   `<control controlIdentifier_docHandle="7" controlIdentifier_ID="${id}" isBlock="1" IAccessible::role="${role}" IAccessible2::attribute_tag="${tag}" ${extra}>${inner}</control>`;
@@ -40,32 +40,55 @@ test("a node is named by role, tag and unique ID, with its ancestors from the do
 });
 
 const packed = deflateSync(Buffer.from(MARKUP)).toString("base64");
-const said = (phrase: string, now: object | null, more: object = {}) =>
-  ({ phrase, from: { tree: { now, buffers: [], cut: { documentFull: 0, sessionFull: 0 }, ...more } } });
+
+/** A line, `phrase`, as the record keeps it, with `more` in its tree. `before` is where the cursor stood as the key's script found it, not where the line is. */
+const said = (phrase: string, before: object | null, more: object = {}) =>
+  ({ phrase, from: { tree: { before, now: before, buffers: [], cut: { documentFull: 0, sessionFull: 0 }, ...more } } });
+const at = (offset: number) => ({ buffer: 1, offset });
+const step = (key: string, ...utterances: object[]) => ({ key, utterances });
 
 const record = {
   event: "ownNvdaRecord",
   steps: [
-    { key: "h", utterances: [said("one", { buffer: 1, offset: 0 }, { buffers: [{ number: 1, packed }] })] },
-    { key: "h", utterances: [said("two", { buffer: 1, offset: 4 })] },
-    { key: "h", utterances: [said("three", null)] },
-    { key: "h", utterances: [said("", { buffer: 1, offset: 0 }), said("four", { buffer: null, offset: 5 }, { cut: { documentFull: 2, sessionFull: 0 } })] },
-    { key: "k", utterances: [said("five", { buffer: 9, offset: 0 })] },
-    { key: "k", utterances: [{ phrase: "six" }] },
+    step("h", said("one", at(9), { buffers: [{ number: 1, packed }] })),
+    step("h", said("two", at(0))),
+    step("h", said("three", at(4))),
+    step("h", said("four", { error: "the buffer went" })),
+    step("k", said("", { buffer: null, offset: 5 }), said("five", { buffer: null, offset: 5 }, { cut: { documentFull: 2, sessionFull: 0 } })),
+    step("k", said("six", { buffer: 9, offset: 0 })),
+    step("k", said("seven", null)),
+    step("ctrl+home", said("top", at(10)), { phrase: "untraced" }),
+    step("d", said("last", at(0))),
   ],
-  late: [{ ...said("blank", { buffer: 1, offset: 10 }), afterStep: 5 }, { ...said("before", null), afterStep: -1 }],
+  late: [{ ...said("blank", null), afterStep: 6 }, { ...said("before", null), afterStep: -1 }],
 };
 const capture = { capture: { diagnostics: [record] } };
 
-test("the last three lines of each run of the same key, each with its node or why it has none", () => {
-  expect(lastLineNodes(capture).map(({ key, line, node, why }) => [key, line, node?.uniqueID ?? why])).toEqual([
+test("the last three lines of each run of the same key, each with the node the key left the cursor on", () => {
+  expect(lastLineNodes(capture).map(({ key, line, node, why = node?.uniqueID }) => [key, line, why])).toEqual([
     ["h", "two", "-4"],
-    ["h", "three", "NVDA had no ready buffer"],
+    ["h", "three", "NVDA could not read the buffer: the buffer went"],
     ["h", "four", 'a bound left the buffer out: {"documentFull":2,"sessionFull":0}'],
-    ["k", "five", "the record does not hold buffer 9"],
-    ["k", "six", "no tree was recorded with this line"],
+    ["k", "six", "no later key recorded where NVDA went with this line"],
+    ["k", "seven", "the offset is past the buffer's end"],
     ["k", "blank", "the offset is past the buffer's end"],
+    ["ctrl+home", "top", "-2"],
+    ["ctrl+home", "untraced", "no tree was recorded with this line"],
+    ["d", "last", "no later key recorded where NVDA went with this line"],
   ]);
+});
+
+test("a line of a step reads a buffer that came with that step's late speech", () => {
+  const steps = [step("h", said("one", null)), step("h", said("two", at(0)))];
+  const late = [{ ...said("late", null, { buffers: [{ number: 1, packed }] }), afterStep: 1 }];
+  const lines = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps, late } as Mark] });
+  expect(lines[0]?.node?.uniqueID).toBe("-2");
+});
+
+test("a line whose node is in a buffer the record does not hold says so", () => {
+  const steps = [step("h", said("one", null)), step("h", said("two", { buffer: 9, offset: 0 }))];
+  const [first] = lastLineNodes({ diagnostics: [{ event: "ownNvdaRecord", steps } as Mark] });
+  expect(first?.why).toBe("the record does not hold buffer 9");
 });
 
 test("a capture our NVDA did not read is said to be one", () => {

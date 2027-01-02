@@ -455,7 +455,7 @@ export function browserOfferedNoPage(): Error {
 /** What a prepared start holds. */
 type ReadyStart = { browser: Untyped; profileDir: string; partsMs: Record<string, number>; portAnswered: boolean };
 
-/** The last request's start, which the next one is made ready for. */
+/** The last request's start, which the next one is made ready for, without the tree record: that is asked for by name. */
 let lastRequest: StartRequest | null = null;
 
 /** NVDA first, then Edge, as for a person: an Edge that NVDA finds already running can be read through UIA (A11-1046). */
@@ -526,7 +526,7 @@ async function takeBrowser(diag: Diag, app: BrowserPreset, { extraArgs, wanted, 
   extraArgs: readonly string[]; wanted: ScreenReaderBackend; treeRecording?: boolean; beforeBrowser?: () => Promise<unknown>;
 }) {
   const request: StartRequest = { backend: wanted, browser: app.id, launchArgs: extraArgs, treeRecording: !!treeRecording };
-  lastRequest = request;
+  lastRequest = { ...request, treeRecording: false };
   await finishCapture(diag); // a capture nothing finished leaves nothing behind for this one
   const start = await prepared.take(request);
   if (start.prepared) {

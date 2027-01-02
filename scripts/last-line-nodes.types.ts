@@ -1,8 +1,9 @@
 /** What `last-line-nodes.ts` reads of a capture made with `ownTreeRecording`, and what it says of each line. */
 
-export type BufferState = { buffer: number | null; offset: number };
+/** NVDA's buffer as a key's script found it. `buffer` is JSON's `null` where a bound left it out. */
+export type BufferState = { buffer?: number; offset?: number; error?: string };
 
-export type Tree = { now: BufferState | null; buffers?: { number: number; packed: string }[]; cut?: Record<string, number> };
+export type Tree = { before?: BufferState; buffers?: { number: number; packed: string }[]; cut?: Record<string, number> };
 
 export type Utterance = { phrase?: string; from?: { tree?: Tree }; afterStep?: number };
 
