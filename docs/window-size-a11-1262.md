@@ -103,3 +103,22 @@ walk endings         {"left-page":1,"cap":1}
 baseline endings     {"left-page":72,"stalled":28,"cap":28,"none":1}
 CORRECTNESS: ok
 ```
+
+## A page timeline's read is sometimes 5 s longer since step 1
+
+Found on 2 January 2027 when `browser-tests` went red on a docs-only pull request: `openPage starts the timeline ...`
+(`page-timeline-open-chromium.test.ts`) took 6.5 s, where it usually takes 1.1 to 1.5 s. Only a capture that asks for
+`pageTimeline` is affected; it is off by default.
+
+Measured with a local headless Chromium, `openPage` and then the recorder's `finish()`, a new browser each run:
+
+| Sizing | Runs whose read took about 5.04 s in place of well under 1 s |
+|---|---|
+| As released | 8 of 180 |
+| Turned off | 0 of 120 |
+| As released, `finish()` 8 s after the page opened | 2 of 30 |
+| Holding page `about:blank#held` | 0 of 120 |
+
+Sizing itself was normal in the slow runs (about 250 ms), and the recorder reported no error. Open: which step of the read
+waits. The guess is that `Tracing.end` waits for the `data:` page's renderer process, which the navigation to the page leaves
+behind. `about:blank#held` has not been tried on Edge, where the holding page must also take the new tab's UI away.
