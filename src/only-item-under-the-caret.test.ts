@@ -179,3 +179,19 @@ test("the walks from the top and the line read added here send no Escape while N
   const lines = [{ text: "link, Home", is: ["link"] }];
   assert.equal(await escapesFor(lines, { link: 1, landmark: 1, formField: 1 }), await escapesFor(lines, {}));
 });
+
+test("the line is asked for only for an empty, counted heading, link or graphic sweep that walked from the top", async () => {
+  const walked = { forward: "fromTop" as const, prevOutcome: { stop: "exhausted" }, nextOutcome: { stop: "exhausted" } };
+  const asked = { type: "link", walked, rows: 0, census: 1 };
+  const io = { mustStop: () => null, anchorTop: async () => undefined, spoken: async () => [], pressReadLine: async () => null };
+  assert.deepEqual(await readOnlyLine(asked, io), {}, "the line is asked for");
+  for (const other of [{ type: "formField" }, { census: 0 }, { walked: { ...walked, forward: "fromHere" as const } }]) {
+    assert.equal(await readOnlyLine({ ...asked, ...other }, io), null, JSON.stringify(other));
+  }
+});
+
+test("a line read the sweep's guard refuses is unread, so the list is not complete", async () => {
+  const walked = { forward: "fromTop" as const, prevOutcome: { stop: "exhausted" }, nextOutcome: { stop: "exhausted" } };
+  const io = { mustStop: () => null, anchorTop: async () => undefined, spoken: async () => [], pressReadLine: async () => "refused" as const };
+  assert.deepEqual(await readOnlyLine({ type: "link", walked, rows: 0, census: 1 }, io), { unread: { stop: "browseModeNotEstablished" } });
+});
