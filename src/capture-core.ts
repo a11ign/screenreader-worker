@@ -57,6 +57,7 @@ import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage }
 import { currentModeOf, escapeHoldFor, isInBrowseMode } from "./pre-walk-dialog-state.ts";
 import type { RecordHold } from "./pre-walk-dialog-state.types.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDocumentWatches, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl, CDP_PORT } from "./browser-session.ts";
+import { lastOfAttempt, markViewportChange } from "./capture-window.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
 import { joinFrameReports, type FrameWatchReport } from "./dialog-frame-watch.ts";
@@ -389,6 +390,7 @@ async function captureWithDiagnostics(url: string, opts: CaptureRequest, diag: D
     // resize anything. `server.ts` merges it into this capture's environment (`viewportFromMarks`).
     viewport = await viewportMeasure();
     diag.mark("viewport", viewport);
+    markViewportChange(diag, { between: "opening and start", from: lastOfAttempt(diag.entries, "windowSized"), to: viewport });
     // A11-698: is a modal dialog open as the capture begins? Recorded on every capture; `null` when unreadable.
     await markDialogAtStart(diag);
   } catch (error) {
@@ -698,6 +700,7 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
   // A11-711: a page with structure whose sweeps found none of it is a failed capture, never a saved empty one.
   failIfStructureSweepsSkipped(structure, diag);
   failIfReadThroughUia({ frames: structure.frames, documentApis: documentApisRead() }, diag);
+  await markViewportAtEnd(diag);
   diag.mark("done", { transcript: transcript.length });
   return {
     url,
@@ -717,6 +720,18 @@ async function runCapturePhases(url: string, opts: Record<string, Untyped>, diag
     observed,
     diagnostics: diag.entries,
   };
+}
+
+/**
+ * A11-1262: the size again, after the last probe. Under its own name, because `viewportFromMarks` takes the last
+ * `viewport` mark, and this one is read after the route probe. A window's size does not depend on its document.
+ *
+ * @param diag where the marks go, and where the first reading is
+ */
+async function markViewportAtEnd(diag: Diag) {
+  const atEnd = await viewportMeasure();
+  const same = markViewportChange(diag, { between: "start and end", from: lastOfAttempt(diag.entries, "viewport"), to: atEnd });
+  diag.mark("viewportAtEnd", { ...atEnd, same });
 }
 
 /** A11-1183: what a `walkReturnLoop` capture does in place of the read-through and the probes, and its answer, which is no reading. */

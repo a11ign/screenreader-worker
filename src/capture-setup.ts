@@ -21,6 +21,8 @@ import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { errorText } from "./error-text.ts";
 import { BROWSERS, browserArgs, browserFor, browserProfileDir } from "./browsers.ts";
 import { writeCleanExit } from "./browser-profile.ts";
+import { sizeCaptureWindow } from "./capture-window.ts";
+import { HOLDING_PAGE } from "./capture-window-devtools.ts";
 import { fileProductVersion } from "./file-version.ts";
 import { ensureSeed, newProfile, removeProfile } from "./seed-profile.ts";
 import { createPreparedStart, type StartRequest } from "./prepared-start.ts";
@@ -472,6 +474,7 @@ async function makeReadyStart(request: StartRequest): Promise<ReadyStart> {
     started = await startBrowser(diag, app, request.launchArgs);
     const portAnswered = await waitForPageTarget();
     if (!portAnswered) throw browserOfferedNoPage();
+    await sizeCaptureWindow(diag);
     partsMs.browser = Date.now() - startedAt;
     return { ...started, partsMs, portAnswered };
   } catch (error) {
@@ -628,6 +631,7 @@ async function navigateLaunched(url: string, diag: Diag, browser: Untyped, { jsD
   try {
     if (!await waitForPageTarget()) throw await noPageError();
     diag.mark("browserAnswering");
+    await sizeCaptureWindow(diag);
     await recorder?.beforeNavigation();
     const navigation = navigateWatched(jsDialogWatch, CDP_PORT, () => navigateExisting(url));
     // The dialog fails the navigation at once: it blocks the load event, and an abandoned capture should not wait for it.
@@ -671,6 +675,7 @@ export async function openFrozenPage(url: string, diag: Diag, { app = browserFor
   let guard: FrozenGuard | null = null;
   try {
     if (!await waitForPageTarget()) throw await noPageError();
+    await sizeCaptureWindow(diag);
     guard = await openFrozenGuard({ port: CDP_PORT, host, clock: frozenPage.clock, holdTimers: frozenPage.holdTimers, diag });
     await recorder?.beforeNavigation();
     // A11-737: attached before the page's first script runs, so a dialog on load is certain to be seen.
@@ -1153,16 +1158,23 @@ async function settledNavigation() {
  *   dead port  url "chrome-error://chromewebdata/" status   0  responseEnd 2240.9  polls 9
  *
  * So `chrome-error://` IS an answer and must NOT be excluded here — it is the browser telling us it
- * committed a document without a response, which is exactly the finding. Only `about:` is excluded, and
- * only because it is the starting document the browser holds BEFORE navigating. Adding `chrome-error` to
- * that list would restore the original defect while looking like tidying.
+ * committed a document without a response, which is exactly the finding. Only `about:` and the holding page
+ * (A11-1262) are excluded, and only because they are the documents the browser holds BEFORE navigating. Adding
+ * `chrome-error` to that list would restore the original defect while looking like tidying.
  *
  * @param {{url?: string|null, responseEnd?: number} | null} outcome
  */
 function navigationHasAnswered(outcome: { url?: string | null; responseEnd?: number; } | null) {
   if (!outcome || typeof outcome !== "object") return false;
-  if (typeof outcome.url === "string" && outcome.url.startsWith("about:")) return false;
+  if (typeof outcome.url === "string" && isStartingDocument(outcome.url)) return false;
   return typeof outcome.responseEnd === "number" && outcome.responseEnd > 0;
+}
+
+/**
+ * @param url the address of a navigation entry
+ */
+function isStartingDocument(url: string) {
+  return url.startsWith("about:") || url === HOLDING_PAGE;
 }
 
 /** A malformed URL is a different fault, reported by the caller; here it simply means "not HTTP". */

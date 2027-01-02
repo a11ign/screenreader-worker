@@ -12,29 +12,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as browserSession from "./browser-session.ts" with { rstest: "importActual" };
 import * as frozenPage from "./frozen-page.ts" with { rstest: "importActual" };
+import * as captureWindow from "./capture-window.ts" with { rstest: "importActual" };
 
 const world = rs.hoisted(() => ({
   order: [] as string[], args: [] as string[], offersPage: true, forgets: true,
   navigate: null as null | (() => Promise<{ loadedBy: string }>),
+  entries: [] as NavigationEntry[],
 }));
 
 rs.mock("./browser-session.ts", () => ({
   ...browserSession,
+  navigationOutcome: async () => world.entries.shift() ?? null,
   installPageStateWatch: async () => {}, restorePageAsLoaded: async () => ({ asLoaded: false, changed: ["unreadable"] }),
   waitForPageTarget: async () => world.offersPage,
   forgetLaunchPage: async () => { world.order.push("forget"); return world.forgets; },
   navigateExisting: async () => { world.order.push("navigate"); return world.navigate ? world.navigate() : { loadedBy: "load" }; },
+}));
+rs.mock("./capture-window.ts", () => ({
+  ...captureWindow,
+  sizeCaptureWindow: async () => { world.order.push("size"); },
 }));
 rs.mock("./frozen-page.ts", () => ({
   ...frozenPage,
   openFrozenGuard: async () => { world.order.push("guard"); return { close: async () => undefined }; },
 }));
 
-import { openFrozenPage, openPage, refreshBrowseBuffer } from "./capture-setup.ts";
+import { assertPageWasServed, openFrozenPage, openPage, refreshBrowseBuffer } from "./capture-setup.ts";
 import { loginMarkOverride } from "./capture-core.ts";
 import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { NavigationLoadTimeout } from "./navigation-load.ts";
 import { BROWSERS } from "./browsers.ts";
+import type { NavigationEntry } from "./capture-window.types.ts";
 import type { JsDialogWatch } from "./js-dialog-watch.ts";
 
 const watch = { attach: async (port: number) => { world.order.push(`attach:${port}`); } } as unknown as JsDialogWatch;
@@ -67,19 +75,19 @@ const browserTest = test.skipIf(process.platform === "win32");
 browserTest("openFrozenPage opens the guard, then attaches the watch, THEN navigates", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never, jsDialogWatch: watch });
-    assert.deepEqual(steps(), ["guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
+    assert.deepEqual(steps(), ["size", "guard", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"]);
   });
 });
 
 browserTest("openFrozenPage without a watch is the order it always was", opts, async () => {
   await withStandInBrowser(async (app) => {
     await openFrozenPage("http://127.0.0.1:1/page", diag, { app, frozenPage: {} as never });
-    assert.deepEqual(steps(), ["guard", "navigate", "forget"]);
+    assert.deepEqual(steps(), ["size", "guard", "navigate", "forget"]);
   });
 });
 
 const PAGE = "http://127.0.0.1:1/page";
-const WATCHED = [`attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
+const WATCHED = ["size", `attach:${browserSession.CDP_PORT}`, "navigate", "forget"];
 
 browserTest("a frozen open whose history reset is refused is marked with the URL, and the capture goes on", opts, async () => {
   await withStandInBrowser(async (app) => {
@@ -114,6 +122,19 @@ browserTest("a launch opens a blank page, attaches the watch, THEN navigates, an
     assert.ok(marks.some((m) => m.event === "browseBufferFresh"), "the only earlier document is about:blank");
     assert.ok(!marks.some((m) => m.event === "browseBufferRefreshed" || m.event === "browseBufferRefreshFailed"));
   });
+});
+
+browserTest("the window is sized before the recorder, the watch and the page", opts, async () => {
+  const recorder = { beforeNavigation: async () => { world.order.push("record"); }, finish: async () => undefined };
+  for (const open of [
+    (app: typeof BROWSERS.edge) => openPage(PAGE, diag, { app, jsDialogWatch: watch, recorder }),
+    (app: typeof BROWSERS.edge) => openFrozenPage(PAGE, diag, { app, frozenPage: {} as never, jsDialogWatch: watch, recorder }),
+  ]) {
+    await withStandInBrowser(async (app) => {
+      await open(app);
+      assert.deepEqual(steps().filter((step) => step !== "guard"), ["size", "record", ...WATCHED.slice(1)]);
+    });
+  }
 });
 
 browserTest("with no known executable the fallback launch is blank and watched too", opts, async () => {
@@ -174,4 +195,12 @@ browserTest("the login diagnostic's control run still ends with no buffer refres
     await refreshBrowseBuffer(diag);
     assert.ok(marks.some((m) => m.event === "browseBufferFresh"));
   });
+});
+
+test("the holding page's own entry is not judged as the site's answer", async () => {
+  marks.length = 0;
+  world.entries = [{ url: "data:text/html,", status: 200, responseEnd: 5 }, { url: PAGE, status: 200, responseEnd: 9 }];
+  await assertPageWasServed(PAGE, diag);
+  const served = marks.find((m) => m.event === "pageServed")?.detail;
+  assert.deepEqual([served?.polls, served?.url], [2, PAGE]);
 });
