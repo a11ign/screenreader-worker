@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>page-settle</title>
+<body>
+<h1>Shell</h1>
+<script>
+  // 18140's shape: the content comes from the page's own timer, with no request in flight.
+  addEventListener("load", () => setTimeout(() => {
+    document.body.insertAdjacentHTML("beforeend", "<h2>Content</h2><a href='#a'>one</a><a href='#b'>two</a>");
+  }, 450));
+</script>
+</body>
+</html>

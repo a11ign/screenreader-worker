@@ -122,6 +122,9 @@ export const WORKER_FILES = [
   // A11-867: the same watch inside the page's frames; `browser-session.ts` imports it.
   "dialog-frame-watch.ts",
   "pre-walk-dialog-state.ts",
+  "pre-walk-dialog-state.types.ts",
+  "page-settle.ts",
+  "page-settle.types.ts",
   "walk-start-reload.ts",
   // A11-1046: says whether the page is still as its last load left it; `browser-session.ts` imports it.
   "page-state-watch.ts",

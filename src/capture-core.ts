@@ -54,7 +54,8 @@ import {
 import { calmingIncomplete, endAfterPreReadFailure, type PreReadFailureSteps } from "./clean-capture.ts";
 import { captureFault, FAULT } from "./capture-faults.ts";
 import { FOCUS_DESCRIPTOR_EXPRESSION, type FocusDescriptor, focusTypesIntoPage } from "./browse-mode-guard.ts";
-import { escapeHoldFor } from "./pre-walk-dialog-state.ts";
+import { currentModeOf, escapeHoldFor, isInBrowseMode } from "./pre-walk-dialog-state.ts";
+import type { RecordHold } from "./pre-walk-dialog-state.types.ts";
 import { calmPage, collectDialogWatch, currentPageUrl, tabbableCount, endCaptureUrls, installDocumentWatches, installFocusEventLog, installPageStateWatch, readOpenDialog, openPageSession, viewportMeasure, readPageContent, lastResolvedPageUrl, CDP_PORT } from "./browser-session.ts";
 import { setHoldingTimers } from "./held-timers.ts";
 import { beforeDialogs, dialogEventsFromWatch, joinDialogLogs, type DialogWatchEntry } from "./dialog-watch.ts";
@@ -63,7 +64,7 @@ import type { DialogEvent } from "./capture-events.ts";
 import { parkPointer } from "./pointer.ts";
 import {
   openPage, openFrozenPage, finishLater, startTaken, assertLandedOnRequestedPage, assertPageWasServed, waitForPageToSettle,
-  stopAndCleanup, failIfBrowserLost, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, recordStartupHealth, readWithRetry,
+  stopAndCleanup, failIfBrowserLost, endCaptureProfile, unmarkWindowNavigated, waitForDocument, requestedPageTitle, refreshBrowseBuffer, markBufferQuiet, markDocumentFocus, anchorToTop, nvda, recordStartupHealth, readWithRetry,
   focusBrowserWindow, startScreenReader, ensureSpeechChannel, resetSpeechLogs,
   errMsg,
   screenReaderReady, browserAvailable, warmUpScreenReader, screenReaderSettings, forgetScreenReader,
@@ -181,16 +182,23 @@ async function readFocusOnce(): Promise<FocusDescriptor> {
 
 /**
  * The first anchor's Escape: held for the dialog the capture began in (A11-820), and for a modal that opened while our NVDA
- * waited for a quiet buffer (A11-969), unless focus types, or cannot be read, as for the first.
+ * waited for a quiet buffer (A11-969), unless focus types, or cannot be read, as for the first. And whenever our NVDA is in
+ * browse mode, whatever modal is open: no probe has run that could have opened one (A11-1243).
  */
 function firstAnchorHold(diag: Diag, modalOpenedInWait: boolean): () => Promise<boolean> {
   const record = (fields: Record<string, unknown>) => diag.mark("escapeHeld", { where: "firstAnchor", ...fields });
-  if (!modalOpenedInWait) return escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce }, record).shouldHold;
-  return async () => {
-    if (focusTypesIntoPage(await readFocusOnce().catch(() => null)) !== "clear") return false;
-    record({ escapeHeldForDialogOfTheWait: true });
-    return true;
-  };
+  const current = currentModeOf(nvda);
+  if (modalOpenedInWait) return () => isHeldAfterModalInWait(current, record);
+  const browse = { current, closesProbeModal: false };
+  return escapeHoldFor(diag.entries, { readOpen: readOpenDialog, readFocus: readFocusOnce, browse }, record).shouldHold;
+}
+
+/** A11-969: held, and recorded on `record`, when focus reads clear, or else when NVDA says through `current` it is in browse mode. */
+async function isHeldAfterModalInWait(current: Parameters<typeof isInBrowseMode>[0], record: RecordHold): Promise<boolean> {
+  const isFocusClear = focusTypesIntoPage(await readFocusOnce().catch(() => null)) === "clear";
+  if (!isFocusClear && !(await isInBrowseMode(current))) return false;
+  record(isFocusClear ? { escapeHeldForDialogOfTheWait: true } : { escapeHeldInBrowseMode: true });
+  return true;
 }
 
 /**

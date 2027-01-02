@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>page-settle</title>
+<body>
+<h1>Shell</h1>
+<script>
+  addEventListener("load", () => {
+    setTimeout(() => document.body.insertAdjacentHTML("beforeend", "<h2>First</h2><button>one</button>"), 100);
+    setTimeout(() => document.body.insertAdjacentHTML("beforeend", "<h2>Second</h2><button>two</button>"), 1100);
+  });
+</script>
+</body>
+</html>

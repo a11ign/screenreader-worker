@@ -509,5 +509,11 @@
  * too, where every stop inside a media, date or time control or a closed component had the same name.
  *
  * A bump: a v70 capture may hold a walk cut short inside a control, marked `stalled`.
+ *
+ * 71 -> 72, A11-1243: a page is settled when its structure and tab-stop count have not changed for 1,500 ms (at most 12 s),
+ * where two equal censuses 400 ms apart were enough; and a housekeeping Escape is not sent while our NVDA is in browse mode,
+ * where NVDA passed it to the page (`docs/page-as-opened-a11-1243.md`).
+ *
+ * A bump: a v71 capture may have read a half-drawn page, or a page that had acted on an Escape no person pressed.
  */
-export const CAPTURE_PROTOCOL_VERSION = 71;
+export const CAPTURE_PROTOCOL_VERSION = 72;

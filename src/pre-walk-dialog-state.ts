@@ -7,7 +7,8 @@
  * dialog are the probes' Escape presses (`anchorToTop`, and the two deliberate Escapes of `focusReveal`), and a local
  * Chromium with the prelude left the same banner open on 10 of 10 loads for 120 s, so page JS does not close it.
  *
- * So every HOUSEKEEPING Escape (one that only puts NVDA back in browse mode) asks first, and is held back and marked when both
+ * So every HOUSEKEEPING Escape (one that only puts NVDA back in browse mode) asks first, and is held back and marked when NVDA
+ * says it is in browse mode already (A11-1243, `isInBrowseMode`), or else when both
  * are true (A11-820: the first anchor's Escape closed a `showModal()` dialog before anything was read):
  *   1. the open modal is the one `dialogAtStart` recorded: a dialog a probe opened is closed as before (`leftOpenBeforeWalk`,
  *      `disclosureRestore`);
@@ -28,8 +29,11 @@
  * its six Tabs reached the site's search field, the page closed the dialog, and the walk read a different page (22 stops
  * against 150). So `focusReveal` does not run on a capture that began with a dialog open, and decides that before its deadline.
  */
+import { askMode } from "./browse-buffer-refresh.ts";
+import type { BrowseModeHoldReads, CaptureMarks, EscapeHold, EscapeHoldReads, RecordHold } from "./pre-walk-dialog-state.types.ts";
+import type { ScreenReaderSession } from "./screen-reader-session.ts";
 import { pacedWait } from "./own-nvda/pace.ts";
-import { focusTypesIntoPage, type FocusDescriptor } from "./browse-mode-guard.ts";
+import { focusTypesIntoPage } from "./browse-mode-guard.ts";
 import { readDialogAtStart, type DialogAtStart } from "./dialog-at-start.ts";
 
 /** The capture's own `dialogAtStart` record, from its marks (the last one wins, as a retried capture appends a second). `null` when absent or unreadable. */
@@ -55,30 +59,21 @@ export function escapeHeldForDialog(atStart: DialogAtStart | null, openNow: Dial
   return atStart?.open === true && openNow?.open === true && atStart.name === openNow.name;
 }
 
-export type EscapeHold = {
-  /** True when the Escape about to be pressed must be held back. Counts and remembers the hold. */
-  shouldHold: () => Promise<boolean>;
-  /** Presses `press` unless the hold applies. */
-  pressUnlessHeld: (press: () => Promise<unknown>) => Promise<boolean>;
-  /** How many presses were held back. */
-  held: () => number;
-};
-
-/** What the hold reads from the page, at the moment of the press. `"anyFocus"`: a recovery anchor, held whatever focus reads. */
-export type EscapeHoldReads = { readOpen: () => Promise<DialogAtStart | null>; readFocus: (() => Promise<FocusDescriptor>) | "anyFocus" };
+export type { BrowseModeHoldReads, EscapeHoldReads } from "./pre-walk-dialog-state.types.ts";
 
 export function escapeHoldFor(
   entries: readonly { event?: string; [key: string]: unknown }[],
-  { readOpen, readFocus }: EscapeHoldReads,
+  reads: EscapeHoldReads,
   record: (fields: Record<string, unknown>) => void,
 ): EscapeHold {
+  const { readOpen, readFocus } = reads;
   let held = 0;
   const hold = (fields: Record<string, unknown>) => {
     held += 1;
     record({ ...fields, held });
     return true;
   };
-  const shouldHold = async () => {
+  const isHeldForDialog = async () => {
     // A11-819: a capture that entered a sealing modal reads inside it, so no Escape reaches it, whatever focus reads. A page
     // that cannot be read may still have the modal up.
     if (sealedModalName(entries) !== null) {
@@ -91,6 +86,7 @@ export function escapeHoldFor(
     if (readFocus !== "anyFocus" && focusTypesIntoPage(await readFocus().catch(() => null)) !== "clear") return false;
     return hold({ escapeHeldForDialogAtStart: true, dialog: atStart.name });
   };
+  const shouldHold = async () => (await isHeldForDialog()) || isHeldInBrowseMode(entries, reads, record);
   return {
     shouldHold,
     pressUnlessHeld: async (press) => {
@@ -101,6 +97,51 @@ export function escapeHoldFor(
     },
     held: () => held,
   };
+}
+
+/**
+ * A11-1243: holds, and records on `record`, when the Escape is a housekeeping one (`reads` has `browse`) and NVDA is in browse
+ * mode, unless a probe left a modal open, as `entries` and the page tell. Not counted in `held`: that says NVDA may still
+ * be in focus mode, and here it has said it is not.
+ */
+async function isHeldInBrowseMode(entries: CaptureMarks, reads: EscapeHoldReads, record: RecordHold): Promise<boolean> {
+  const { browse, readOpen } = reads;
+  if (!browse || !(await isInBrowseMode(browse.current))) return false;
+  if (browse.closesProbeModal && await isProbeModalOpen(entries, readOpen)) return false;
+  record({ escapeHeldInBrowseMode: true });
+  return true;
+}
+
+/** Is a modal open, by `readOpen`, that is not the one `entries` say the capture began with? Unreadable is not a yes. */
+async function isProbeModalOpen(entries: CaptureMarks, readOpen: EscapeHoldReads["readOpen"]): Promise<boolean> {
+  try {
+    const open = await readOpen();
+    return open?.open === true && !escapeHeldForDialog(dialogAtStartFrom(entries), open);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A11-1243: does NVDA say, through `current`, that it is in browse mode? There it sends Escape on to the page
+ * (`browseMode.py`, `script_disablePassThrough`), which may act on it: 18511 pauses every video. In a focus mode NVDA
+ * entered by itself it keeps the key, so the Escape is needed exactly when the page does not hear it. A mode that is
+ * `focus`, none, unreadable or not sayable is not a yes. A focus mode switched on by hand, or a role that takes Escape
+ * itself, sends the key on too.
+ */
+export async function isInBrowseMode(current: BrowseModeHoldReads["current"]): Promise<boolean> {
+  if (current === undefined) return false;
+  const { mode } = await askMode(current);
+  return mode === "browse";
+}
+
+/**
+ * A11-1243: the mode of `session` as a hold asks it; `undefined` for a backend that cannot say (guidepup). The page is in
+ * front wherever a housekeeping Escape is pressed, so a focus outside any document is waited for.
+ */
+export function currentModeOf(session: Pick<ScreenReaderSession, "readingMode"> | undefined): BrowseModeHoldReads["current"] {
+  const readingMode = session?.readingMode;
+  return readingMode && (() => readingMode.current({ pageExpected: true }));
 }
 
 /** The name of the modal the capture began with, when `focusReveal` must not run because of it; `null` when it may. A sealed capture (A11-819) is one. */

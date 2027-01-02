@@ -2850,7 +2850,7 @@
   },
   "src/capture-faults.test.ts": {
     "clean-code/ai-no-inline-comments": {
-      "count": 31
+      "count": 20
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2859,7 +2859,7 @@
       "count": 2
     },
     "unicorn/relative-url-style": {
-      "count": 2
+      "count": 1
     }
   },
   "src/capture-faults.ts": {
@@ -2940,7 +2940,7 @@
       "count": 22
     },
     "clean-code/jsdoc-names-every-parameter": {
-      "count": 503
+      "count": 500
     },
     "clean-code/max-block-statements": {
       "count": 64
@@ -3377,7 +3377,7 @@
       "count": 2
     },
     "clean-code/ai-no-inline-comments": {
-      "count": 345
+      "count": 327
     },
     "clean-code/error-handling-is-one-thing": {
       "count": 38
@@ -3386,7 +3386,7 @@
       "count": 133
     },
     "clean-code/max-block-statements": {
-      "count": 34
+      "count": 33
     },
     "clean-code/name-length-matches-scope": {
       "count": 1
@@ -3419,7 +3419,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 29
+      "count": 28
     },
     "max-params": {
       "count": 5
@@ -10882,7 +10882,7 @@
       "count": 3
     },
     "clean-code/ts-types-in-types-file": {
-      "count": 7
+      "count": 5
     },
     "max-lines-per-function": {
       "count": 1
