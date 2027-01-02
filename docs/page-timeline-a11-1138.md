@@ -3,8 +3,9 @@
 Two readers can differ on a page because of something the page did: a one-time Tab listener ran, a counter started, a video
 was at another place. A capture asked with `"pageTimeline": true` also records what the page did, on the clock the
 capture's keys use (`sentAtEpochMs`). It is **for finding causes only** and never part of a production capture: it is off
-unless the request says `true`, nothing in the CLI or the Action sends it, and the record says `measuringOnly: true`. It is
-refused with a 400 when it is not a boolean, and beside `auth`, whose keys would hold a password.
+unless the request asks, nothing in the CLI or the Action sends it, and the record says `measuringOnly: true`. It is
+`true` for the whole capture or a [window](#a-window) of it, and is refused with a 400 when it is neither, and beside
+`auth`, whose keys would hold a password.
 
 Both readers use one browser start, so one recorder serves both. `fleet capture submit --body-json` passes the field on.
 
@@ -27,6 +28,7 @@ browser was ended holds only what had already arrived, which the mark's `error` 
 | `quiet` | `timers` and `frames` that changed nothing: counted, not listed |
 | `unseen` | what this way of recording cannot see, in words |
 | `error` | why the record is partial, or `null`. A recorder that cannot start or read never fails a capture |
+| `window` | only where the request named one: `from`, `to` (`null` if left out), `openedAtEpochMs`, `closedAtEpochMs` |
 | `entries` | in order of time |
 
 Every entry has `atEpochMs`, `kind`, `node` and `cause`: the index of the entry it happened inside, or `null`.
@@ -87,6 +89,27 @@ reaches `window`); a listener on an element would make assistive technology call
 | Media | `Media` for play, pause, seek; trace for what asked; the script for the element and its clock | `Media` names no element and no script |
 | Timers, frames, scrolling, changes, view | trace; a DevTools-only style rule for attributes that draw nothing; an `IntersectionObserver` for view | a rule naming an attribute makes Chromium put its change in the trace, with the script's line. Its selector never matches, so no style changes, and the page's `styleSheets` do not hold it |
 | Pointer | the script for type, target, position; the trace for listeners | the browser makes boundary events after a scroll, before the `scroll` event, and the trace does not name them as such |
+
+## A window
+
+A long capture overruns the bounds below before it reaches the sweeps or the route change (A11-1245). A request may name
+the part it wants by the capture's own marks: `{ "from": "<mark>", "to": "<mark>" }`, `to` optional. Marks, not seconds: the
+same sweep starts at another second in the next capture. A mark is named by its event, or as `event=text`, where `text` is
+the whole of one of the mark's string fields. A formField sweep is `from: "pageState=sweep:formField"`,
+`to: "sweep=formField"`; a route change is `from: "headingFromTop=before"`.
+
+The session, the page script and the lists are as they are without a window. Only the trace is different: it starts at the
+first `from` and ends at the first `to` after it, or with the capture. The window opens once. Chromium's buffer is spent
+inside it only. At `to` the keys' `defaultPrevented` is flushed first. No listing of listeners is added for `from` or `to`,
+because keys come right behind them; a `from` that is also one of the marks listed at is listed as ever, inside the trace.
+
+- `media` actions outside the window are left out before the bounds are applied.
+- `dropped.elementsNotWatched` is `null`: it is said while the page loads, before the trace is on.
+- `openedAtEpochMs` is when the trace was really on: a listing still queued at `from` is finished first, and keys pressed
+  until then are not in the record.
+- A `from` that never came gives no entries and says so in `error`.
+  `closedAtEpochMs` is `null` where no `to` ended the window.
+- `tracingComplete` can come seconds after the end was asked; it is waited for when the capture finishes, not at `to`.
 
 ## Bounds
 

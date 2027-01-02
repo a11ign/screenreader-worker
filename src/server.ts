@@ -877,6 +877,7 @@ const browserGuard = createBrowserGuard({
   killStrays: () => execFileAsync("taskkill", ["/im", runningBrowserApp().image, "/f"], { timeout: 30_000, windowsHide: true })
     .catch(() => undefined),
   freeMemoryMb: () => Math.round(freemem() / MB),
+  workerMemory: () => process.memoryUsage(),
   floorMb: FREE_MEMORY_FLOOR_MB,
   recoveryMs: LOW_MEMORY_RECOVERY_MS,
   log,

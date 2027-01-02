@@ -23,7 +23,7 @@ function rig(processes: BrowserProcess[], options: { tabsThrow?: boolean } = {})
     closeTabs: async () => { calls.push("closeTabs"); if (options.tabsThrow) throw new Error("browser gone"); },
     endBrowser: async () => { calls.push("endBrowser"); },
     killStrays: async () => { calls.push("killStrays"); },
-    freeMemoryMb: () => 6000, floorMb: 1536, recoveryMs: 0, log: () => undefined,
+    freeMemoryMb: () => 6000, workerMemory: () => process.memoryUsage(), floorMb: 1536, recoveryMs: 0, log: () => undefined,
     mark: (event, info) => marks.push({ event, info }),
   });
   return { guard, calls, marks };
