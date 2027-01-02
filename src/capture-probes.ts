@@ -51,7 +51,7 @@ import {
 } from "./configured-walk-focus.ts";
 import { currentModeOf, escapeHoldFor, focusRevealHeldForDialogAtStart, sealedModalName, type EscapeHoldReads } from "./pre-walk-dialog-state.ts";
 import type { HoldAt } from "./pre-walk-dialog-state.types.ts";
-import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusCountOf, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
+import { ACTIVATION_P90_MS, SWEEP_STEP_BUDGET_MS, SWEEP_STEP_P90_MS, censusOfType, sweepBudget, sweepStepPlan, type SweepCensus, type SweepLabel, type SweepStepPlan } from "./sweep-budget.ts";
 import {
   ensureBrowseMode, focusTypesIntoPage, modeAnnounced, NO_KEYBOARD, FOCUS_DESCRIPTOR_EXPRESSION, startInputWatch,
   unexpectedInput, pageTypedIntoMessage, typingFieldIdentity, focusMoveWatch, type FocusMove, type BrowseModeIo, type FocusDescriptor, type BrowseModeOptions, type InputWatch,
@@ -69,6 +69,7 @@ import { captureFault, FAULT, faultCode } from "./capture-faults.ts";
 import { withNewDocument } from "./route-document.ts";
 import { sweepWithPageExtent } from "./sweep-page-extent.ts";
 import { sameElement, watchMeeting, type MeetingResult } from "./sweep-meeting.ts";
+import { readOnlyLine } from "./sweep-only-line.ts";
 import { forwardWalkAfter, isLeafSweepType, shouldRecoverSilence, type ForwardWalk } from "./sweep-walk-plan.ts";
 import { matchesFieldName, matchesWithin, fillActionFor } from "./field-match.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -203,8 +204,8 @@ export type SweepWalks<P extends WalkEnd, N extends WalkEnd> = {
   tailStep: () => Promise<void>,
   /** The walk presses controls as it reads (`onItem`, the press step), so rows can appear below the caret mid-walk: the forward walk stays whole. */
   activates?: boolean,
-  /** The page's census count of this type; absent when it could not be read. */
-  census?: number | null,
+  /** The page's census says it may hold this type, so a walk that found nothing is asked again from the top (A11-1250). */
+  mayHold?: boolean,
 };
 
 /**
@@ -227,7 +228,7 @@ export async function walkSweep<P extends WalkEnd, N extends WalkEnd>(trips: Tri
         silentRecovery = { tried: true, recovered: outcome?.stop !== "silent" || walks.found() > 0 };
       }
       forward = forwardWalkAfter({ type: walks.type, prevStop: outcome?.stop, anchoredAtEnd: anchored && !walks.activates,
-        found: walks.found(), census: walks.census });
+        found: walks.found(), mayHold: walks.mayHold });
       return outcome;
     },
     onPrevDone: walks.onPrevDone,
@@ -286,6 +287,8 @@ type SweepContext = { out: string[], seenKeys: Set<string>,
             overrun?: string[],
             /** A11-804: the page's census count of this type, which shortens the run that proves the two walks met; absent when it could not be read. */
             census?: number | null,
+            /** A11-1250: the census says the page may hold this type; see `censusMayHold`. */
+            mayHold?: boolean,
             /** A11-804: told every announcement a step heard (after the echo check, before de-duplication) and the row count after it was recorded; true ends the walk as `met`. */
             onHeard?: (phrase: string, rows: number) => boolean,
             /** A11-810: steps of this direction already taken, which count against its cap: the first element, read before a walk from the top. */
@@ -1666,7 +1669,7 @@ export async function runConfiguredForm({ formState, probeForms, interaction, re
  *           probeTables?: boolean, deadline: number, diag: Diag, trips: { count: number },
  *           observed: Record<string, Observation>, ended?: () => boolean }} ctx
  */
-async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, activationsOn = false, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
+export async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, activationsOn = false, probeTables, deadline, reservedMs = 0, diag, trips, observed, ended = () => false }: {
         structure: CapturedStructure;
         /** A11-763: told the plan before the first sweep, so the activation budget can take its count cap. */
         onStepPlan?: (plan: SweepStepPlan) => void; activationsOn?: boolean;
@@ -1698,7 +1701,7 @@ async function sweepEveryStructuralType({ structure, onStepPlan = () => {}, acti
   const plan = sweepStepPlan(census, MAX_SWEEP_STEPS, { activationsOn });
   if (plan.fromCensus) budget.useBackstopOnly();
   const overrun: string[] = [];
-  const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun, census: censusCountOf(label, census) } : {});
+  const stepCtx = (label: SweepLabel) => (plan.fromCensus ? { maxSteps: plan.caps[label], overrun, ...censusOfType(label, census) } : {});
   const extraPlan = plan.fromCensus ? { caps: plan.caps, overrun, census } : undefined;
   if (plan.fromCensus) onStepPlan(plan);
   try {
@@ -1956,7 +1959,7 @@ function cutByShare(deadline: number, budgetEnd: number | undefined, ...stops: (
 }
 
 /** A11-810: what the walk from the top knows of the page's first element of the type, on the `sweep` mark. */
-type Head = { head: "read" | "notFirst" | "unknown", headStop?: string, headError?: { step: number, message: string } };
+type Head = { head: "read" | "notFirst" | "unknown" | "line", headStop?: string, headError?: { step: number, message: string } };
 
 /** One quick-navigation step, and whether it heard an element. A one-step walk ends `budget` whether it heard one or only NVDA echoing the key. */
 async function oneStep(cmd: object, ctx: SweepContext, io: SweepIo): Promise<{ heard: boolean, stop: string, error?: string }> {
@@ -2137,7 +2140,7 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
       const stop = await stepUnrecorded(commands.prev, sweepIo, rules.tailStep(), swallowed);
       lostUnrecorded ||= stop === "placeLost";
     }),
-    activates: Boolean(ctx.onItem), census: ctx.census,
+    activates: Boolean(ctx.onItem), mayHold: ctx.mayHold,
     onPrevDone: () => {
       prevCount = out.length;
       afterPrev = Date.now();
@@ -2148,6 +2151,16 @@ async function walkKind({ commands, sweepIo, sweepHold, seams, place }: SweepSha
   const walked = await seams.walk(ctx.trips, walks);
   // A11-804: a forward walk from the top that met the backward one drops the rows it re-read; one that did not keeps them and marks the possible repeats.
   const meeting: MeetingResult | undefined = watch?.settle(out);
+  const only = await readOnlyLine({ type, walked, headStop: first?.headStop, rows: out.length, census: ctx.census ?? null }, {
+    mustStop: () => sweepMustStop(ctx),
+    anchorTop: walks.anchorTop,
+    spoken: async () => (await sweepIo.spokenPhraseLog(ctx.label)) ?? [],
+    pressReadLine: (failures) => stepUnrecorded(nvda.keyboardCommands.readLine, sweepIo, undefined, failures),
+  });
+  if (only?.row) {
+    out.push(only.row);
+    first = { head: "line" };
+  } else if (only?.unread) walked.nextOutcome = { ...walked.nextOutcome, ...only.unread } as Direction;
   return { out, walked, meeting, first, anchorWaits, swallowed, startedAt, afterPrev, endedAt: Date.now(), prevCount, tripsPrev, trips: ctx.trips.count - before };
 }
 
@@ -3473,7 +3486,7 @@ async function sweepExtraTypes(ctx: Omit<SweepContext, "out" | "seenKeys" | "dea
     const anchorFirst = "anchorFirst" in sweep && sweep.anchorFirst ? () => anchorToTop(housekeepingHold(`sweep:${label}`, rest.diag).shouldHold) : undefined;
     await anchorFirst?.();
     found[key] = await collectByType({ prev: K[prev], next: K[next] },
-      { ...rest, restart: anchorFirst, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, census: censusCountOf(label as SweepLabel, plan.census) } : {}) });
+      { ...rest, restart: anchorFirst, deadline, budgetEnd: budget.end, label, observedAs: key, onItem: null, ...(plan ? { maxSteps: plan.caps[label as SweepLabel], overrun: plan.overrun, ...censusOfType(label as SweepLabel, plan.census) } : {}) });
   }
   return found;
 }

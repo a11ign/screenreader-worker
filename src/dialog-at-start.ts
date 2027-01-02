@@ -5,7 +5,7 @@
  *
  * Self-contained page-side JS, no imports. `browser-session.ts` embeds the same text in the focus reset AND in the DOM
  * census's `openDialog`, so there is one copy of the rule; a test can run it in `node:vm`. The modal rule is the DOM census's `openDialog`, word for word: a rendered
- * `role=dialog|alertdialog` with `aria-modal="true"` that is not inert, or a rendered `:modal` `<dialog>`. A non-modal dialog does not
+ * `role=dialog|alertdialog` with `aria-modal="true"` that is not inert or `visibility: hidden` (A11-1250: a closed drawer), or a rendered `:modal` `<dialog>`. A non-modal dialog does not
  * hold Tab, so it does not count.
  *
  * The name is a string, never a count, for the census's reason: readers of a mark take its numeric fields.
@@ -18,7 +18,8 @@ export const FIND_OPEN_MODAL_SOURCE = `
     const visible = (el) => !el.closest("[aria-hidden='true']") && !el.closest("[inert]");
     return [...document.querySelectorAll("[role='dialog'][aria-modal='true'], [role='alertdialog'][aria-modal='true']")]
         .filter(visible)
-        .find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
+        // visibilityProperty: without it a visibility:hidden drawer counts as open.
+        .find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true }))
       || [...document.querySelectorAll("dialog")]
         .find((el) => typeof el.matches === "function" && el.matches(":modal")
           && (typeof el.checkVisibility !== "function" || el.checkVisibility()))

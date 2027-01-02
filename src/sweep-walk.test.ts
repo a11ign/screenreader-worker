@@ -148,17 +148,17 @@ test("a container sweep that hears nothing at its first step is not retried", as
 
 test("A11-819: the only link is under the caret at the end and the census says there is one: the walk from the top records it", async () => {
   const page = modelledPage(1, { underCaret: true });
-  const { out, run } = sweepOf(page, { census: 1 });
+  const { out, run } = sweepOf(page, { mayHold: true });
   const r = await run();
   assert.equal(r.forward, "fromTop");
   assert.deepEqual(out, ["link 0"]);
 });
 
-test("A11-819: an empty sweep the census agrees with, or could not count, keeps the tail check", async () => {
-  for (const census of [0, null]) {
+test("A11-819: an empty sweep of a page that holds none of the type, or could not say, keeps the tail check", async () => {
+  for (const mayHold of [false, undefined]) {
     const page = modelledPage(0);
-    const r = await sweepOf(page, { census }).run();
-    assert.equal(r.forward, "tail", `census ${census}`);
-    assert.deepEqual(page.m.anchors, ["end", "end"], `census ${census}: never goes to the top`);
+    const r = await sweepOf(page, { mayHold }).run();
+    assert.equal(r.forward, "tail", `mayHold ${mayHold}`);
+    assert.deepEqual(page.m.anchors, ["end", "end"], `mayHold ${mayHold}: never goes to the top`);
   }
 });

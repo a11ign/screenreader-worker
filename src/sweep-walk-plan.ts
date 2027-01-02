@@ -18,21 +18,25 @@ export function isLeafSweepType(type: string): boolean {
 }
 
 /**
+ * A walk that found NOTHING where the census says the page may hold the type (`mayHold`) is asked again from the top: quick
+ * navigation never reaches the element the caret is in, so the only one on the page may be under it (a link that ends the
+ * page, A11-819; a page whose one form field is its last line, or whose one landmark holds where the sweep started,
+ * A11-1250). The census only decides whether to ask NVDA again; it adds no row.
+ *
  * `tail`: the backward walk reached the top, so only the element under the caret is unread. `fromTop`: the backward walk hit
  * its cap, or (A11-804) the page's step budget, so the first elements are unread; start there. A form-field sweep keeps
  * `fromHere` after `budget` by decision (its `cap` stays `fromTop`): the walk from where it stopped is the one its records
  * have always had. Anything else (a deadline, an error, a sweep that never
- * anchored at the end) keeps today's walk from where the caret is.
- *
- * The tail check steps back and then forward, so it needs a second element to step back to. When the backward walk
- * recorded NOTHING and the census says the page has one, the only one may be under the caret (a link that ends the page,
- * A11-819): walk from the top. The census only decides whether to ask NVDA again; it adds no row.
+ * anchored at the end) keeps today's walk from where the caret is. A landmark sweep is never anchored at the end, and only
+ * the empty case above changes its walk.
  */
-export function forwardWalkAfter({ type, prevStop, anchoredAtEnd, found, census }: {
-  type: string; prevStop: string | undefined; anchoredAtEnd: boolean; found: number; census?: number | null;
+export function forwardWalkAfter({ type, prevStop, anchoredAtEnd, found, mayHold = false }: {
+  type: string; prevStop: string | undefined; anchoredAtEnd: boolean; found: number; mayHold?: boolean;
 }): ForwardWalk {
+  const isEmptyButMayHold = prevStop === "exhausted" && found === 0 && mayHold;
+  if (type === "landmark") return isEmptyButMayHold ? "fromTop" : "fromHere";
   if (!anchoredAtEnd || !isLeafSweepType(type)) return "fromHere";
-  if (prevStop === "exhausted") return found === 0 && (census ?? 0) > 0 ? "fromTop" : "tail";
+  if (prevStop === "exhausted") return isEmptyButMayHold ? "fromTop" : "tail";
   if (prevStop === "cap") return "fromTop";
   if (prevStop === "budget" && type !== "formField") return "fromTop";
   return "fromHere";

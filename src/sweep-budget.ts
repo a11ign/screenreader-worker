@@ -70,7 +70,7 @@ export const ACTIVATION_P90_MS = 2_600;
 const CONTAINERS: readonly SweepLabel[] = ["landmark", "list", "frame"];
 
 /** The census counts the plan reads (`domCensus`); `tabbable` stands in for the form fields, because quick-nav `F` also reaches buttons. */
-export type SweepCensus = Partial<Record<"heading" | "landmark" | "link" | "graphic" | "tabbable", unknown>>;
+export type SweepCensus = Partial<Record<"heading" | "landmark" | "link" | "graphic" | "formField" | "tabbable", unknown>>;
 
 export type SweepStepPlan = {
   /** The most steps each direction of a type may take. `maxSteps` means the type is fully funded: it ends on the page, as it did before the plan. */
@@ -90,10 +90,24 @@ const DEFAULTS: SweepStepConstants = { budgetMs: SWEEP_STEP_BUDGET_MS, stepMs: S
 
 const countOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null);
 
+/** What the `census` says of the sweep `label`: its count, and whether an empty walk of it is worth asking again. */
+export const censusOfType = (label: SweepLabel, census: SweepCensus | null) => ({ census: censusCountOf(label, census), mayHold: censusMayHold(label, census) });
+
 /** The census count a type's demand comes from; `null` when the census has none for it (list and frame), which means "as many as the cap allows". */
 export function censusCountOf(label: SweepLabel, census: SweepCensus | null | undefined): number | null {
   // A11-804: `tabbable` only prices the form-field sweep; quick-nav `F` also reaches buttons, so it is no count of that sweep's elements.
   return census && label !== "formField" ? censusCount(label, census) : null;
+}
+
+/**
+ * May the page of this `census` hold what the sweep `label` looks for? Not a count: it only says whether an empty walk is
+ * worth asking again (A11-1250). For the form-field sweep it is a form field or anything tabbable, because quick-nav `F`
+ * also reaches buttons. Lists and frames have no census count, and already start from the top.
+ */
+export function censusMayHold(label: SweepLabel, census: SweepCensus | null): boolean {
+  if (!census) return false;
+  const counts = label === "formField" ? [census.formField, census.tabbable] : [census[label as keyof SweepCensus]];
+  return counts.some((count) => (countOf(count) ?? 0) > 0);
 }
 
 function censusCount(label: SweepLabel, census: SweepCensus): number | null {

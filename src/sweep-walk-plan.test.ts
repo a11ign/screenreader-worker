@@ -25,6 +25,21 @@ test("a leaf sweep that did not anchor at the end walks forward from where the c
   assert.equal(forwardWalkAfter({ type: "link", prevStop: "exhausted", anchoredAtEnd: false, found: 0 }), "fromHere");
 });
 
+test("A11-1250: an empty walk of a page that may hold the type is asked again from the top, a landmark sweep too", () => {
+  const walk = { prevStop: "exhausted", anchoredAtEnd: true, found: 0, mayHold: true };
+  for (const type of LEAF_SWEEP_TYPES) assert.equal(forwardWalkAfter({ ...walk, type }), "fromTop", type);
+  assert.equal(forwardWalkAfter({ ...walk, type: "landmark", anchoredAtEnd: false }), "fromTop");
+  for (const type of ["list", "frame"]) assert.equal(forwardWalkAfter({ ...walk, type, anchoredAtEnd: false }), "fromHere", type);
+});
+
+test("A11-1250: a walk that found something, ended another way, or has nothing to find keeps its walk", () => {
+  const walk = { type: "landmark", prevStop: "exhausted", anchoredAtEnd: false, found: 0, mayHold: true };
+  assert.equal(forwardWalkAfter({ ...walk, found: 1 }), "fromHere");
+  assert.equal(forwardWalkAfter({ ...walk, mayHold: false }), "fromHere");
+  for (const stop of ["cap", "budget", "deadline", "error"]) assert.equal(forwardWalkAfter({ ...walk, prevStop: stop }), "fromHere", stop);
+  assert.equal(forwardWalkAfter({ ...walk, type: "formField", anchoredAtEnd: true, found: 1 }), "tail");
+});
+
 test("a silence is recovered only when no step was taken and no row found", () => {
   assert.equal(shouldRecoverSilence({ prevStop: "silent", prevSteps: 0, found: 0 }), true);
   assert.equal(shouldRecoverSilence({ prevStop: "silent", prevSteps: 3, found: 3 }), false);
